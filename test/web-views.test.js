@@ -140,3 +140,10 @@ test('drawer: reopening the same session while a detail fetch is in flight keeps
     for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
   }
 });
+
+test('sessions view: cache savings are always labelled API-equiv., even when the session cost basis is billed', async () => {
+  const { cacheSavedLabel } = await import('../web/views/sessions.js');
+  assert.match(cacheSavedLabel({ basis: 'billed', savedUsd: 1 }), /API-equiv/);
+  assert.match(cacheSavedLabel({ basis: 'notional', savedUsd: 1 }), /API-equiv/);
+  assert.doesNotMatch(cacheSavedLabel({ basis: 'billed', savedUsd: 1 }), /billed/i);
+});

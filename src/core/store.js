@@ -45,10 +45,16 @@
  * - Timelines (the /api/session ring) are bounded: dropped for sessions quiet for TIMELINE_KEEP_MS (unless a
  *   live process is attached), and capped to TIMELINE_TOTAL_MAX entries overall (least recently active first).
  *   A dropped timeline ignores replays of older events (tlFloor).
+ * - Per-call perf (speed/errors/last prompt): the usage records also carry durationMs/ttftMs/speedBasis/stopReason/
+ *   errorStatus/errorText. meta.recs (key -> record) is a per-session index over `usages`; perfOf(sid) derives
+ *   {ring (<=24 valid speed samples, oldest first), liveTps, errors{count, recent<=5 oldest first}, lastPrompt}
+ *   from it and is memoised per session (meta.pv bumps on every change), so replaying a key is a no-op and
+ *   replacing a key rebuilds the derived state from the records, never by incremental +/-.
  * - Returned sessions are the live objects: callers must treat them as read-only.
  */
 import { computeStatus, DEFAULT_CFG, isTerminalStop } from './liveness.js';
 import { safeCount, safeCost } from '../adapters/safe.js';
+import { callSpeed, classifyError, sanitizeError } from './perf.js';
 
 const ACTIVITY_MAX = 8;
 /** Per-session detail ring served by /api/session (not part of snapshots). */
@@ -64,6 +70,11 @@ const DONE_CALLS_MAX = 256;
 const ANON = '';
 /** Harnesses whose "tool started" markers prove a call began, so an unstarted call means "awaiting approval". */
 const START_MARKER_HARNESSES = new Set(['omp']);
+/** Perf ring (valid speed samples) and recent-failure list exposed per session; derived views, both bounded. */
+const PERF_RING_MAX = 24;
+const ERRORS_RECENT_MAX = 5;
+/** A live tok/s reading older than this is no longer "live". */
+const LIVE_TPS_MS = 60_000;
 /** Unclaimed spawn hints kept per harness. */
 const SPAWN_MAX = 300;
 /** Remembered spawn event keys (claimed or evicted): a replayed spawn must never adopt a second session. */
@@ -73,6 +84,7 @@ const LONG_TOOLS = new Set(['task', 'agent', 'wait', 'workflow', 'subagent', 'sl
 /** Internal marker session id used by the omp sqlite reader; never a real session. */
 export const PSEUDO_SESSION = '@omp-db';
 
+const finPos = (v) => (Number.isFinite(v) && v > 0 ? v : null);
 const zeroTokens = () => ({ in: 0, out: 0, cacheRead: 0, cacheWrite: 0 });
 const MICRO = 1e6;
 
@@ -131,6 +143,9 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
       modelTs: -Infinity,
       stopReason: undefined,
       stopTs: -Infinity,
+      recs: new Map(), // usage key -> record of THIS session (derived perf state source)
+      pv: 0, // bumped when recs change; invalidates perfMemo
+      perfMemo: null,
       stopSeen: false, // the harness reports stop reasons at all (else a finish can never be "mid-turn")
       nonRunningSince: null,
       wasActive: false,
@@ -325,6 +340,13 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
       ts: ev.ts,
       tokens: normTokens(ev.tokens),
       reportedCost: safeCost(ev.reportedCost) ?? 0,
+      durationMs: finPos(ev.durationMs),
+      ttftMs: finPos(ev.ttftMs),
+      speedBasis: ev.speedBasis === 'measured' || ev.speedBasis === 'estimated' ? ev.speedBasis : null,
+      stopReason: typeof ev.stopReason === 'string' ? ev.stopReason.slice(0, 40) : null,
+      errorStatus: Number.isInteger(ev.errorStatus) && ev.errorStatus >= 0 && ev.errorStatus < 1000 ? ev.errorStatus : null,
+      // Defence in depth: adapters sanitise already; re-clip so nothing raw (HTML, paths) can reach a payload.
+      errorText: sanitizeError(ev.errorText, ev.errorStatus),
     };
     const micro = Math.round(rec.reportedCost * MICRO);
     const old = usages.get(key);
@@ -336,6 +358,12 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
         old.provider === rec.provider &&
         old.ts === rec.ts &&
         old.reportedCost === rec.reportedCost &&
+        old.durationMs === rec.durationMs &&
+        old.ttftMs === rec.ttftMs &&
+        old.speedBasis === rec.speedBasis &&
+        old.stopReason === rec.stopReason &&
+        old.errorStatus === rec.errorStatus &&
+        old.errorText === rec.errorText &&
         old.tokens.in === rec.tokens.in &&
         old.tokens.out === rec.tokens.out &&
         old.tokens.cacheRead === rec.tokens.cacheRead &&
@@ -350,6 +378,8 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
         const om = meta.get(os.id);
         om.costMicro -= Math.round(old.reportedCost * MICRO);
         os.reportedCost = om.costMicro / MICRO;
+        om.recs.delete(key);
+        om.pv++;
         changed.add(os.id);
       }
     }
@@ -359,6 +389,8 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
     s.tokens.cacheRead += rec.tokens.cacheRead;
     s.tokens.cacheWrite += rec.tokens.cacheWrite;
     const sm = meta.get(s.id);
+    sm.recs.set(key, rec);
+    sm.pv++;
     sm.costMicro += micro;
     s.reportedCost = sm.costMicro / MICRO;
     changed.add(s.id);
@@ -578,6 +610,12 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
         m.wasActive = false;
         m.finishedAt = s.lastActivityAt;
       }
+      // INVARIANT: an open CLI (live pid) that has been quiet for finishMs is done with its turn. It can never
+      // become 'finished', so without this the registry's 'waiting' / a terminal stop would pin "your turn"
+      // attention (and the Waiting counter) forever. Same moment as the finish transition above; any new
+      // activity moves lastActivityAt and revives the normal states.
+      const liveQuiet = !!(hint && hint.pidAlive) && (computed === 'idle' || computed === 'waiting') && at - s.lastActivityAt >= conf.finishMs;
+      if (liveQuiet && next === 'waiting') next = 'idle';
       if (next === 'finished') {
         if (s.status !== 'finished') {
           transitions.push({
@@ -614,7 +652,7 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
           else if (!v.started && (!unstarted || v.ts < unstarted.ts)) unstarted = v;
         }
         pend = p;
-        if (s.parentId === null && (computed === 'waiting' || (isTerminalStop(m.stopReason) && !exited))) kind = 'input'; // a subagent's turn end is its parent's business
+        if (s.parentId === null && !liveQuiet && (computed === 'waiting' || (isTerminalStop(m.stopReason) && !exited))) kind = 'input'; // a subagent's turn end is its parent's business
         else if (unstarted && m.startMarkers && quiet >= conf.permissionMs) (kind = 'permission'), (pend = unstarted);
         else if (quiet >= conf.stallMs && !longTool && (alive === true || p)) kind = 'stalled';
         else if (p && quiet >= conf.permissionMs && !longTool) kind = 'tool-quiet';
@@ -667,6 +705,42 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
     };
   }
 
+  /**
+   * Derived perf state of one session (read-only copy), or null for an unknown session.
+   * ring: valid speed samples, oldest first, last PERF_RING_MAX, entries {ts,tps,basis,ttftMs,prefillTps}.
+   * liveTps: the newest ring entry when younger than LIVE_TPS_MS on the injected clock, else null.
+   * errors: {count, recent} (recent: last ERRORS_RECENT_MAX failures, oldest first, {ts,kind,status,text}).
+   * lastPrompt: prompt tokens (in+cacheRead+cacheWrite) of the newest call that had any, with its model/provider.
+   */
+  function perfOf(id) {
+    const m = meta.get(id);
+    if (!m) return null;
+    if (!m.perfMemo || m.perfMemo.pv !== m.pv) {
+      const recs = [...m.recs.values()].sort((a, b) => a.ts - b.ts);
+      const ring = [];
+      const errs = [];
+      let lastPrompt = null;
+      for (const r of recs) {
+        const sp = callSpeed(r);
+        if (sp) ring.push({ ts: r.ts, tps: sp.tps, basis: sp.basis, ttftMs: sp.ttftMs, prefillTps: sp.prefillTps });
+        const er = classifyError(r);
+        if (er) errs.push({ ts: r.ts, kind: er.kind, status: er.status, text: r.errorText });
+        const prompt = r.tokens.in + r.tokens.cacheRead + r.tokens.cacheWrite;
+        if (prompt > 0) lastPrompt = { tokens: prompt, model: r.model, provider: r.provider, ts: r.ts };
+      }
+      m.perfMemo = { pv: m.pv, ring: ring.slice(-PERF_RING_MAX), errCount: errs.length, recent: errs.slice(-ERRORS_RECENT_MAX), lastPrompt };
+    }
+    const p = m.perfMemo;
+    const last = p.ring[p.ring.length - 1];
+    const live = last && now() - last.ts < LIVE_TPS_MS ? { tps: last.tps, basis: last.basis, ttftMs: last.ttftMs, prefillTps: last.prefillTps } : null;
+    return {
+      ring: p.ring.map((e) => ({ ...e })),
+      liveTps: live,
+      errors: { count: p.errCount, recent: p.recent.map((e) => ({ ...e })) },
+      lastPrompt: p.lastPrompt ? { ...p.lastPrompt } : null,
+    };
+  }
+
   function snapshot() {
     const all = [...sessions.values()];
     const tokens = zeroTokens();
@@ -699,6 +773,7 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
     list: () => [...sessions.values()],
     snapshot,
     usageRecords,
+    perfOf,
     onChange(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);

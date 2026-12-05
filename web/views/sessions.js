@@ -1,8 +1,8 @@
 // views/sessions.js - sessions tree table + detail drawer.
 // Invariants: keyed reconciliation (one <tr> per session id, reused across updates so scroll
 // position, hover and expanded state survive SSE patches); all text via textContent; read-only.
-import { el, harnessChip, costChip } from '../lib/charts.js';
-import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel } from '../lib/format.js';
+import { el, harnessChip, costChip, sparkline } from '../lib/charts.js';
+import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTps, fmtMs, fmtPct, ctxLevelClass } from '../lib/format.js';
 import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence } from '../lib/attention.js';
 import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.js';
 
@@ -10,6 +10,47 @@ const ROOT_LIMIT = 150;
 const totalTok = (t) => (t?.in ?? 0) + (t?.out ?? 0) + (t?.cacheRead ?? 0) + (t?.cacheWrite ?? 0);
 const lastAct = (s) => (s.activity ?? []).reduce((m, a) => (!m || a.ts > m.ts ? a : m), null);
 const actText = (s) => { const a = lastAct(s); return a ? `${a.type === 'tool' ? '⚙ ' : ''}${clip(a.text ?? '', 90)}` : ''; };
+
+const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * Context-fill bar: square outlined meter (like .gauge). Unknown window (pct null) shows 'ctx 84k' with no bar fill:
+ * the window is never guessed. Returns null when the server sent no ctx at all.
+ */
+export function ctxMeter(ctx) {
+  if (!ctx || !finite(ctx.tokens)) return null;
+  const w = el('span', `ctxm ${ctxLevelClass(ctx.level)}`);
+  if (!finite(ctx.pct) || !finite(ctx.window)) {
+    w.append(el('span', 'ctx-txt', `ctx ${fmtTokens(ctx.tokens)}`));
+    w.title = 'Context window of this model is not in the context table, so no percentage is shown. Add it to ~/.config/kulis/context.json.';
+    return w;
+  }
+  const track = el('span', 'ctx-track'); const fill = el('i'); fill.style.width = `${Math.max(0, Math.min(100, ctx.pct))}%`; track.append(fill);
+  w.append(track, el('span', 'ctx-txt', `${Math.round(ctx.pct)}%`));
+  w.title = `${fmtTokens(ctx.tokens)} of ${fmtTokens(ctx.window)} tokens in the last prompt${ctx.level === 'warn' || ctx.level === 'crit' ? ' (close to compaction)' : ''}`;
+  return w;
+}
+
+/** Compact perf cell for a session row: tok/s (+est.), sparkline, cache hit %, context bar. Missing parts render nothing. */
+function perfCell(s) {
+  const box = el('div', 'perf');
+  const sp = s.speed;
+  if (sp && finite(sp.tps)) {
+    const t = el('span', 'tps num', fmtTps(sp.tps, sp.basis));
+    if (sp.basis === 'estimated') t.title = 'Estimated from timestamps (lower bound); this harness does not record call durations.';
+    else if (finite(sp.ttftMs)) t.title = `Measured by the harness. Time to first token ${fmtMs(sp.ttftMs)}.`;
+    box.append(t);
+    if (Array.isArray(sp.spark) && sp.spark.length > 1) box.append(sparkline(sp.spark, { w: 54, h: 16, color: sp.basis === 'estimated' ? '#ffd166' : '#7aa2ff' }));
+  }
+  if (s.cache && finite(s.cache.ratio)) { const c = el('span', 'cache num', `cache ${fmtPct(s.cache.ratio)}`); c.title = 'Share of prompt tokens served from cache'; box.append(c); }
+  const m = ctxMeter(s.ctx); if (m) box.append(m);
+  return box;
+}
+
+/** Cache savings are always computed from list prices (notional), whatever the session's cost basis is. */
+export function cacheSavedLabel(_ca) {
+  return 'Saved (API-equiv.)';
+}
 
 export function createSessionsView(root, { select, getSessions }) {
   const state = { filter: 'active', q: '', limit: ROOT_LIMIT };
@@ -28,9 +69,9 @@ export function createSessionsView(root, { select, getSessions }) {
   }
   const count = el('span', 'sub');
   bar.append(search, seg, count);
-  const table = el('table', 'tbl');
+  const table = el('table', 'tbl sess-tbl');
   const thead = el('thead'); const hr = el('tr');
-  for (const h of ['Session', 'Harness', 'Model', 'Now', 'Run time', 'Tokens', 'Cost', 'Last seen']) hr.append(el('th', '', h));
+  for (const h of ['Session', 'Harness', 'Model', 'Now', 'Speed / cache / ctx', 'Run time', 'Tokens', 'Cost', 'Last seen']) hr.append(el('th', '', h));
   thead.append(hr);
   const tbody = el('tbody');
   table.append(thead, tbody);
@@ -70,13 +111,13 @@ export function createSessionsView(root, { select, getSessions }) {
   }
 
   function cells(tr) {
-    for (let i = 0; i < 8; i++) tr.append(el('td'));
+    for (let i = 0; i < 9; i++) tr.append(el('td'));
     return [...tr.children];
   }
 
   function paint(tr, { s, depth, kids }, now) {
     const ak = attentionKind(s);
-    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, depth, kids, collapsed.has(s.id), Math.floor(now / 1000)].join('|');
+    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, collapsed.has(s.id), Math.floor(now / 1000)].join('|');
     if (tr._sig === sig) return;
     const fresh = tr._sig !== undefined && tr._lastAct !== s.lastActivityAt;
     tr._sig = sig; tr._lastAct = s.lastActivityAt;
@@ -87,7 +128,7 @@ export function createSessionsView(root, { select, getSessions }) {
     const caret = el('span', 'caret' + (kids ? ' has' : ''), kids ? (collapsed.has(s.id) ? '▸' : '▾') : '');
     if (kids) caret.addEventListener('click', (ev) => { ev.stopPropagation(); collapsed.has(s.id) ? collapsed.delete(s.id) : collapsed.add(s.id); render(); });
     const dot = el('span', `dot s-${s.status}${needsUser(s) ? ' needs' : ''}`); dot.title = needsUser(s) ? attentionShort(s) : s.status;
-    const t = el('span', 't', s.title || s.project || s.id.slice(0, 8));
+    const t = el('span', 't', s.title || s.project || s.id.slice(0, 8)); t.title = s.title || s.project || s.id;
     name.append(caret, dot, t);
     if (kids) name.append(el('span', 'sub', `${kids} sub`));
     if (s.inferredParent) { const i = el('span', 'inferred', 'inferred'); i.title = 'Parent link was inferred from cwd and timing, not recorded by the agent.'; name.append(i); }
@@ -101,10 +142,11 @@ export function createSessionsView(root, { select, getSessions }) {
       const dur = attentionFor(s, now); if (dur) w.append(el('small', '', dur));
       td[3].replaceChildren(w); td[3].title = attentionSentence(s, now);
     } else { td[3].textContent = (ak === 'tool-quiet' ? `${attentionShort(s)} · ` : '') + (actText(s) || s.project || ''); td[3].title = ak ? attentionSentence(s, now) : ''; }
-    td[4].className = 'num'; td[4].textContent = fmtDuration((s.status === 'finished' ? s.lastActivityAt : now) - s.startedAt);
-    td[5].className = 'num'; td[5].textContent = fmtTokens(totalTok(s.tokens));
-    td[6].replaceChildren(costChip(s.cost));
-    td[7].className = 's-' + s.status; td[7].textContent = s.status === 'running' ? 'live' : fmtAgo(s.lastActivityAt, now);
+    td[4].replaceChildren(perfCell(s));
+    td[5].className = 'num'; td[5].textContent = fmtDuration((s.status === 'finished' ? s.lastActivityAt : now) - s.startedAt); td[5].title = td[5].textContent;
+    td[6].className = 'num'; td[6].textContent = fmtTokens(totalTok(s.tokens));
+    td[7].replaceChildren(costChip(s.cost));
+    td[8].className = 's-' + s.status; td[8].textContent = s.status === 'running' ? 'live' : fmtAgo(s.lastActivityAt, now);
     if (fresh && s.status === 'running') { tr.classList.remove('flash'); void tr.offsetWidth; tr.classList.add('flash'); }
   }
 
@@ -130,7 +172,7 @@ export function createSessionsView(root, { select, getSessions }) {
     more.hidden = (state.total ?? 0) <= state.limit;
     more.textContent = `Show more (${(state.total ?? 0) - state.limit} hidden)`;
     if (!flat.length) {
-      if (!tbody.querySelector('.none')) { const tr = el('tr', 'none'); const td = el('td', 'empty', 'Nothing here yet.'); td.colSpan = 8; tr.append(td); tbody.append(tr); }
+      if (!tbody.querySelector('.none')) { const tr = el('tr', 'none'); const td = el('td', 'empty', 'Nothing here yet.'); td.colSpan = 9; tr.append(td); tbody.append(tr); }
     } else tbody.querySelector('.none')?.remove();
   }
 
@@ -138,6 +180,51 @@ export function createSessionsView(root, { select, getSessions }) {
 }
 
 // ---- drawer -----------------------------------------------------------------------------------
+/** Drawer blocks: speed / TTFT / prefill, cache efficiency, context fill, recent failures. Each block is skipped when its data is absent. */
+function appendPerf(root, s, detail, now) {
+  const sp = s.speed;
+  if (sp && finite(sp.tps)) {
+    const card = el('div', 'card');
+    card.append(el('h3', '', 'Speed'));
+    const grid = el('div', 'tokgrid');
+    for (const [v, l] of [[fmtTps(sp.tps, sp.basis), 'decode'], [fmtMs(sp.ttftMs), 'first token'], [finite(sp.prefillTps) ? `${fmtTokens(sp.prefillTps)} tok/s` : '\u2014', 'prefill (approx.)']]) { const d = el('div'); d.append(el('b', '', v), el('span', '', l)); grid.append(d); }
+    grid.style.gridTemplateColumns = 'repeat(3, 1fr)';
+    card.append(grid);
+    if (Array.isArray(sp.spark) && sp.spark.length > 1) card.append(sparkline(sp.spark, { w: 380, h: 36, color: sp.basis === 'estimated' ? '#ffd166' : '#7aa2ff' }));
+    card.append(el('div', 'note', sp.basis === 'estimated' ? 'Estimated: this harness records no call durations, so speed is derived from timestamps and is a lower bound. No first-token or prefill figure is available.' : 'Measured: durations come from the harness itself. Sparkline shows the most recent calls.'));
+    root.append(card);
+  }
+  const ca = s.cache;
+  if (ca && finite(ca.ratio)) {
+    const card = el('div', 'card');
+    card.append(el('h3', '', 'Cache'));
+    const r1 = el('div', 'row'); r1.append(el('span', 'sub', 'Cache hit rate'), el('b', 'num', fmtPct(ca.ratio)));
+    const r2 = el('div', 'row'); r2.append(el('span', 'sub', cacheSavedLabel(ca)), el('b', 'num', finite(ca.savedUsd) ? fmtUsd(ca.savedUsd) : '\u2014'));
+    card.append(r1, r2);
+    if (!finite(ca.savedUsd)) card.append(el('div', 'note', 'No cache-read price for this model in pricing.json, so no saving is estimated (not zero).'));
+    root.append(card);
+  }
+  const m = ctxMeter(s.ctx);
+  if (m) {
+    const card = el('div', 'card');
+    card.append(el('h3', '', 'Context window'));
+    card.append(m);
+    card.append(el('div', 'note', finite(s.ctx.window) ? `Last prompt: ${fmtTokens(s.ctx.tokens)} of ${fmtTokens(s.ctx.window)} tokens.${s.ctx.level === 'warn' || s.ctx.level === 'crit' ? ' The agent may compact or fail soon.' : ''}` : `Last prompt: ${fmtTokens(s.ctx.tokens)} tokens. The window for this model is unknown (see the context table).`));
+    root.append(card);
+  }
+  const errs = detail?.errors?.recent ?? s.errors?.recent;
+  const count = finite(s.errors?.count) ? s.errors.count : Array.isArray(errs) ? errs.length : 0;
+  if (count > 0 || (Array.isArray(errs) && errs.length)) {
+    root.append(el('div', 'section-title', `Recent failures (${count})`));
+    const ul = el('ul', 'actlist');
+    for (const e of (errs ?? []).slice(0, 5)) {
+      const li = el('li'); li.append(el('b', 'lv-hot', `${e.status ?? ''} ${e.kind ?? 'error'}`.trim()), document.createTextNode(`${finite(e.ts) ? fmtAgo(e.ts, now) : ''}  ${e.text ?? ''}`));
+      ul.append(li);
+    }
+    root.append(ul);
+  }
+}
+
 export function createDrawer(root, { getSession, select }) {
   let openId = null;
   // Timeline detail from GET /api/session. null = not loaded or endpoint missing (falls back to s.activity).
@@ -196,6 +283,7 @@ export function createDrawer(root, { getSession, select }) {
     const r2 = el('div', 'row'); r2.append(el('span', 'sub', 'Actually billed'), el('b', 'num', c.billedUsd == null ? 'unknown' : fmtUsd(c.billedUsd)));
     cost.append(r1, r2, el('div', 'note', c.basis === 'notional' ? 'Free or flat-rate provider: nothing was billed. API-equivalent is what these tokens would cost at list prices.' : c.basis === 'unpriced' ? 'This model is missing from pricing.json, so its cost is unknown (not zero).' : 'Billed costs come from paid providers only.'));
     root.append(cost);
+    appendPerf(root, s, detail && detailId === s.id ? detail : null, now);
     if (s.parentId) {
       const p = el('div', 'section-title', 'Parent'); root.append(p);
       const b = el('button', 'link', getSession(s.parentId)?.title || getSession(s.parentId)?.project || s.parentId); b.type = 'button'; b.addEventListener('click', () => select(s.parentId));

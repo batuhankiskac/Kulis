@@ -28,7 +28,9 @@ characters and projects are shown by folder name unless the server runs with `--
 | `GET /api/limits` | `LimitsPayload`, below |
 | `GET /api/summary` | Small digest for menu-bar clients, below |
 | `GET /api/session?id=<id>` | `SessionDetail` for one session; **404** for an unknown or missing id |
-| `GET /api/health` | `{adapters: AdapterHealth[], progress, ready, demo, version, history, uptimeMs, showPaths, serverTime}`; `history` is `{state: "ok"|"off"}` or `{state: "unusable", reason, movedTo?, savingDisabled?}` when `~/.config/kulis/history.json` could not be read (it is moved aside to `history.json.bad-<ms>` before the first save, never overwritten) |
+| `GET /api/health` | `{adapters: AdapterHealth[], progress, ready, demo, version, history, uptimeMs, showPaths, serverTime}`; `providerHealth` (7 days, `ProviderHealth[]`) is an additive field; `history` is `{state: "ok"|"off"}` or `{state: "unusable", reason, movedTo?, savingDisabled?}` when `~/.config/kulis/history.json` could not be read (it is moved aside to `history.json.bad-<ms>` before the first save, never overwritten) |
+| `GET /api/models?window=today\|7d\|30d` | `{window, rows: ModelRow[], providers: ProviderHealth[]}`; an unknown or missing window means `7d`, and `window` echoes the one used (see Token speed, models and errors) |
+| `GET /api/context` | `{entries: [{match, provider?, window, source: "bundled"\|"user"}], warnings: string[]}`: the context-window table, user entries (`~/.config/kulis/context.json`, hand-edited, read-only) first |
 | `GET /api/pricing` | `{updated, providers, models, unpriced: [{model, provider, tokens}], warnings, overridePath}` |
 | `GET /api/events` | Server-Sent Events stream, described below |
 
@@ -71,13 +73,44 @@ reported as `running`.
   "id": "string",
   "timeline": [{"ts": 0, "type": "tool|message|user", "text": "string"}],
   "pendingTool": {"name": "Bash", "since": 0, "started": false},
-  "exited": false
+  "exited": false,
+  "errors": {"count": 0, "recent": [{"ts": 0, "kind": "tunnel", "status": 530, "text": "HTML error page (status 530)"}]}
 }
 ```
+
+`errors.recent` holds at most 5 failed calls, oldest first.
 
 `timeline` holds up to 160 entries, oldest first. `pendingTool` is the last tool call without a
 result yet (`started` is true once the harness recorded that it began), else `null`. `exited` is true
 when the harness wrote its own exit marker after the last activity.
+
+### Token speed, models and errors (additive, all optional)
+
+`Session` (snapshot and patch frames) may carry, each only when there is something honest to show:
+
+```json
+{
+  "speed": {"tps": 84.2, "basis": "measured|estimated", "ttftMs": 640, "prefillTps": 2100, "spark": [80, 91], "ts": 0, "live": true},
+  "cache": {"ratio": 0.82, "savedUsd": 1.23, "basis": "billed|notional|unpriced|none"},
+  "ctx": {"tokens": 66000, "window": 131072, "pct": 50.4, "level": "ok|warn|crit|unknown"},
+  "errors": {"count": 3, "recent": [{"ts": 0, "kind": "rate_limit", "status": 429, "text": "string"}]}
+}
+```
+
+- `speed` comes from the newest valid call (`spark`: up to 24 recent calls, oldest first). `live` is true when that call is younger than
+  60 s. `basis: "estimated"` is a lower bound derived from record timestamps (no `ttftMs`/`prefillTps`); `"measured"` comes from
+  harness-recorded duration/ttft. Absent when no call has a derivable speed.
+- `cache.savedUsd` is a notional API-equivalent figure, `null` when the model's input or cache-read price is unknown (never 0).
+- `ctx`: last call's prompt tokens (`in + cacheRead + cacheWrite`) against the model's window. `window`/`pct` are `null` and `level` is
+  `unknown` for a model missing from the context table; `warn` from 80 %, `crit` from 95 %.
+- `errors.recent`: at most 5, oldest first. `kind`: `rate_limit|tunnel|server|auth|client|timeout|overloaded|other`. `text` is sanitised and
+  at most 120 chars (HTML bodies collapse to `HTML error page (status N)`).
+
+`ModelRow` (per provider+model, harnesses merged): `{provider, model, harnesses[], calls, errors, errorRate|null, tpsP50|null, tpsP90|null,
+speedBasis: "measured|estimated|mixed"|null, ttftP50|null, cacheRatio|null, cacheSavedUsd|null, tokens:{in,out,cacheRead,cacheWrite,total},
+apiEquivalentUsd, billedUsd, lastErrorAt|null}`. `ProviderHealth`: `{provider, calls, errors, errorRate|null, lastErrorAt|null,
+byStatus:{"429": n}, byKind:{kind: n}, lastErrorText|null}`. Percentiles come from fixed log-bucket histograms (accurate to one bin).
+These also survive harness retention: `~/.config/kulis/history.json` stores them under the optional `stats.models`.
 
 ### StatsPayload.history
 

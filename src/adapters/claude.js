@@ -17,6 +17,13 @@
  *    instead of summing. Tool/text events use different key namespaces so they never collide.
  *  - Subagent sessions get sessionId `agent-<id>` (file basename; the records inside carry the PARENT
  *    sessionId, so it cannot be used) and parentSessionId = <sid> from the path.
+ *  - Estimated speed (the only timing Claude Code allows): usage events carry durationMs = ts(assistant record) -
+ *    ts(the single preceding input record: a real user prompt or ONE tool_result) with speedBasis:'estimated', never
+ *    ttftMs. It is a lower-bound decode speed (the gap includes prefill and queueing). Omitted unless ALL hold: the
+ *    base input was seen in THIS parse state (fileState.inTs; a tailer restart/offset resume loses it), exactly one
+ *    input record/tool_result preceded the response (parallel tool results make the gap meaningless), the message id is
+ *    the first one after that input, 300 ms < gap <= 10 min and output >= 20 tokens. Streaming snapshots of the same
+ *    message id reuse the same base so the LAST snapshot (replace-by-key) carries the full duration.
  *  - liveHints reads only files matching ^\d+\.json$ in sessions/ (never *.key).
  * Side effects: readdir/stat in discover and liveHints only.
  */
@@ -30,6 +37,9 @@ const KNOWN_TYPES = new Set([
   'queue-operation', 'last-prompt', 'file-history-snapshot', 'cost-state', 'progress',
   'agent-name', 'pr-link', 'mode', 'permission-mode',
 ]);
+const EST_MIN_GAP_MS = 300;
+const EST_MAX_GAP_MS = 10 * 60000;
+const EST_MIN_OUT = 20;
 const ARG_KEYS = ['command', 'file_path', 'path', 'pattern', 'query', 'url', 'description', 'prompt', 'skill', 'subject'];
 
 const homeOf = (env) => (env && typeof env.home === 'string' ? env.home : null);
@@ -51,6 +61,31 @@ function textOf(content) {
     .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
     .map((b) => b.text)
     .join(' ');
+}
+
+/**
+ * Records one input to the model (a real prompt = 1, a tool_result record = its block count) for the speed estimate.
+ * The first input after an assistant response starts a fresh window (count restarts); later ones before the next
+ * response add to the count, which disables the estimate (parallel tool results).
+ */
+function noteInput(st, ts, n, isResult = false) {
+  // Claude Code writes tool_result records BETWEEN snapshots of one still-streaming message (A:X R A:X R). A
+  // result after an answer is therefore only held as pending: it opens a new window (counting all results since) once a
+  // different message starts; a later snapshot of the same message leaves the window and its estimate untouched.
+  if (isResult && st.answered) {
+    st.pend = st.pend || { count: 0, ts };
+    st.pend.count += n;
+    st.pend.ts = ts;
+    return;
+  }
+  st.pend = null;
+  if (st.answered || st.inCount === undefined) {
+    st.inCount = 0;
+    st.answered = false;
+    st.estMid = undefined;
+  }
+  st.inCount += n;
+  st.inTs = ts;
 }
 
 const adapter = {
@@ -186,6 +221,25 @@ const adapter = {
           const model = typeof m.model === 'string' ? m.model : undefined;
           const u = m.usage;
           if (u && typeof u === 'object' && model !== '<synthetic>') {
+            const outTok = safeCount(u.output_tokens);
+            // Estimate base: the first assistant message id after the input records; snapshots of it reuse the base.
+            let est = null;
+            if (fs_.pend) {
+              if (mid !== fs_.lastMid) {
+                fs_.inCount = fs_.pend.count;
+                fs_.inTs = fs_.pend.ts;
+                fs_.answered = false;
+                fs_.estMid = undefined;
+                fs_.pend = null;
+              } // same message: results stay pending and keep counting toward the next message's window
+            }
+            if (fs_.inTs !== undefined && fs_.inCount === 1 && (fs_.estMid === undefined || fs_.estMid === mid)) {
+              fs_.estMid = mid;
+              const gap = ts - fs_.inTs;
+              if (gap > EST_MIN_GAP_MS && gap <= EST_MAX_GAP_MS && outTok >= EST_MIN_OUT) est = gap;
+            }
+            fs_.answered = true;
+            fs_.lastMid = mid;
             events.push({
               ...base,
               key: gid ? `${ID}:msg:${gid}` : `${ID}:${sid}:msg:${mid}`,
@@ -199,6 +253,7 @@ const adapter = {
                 cacheWrite: safeCount(u.cache_creation_input_tokens),
               },
               ...(typeof m.stop_reason === 'string' ? { stopReason: m.stop_reason } : {}),
+              ...(est !== null ? { durationMs: est, speedBasis: 'estimated' } : {}),
             });
           }
           if (Array.isArray(m.content)) {
@@ -242,10 +297,12 @@ const adapter = {
             // One result event per tool_result block (parallel calls come back in one record), each naming its call.
             if (Array.isArray(c)) {
               const rs = c.filter((b) => b && b.type === 'tool_result');
+              if (rs.length) noteInput(fs_, ts, rs.length, true);
               rs.forEach((b, i) => events.push({ ...base, key: `${ID}:${sid}:res:${o.uuid || `o${off}`}${i ? `:${i}` : ''}`, type: 'progress', ...(typeof b.tool_use_id === 'string' && b.tool_use_id ? { callId: b.tool_use_id } : {}) }));
             }
             continue;
           }
+          noteInput(fs_, ts, 1);
           events.push({ ...base, key: `${ID}:${sid}:user:${o.uuid || `o${off}`}`, type: 'message', role: 'user', text });
           if (isSub && !fs_.titled) {
             fs_.titled = true;

@@ -16,6 +16,9 @@
  *    re-applied or streaming-duplicate events never double count.
  *  - Demo mode loads no adapters, touches no home dir, starts no watcher, loads/saves no history and serves
  *    synthetic limits (demo.limits()).
+ *  - Token speed, errors, cache savings and context fill are DERIVED views (store.perfOf, stats.compare,
+ *    the cache bookkeeping below); they ride the existing patch/stats/health frames as optional additive fields.
+ *    ~/.config/kulis/context.json (context windows) is only READ, hand-edited by the user; never written.
  *  - No network, no telemetry. Only child process is osascript, owned by core/notifier.
  * Side effects: starts an HTTP server on 127.0.0.1, fs watchers + timers (all released by close()).
  */
@@ -35,6 +38,8 @@ import { pidAlive } from './core/liveness.js';
 import { loadPricing, createPricer } from './core/pricing.js';
 import { createNotifier } from './core/notifier.js';
 import { createStats } from './core/stats.js';
+import { loadContext, createContextTable } from './core/context.js';
+import { cacheRatio, cacheSavingsUsd, contextFill } from './core/perf.js';
 import { createRedactor } from './core/redact.js';
 import { createLimits, loadLimitsConfig, createClaudeAccountReader, summarizeLimits } from './core/limits.js';
 import { createHistory } from './core/history.js';
@@ -66,6 +71,7 @@ export async function startApp(opts = {}) {
     showPaths = false,
     pricingOverridePath,
     limitsOverridePath,
+    contextOverridePath,
     history: historyEnabled = true,
     seed,
     onListening,
@@ -91,6 +97,10 @@ export async function startApp(opts = {}) {
     overridePath: pricingOverridePath ?? join(home, '.config', 'kulis', 'pricing.json'),
   });
   const pricer = createPricer(table);
+  const ctxTable = createContextTable(loadContext({
+    bundledPath: join(REPO, 'pricing', 'context.json'),
+    overridePath: contextOverridePath ?? join(home, '.config', 'kulis', 'context.json'),
+  }));
   const notifier = createNotifier({ notify: notify && !demo });
 
   // ---- persistent history + limits -------------------------------------------
@@ -145,9 +155,54 @@ export async function startApp(opts = {}) {
     };
   }
 
+  /** key -> {sid, saved:number|null} ; saved = notional USD the cache read saved vs the input price (null: unpriced). */
+  const cacheByKey = new Map();
+  /** sid -> {saved, priced} (priced = number of calls with a known price pair; 0 => savings unknown, not $0) */
+  const cacheBySession = new Map();
+  function applyCache(key, sid, saved) {
+    const old = cacheByKey.get(key);
+    if (old) {
+      const o = cacheBySession.get(old.sid);
+      if (o && old.saved !== null) { o.saved -= old.saved; o.priced -= 1; }
+    }
+    cacheByKey.set(key, { sid, saved });
+    let c = cacheBySession.get(sid);
+    if (!c) cacheBySession.set(sid, (c = { saved: 0, priced: 0 }));
+    if (saved !== null) { c.saved += saved; c.priced += 1; }
+  }
+
+  /** Optional per-session perf/cache/context/error fields; each is omitted when there is nothing honest to show. */
+  function perfFields(s) {
+    const f = {};
+    const p = store.perfOf?.(s.id);
+    if (!p) return f;
+    const last = p.ring[p.ring.length - 1];
+    if (last) {
+      f.speed = {
+        tps: last.tps, basis: last.basis, ttftMs: last.ttftMs ?? null, prefillTps: last.prefillTps ?? null,
+        spark: p.ring.map((e) => Math.round(e.tps * 10) / 10), ts: last.ts, live: !!p.liveTps,
+      };
+    }
+    const ratio = cacheRatio(s.tokens);
+    if (ratio !== null) {
+      const c = cacheBySession.get(s.id);
+      f.cache = { ratio, savedUsd: c && c.priced > 0 ? Math.max(0, Math.round(c.saved * 1e9) / 1e9) : null, basis: 'notional' }; // savings come from list prices (pricer.rates), never from billed amounts
+    }
+    if (p.lastPrompt) {
+      let win = ctxTable.lookup(p.lastPrompt.model ?? s.model, p.lastPrompt.provider ?? s.provider);
+      // A prompt larger than the matched window proves the table is wrong for this session (e.g. the 1M variant
+      // is reported under the base model id): show tokens only, never a guessed window or a >100% bar.
+      if (Number.isFinite(win) && p.lastPrompt.tokens > win) win = null;
+      f.ctx = contextFill(p.lastPrompt.tokens, win);
+    }
+    if (p.errors.count > 0) f.errors = p.errors;
+    return f;
+  }
+
   // ---- views ---------------------------------------------------------------
   function sessionView(s) {
     return out({
+      ...perfFields(s),
       id: s.id,
       harness: s.harness,
       parentId: s.parentId ?? null,
@@ -201,6 +256,7 @@ export async function startApp(opts = {}) {
       demo,
       version: VERSION,
       history: history ? history.status() : { state: 'off' },
+      providerHealth: stats.providerHealth('d7', Date.now()),
       uptimeMs: Date.now() - startedAt,
       showPaths,
       serverTime: Date.now(),
@@ -249,8 +305,18 @@ export async function startApp(opts = {}) {
     /** Detail for one session, or null (server -> 404). */
     session: (id) => {
       const d = typeof id === 'string' && id ? store.detail(id) : null;
-      return d ? out(d) : null;
+      if (!d) return null;
+      const p = store.perfOf(id);
+      return out({ ...d, errors: p ? p.errors : { count: 0, recent: [] } });
     },
+    /** Model comparison + provider health for '?window=today|7d|30d' (anything else: 7d). */
+    models: (window) => {
+      const w = window === 'today' ? 'today' : window === '30d' ? 'd30' : 'd7';
+      const label = w === 'd30' ? '30d' : w === 'd7' ? '7d' : 'today';
+      const at = Date.now();
+      return out({ window: label, rows: stats.compare(w, at), providers: stats.providerHealth(w, at) });
+    },
+    context: () => out(ctxTable.describe()),
     health: () => healthView(),
     pricing: () => out({
       updated: table.updated ?? null,
@@ -280,9 +346,13 @@ export async function startApp(opts = {}) {
       const provider = ev.provider ?? s?.provider ?? null;
       const p = pricer.price({ key: ev.key, model, provider, tokens: ev.tokens, reportedCost: ev.reportedCost });
       applyCost(ev.key, ev.sessionId, p);
+      const cacheSavedUsd = cacheSavingsUsd(ev.tokens, pricer.rates(model, provider));
+      applyCache(ev.key, ev.sessionId, cacheSavedUsd);
       stats.addUsage({
         key: ev.key, ts: ev.ts, harness: ev.harness, provider, model, project: s?.project ?? '',
         tokens: ev.tokens, apiEquivalentUsd: p.apiEquivalentUsd, billedUsd: p.billedUsd,
+        durationMs: ev.durationMs, ttftMs: ev.ttftMs, speedBasis: ev.speedBasis, stopReason: ev.stopReason,
+        errorStatus: ev.errorStatus, errorText: ev.errorText, cacheSavedUsd,
       });
       limits?.addUsage({ key: ev.key, ts: ev.ts, harness: ev.harness, provider, apiEquivalentUsd: p.apiEquivalentUsd });
       dirty.add(ev.sessionId);

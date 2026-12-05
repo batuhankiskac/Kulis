@@ -77,23 +77,44 @@ a.kpi:hover { background: #ffffff06; }
 
 main { flex: 1; min-height: 0; position: relative; }
 .view { position: absolute; inset: 0; overflow: auto; padding: 14px 20px 28px; }
-#view-stage { padding: 12px 20px 16px; overflow: hidden; }
-.stage-wrap { position: relative; width: 100%; height: 100%; border-radius: var(--r-stage); overflow: hidden; border: 1px solid var(--line); background: #07060c; box-shadow: 0 30px 80px #000a, inset 0 0 0 1px #ffffff06; }
+/* The stage scrolls rather than squashes: below ~520 px the floor cannot hold a readable crowd. */
+#view-stage { padding: 12px 20px 16px; overflow: hidden auto; }
+.stage-wrap { position: relative; width: 100%; height: 100%; min-height: 520px; border-radius: var(--r-stage); overflow: hidden; border: 1px solid var(--line); background: #07060c; box-shadow: 0 30px 80px #000a, inset 0 0 0 1px #ffffff06; }
 #stage { width: 100%; height: 100%; display: block; }
 .hud { position: absolute; font-size: 12px; pointer-events: none; }
 .hud-tl { left: 80px; top: 14px; display: flex; gap: 16px; flex-wrap: wrap; max-width: 55%; }
 .hud-tl span { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; text-shadow: 0 1px 6px #000; }
 .hud-tl i { width: 8px; height: 8px; border-radius: 1px; display: inline-block; }
-.hud-tr { left: 50%; transform: translateX(-50%); bottom: 12px; display: flex; align-items: stretch; background: #0a0910e0; border: 1px solid var(--line2); border-radius: var(--r-ctl); backdrop-filter: blur(6px); }
-.hud-tr div { display: flex; flex-direction: column; line-height: 1.2; padding: 6px 16px 7px; border-left: 1px solid var(--line); }
-.hud-tr div:first-child { border-left: 0; }
-.hud-tr label { font-size: 10.5px; color: var(--faint); white-space: nowrap; }
-.hud-tr b { font: 700 15px var(--mono); }
+/* Legend second row: what the flying notes mean. */
+.hud-tl .hud-notes { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.hud-tl .hud-notes span { color: var(--dim); font-weight: 500; font-size: 11px; gap: 5px; }
+.hud-tl .hud-notes b { font: 400 14px/1 var(--sans); text-shadow: 0 0 6px currentColor; }
+/* Bottom strip: caption ticker (the story in plain words, newest last) + burn meter, one ruled bar between the curtains. */
+.hud-strip { left: max(70px, 7.5%); right: max(70px, 7.5%); bottom: 10px; display: flex; align-items: stretch; background: #0a0910e0; border: 1px solid var(--line2); border-radius: var(--r-ctl); backdrop-filter: blur(6px); }
+.hud-strip .ticker { flex: 1 1 auto; min-width: 0; padding: 5px 14px 6px; display: flex; flex-direction: column; justify-content: flex-end; font: 12px/15px var(--sans); }
+.tk-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.tk-line:last-child { font-weight: 600; }
+.tk-line.tk-old { color: var(--faint); font-weight: 400; }
+.tk-g { display: inline-block; width: 16px; font-weight: 700; }
+.tk-old .tk-g { opacity: .55; }
+.hud-strip .burn { display: flex; flex: none; border-left: 1px solid var(--line); }
+.hud-strip .burn div { display: flex; flex-direction: column; justify-content: center; line-height: 1.2; padding: 6px 16px 7px; border-left: 1px solid var(--line); }
+.hud-strip .burn div:first-child { border-left: 0; }
+.hud-strip .burn label { font-size: 10.5px; color: var(--faint); white-space: nowrap; }
+.hud-strip .burn b { font: 700 15px var(--mono); }
+body:has(#view-stage:not([hidden])) .toasts { bottom: 96px; } /* on the Stage, keep toasts off the ticker/burn strip */
+/* Narrow: the legend drops below the backstage shelf instead of running into it. Toasts clear the strip. */
+@media (max-width: 900px) { .stage-wrap .hud-tl { top: 84px; max-width: 92%; } .hud-strip { left: 12px; right: 12px; } .hud-strip .burn div { padding: 6px 9px; } .hud-strip .burn div:nth-child(2) { display: none; } }
 .hud-empty { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; color: var(--dim); }
 .hud-empty strong { font: 700 28px var(--display); color: var(--text); }
 .tooltip { position: absolute; z-index: 3; background: #120f1bf2; border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 9px 12px; font-size: 12px; max-width: 320px; pointer-events: none; box-shadow: 0 10px 30px #000a; }
 .tooltip b { display: block; font-size: 13px; margin-bottom: 2px; }
 .tooltip .act { color: var(--dim); font-family: var(--mono); font-size: 11px; margin-top: 4px; word-break: break-word; }
+.tooltip .tip-acts { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); display: grid; gap: 2px; }
+.tooltip .tip-act { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; font: 11px var(--mono); color: var(--dim); }
+.tooltip .tip-act:first-child { color: var(--text); }
+.tooltip .tip-act .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tooltip .tip-act .ago { color: var(--faint); font-size: 10.5px; }
 
 /* chips */
 .chip { display: inline-flex; align-items: center; gap: 6px; font: 600 11.5px var(--mono); padding: 1px 7px; border-radius: var(--r-ctl); white-space: nowrap; }
@@ -160,6 +181,23 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .s-running .dot, .dot.s-running { box-shadow: 0 0 0 0 currentColor; animation: pulse2 1.6s infinite; }
 @keyframes pulse2 { 70% { box-shadow: 0 0 0 6px transparent; } }
 .act-cell { color: var(--dim); font: 12px var(--mono); max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ---- sessions table fit: no clipping from ~800px to 1920px ------------------------------------------
+   Every cell is nowrap; the Now column (4th) takes all spare width and ellipsizes (max-width:0 + width:100% lets
+   an auto-layout cell shrink below its text). Fixed-size columns keep their natural width. Narrow viewports drop
+   detail first (sparkline, cache text), then low-priority columns (Last seen, Tokens, Harness), never clip. */
+.sess-tbl td, .sess-tbl th { white-space: nowrap; }
+.sess-tbl td:nth-child(1) { max-width: 260px; }
+.sess-tbl .name span.t { max-width: 100%; min-width: 0; }
+.sess-tbl td:nth-child(3) { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
+.sess-tbl td:nth-child(4), .sess-tbl th:nth-child(4) { width: 100%; max-width: 0; min-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.sess-tbl .attn { max-width: 100%; }
+.sess-tbl td:nth-child(8) { overflow: hidden; text-overflow: ellipsis; }
+.sess-tbl .perf { gap: 8px; }
+@media (max-width: 1380px) { .sess-tbl .perf .cache { display: none; } .sess-tbl td, .sess-tbl th { padding-left: 8px; padding-right: 8px; } }
+@media (max-width: 1300px) { .sess-tbl .perf svg.spark { display: none; } .sess-tbl td:nth-child(1) { max-width: 200px; } }
+@media (max-width: 1300px) { .sess-tbl th:nth-child(9), .sess-tbl td:nth-child(9), .sess-tbl th:nth-child(7), .sess-tbl td:nth-child(7) { display: none; } }
+@media (max-width: 1040px) { .sess-tbl th:nth-child(2), .sess-tbl td:nth-child(2) { display: none; } .sess-tbl td:nth-child(1) { max-width: 160px; } .sess-tbl .perf .ctx-track { width: 32px; } .sess-tbl td:nth-child(3) { max-width: 11ch; } .sess-tbl td:nth-child(4), .sess-tbl th:nth-child(4) { min-width: 70px; } .sess-tbl td, .sess-tbl th { padding-left: 6px; padding-right: 6px; } .sess-tbl .chip { padding: 1px 5px; } }
+
 .more-btn { margin: 14px auto; display: flex; }
 .inferred { color: var(--faint); font-size: 11px; border: 1px dotted var(--faint); border-radius: var(--r-ctl); padding: 0 5px; }
 
@@ -282,6 +320,24 @@ svg.tl { width: 100%; height: auto; display: block; margin: 6px 0; overflow: vis
 .toast-k-permission { border-color: #ff6b7d88; } .toast-k-permission::before { background: var(--bad); box-shadow: 0 0 10px 2px #ff6b7daa; }
 .toast-k-stalled { border-style: dashed; } .toast-k-stalled::before { background: var(--dim); box-shadow: none; }
 .toast-k-batch::before { border-radius: 1px; }
+
+/* ---- speed, cache, context fill, models ----------------------------------------------------------------
+   Same square, unfilled hardware language: the context meter is an outlined track with a lit fill (like .gauge),
+   never a rounded pill. Levels reuse the lamp colours: ok = green, warn (>=80%) = amber, crit (>=95%) = red. */
+.view-title { margin: 0 14px 0 0; font: 700 21px var(--display); }
+.perf { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; white-space: nowrap; font-size: 12px; color: var(--dim); }
+.perf .tps { color: var(--text); }
+.perf svg.spark { flex: none; }
+.perf .cache { color: var(--faint); }
+.ctxm { display: inline-flex; align-items: center; gap: 6px; font: 11.5px var(--mono); }
+.ctx-track { display: inline-block; width: 52px; height: 8px; background: #ffffff0a; border: 1px solid var(--line2); border-radius: 1px; }
+.ctx-track i { display: block; height: 100%; background: currentColor; }
+.ctx-ok { color: var(--ok); } .ctx-warn { color: var(--warn); } .ctx-crit { color: var(--bad); font-weight: 700; } .ctx-unknown { color: var(--faint); }
+.ctx-crit .ctx-track { border-color: var(--bad); }
+.ctx-txt { color: inherit; }
+.drawer .ctxm .ctx-track { width: 160px; }
+.err-text { color: var(--dim); font: 11.5px var(--mono); max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.lv-hot { color: var(--bad); } td.lv-warn { color: var(--warn); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #ffffff1c; border-radius: 2px; }

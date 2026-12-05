@@ -95,3 +95,39 @@ export function shortModel(m) {
 
 /** Truncate with an ellipsis. */
 export const clip = (s, n) => (typeof s !== 'string' ? '' : s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+// ---- token speed, context fill (Models tab, session rows, stage) ---------------------------------
+/** Decode speed: '84 tok/s' (harness-measured) or '84 tok/s est.' (derived from timestamps, a lower bound). Missing -> dash. */
+export function fmtTps(tps, basis) {
+  if (!ok(tps) || tps <= 0) return DASH;
+  const v = tps >= 100 ? Math.round(tps) : Math.round(tps * 10) / 10;
+  return `${v} tok/s${basis === 'estimated' || basis === 'mixed' ? ' est.' : ''}`;
+}
+/** Milliseconds as a short latency: '420 ms', '1.3 s'. */
+export function fmtMs(ms) {
+  if (!ok(ms) || ms < 0) return DASH;
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
+}
+/** CSS class for a context-fill level from the server ('ok'|'warn'|'crit'|'unknown'); unknown input -> 'ctx-unknown'. */
+export function ctxLevelClass(level) {
+  return level === 'ok' || level === 'warn' || level === 'crit' ? `ctx-${level}` : 'ctx-unknown';
+}
+/** True when a session's speed is measured AND still fresh: server flag live!==false and sample ts younger than 60 s (the server sends no patch when the window expires, so age is re-checked here). */
+export function isLiveMeasured(s, now = Date.now()) {
+  const sp = s?.speed;
+  if (s?.status !== 'running' || sp?.basis !== 'measured' || sp.live === false) return false;
+  return !(ok(sp.ts) && now - sp.ts > 60_000);
+}
+/**
+ * Highest live MEASURED decode speed over running sessions, or null.
+ * Invariant: estimated speeds are lower bounds and never drive the stage/KPI; null makes callers fall back to the token-delta burn rate.
+ */
+export function liveDecodeTps(sessions, now = Date.now()) {
+  let best = null;
+  for (const s of sessions?.values?.() ?? sessions ?? []) {
+    if (s?.status !== 'running') continue;
+    const sp = s.speed;
+    if (isLiveMeasured(s, now) && ok(sp.tps) && sp.tps > 0 && (best === null || sp.tps > best)) best = sp.tps;
+  }
+  return best;
+}

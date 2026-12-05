@@ -234,3 +234,23 @@ test('detail: timeline (tool/message/user), pending tool and exit flag; idempote
   s.apply([progress('A', T0 + 4 * S)]);
   assert.equal(s.detail('A').pendingTool, null);
 });
+
+// ---------------------------------------------------------------- live pid, long quiet: no stuck "your turn"
+
+test('attention: a live-pid session quiet for finishMs stops asking for input and reads idle; new activity revives', () => {
+  const s = mk();
+  s.apply([session('L', T0), msg('L', T0 + S), usage('L', T0 + 2 * S, { stopReason: 'end_turn' })]);
+  const waitingHint = new Map([['L', { pidAlive: true, registryStatus: 'waiting' }]]);
+  const last = s.get('L').lastActivityAt;
+  s.tick(last + 30 * S, waitingHint);
+  assert.equal(s.get('L').attention?.kind, 'input', 'fresh turn end is your turn');
+  assert.equal(s.get('L').status, 'waiting');
+  const tr = s.tick(last + cfg.finishMs + S, waitingHint);
+  assert.ok(tr.some((t) => t.id === 'L' && t.to === 'finished'), 'the single finish transition is still emitted');
+  assert.equal(s.get('L').attention, null, 'no stuck input attention after finishMs of quiet');
+  assert.notEqual(s.get('L').status, 'waiting', 'reads as idle, not waiting');
+  assert.equal(s.get('L').status, 'idle');
+  s.apply([msg('L', last + cfg.finishMs + 10 * S), usage('L', last + cfg.finishMs + 11 * S, { stopReason: 'end_turn' })]);
+  s.tick(last + cfg.finishMs + 12 * S, waitingHint);
+  assert.equal(s.get('L').attention?.kind, 'input', 'new activity revives the normal waiting state');
+});

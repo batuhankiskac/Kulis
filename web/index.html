@@ -19,6 +19,7 @@
       <a href="#sessions" data-view="sessions">Sessions</a>
       <a href="#limits" data-view="limits">Limits</a>
       <a href="#stats" data-view="stats">Stats</a>
+      <a href="#models" data-view="models">Models</a>
       <a href="#records" data-view="records">Records</a>
       <a href="#health" data-view="health">Health</a>
     </nav>
@@ -35,7 +36,10 @@
       <div class="stage-wrap">
         <canvas id="stage" aria-label="Live orchestra of running agents"></canvas>
         <div class="hud hud-tl" id="hud-legend"></div>
-        <div class="hud hud-tr" id="hud-burn"></div>
+        <div class="hud hud-strip" id="hud-strip">
+          <div class="ticker" id="stage-ticker" aria-label="Latest stage events"></div>
+          <div class="burn" id="hud-burn"></div>
+        </div>
         <div class="hud hud-empty" id="hud-empty" hidden>
           <strong>The stage is quiet.</strong>
           <span>Start an agent in any terminal and it will walk on.</span>
@@ -46,6 +50,7 @@
     <section class="view" id="view-sessions" hidden></section>
     <section class="view" id="view-limits" hidden></section>
     <section class="view" id="view-stats" hidden></section>
+    <section class="view" id="view-models" hidden></section>
     <section class="view" id="view-records" hidden></section>
     <section class="view" id="view-health" hidden></section>
   </main>

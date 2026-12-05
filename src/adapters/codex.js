@@ -25,6 +25,11 @@
  *  - No double counting: once a file has produced a token_usage_record, token_count usage is ignored for that
  *    file (the record always precedes its duplicate). Without records (older builds) token_count is used, keyed by
  *    the cumulative total (`codex:<sid>:tok:<total>`). OpenAI `input_tokens` includes cached input, so in = input - cached.
+ *  - Estimated speed: the usage event that actually counts (token_usage_record, or token_count when the file has no
+ *    records) carries durationMs = ts - ts(the single preceding input: a real user message or ONE function_call_output)
+ *    with speedBasis:'estimated' (lower bound: includes prefill), never ttftMs. Omitted unless the input was seen in
+ *    THIS parse state (a tailer restart loses it), exactly one input preceded the response (parallel tool outputs),
+ *    300 ms < gap <= 10 min and output >= 20 tokens. Ignored duplicate token_count events never touch this state.
  *  - If a file yields nothing recognisable (or kind is 'mtime') we emit an mtime-only session event
  *    `codex:<sid>:mtime` so the session still shows up with liveness.
  * Side effects: readdir/stat in discover only.
@@ -34,6 +39,9 @@ import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount } from './safe.js
 
 const ID = 'codex';
 const KNOWN_TYPES = new Set(['session_meta', 'turn_context', 'event_msg', 'response_item', 'compacted', 'token_usage_record', 'world_state', 'inter_agent_communication_metadata']);
+const EST_MIN_GAP_MS = 300;
+const EST_MAX_GAP_MS = 10 * 60000;
+const EST_MIN_OUT = 20;
 const UUID_TAIL = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 const homeOf = (env) => (env && typeof env.home === 'string' ? env.home : null);
@@ -85,6 +93,25 @@ function rateLimitsOf(r) {
   if (!primary && !secondary) return null;
   const plan = typeof r.plan_type === 'string' && /^[a-z0-9_-]{1,24}$/i.test(r.plan_type) ? r.plan_type.toLowerCase() : null;
   return { provider: 'codex', planType: plan, primary, secondary };
+}
+
+/** One input to the model (user prompt / tool output) for the speed estimate; the first one after a response restarts the window. */
+function noteInput(st, ts) {
+  if (st.answered || st.inCount === undefined) {
+    st.inCount = 0;
+    st.answered = false;
+  }
+  st.inCount++;
+  st.inTs = ts;
+}
+
+/** Estimate fields for the usage event being emitted now (consumes the window); {} when not derivable. */
+function estimateFor(st, ts, out) {
+  const ok = st.inTs !== undefined && st.inCount === 1 && !st.answered;
+  st.answered = true;
+  if (!ok) return {};
+  const gap = ts - st.inTs;
+  return gap > EST_MIN_GAP_MS && gap <= EST_MAX_GAP_MS && out >= EST_MIN_OUT ? { durationMs: gap, speedBasis: 'estimated' } : {};
 }
 
 const adapter = {
@@ -181,6 +208,7 @@ const adapter = {
               ...(st.model ? { model: st.model } : {}),
               ...(st.provider ? { provider: st.provider } : {}),
               tokens: { in: Math.max(0, safeCount(u.input_tokens) - cached), out: safeCount(u.output_tokens), cacheRead: cached, cacheWrite: safeCount(u.cache_write_input_tokens) },
+              ...estimateFor(st, ts, safeCount(u.output_tokens)),
             });
           }
         } else if (o.type === 'event_msg') {
@@ -216,6 +244,7 @@ const adapter = {
                   cacheRead: cached,
                   cacheWrite: safeCount(u.cache_write_input_tokens),
                 },
+                ...estimateFor(st, ts, safeCount(u.output_tokens)),
               });
             }
           } else if (typeof p.type === 'string') {
@@ -229,9 +258,11 @@ const adapter = {
             events.push({ ...base, key: `${ID}:${sid}:tool:${p.call_id || p.id || seq}`, type: 'tool', ...(typeof p.call_id === 'string' && p.call_id ? { callId: p.call_id } : {}), tool: { name: p.name, summary: callSummary(p.arguments ?? p.input) } });
           } else if ((p.type === 'function_call_output' || p.type === 'custom_tool_call_output') && typeof p.call_id === 'string' && p.call_id) {
             // The result of a call: lets the store resolve exactly this call (parallel calls resolve one by one).
+            noteInput(st, ts);
             events.push({ ...base, key: `${ID}:${sid}:res:${p.call_id}`, type: 'progress', callId: p.call_id });
           } else if (p.type === 'message' && (p.role === 'assistant' || p.role === 'user') && Array.isArray(p.content)) {
             const text = clip(p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' '), 160);
+            if (text && !text.startsWith('<') && p.role === 'user') noteInput(st, ts);
             if (text && !text.startsWith('<')) events.push({ ...base, key: `${ID}:${sid}:${p.role}:${seq}`, type: 'message', role: p.role, text });
           }
         } else {

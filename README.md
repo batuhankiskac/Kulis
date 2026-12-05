@@ -14,9 +14,14 @@ You just watch, which is half the fun.
 ## What you get
 
 * **The stage.** A canvas orchestra pit. Each root session is a conductor, its subagents are
-  musicians on an arc, colour-coded by harness. Tool calls fly as notes along parent-child edges,
-  token throughput drives glow and tempo, waiting agents sway, idle ones dim, and finished ones
-  bow and walk off to the backstage shelf.
+  musicians on an arc, colour-coded by harness. Every tool call flies as a note whose glyph and
+  colour say what it was (read/search, edit, shell, web, delegate), and edges light up while
+  something travels on them. Each working agent has a music stand with its current action
+  (`✎ store.js`, `$ npm test`) and live tok/s; a new subagent receives a score sheet with its
+  short task title, and sends a ✓ note back when it is done. A caption ticker tells the last few
+  events in plain words, and hovering an agent lists what it did last. Token throughput drives
+  glow and tempo, waiting agents sway, idle ones dim, and finished ones bow and walk off to the
+  backstage shelf.
 * **Sessions.** A collapsible tree of orchestrators and subagents with model, current activity,
   duration, tokens and cost, plus a detail drawer.
 * **Cost, honestly labelled.** Costs are computed from a bundled, editable pricing table. A solid
@@ -43,6 +48,24 @@ You just watch, which is half the fun.
 * **Stats and records.** Today, 7 and 30 day totals, breakdowns by model, provider, project and
   harness, a weekday-by-hour heatmap, streaks and a trophy cabinet of fun records. Kept beyond the
   harnesses' own retention in a small local history file.
+* **Token speed.** Decode tokens per second, time to first token and approximate prefill speed per
+  call, live per running session (with a small sparkline) and per model. Harnesses that record
+  durations (oh-my-pi) give **measured** numbers. Claude Code and Codex record none, so their speed
+  is an **estimated** lower bound from timestamps, tagged `est.`; when it cannot be derived, nothing
+  is shown. The stage glow and the throughput KPI use the measured decode speed when available.
+* **Model comparison.** The Models tab puts models side by side over today, 7 or 30 days: median and
+  p90 tok/s, median TTFT, calls, error rate, cache hit rate, tokens, cost (API-equiv. or billed) and
+  cache savings. The aggregates are kept in the local history file, so they outlive harness retention.
+* **Error tracking.** Failed calls are classified (429 rate limit, 5xx, Cloudflare tunnel 52x, auth,
+  timeout, ...) per provider and model: error rate, last error time, status code breakdown and a short
+  redacted summary. Raw error bodies (HTML pages) are never stored or shown. Recent failures appear in
+  the session drawer and a provider table in Health.
+* **Cache efficiency.** Cache read ratio per session and per model, and the money it saved against
+  fresh input prices (notional, labelled API-equiv.; no saving is shown for models without a cache-read price).
+* **Context fill.** How full each session's context window is (last prompt tokens against the model's
+  window), with a bar that turns amber at 80% and red at 95%. Windows come from `pricing/context.json`;
+  override or extend them by hand in `~/.config/kulis/context.json` (user entries win, same
+  `match`/`provider`/`window` shape as the pricing table). Unknown models show tokens without a percentage.
 
 ## Quickstart
 

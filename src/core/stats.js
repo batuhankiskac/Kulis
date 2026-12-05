@@ -30,8 +30,25 @@
  *    rescan of the same 30 days can never double count, and a harness that deleted old transcripts (live
  *    cell poorer or empty) falls back to the archive. Records are best-ever: max(archive record, live).
  *    exportArchive() returns the merged (effective) cells + records, which is what gets persisted.
+ *  - MODEL CELLS (token speed, errors, cache savings; feed compare()/providerHealth()): one cell per
+ *    (day, harness, provider, model), maintained by addUsage with the same replace-by-key reversal as buckets.
+ *    harness is part of the key ON PURPOSE: the existing per-(day, harness) archive-vs-live decision then also
+ *    decides which model cells win, so archived and live model data are never added together.
+ *    A cell holds counters plus four sparse log-bucket histograms (measured tok/s, estimated tok/s, TTFT,
+ *    prefill tok/s; see core/perf.js). The bin a call landed in is stored on its record (tpsBin, ...), so
+ *    replacing a key subtracts exactly what was added. lastErrorTs/Text are not subtractable and are
+ *    recomputed from the call records when the removed call was the newest error.
+ *    compare(window, at) -> rows per provider+model (harnesses merged); providerHealth(window, at) -> rows per
+ *    provider. window: 'today' | 'd7' | 'd30'. Row `tokens` is {in,out,cacheRead,cacheWrite,total} like windows.*.
+ *    cacheSavedUsd is null when no call of the row had a priced cache-read rate (never 0 for "unknown").
+ *    Estimated speeds (speedBasis 'estimated') are lower bounds; rows label speedBasis measured|estimated|mixed.
+ *    Archive: exportArchive() adds optional `models` {'YYYY-MM-DD': {'harness|provider|model': compact cell}},
+ *    <= 64 cells per day, lastErrorText re-sanitised, numbers and model names only; loadArchive() tolerates a
+ *    missing or corrupt `models` (then those days simply have no model rows). The prefill histogram is not persisted.
  *  - Pure in-memory; no I/O.
  */
+
+import { callSpeed, classifyError, sanitizeError, cacheRatio, binOf, histNew, histAddBin, histQuantile, histMerge, histValid } from './perf.js';
 
 const MIN = 60000;
 const HOUR = 3600000;
@@ -50,6 +67,8 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   const labelDay = (label) => Math.floor(Date.parse(`${label}T00:00:00Z`) / DAY);
 
   const buckets = new Map();
+  /** @type {Map<string, object>} live model cells, key day|harness|provider|model */
+  const mcells = new Map();
   const calls = new Map();
   const sessions = new Map();
   /** @type {Map<string, {day:number, harness:string, calls:number, tokens:number, roots:number, agents:number, buckets:object[]}>} */
@@ -77,6 +96,67 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     if (b.calls <= 0) buckets.delete(bk);
   }
 
+  const cellKey = (r) => `${r.day}|${r.harness}|${r.provider}|${r.model}`;
+  const newCell = (r) => ({
+    day: r.day, harness: r.harness, provider: r.provider, model: r.model,
+    calls: 0, errors: 0, byKind: {}, byStatus: {}, lastErrorTs: 0, lastErrorText: null,
+    in: 0, out: 0, cacheRead: 0, cacheWrite: 0, api: 0, billed: 0,
+    cacheSaved: 0, pricedCalls: 0, apiPricedCalls: 0, measuredCalls: 0, estimatedCalls: 0,
+    hM: histNew(), hE: histNew(), hT: histNew(), hP: histNew(),
+  });
+  const bump = (o, k, d) => {
+    const n = (o[k] || 0) + d;
+    if (n > 0) o[k] = n;
+    else delete o[k];
+  };
+
+  function cellAdd(rec, sign) {
+    const ck = cellKey(rec);
+    let c = mcells.get(ck);
+    if (!c) mcells.set(ck, (c = newCell(rec)));
+    c.calls += sign;
+    c.in += sign * rec.in;
+    c.out += sign * rec.out;
+    c.cacheRead += sign * rec.cacheRead;
+    c.cacheWrite += sign * rec.cacheWrite;
+    c.api += sign * rec.api;
+    c.billed += sign * rec.billed;
+    // `api` is 0 for an unpriced call, so it cannot tell "free" from "unknown": count priced calls separately.
+    if (rec.apiEquivalentUsd !== null) c.apiPricedCalls += sign;
+    if (rec.cacheSaved !== null) {
+      c.cacheSaved += sign * rec.cacheSaved;
+      c.pricedCalls += sign;
+    }
+    if (rec.err) {
+      c.errors += sign;
+      bump(c.byKind, rec.err.kind, sign);
+      if (rec.err.status !== null) bump(c.byStatus, rec.err.status, sign);
+      if (sign > 0 && rec.ts >= c.lastErrorTs) {
+        c.lastErrorTs = rec.ts;
+        c.lastErrorText = rec.err.text;
+      }
+    }
+    if (rec.tpsBin !== null) {
+      if (rec.basis === 'measured') { c.measuredCalls += sign; histAddBin(c.hM, rec.tpsBin, sign); }
+      else { c.estimatedCalls += sign; histAddBin(c.hE, rec.tpsBin, sign); }
+    }
+    if (rec.ttftBin !== null) histAddBin(c.hT, rec.ttftBin, sign);
+    if (rec.prefillBin !== null) histAddBin(c.hP, rec.prefillBin, sign);
+    if (c.calls <= 0) mcells.delete(ck);
+  }
+
+  /** The newest-error fields cannot be subtracted: rescan the call records of one cell. */
+  function recomputeLastError(ck) {
+    const c = mcells.get(ck);
+    if (!c) return;
+    c.lastErrorTs = 0;
+    c.lastErrorText = null;
+    if (c.errors <= 0) return;
+    for (const r of calls.values()) {
+      if (r.err && cellKey(r) === ck && r.ts >= c.lastErrorTs) { c.lastErrorTs = r.ts; c.lastErrorText = r.err.text; }
+    }
+  }
+
   function addUsage(u) {
     if (!u || !Number.isFinite(u.ts)) return;
     const key = u.key ?? `anon:${anon++}`;
@@ -97,11 +177,21 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       api: Number.isFinite(u.apiEquivalentUsd) ? u.apiEquivalentUsd : 0,
       billed: Number.isFinite(u.billedUsd) ? u.billedUsd : 0,
       apiEquivalentUsd: Number.isFinite(u.apiEquivalentUsd) ? u.apiEquivalentUsd : null,
+      cacheSaved: Number.isFinite(u.cacheSavedUsd) ? u.cacheSavedUsd : null,
     };
+    const sp = callSpeed({ tokens: t, durationMs: u.durationMs, ttftMs: u.ttftMs, speedBasis: u.speedBasis, stopReason: u.stopReason, errorStatus: u.errorStatus });
+    rec.basis = sp ? sp.basis : null;
+    rec.tpsBin = sp ? binOf('tps', sp.tps) : null;
+    rec.ttftBin = sp && sp.ttftMs !== null ? binOf('ttft', sp.ttftMs) : null;
+    rec.prefillBin = sp && sp.prefillTps !== null ? binOf('tps', sp.prefillTps) : null;
+    const ce = classifyError({ stopReason: u.stopReason, errorStatus: u.errorStatus, errorText: u.errorText });
+    rec.err = ce ? { kind: ce.kind, status: ce.status, text: sanitizeError(u.errorText, u.errorStatus) } : null;
     const old = calls.get(key);
-    if (old) bucketAdd(old, -1);
+    if (old) { bucketAdd(old, -1); cellAdd(old, -1); }
     calls.set(key, rec);
     bucketAdd(rec, 1);
+    cellAdd(rec, 1);
+    if (old && old.err) recomputeLastError(cellKey(old));
     version++;
   }
 
@@ -174,7 +264,10 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       for (const b of a.buckets) effBuckets.push(b);
       counts.set(k, { day: a.day, harness: a.harness, roots: a.roots, agents: a.agents, calls: a.calls, tokens: a.tokens });
     }
-    effCache = { version, buckets: effBuckets, counts, undated, fromArchive };
+    const effModels = [];
+    for (const c of mcells.values()) if (!fromArchive.has(`${c.day}|${c.harness}`)) effModels.push(c);
+    for (const k of fromArchive) for (const c of archive.get(k).models) effModels.push(c);
+    effCache = { version, buckets: effBuckets, counts, undated, fromArchive, models: effModels };
     return effCache;
   }
 
@@ -371,8 +464,162 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     };
   }
 
+  const WINDOW_DAYS = { today: 1, d7: 7, d30: 30 };
+  const windowCells = (window, at) => {
+    const len = WINDOW_DAYS[window] ?? WINDOW_DAYS.d7;
+    const today = dayOf(at);
+    const minDay = today - len + 1;
+    return effective().models.filter((c) => c.day >= minDay && c.day <= today);
+  };
+  const sumInto = (a, c) => {
+    a.calls += c.calls; a.errors += c.errors;
+    a.in += c.in; a.out += c.out; a.cacheRead += c.cacheRead; a.cacheWrite += c.cacheWrite;
+    a.api += c.api; a.billed += c.billed; a.cacheSaved += c.cacheSaved; a.pricedCalls += c.pricedCalls; a.apiPricedCalls += c.apiPricedCalls;
+    a.measured += c.measuredCalls; a.estimated += c.estimatedCalls;
+    for (const [k, v] of Object.entries(c.byKind)) a.byKind[k] = (a.byKind[k] || 0) + v;
+    for (const [k, v] of Object.entries(c.byStatus)) a.byStatus[k] = (a.byStatus[k] || 0) + v;
+    if (c.lastErrorTs > a.lastErrorTs) { a.lastErrorTs = c.lastErrorTs; a.lastErrorText = c.lastErrorText; }
+  };
+  const newSum = () => ({ calls: 0, errors: 0, in: 0, out: 0, cacheRead: 0, cacheWrite: 0, api: 0, billed: 0, cacheSaved: 0, pricedCalls: 0, apiPricedCalls: 0, measured: 0, estimated: 0, byKind: {}, byStatus: {}, lastErrorTs: 0, lastErrorText: null });
+  const rate = (e, c) => (c > 0 ? e / c : null);
+
+  /**
+   * Model comparison rows for a window ('today'|'d7'|'d30'; anything else = d7), one per provider+model with
+   * all harnesses merged. Sorted by calls desc, then name. See header for field semantics.
+   */
+  function compare(window = 'd7', at = now()) {
+    const groups = new Map();
+    for (const c of windowCells(window, at)) {
+      const k = `${c.provider}\u0000${c.model}`;
+      let g = groups.get(k);
+      if (!g) groups.set(k, (g = { provider: c.provider, model: c.model, harnesses: new Set(), sum: newSum(), hM: {}, hE: {}, hT: {} }));
+      g.harnesses.add(c.harness);
+      sumInto(g.sum, c);
+      g.hM = histMerge(g.hM, c.hM);
+      g.hE = histMerge(g.hE, c.hE);
+      g.hT = histMerge(g.hT, c.hT);
+    }
+    const rows = [];
+    for (const g of groups.values()) {
+      const a = g.sum;
+      const hasM = a.measured > 0;
+      const hasE = a.estimated > 0;
+      const h = hasM && hasE ? histMerge(g.hM, g.hE) : hasM ? g.hM : g.hE;
+      const q = (hist, kind, p) => {
+        const v = histQuantile(hist, kind, p);
+        return v === null ? null : Math.round(v * 100) / 100;
+      };
+      const tokens = { in: a.in, out: a.out, cacheRead: a.cacheRead, cacheWrite: a.cacheWrite, total: a.in + a.out + a.cacheRead + a.cacheWrite };
+      rows.push({
+        provider: g.provider,
+        model: g.model,
+        harnesses: [...g.harnesses].sort(),
+        calls: a.calls,
+        errors: a.errors,
+        errorRate: rate(a.errors, a.calls),
+        tpsP50: q(h, 'tps', 0.5),
+        tpsP90: q(h, 'tps', 0.9),
+        speedBasis: hasM && hasE ? 'mixed' : hasM ? 'measured' : hasE ? 'estimated' : null,
+        ttftP50: q(g.hT, 'ttft', 0.5),
+        cacheRatio: cacheRatio(tokens),
+        cacheSavedUsd: a.pricedCalls > 0 ? r9(a.cacheSaved) : null,
+        tokens,
+        // null = no call of the row was priced (UI shows the 'unpriced' chip); a mix sums the priced part only.
+        apiEquivalentUsd: a.apiPricedCalls > 0 ? r9(a.api) : null,
+        billedUsd: r9(a.billed),
+        lastErrorAt: a.lastErrorTs || null,
+      });
+    }
+    return rows.sort((x, y) => y.calls - x.calls || (x.provider + x.model < y.provider + y.model ? -1 : 1));
+  }
+
+  /** Per-provider health over a window: {provider, calls, errors, errorRate, lastErrorAt, byStatus, byKind, lastErrorText}. */
+  function providerHealth(window = 'd7', at = now()) {
+    const groups = new Map();
+    for (const c of windowCells(window, at)) {
+      let a = groups.get(c.provider);
+      if (!a) groups.set(c.provider, (a = newSum()));
+      sumInto(a, c);
+    }
+    return [...groups.entries()]
+      .map(([provider, a]) => ({
+        provider,
+        calls: a.calls,
+        errors: a.errors,
+        errorRate: rate(a.errors, a.calls),
+        lastErrorAt: a.lastErrorTs || null,
+        byStatus: a.byStatus,
+        byKind: a.byKind,
+        lastErrorText: a.lastErrorText,
+      }))
+      .sort((x, y) => y.errors - x.errors || y.calls - x.calls || (x.provider < y.provider ? -1 : 1));
+  }
+
   const RECORD_KEYS = ['longestSession', 'biggestCall', 'mostSubagents', 'mostTokensDay', 'peakParallel', 'bestCacheHit'];
   const BUCKET_FIELDS = ['hour', 'provider', 'model', 'project', 'in', 'out', 'cacheRead', 'cacheWrite', 'api', 'billed', 'calls'];
+
+  const MODEL_CELLS_PER_DAY = 64;
+  const hist = (h) => (histValid(h) ? { ...h } : histNew());
+  const sparse = (h) => (Object.keys(h).length ? h : undefined);
+
+  /** Compact persisted form of one model cell (no day/harness/provider/model: those are the keys). */
+  function packCell(c) {
+    const o = { n: c.calls, i: c.in, o: c.out, cr: c.cacheRead, cw: c.cacheWrite, a: r9(c.api), b: r9(c.billed) };
+    if (c.errors > 0) {
+      o.e = c.errors; o.k = c.byKind; o.s = c.byStatus; o.lt = c.lastErrorTs;
+      const t = sanitizeError(c.lastErrorText, null);
+      if (t) o.le = t;
+    }
+    if (c.apiPricedCalls > 0) o.ap = c.apiPricedCalls;
+    if (c.pricedCalls > 0) { o.cs = r9(c.cacheSaved); o.pc = c.pricedCalls; }
+    if (c.measuredCalls > 0) { o.mc = c.measuredCalls; o.hm = sparse(c.hM); }
+    if (c.estimatedCalls > 0) { o.ec = c.estimatedCalls; o.he = sparse(c.hE); }
+    const ht = sparse(c.hT);
+    if (ht) o.ht = ht;
+    return o;
+  }
+
+  /** Untrusted input: malformed cells are skipped; a corrupt `models` means "no model archive". */
+  function loadModelCells(models, target) {
+    try {
+      if (!models || typeof models !== 'object' || Array.isArray(models)) return;
+      const fin = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+      const counts = (o) => {
+        const r = {};
+        if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, v] of Object.entries(o)) if (k.length <= 40 && Number.isFinite(v) && v > 0) r[k] = v;
+        return r;
+      };
+      for (const [label, cells] of Object.entries(models)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(label) || !cells || typeof cells !== 'object') continue;
+        const day = labelDay(label);
+        if (!Number.isFinite(day)) continue;
+        let n = 0;
+        for (const [key, c] of Object.entries(cells)) {
+          if (!c || typeof c !== 'object' || ++n > MODEL_CELLS_PER_DAY) continue;
+          const parts = key.split('|');
+          if (parts.length < 3) continue;
+          const harness = parts[0];
+          const provider = parts[1];
+          const model = parts.slice(2).join('|');
+          const holder = target.get(`${day}|${harness}`);
+          if (!holder || harness.length > 64 || provider.length > 200 || model.length > 200) continue;
+          const lt = fin(c.lt);
+          holder.models.push({
+            day, harness, provider, model,
+            calls: fin(c.n), errors: fin(c.e), byKind: counts(c.k), byStatus: counts(c.s),
+            lastErrorTs: lt, lastErrorText: typeof c.le === 'string' ? sanitizeError(c.le, null) : null,
+            in: fin(c.i), out: fin(c.o), cacheRead: fin(c.cr), cacheWrite: fin(c.cw), api: fin(c.a), billed: fin(c.b),
+            cacheSaved: fin(c.cs), pricedCalls: fin(c.pc),
+            // Older archives have no `ap`: infer priced from any positive api amount or priced cache rate.
+            apiPricedCalls: c.ap !== undefined ? fin(c.ap) : fin(c.a) > 0 || fin(c.pc) > 0 ? fin(c.n) : 0, measuredCalls: fin(c.mc), estimatedCalls: fin(c.ec),
+            hM: hist(c.hm), hE: hist(c.he), hT: hist(c.ht), hP: histNew(),
+          });
+        }
+      }
+    } catch {
+      /* corrupt models: no model archive */
+    }
+  }
 
   /**
    * Replace the archive (persisted history). `data` = {days:{'YYYY-MM-DD':{<harness>:{calls,tokens,roots,agents,
@@ -398,9 +645,10 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
             if (hour === null) continue;
             bs.push({ day, hour, harness, provider: str(row[1]), model: str(row[2]), project: str(row[3]), in: fin(row[4]), out: fin(row[5]), cacheRead: fin(row[6]), cacheWrite: fin(row[7]), api: fin(row[8]), billed: fin(row[9]), calls: fin(row[10]) });
           }
-          next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs });
+          next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs, models: [] });
         }
       }
+      loadModelCells(data && data.models, next);
       const recs = data && data.records && typeof data.records === 'object' ? data.records : {};
       archiveRecords = {};
       for (const k of RECORD_KEYS) if (recs[k] && typeof recs[k] === 'object' && !Array.isArray(recs[k])) archiveRecords[k] = recs[k];
@@ -431,12 +679,23 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       if (b.day > today || b.day <= today - maxDays) continue;
       cellOf(b.day, b.harness).buckets.push([b.hour, b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, r9(b.api), r9(b.billed), b.calls]);
     }
+    const models = {};
+    const perDay = new Map();
+    for (const c of eff.models) {
+      if (c.day > today || c.day <= today - maxDays) continue;
+      (perDay.get(c.day) ?? perDay.set(c.day, []).get(c.day)).push(c);
+    }
+    for (const [day, list] of perDay) {
+      list.sort((x, y) => y.calls - x.calls || (cellKey(x) < cellKey(y) ? -1 : 1));
+      const o = (models[dayLabel(day)] = {});
+      for (const c of list.slice(0, MODEL_CELLS_PER_DAY)) o[`${c.harness}|${c.provider}|${c.model}`] = packCell(c);
+    }
     const r = compute(at);
     const records = {};
     for (const k of RECORD_KEYS) if (r.records[k]) records[k] = r.records[k];
     records.streakBest = r.streak.best;
-    return { days, records };
+    return { days, records, models };
   }
 
-  return { addUsage, upsertSession, compute, loadArchive, exportArchive };
+  return { addUsage, upsertSession, compute, compare, providerHealth, loadArchive, exportArchive };
 }

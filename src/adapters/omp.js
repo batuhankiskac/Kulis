@@ -19,6 +19,11 @@
  *  - Session id is taken from the filename (the title record precedes the session header in real
  *    files), falling back to the header id.
  *  - Nested files get the id "<parentId>:<fileName>" (file names repeat across parents, e.g. "Explore").
+ *  - Timing/error fields (usage events only): `duration`/`ttft` (ms) on the assistant message become durationMs/ttftMs
+ *    with speedBasis:'measured' ONLY when both are finite non-negative (omp itself recorded them; nothing is derived).
+ *    errorStatus is kept only as an integer; errorText always goes through perf.sanitizeError (never a raw body).
+ *    An assistant message with stopReason 'error' but no usage object still emits a zero-token usage event so the
+ *    failed call is counted (key unchanged: omp:<sid>:msg:<id>).
  *  - Token/cost values pass through safeCount/safeCost; busy/locked sqlite errors are rethrown so the
  *    registry can retry (any other db failure stays JSONL-only).
  *  - Parent links for nested files are inferred from path containment: parentSessionId is set and
@@ -30,6 +35,7 @@
  * Side effects: readdir/stat in discover only.
  */
 import path from 'node:path';
+import { sanitizeError } from '../core/perf.js';
 import { clip, toMs, cutoffMs, walkFiles, dirExists, guardTable, safeColumns, safeSelect, safeCount, safeCost, isBusyError, spawnedHarnesses } from './safe.js';
 
 const ID = 'omp';
@@ -58,6 +64,29 @@ function tokensOf(u) {
     cacheRead: safeCount(u.cacheRead),
     cacheWrite: safeCount(u.cacheWrite),
   };
+}
+const finiteMs = (n) => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : undefined);
+
+/**
+ * Optional timing/error fields of one omp call record (assistant message or model_usage row). Returns only keys
+ * that are really present; `speedBasis` is 'measured' only when duration AND ttft were both recorded by omp.
+ */
+function perfOf(m, u) {
+  const out = {};
+  const dur = finiteMs(m.duration);
+  const ttft = finiteMs(m.ttft);
+  if (dur !== undefined) out.durationMs = dur;
+  if (ttft !== undefined) out.ttftMs = ttft;
+  if (dur !== undefined && ttft !== undefined) out.speedBasis = 'measured';
+  const rt = u && typeof u === 'object' ? u.reasoningTokens : undefined;
+  if (typeof rt === 'number' && Number.isFinite(rt) && rt >= 0) out.reasoningTokens = safeCount(rt);
+  const st = typeof m.errorStatus === 'number' && Number.isInteger(m.errorStatus) ? m.errorStatus : typeof m.errorStatus === 'string' && /^\d{3}$/.test(m.errorStatus) ? Number(m.errorStatus) : undefined;
+  if (st !== undefined) out.errorStatus = st;
+  if (m.errorMessage !== undefined && m.errorMessage !== null) {
+    const t = sanitizeError(m.errorMessage, st);
+    if (t) out.errorText = t;
+  }
+  return out;
 }
 function costOf(u) {
   const c = u && u.cost;
@@ -191,6 +220,7 @@ const adapter = {
               tokens: tokensOf(u),
               ...(rc !== undefined ? { reportedCost: rc } : {}),
               ...(typeof o.stopReason === 'string' ? { stopReason: o.stopReason } : {}),
+              ...perfOf(o, u),
             });
             break;
           }
@@ -200,8 +230,10 @@ const adapter = {
               break;
             }
             if (m.role === 'assistant') {
-              const u = m.usage;
-              if (u && typeof u === 'object') {
+              const hasUsage = !!m.usage && typeof m.usage === 'object';
+              // A failed call may carry no usage object at all: still emit a zero-token event so it counts as a call.
+              const u = hasUsage ? m.usage : m.stopReason === 'error' ? {} : null;
+              if (u) {
                 const rc = costOf(u);
                 events.push({
                   ...base,
@@ -212,6 +244,7 @@ const adapter = {
                   tokens: tokensOf(u),
                   ...(rc !== undefined ? { reportedCost: rc } : {}),
                   ...(typeof m.stopReason === 'string' ? { stopReason: m.stopReason } : {}),
+                  ...perfOf(m, u),
                 });
               }
               const content = Array.isArray(m.content) ? m.content : typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : [];
@@ -279,7 +312,7 @@ const adapter = {
         const have = new Set(safeColumns(db, table));
         const perCall = have.has('input_tokens') || have.has('output_tokens');
         const wanted = perCall
-          ? ['model', 'provider', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'cost', 'timestamp', 'created_at']
+          ? ['model', 'provider', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'cost', 'timestamp', 'created_at', 'duration', 'ttft']
           : ['model_key', 'last_used_at', 'provider', 'model'];
         const cols = wanted.filter((c) => have.has(c));
         if (cols.length === 0) return { events, cursor: next };
@@ -301,6 +334,8 @@ const adapter = {
               ...(provider ? { provider } : {}),
               tokens: { in: safeCount(r.input_tokens), out: safeCount(r.output_tokens), cacheRead: safeCount(r.cache_read_tokens), cacheWrite: safeCount(r.cache_write_tokens) },
               ...(safeCost(r.cost) !== undefined ? { reportedCost: safeCost(r.cost) } : {}),
+              // duration/ttft only when the (optional) columns exist in this agent.db version.
+              ...perfOf({ duration: r.duration, ttft: r.ttft }, null),
             });
             continue;
           }

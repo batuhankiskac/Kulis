@@ -15,7 +15,7 @@ import fs from 'node:fs';
 
 const norm = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
-function globToRegExp(glob) {
+export function globToRegExp(glob) {
   const body = glob
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
@@ -24,7 +24,7 @@ function globToRegExp(glob) {
 }
 
 /** Compile an entry's `match`: "/re/flags" is a regex (default flag i), anything else is a glob. */
-function compileMatcher(match) {
+export function compileMatcher(match) {
   if (match.length > 2 && match[0] === '/' && match.lastIndexOf('/') > 0) {
     const end = match.lastIndexOf('/');
     // g/y make RegExp.test() stateful (lastIndex); matchModel reuses compiled regexes, so drop them.
@@ -182,6 +182,18 @@ export function createPricer(table) {
         } else u.anon += total; // keyless calls cannot be deduped: one running sum per model keeps memory bounded
       }
       return res;
+    },
+    /**
+     * Matched entry's per-M input and cache-read prices (null when the entry omits a field; NO fallback to
+     * inputPerM here, unlike priceUsage, so callers can tell "unknown" from "same as input"). Returns null for an
+     * unmatched model. Uses matchModel, so first-match/provider semantics are identical to price(). Basis is always
+     * 'notional': these are list prices, billed amounts only come from harness-reported costs.
+     */
+    rates(model, provider) {
+      const e = matchModel(table, model, provider);
+      if (!e) return null;
+      const f = (v) => (Number.isFinite(v) ? v : null);
+      return { inputPerM: f(e.inputPerM), cacheReadPerM: f(e.cacheReadPerM), basis: 'notional' };
     },
     unpricedModels() {
       return [...unpriced.values()]

@@ -1,0 +1,10 @@
+{
+  "updated": "2026-12-06",
+  "_note": "Editable. Context window size in tokens per model. 'match' is a case-insensitive glob (* and ?) or /regex/flags, same as pricing.json; optional 'provider' (string or array) restricts an entry. First match wins, so [1m] variants come BEFORE the generic claude* entry. User overrides in ~/.config/kulis/context.json (hand-edited, read-only for Kulis) are checked first. Unknown models are deliberately absent: Kulis then shows tokens without a percentage.",
+  "models": [
+    {"match": "*[1m]*", "window": 1000000},
+    {"match": "*-1m*", "window": 1000000},
+    {"match": "claude*", "window": 200000},
+    {"match": "qwen4-35b-a3b*", "window": 131072}
+  ]
+}

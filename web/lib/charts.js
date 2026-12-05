@@ -59,6 +59,7 @@ export function costChip(cost, { both = false } = {}) {
 export function sparkline(values, { w = 160, h = 36, color = '#f08a5d' } = {}) {
   const v = (values ?? []).map(finite);
   const root = svg('svg', { viewBox: `0 0 ${w} ${h}`, width: w, height: h, class: 'spark', 'aria-hidden': 'true' });
+  if (v.length === 0) return root; // empty svg: nothing to plot, nothing to throw
   if (v.length < 2) { root.append(svg('line', { x1: 0, y1: h - 1, x2: w, y2: h - 1, stroke: color, 'stroke-opacity': 0.3 })); return root; }
   const max = Math.max(...v, 1e-9);
   const pts = v.map((y, i) => [(i / (v.length - 1)) * w, h - 2 - (y / max) * (h - 6)]);

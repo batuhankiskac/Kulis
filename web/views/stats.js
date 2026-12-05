@@ -3,7 +3,7 @@
 // defensively (numbers or {in,out,..} token objects, arrays or keyed maps) so a small shape
 // change degrades to empty cards instead of a blank page. Read-only; text via textContent.
 import { el, barList, heatmap, donut, costChip } from '../lib/charts.js';
-import { fmtTokens, fmtUsd, hColor, hLabel } from '../lib/format.js';
+import { fmtTokens, fmtUsd, fmtPct, hColor, hLabel } from '../lib/format.js';
 import { drawCard, cardBlob } from './weekly.js';
 
 const first = (o, ...ks) => { for (const k of ks) if (o && o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
@@ -130,5 +130,18 @@ export function createStatsView(root) {
     body.append(g3);
   }
 
-  return { update(s) { if (!s) return; last = s; draw(s); } };
+  // Cache efficiency over the last 30 days, summed from the /api/models rows (fetched by app.js). Absent -> no line.
+  function cacheLine(models) {
+    const rows = Array.isArray(models?.rows) ? models.rows : [];
+    let read = 0, prompt = 0, saved = 0, priced = false;
+    for (const r of rows) {
+      const t = r.tokens && typeof r.tokens === 'object' ? r.tokens : null;
+      if (t) { read += n(t.cacheRead); prompt += n(t.in) + n(t.cacheRead) + n(t.cacheWrite); }
+      if (Number.isFinite(r.cacheSavedUsd)) { saved += r.cacheSavedUsd; priced = true; }
+    }
+    if (!prompt) return null;
+    return el('div', 'sub', `Cache efficiency, last 30 days: ${fmtPct(read / prompt)} of prompt tokens came from cache${priced ? ` · saved about ${fmtUsd(saved)} (API-equiv., notional)` : ' · no saving estimate (models without a cache-read price)'}.`);
+  }
+
+  return { update(s, models) { if (!s) return; last = s; draw(s); const line = cacheLine(models); if (line) body.append(line); } };
 }

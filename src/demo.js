@@ -10,7 +10,14 @@
  *    Streak shape: always active for the last 9 days, quiet gaps further back.
  *  - start(): emits the live opening scene synchronously (claude orchestrator + 3-6 subagents, omp, NIM
  *    agent, codex, vibe), then ticks every intervalMs: activity, occasional 'waiting', finishes and
- *    replacement spawns. Timer is unref'd; stop() clears it.
+ *    replacement spawns. Timer is unref'd; stop() clears it. step() advances one tick by hand (tests).
+ *  - Bounded live scene: at most DEMO_LIVE_CAP demo-driven live sessions (+3 attention-scene ones). Finished
+ *    subagents and most roots emit an 'exit' marker so the store finishes them at once; at most LINGER_MAX ended
+ *    roots linger as "waiting for you" and are exited ~2 min later. Without this the store's 5-minute
+ *    waiting/idle window let ended sessions pile up into 100+ "live" ones.
+ *  - A subagent spawn is preceded by the parent's own 'Task <short title>' tool call (the Stage's delegation cue).
+ *    Live ticks use liveTool (richer tool mix: read, search, edit, shell, web, todo); history keeps em.tool so the
+ *    30-day history stream is unchanged.
  *  - liveHints (optional Map-like): demo sets {pidAlive:true, registryStatus:'busy'|'waiting'} for live
  *    sessions and deletes the entry when a session ends, so the store's liveness sees them as alive.
  *  - Events are NormalizedEvents (see docs/ADAPTERS.md). Keys are deterministic per session + counter.
@@ -18,9 +25,20 @@
  *    kind is visible at once: an omp agent waiting for tool approval ('permission'), a codex agent quiet
  *    on a tool call ('tool-quiet') and a claude agent that went silent mid-turn ('stalled'). 'input' comes
  *    from the periodic registry 'waiting' toggles of live roots.
+ *  - Token speed / errors / cache / context (all fictional, deterministic): usage events carry perf fields derived by
+ *    hashing the event key (NO rng consumption, so the existing scene streams are unchanged). omp-style providers
+ *    (anthropic, nvidia-nim, the fictional local server 'llama-local') get measured durationMs/ttftMs/speedBasis
+ *    'measured'; claude/codex get speedBasis 'estimated' durations (lower bound, no ttft); vibe gets none. The
+ *    fictional provider 'flaky-cloud' (model 'cirrus-2-large', not in the context table) fails ~30% of its calls
+ *    with 429/530/503 zero-token usage events (stopReason 'error'); the 530 body is HTML and goes through
+ *    perf.sanitizeError like real data. Four live "context" sessions (kinds ctx35/ctx82/ctx96/ctxunk) keep a fixed
+ *    last-prompt size (35% / ~82% / 96% of their window, plus one unknown-window model) and are respawned as the
+ *    same kind when they finish so the fills stay visible.
  *  - limits(at) returns a synthetic /api/limits payload (fictional plans and percentages that drift slowly
  *    with the clock) so the limits UI can be built and screenshotted without real accounts.
  */
+
+import { sanitizeError } from './core/perf.js';
 
 const MIN = 60000;
 const HOUR = 3600000;
@@ -61,6 +79,34 @@ const TOOLS = {
   codex: ['shell', 'apply_patch', 'read_file'],
   vibe: ['read_file', 'write_file', 'bash'],
 };
+// Live ticks only (history keeps TOOLS/em.tool so its event stream stays byte-identical): a richer tool mix with
+// argument summaries shaped like each tool's real one, so the Stage's notes, cards and ticker have every category.
+const LIVE_TOOLS = {
+  claude: ['Read', 'Read', 'Edit', 'Edit', 'Bash', 'Grep', 'Write', 'Glob', 'WebFetch', 'WebSearch', 'TodoWrite'],
+  omp: ['read', 'read', 'edit', 'bash', 'search', 'fetch'],
+  codex: ['shell', 'shell', 'apply_patch', 'read_file', 'web_search'],
+  vibe: ['read_file', 'write_file', 'bash', 'grep'],
+};
+const PATTERNS = ['parseOrder', 'TODO', 'refundPath', 'useMenuCard', 'retryCount', 'sessionToken'];
+const GLOBS = ['src/**/*.ts', 'tests/**/*.spec.ts', 'docs/*.md'];
+const URLS = ['https://docs.example.dev/api/pagination', 'https://developer.example.org/guides/session-tokens', 'https://docs.example.dev/testing/flaky'];
+const QUERIES = ['cursor pagination best practice', 'vitest flaky retry', 'csv export streaming node'];
+/** Summary for one live tool call (fictional; codex apply_patch carries a patch header like the real one). */
+function liveSummary(rng, name) {
+  const n = name.toLowerCase();
+  if (n === 'bash' || n === 'shell') return rng.pick(CMDS);
+  if (n === 'grep' || n === 'search') return rng.pick(PATTERNS);
+  if (n === 'glob') return rng.pick(GLOBS);
+  if (n === 'webfetch' || n === 'fetch') return rng.pick(URLS);
+  if (n === 'websearch' || n === 'web_search') return rng.pick(QUERIES);
+  if (n === 'todowrite') return '';
+  if (n === 'apply_patch') return `*** Begin Patch *** Update File: ${rng.pick(FILES)} @@ -12,7 +12,9 @@`;
+  return rng.pick(FILES);
+}
+/** Upper bound on demo-managed live sessions (roots + subagents; the 3 attention-scene sessions come on top). */
+export const DEMO_LIVE_CAP = 12;
+/** Ended roots allowed to linger as 'waiting for you' (no exit marker); every other finish exits at once. */
+const LINGER_MAX = 1;
 
 /** Per-harness token profiles: [min, max] for one call. */
 const PROFILES = {
@@ -68,7 +114,63 @@ const PROFILES = {
   omp: { in: [800, 9000], out: [200, 2500], cr: [0, 40000], cw: [0, 3000] },
   codex: { in: [1000, 12000], out: [300, 4000], cr: [5000, 90000], cw: [0, 0] },
   vibe: { in: [1000, 8000], out: [200, 2000], cr: [0, 0], cw: [0, 0] },
+  local: { in: [4000, 70000], out: [150, 1500], cr: [0, 0], cw: [0, 0] },
+  flaky: { in: [600, 7000], out: [200, 2000], cr: [0, 0], cw: [0, 0] },
 };
+
+/**
+ * Per-model cap on one call's prompt size (in + cacheRead + cacheWrite), so the demo never exceeds a model's
+ * context window and the history shows distinct peaks: opus ~96% of 200k, sonnet/haiku ~35% of 200k and the local
+ * qwen4-35b-a3b ~82% of 131072. Models absent here (codex, kimi, mistral, cirrus) have no known window.
+ */
+const MAX_PROMPT = { 'claude-opus-4-5': 192000, 'claude-sonnet-4-5': 70000, 'claude-haiku-4-5': 70000, 'qwen4-35b-a3b': 107400 };
+
+/** Fictional speed profiles keyed `omp:<provider>` or harness. measured = durationMs+ttftMs; estimated = gap only. */
+const SPEED = {
+  'omp:anthropic': { basis: 'measured', tps: [45, 85], ttft: [500, 2000] },
+  'omp:nvidia-nim': { basis: 'measured', tps: [22, 60], ttft: [400, 3000] },
+  'omp:llama-local': { basis: 'measured', tps: [14, 32], ttft: [1500, 7000] },
+  'omp:flaky-cloud': { basis: 'measured', tps: [30, 70], ttft: [600, 2500], errRate: 0.3 },
+  claude: { basis: 'estimated', tps: [40, 85] },
+  codex: { basis: 'estimated', tps: [50, 110] },
+};
+const FLAKY_ERRORS = [
+  { status: 429, body: 'Rate limit exceeded, retry after 20s' },
+  { status: 530, body: '<!DOCTYPE html><html><head><title>Error 530</title></head><body><h1>Tunnel unreachable</h1></body></html>' },
+  { status: 503, body: 'Service temporarily unavailable' },
+  { status: 530, body: '<html><body>Error 1033 Argo Tunnel error</body></html>' },
+];
+
+/** Deterministic hash of a string to [0,1); used instead of the rng so scene streams stay untouched. */
+function h01(str, salt = 0) {
+  let h = (2166136261 ^ salt) >>> 0;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 2246822519) >>> 0;
+  h ^= h >>> 13;
+  return (h >>> 0) / 4294967296;
+}
+const lerp = ([lo, hi], u) => lo + (hi - lo) * u;
+
+/** Perf fields for one fictional call; {tokens?} override means the call failed (zero tokens). */
+function perfFor(spec, key, tokens) {
+  const prof = SPEED[spec.harness === 'omp' ? `omp:${spec.provider}` : spec.harness];
+  if (!prof) return {};
+  const u = (i) => h01(key, i);
+  if (prof.errRate && !spec.fill && u(1) < prof.errRate) { // fixed-fill sessions never fail: their last prompt must stay put
+    const e = FLAKY_ERRORS[Math.floor(u(2) * FLAKY_ERRORS.length)];
+    return { failed: true, stopReason: 'error', errorStatus: e.status, errorText: sanitizeError(e.body, e.status), durationMs: Math.round(lerp([300, 4000], u(3))) };
+  }
+  const tps = lerp(prof.tps, u(4));
+  if (prof.basis === 'measured') {
+    const ttft = Math.round(lerp(prof.ttft, u(5)));
+    return { durationMs: ttft + Math.round((tokens.out / tps) * 1000), ttftMs: ttft, speedBasis: 'measured', ...(spec.harness === 'omp' ? { reasoningTokens: Math.round(tokens.out * 0.2 * u(6)) } : {}) };
+  }
+  // ~20% of claude/codex calls follow parallel tool results in real data, where no estimate is derivable.
+  if (u(7) < 0.2) return {};
+  const dur = Math.round((tokens.out / tps) * 1000 + 800 + u(6) * 2500);
+  return tokens.out >= 20 && dur < 9 * MIN ? { durationMs: dur, speedBasis: 'estimated' } : {};
+}
 
 function makeSpec(rng, kind, { project, parent } = {}) {
   const proj = project || rng.pick(PROJECTS);
@@ -84,22 +186,57 @@ function makeSpec(rng, kind, { project, parent } = {}) {
       return { ...base, harness: 'omp', id: `demo-omp-${rng.id()}`, model: 'moonshotai/kimi-k2-instruct', provider: 'nvidia-nim', scale: 0.8 };
     case 'codex':
       return { ...base, harness: 'codex', id: `demo-codex-${rng.id()}`, model: 'gpt-5-codex', provider: 'openai', scale: 0.8 };
+    case 'omp-local':
+      return { ...base, harness: 'omp', id: `demo-omp-${rng.id()}`, model: 'qwen4-35b-a3b', provider: 'llama-local', scale: 0.8, profile: 'local' };
+    case 'omp-flaky':
+      return { ...base, harness: 'omp', id: `demo-omp-${rng.id()}`, model: 'cirrus-2-large', provider: 'flaky-cloud', scale: 0.8, profile: 'flaky' };
+    // Fixed-fill sessions: the last prompt is always `fill` tokens (see makeTokens); `fillKind` makes them respawn as the same kind.
+    case 'ctx35':
+      return { ...base, harness: 'claude', id: `demo-claude-${rng.id()}`, model: 'claude-opus-4-5', provider: 'anthropic', scale: 1, fill: 70000, fillKind: kind };
+    case 'ctx82':
+      return { ...base, harness: 'omp', id: `demo-omp-${rng.id()}`, model: 'qwen4-35b-a3b', provider: 'llama-local', scale: 0.8, profile: 'local', fill: 107400, fillKind: kind };
+    case 'ctx96':
+      return { ...base, harness: 'claude', id: `demo-claude-${rng.id()}`, model: 'claude-opus-4-5', provider: 'anthropic', scale: 1, fill: 192000, fillKind: kind };
+    case 'ctxunk':
+      return { ...base, harness: 'omp', id: `demo-omp-${rng.id()}`, model: 'cirrus-2-large', provider: 'flaky-cloud', scale: 0.8, profile: 'flaky', fill: 84000, fillKind: kind };
     default:
       return { ...base, harness: 'vibe', id: `demo-vibe-${rng.id()}`, model: 'devstral-medium', provider: 'mistral', scale: 0.7 };
   }
 }
 
 function makeTokens(rng, spec) {
-  const p = PROFILES[spec.harness];
+  const p = PROFILES[spec.profile || spec.harness];
   const k = spec.scale * (rng.chance(0.02) ? 6 : 1);
   const r = ([lo, hi]) => Math.round(rng.int(lo, hi) * k);
-  return { in: r(p.in), out: r(p.out), cacheRead: r(p.cr), cacheWrite: r(p.cw) };
+  const t = { in: r(p.in), out: r(p.out), cacheRead: r(p.cr), cacheWrite: r(p.cw) };
+  const cap = MAX_PROMPT[spec.model];
+  if (cap) {
+    let excess = t.in + t.cacheRead + t.cacheWrite - cap;
+    if (excess > 0) {
+      const cut = (k) => {
+        const d = Math.min(t[k], excess);
+        t[k] -= d;
+        excess -= d;
+      };
+      cut('cacheRead');
+      cut('cacheWrite');
+      cut('in');
+    }
+  }
+  if (spec.fill) {
+    // Pin prompt size (in + cacheRead + cacheWrite) so the context bar is stable; cache-heavy like a long session.
+    t.in = 300;
+    t.cacheWrite = 1000;
+    t.cacheRead = spec.fill - 1300;
+    t.out = Math.min(t.out, 2500);
+  }
+  return t;
 }
 
 /** Rough omp-style recorded cost (paid providers only; NIM is always 0). */
 function reportedCostFor(spec, t) {
   if (spec.harness !== 'omp') return undefined;
-  if (spec.provider === 'nvidia-nim') return 0;
+  if (spec.provider === 'nvidia-nim' || spec.provider === 'llama-local') return 0; // free / self-hosted
   return (t.in * 3 + t.out * 15 + t.cacheRead * 0.3 + t.cacheWrite * 3.75) / 1e6;
 }
 
@@ -120,7 +257,10 @@ function sessionEmitter(spec) {
     title: (ts) => ({ ...common('title', ts), title: spec.title }),
     usage: (ts, tokens) => {
       const e = { ...common('usage', ts), model: spec.model, provider: spec.provider, tokens };
-      const c = reportedCostFor(spec, tokens);
+      const { failed, ...pf } = perfFor(spec, e.key, tokens);
+      if (failed) e.tokens = { in: 0, out: 0, cacheRead: 0, cacheWrite: 0 }; // failed calls bill nothing
+      Object.assign(e, pf);
+      const c = reportedCostFor(spec, e.tokens);
       if (c !== undefined) e.reportedCost = c;
       return e;
     },
@@ -132,6 +272,11 @@ function sessionEmitter(spec) {
     message: (ts, rng) => ({ ...common('message', ts), text: rng.pick(SNIPPETS) }),
     say: (ts, text, role = 'assistant') => ({ ...common('message', ts), role, text }),
     call: (ts, name, summary) => ({ ...common('tool', ts), tool: { name, summary } }),
+    liveTool: (ts, rng) => {
+      const name = rng.pick(LIVE_TOOLS[spec.harness]);
+      return { ...common('tool', ts), tool: { name, summary: liveSummary(rng, name) } };
+    },
+    exit: (ts) => ({ ...common('exit', ts) }),
     progress: (ts, started) => ({ ...common('progress', ts), ...(started ? { toolStarted: true } : {}) }),
     end: (ts) => ({ ...common('end', ts), stopReason: 'end_turn' }),
   };
@@ -169,7 +314,7 @@ function genHistory(seed, t0) {
       const hour = rng.chance(0.08) ? rng.int(0, 4) : rng.pick(hours);
       const start = dayMid.getTime() + hour * HOUR + rng.int(0, 59) * MIN;
       const roll = rng.f();
-      const kind = roll < 0.45 ? 'claude' : roll < 0.62 ? 'omp' : roll < 0.72 ? 'omp-nim' : roll < 0.88 ? 'codex' : 'vibe';
+      const kind = roll < 0.4 ? 'claude' : roll < 0.52 ? 'omp' : roll < 0.6 ? 'omp-nim' : roll < 0.68 ? 'omp-local' : roll < 0.75 ? 'omp-flaky' : roll < 0.89 ? 'codex' : 'vibe';
       const marathon = rng.chance(0.07);
       const dur = (marathon ? rng.int(120, 300) : rng.int(6, 70)) * MIN;
       const spec = makeSpec(rng, kind);
@@ -214,6 +359,7 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
   const rng = makeRng(seed + 1);
   const live = new Map(); // id -> {spec, em, endTick, waitUntil, rate, tokensCalls}
   const pending = []; // [dueTick, kind]
+  const lingering = new Map(); // root id -> {at: tick it ended without an exit marker, em} (shows as waiting, then idle)
   let tick = 0;
   let subTarget = 0;
 
@@ -228,20 +374,24 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     const spec = makeSpec(rng, kind, { parent });
     const em = sessionEmitter(spec);
     const ts = now();
-    const life = rng.int(30, 90);
+    // Roots live ~1.5-4 min, subagents ~30-90 s: long enough to read on the Stage, short enough to show churn.
+    const life = parent ? rng.int(25, 75) : rng.int(70, 200);
     let endTick = tick + life;
     if (parent) endTick = Math.min(endTick, live.get(parent.id).endTick - 2);
     live.set(spec.id, { spec, em, endTick: Math.max(endTick, tick + 6), waitUntil: 0, rate: parent ? 0.55 : 0.65, isChild: !!parent });
+    // The parent's delegation call comes first (Task <short description>), as in a real Claude Code transcript.
+    if (parent) evs.push(live.get(parent.id).em.call(ts - 1, 'Task', spec.title));
     evs.push(em.session(ts), em.title(ts + 1));
     evs.push(em.usage(ts + 2, makeTokens(rng, spec)));
     setHint(spec.id, 'busy');
     return spec;
   }
 
-  function spawnTree(evs) {
-    const root = spawn('claude', evs);
-    subTarget = rng.int(3, 6);
-    for (let i = 0; i < subTarget; i++) spawn('claude-sub', evs, root);
+  /** An orchestrator and its subagents (3-6 unless `subs` is given), never past DEMO_LIVE_CAP. */
+  function spawnTree(evs, rootKind = 'claude', subs = null) {
+    const root = spawn(rootKind, evs);
+    subTarget = subs ?? rng.int(3, 6);
+    for (let i = 0; i < subTarget && live.size < DEMO_LIVE_CAP; i++) spawn('claude-sub', evs, root);
   }
 
   function spawnKind(kind, evs) {
@@ -256,28 +406,38 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     const childCount = new Map();
     for (const s of live.values()) if (s.spec.parentId) childCount.set(s.spec.parentId, (childCount.get(s.spec.parentId) || 0) + 1);
 
-    // finishes: children first; a root waits until its children are gone
+    // Lingering roots (ended a turn, never exited) are closed after ~2 min, like a user quitting the CLI.
+    for (const [id, l] of lingering) if (tick - l.at > 100) { evs.push(l.em.exit(ts)); lingering.delete(id); }
+    // finishes: children first; a root waits until its children are gone. Subagents and most roots write an exit
+    // marker right after their last turn, so they read as finished at once instead of piling up as 'waiting'/'idle'
+    // for the store's 5-minute finish window (that pile-up made the demo grow to 100+ "live" sessions).
     for (const [id, s] of [...live.entries()]) {
       if (tick < s.endTick || childCount.get(id)) continue;
       evs.push(s.em.message(ts, rng), s.em.end(ts + 1));
+      const linger = !s.spec.parentId && lingering.size < LINGER_MAX && rng.chance(0.3);
+      if (linger) lingering.set(id, { at: tick, em: s.em }); else evs.push(s.em.exit(ts + 2));
       live.delete(id);
       clearHint(id);
       if (s.spec.parentId) childCount.set(s.spec.parentId, (childCount.get(s.spec.parentId) || 1) - 1);
-      else pending.push([tick + rng.int(2, 5), rng.pick(['claude', 'claude', 'omp', 'omp-nim', 'codex', 'vibe'])]);
+      else {
+        const next = rng.pick(['claude', 'claude', 'omp', 'omp-nim', 'omp-local', 'omp-flaky', 'codex', 'vibe']);
+        pending.push([tick + rng.int(2, 5), s.spec.fillKind || next]);
+      }
     }
-    // periodic extra subagents for living orchestrators
+    // periodic extra subagents for living orchestrators (never past the live cap)
     for (const s of [...live.values()]) {
-      if (s.spec.harness === 'claude' && !s.isChild && (childCount.get(s.spec.id) || 0) < 6 && s.endTick - tick > 8 && rng.chance(0.08)) {
+      if (live.size >= DEMO_LIVE_CAP) break;
+      if (s.spec.harness === 'claude' && !s.isChild && (childCount.get(s.spec.id) || 0) < 6 && s.endTick - tick > 15 && rng.chance(0.05)) {
         spawn('claude-sub', evs, s.spec);
         childCount.set(s.spec.id, (childCount.get(s.spec.id) || 0) + 1);
       }
     }
-    // due spawns
+    // due spawns; a root replacement waits while the stage is at the cap
     for (let i = pending.length - 1; i >= 0; i--) {
-      if (pending[i][0] <= tick) {
-        spawnKind(pending[i][1], evs);
-        pending.splice(i, 1);
-      }
+      if (pending[i][0] > tick) continue;
+      if (live.size >= DEMO_LIVE_CAP - 1) { pending[i][0] = tick + 3; continue; }
+      spawnKind(pending[i][1], evs);
+      pending.splice(i, 1);
     }
     // activity and waiting toggles
     for (const [id, s] of live) {
@@ -293,7 +453,7 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
       }
       if (rng.chance(s.rate)) {
         evs.push(s.em.usage(ts, makeTokens(rng, s.spec)));
-        if (rng.chance(0.8)) evs.push(s.em.tool(ts + 1, rng));
+        if (rng.chance(0.8)) evs.push(s.em.liveTool(ts + 1, rng));
         if (rng.chance(0.12)) evs.push(s.em.message(ts + 2, rng));
       }
     }
@@ -331,11 +491,10 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     if (!spawned) {
       spawned = true;
       const evs = [];
-      spawnTree(evs);
-      spawn('omp', evs);
-      spawn('omp-nim', evs);
-      spawn('codex', evs);
-      spawn('vibe', evs);
+      // An orchestrator (the 35%-context opus) with 3 subagents, then solo roots while there is room under
+      // DEMO_LIVE_CAP (the plain omp and NIM agents arrive later as replacements when the stage is full).
+      spawnTree(evs, 'ctx35', 3);
+      for (const k of ['omp-local', 'omp-flaky', 'ctx82', 'ctx96', 'ctxunk', 'codex', 'vibe', 'omp', 'omp-nim']) if (live.size < DEMO_LIVE_CAP) spawn(k, evs);
       attentionScene(evs);
       emit(evs);
     }
@@ -391,5 +550,8 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     };
   }
 
-  return { history, start, stop, limits };
+  /** Live sessions the demo currently drives (roots + subagents; not the backdated attention scene). */
+  const liveCount = () => live.size;
+
+  return { history, start, stop, limits, step, liveCount };
 }

@@ -10,7 +10,10 @@
  *  - Content: {v:1, savedAt, stats:{days, records}, limits:{...}}. stats is stats.exportArchive() (aggregated
  *    hour buckets per local day and harness, model names, project folder names, record summaries); limits is
  *    limits.exportState() (numbers, plan ids and timestamps only). Never transcripts, prompts, paths,
- *    credentials or account data: nothing that is not already shown on the dashboard.
+ *    credentials or account data: nothing that is not already shown on the dashboard. stats.models (optional,
+ *    absent in older v:1 files, which load unchanged) holds per-day model cells: provider/model names, counters,
+ *    sparse log-bucket histograms and a redacted error snippet of at most 120 chars (never raw bodies). Numbers
+ *    and names only; at most 64 cells per day keeps even 400 days far below the size cap.
  *  - Double counting is impossible by construction: stats.loadArchive() uses an archive cell only INSTEAD of
  *    the live cell (per local day and harness, richer source wins), never in addition to it.
  *  - Writes: assertKulisWritable() first, directory 0700, file written to a temp name in the same directory

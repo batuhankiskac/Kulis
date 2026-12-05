@@ -52,6 +52,8 @@ export default {
   tokens?: {in, out, cacheRead, cacheWrite},
   reportedCost?,       // USD the harness itself recorded (counts as billed for paid providers only)
   stopReason?, tool?: {name, summary}, text?,  // text is at most 160 chars
+  durationMs?, ttftMs?, speedBasis?,   // usage only: call timing, see "Speed and error fields"
+  reasoningTokens?, errorStatus?, errorText?,  // usage only
   role?,               // 'user'|'assistant' on message events
   toolStarted?, heartbeat?, callId?, spawn?: {harness}, limits?
 }
@@ -72,6 +74,26 @@ Optional event types that sharpen the live view (emit them only when the format 
   spawner's cwd) as an inferred child. Only run-style invocations count (`omp -p`, `codex exec`, a prompt
   argument); lookups, quoted text and heredoc bodies do not.
 * `limits`: an official plan-usage reading (Codex `rate_limits`), consumed by `core/limits.js`.
+
+### Speed and error fields (optional, `usage` events only)
+
+All of these are optional; emit one only when the format really records it, never invent a number. Event keys do not change.
+
+* `durationMs` / `ttftMs` (ms): wall time of the call and time to first token. `speedBasis: 'measured'` means the
+  harness itself recorded both (omp: assistant `duration` and `ttft`; the `model_usage` DB path only when those
+  columns exist). Decode speed is then `out / ((durationMs - ttftMs)/1000)`.
+* `speedBasis: 'estimated'` (Claude Code, Codex, which record no durations): `durationMs` is the gap between the
+  timestamp of the single input record before the response (a real user prompt or ONE tool result) and the assistant
+  record. It is a lower bound (the gap includes prefill) and never carries `ttftMs`. It is attached only when the
+  input was seen in the same parse state (never across a tailer restart or offset resume), exactly one input
+  preceded the response (parallel tool results make the gap meaningless, so none is attached), the gap is above
+  300 ms and at most 10 minutes, and output is at least 20 tokens. Otherwise the fields are omitted, not faked.
+  Claude streaming snapshots of one message id reuse the same base timestamp, so the last snapshot wins with the full duration.
+* `reasoningTokens`: reasoning/thinking tokens when the harness reports them separately.
+* `errorStatus` (integer HTTP-style status) and `errorText` (already sanitised through `core/perf.js sanitizeError`:
+  HTML bodies collapse to `HTML error page (status N)`, everything else is redacted, tag-stripped and clipped to 120
+  characters). A failed omp call with `stopReason: 'error'` still emits a usage event, with zero tokens if the record
+  has no usage object, so it counts as a call.
 
 ### The key invariant
 

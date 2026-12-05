@@ -1,6 +1,7 @@
 // views/health.js - adapter health, indexing progress, 'Needs pricing' panel.
 // Invariant: shows adapter state only (never file paths); text via textContent; read-only.
 import { el } from '../lib/charts.js';
+import { providerTable } from './models.js';
 import { fmtAgo, fmtTokens, fmtDuration, hColor } from '../lib/format.js';
 
 const STATE_HELP = {
@@ -14,7 +15,7 @@ export function createHealthView(root) {
   const body = el('div');
   root.append(body);
   return {
-    update({ health, pricing }) {
+    update({ health, pricing, providers }) {
       body.replaceChildren();
       if (!health) return;
       const top = el('div', 'card');
@@ -52,6 +53,12 @@ export function createHealthView(root) {
       }
       body.append(g);
       if (absent.length) body.append(el('div', 'note', `Also supported, not found on this machine: ${absent.map((a) => a.label ?? a.id).join(', ')}.`));
+
+      body.append(el('div', 'section-title', 'Provider errors (last 7 days)'));
+      const pe = el('div', 'card');
+      pe.append(providerTable(providers ?? health.providerHealth));
+      pe.append(el('div', 'note', 'Failed calls per provider. Error text is shortened and redacted; raw response bodies are never shown.'));
+      body.append(pe);
 
       body.append(el('div', 'section-title', 'Needs pricing'));
       const np = el('div', 'card');
