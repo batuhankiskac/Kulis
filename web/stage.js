@@ -15,12 +15,16 @@
 //  - Layout targets are recomputed only when the session set changes (layoutDirty); per-frame
 //    work is easing + drawing only.
 import { hColor, hLabel, HARNESS_ORDER, shortModel, clip, fmtUsd } from './lib/format.js';
+import { attentionKind, attentionShort, attentionFor } from './lib/attention.js';
 
 const MAX_NODES = 48;
 const SHELF_MAX = 10;
 const SHELF_MAX_AGE = 12 * 3600 * 1000;
 const NOTES = ['♪', '♫', '♩', '♬'];
 const PRI = { running: 0, waiting: 1, idle: 2, finished: 3 };
+// Cue marks for sessions that need the human: a spike-tape ring on the floor plus a speech tag over the head.
+// Working agents get neither, so "needs you" reads from across the room. Colours: reply = warm, approval = curtain red.
+const CUE = { input: { col: '#ffd166', mark: null }, permission: { col: '#ff6b7d', mark: '!' }, stalled: { col: '#9a93b0', mark: '?' } };
 
 const hex = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 const rgba = (h, a) => { const [r, g, b] = hex(h); return `rgba(${r},${g},${b},${a})`; };
@@ -290,6 +294,14 @@ export function createStage({ canvas, tip, onSelect }) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, e.alpha * dim));
     ctx.translate(e.x, e.y);
+    const ak = e.state === 'active' ? attentionKind(s) : null;
+    const cue = ak ? CUE[ak] : null;
+    if (cue) {
+      // spike-tape ring that breathes slowly (static under reduced motion)
+      const br = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(now / 520 + e.phase);
+      ctx.save(); ctx.strokeStyle = rgba(cue.col, 0.35 + 0.4 * br); ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.ellipse(0, 3, (22 + br * 3) * sc, (7.5 + br * 1.2) * sc, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
     // shadow
     ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.beginPath(); ctx.ellipse(0, 3, 14 * sc, 4.5 * sc, 0, 0, Math.PI * 2); ctx.fill();
     // podium for conductors
@@ -341,12 +353,15 @@ export function createStage({ canvas, tip, onSelect }) {
     // overlays in screen space
     if (e.state === 'active') {
       const top = e.y - 52 * e.sc;
-      if (st === 'waiting') {
+      const cueKind = attentionKind(s);
+      if (cueKind && cueKind !== 'tool-quiet') {
+        const cu = CUE[cueKind];
         ctx.save(); ctx.globalAlpha = e.alpha;
-        ctx.fillStyle = 'rgba(20,16,30,.92)'; ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 1;
+        ctx.fillStyle = 'rgba(20,16,30,.92)'; ctx.strokeStyle = cu.col; ctx.lineWidth = 1;
         rr(ctx, e.x - 12, top - 14, 24, 14, 6); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#ffd166';
-        for (let i = 0; i < 3; i++) { ctx.globalAlpha = e.alpha * (0.4 + 0.6 * Math.max(0, Math.sin(now / 300 - i * 0.8))); ctx.beginPath(); ctx.arc(e.x - 6 + i * 6, top - 7, 1.6, 0, Math.PI * 2); ctx.fill(); }
+        ctx.fillStyle = cu.col;
+        if (cu.mark) { ctx.font = '700 11px ui-sans-serif, system-ui'; ctx.textAlign = 'center'; ctx.fillText(cu.mark, e.x, top - 3); }
+        else for (let i = 0; i < 3; i++) { ctx.globalAlpha = e.alpha * (reduced ? 0.8 : 0.4 + 0.6 * Math.max(0, Math.sin(now / 300 - i * 0.8))); ctx.beginPath(); ctx.arc(e.x - 6 + i * 6, top - 7, 1.6, 0, Math.PI * 2); ctx.fill(); }
         ctx.restore();
       } else if (st === 'idle') {
         ctx.save(); ctx.globalAlpha = e.alpha * 0.7; ctx.fillStyle = '#9a93b0'; ctx.font = 'italic 11px ui-sans-serif, system-ui'; ctx.textAlign = 'center'; ctx.fillText('z z', e.x + 10, top - 4); ctx.restore();
@@ -472,6 +487,8 @@ export function createStage({ canvas, tip, onSelect }) {
     const l2 = document.createElement('div'); l2.className = 'sub';
     l2.textContent = c.basis === 'billed' ? `billed ${fmtUsd(c.billedUsd)}` : c.basis === 'notional' ? `API-equiv. ${fmtUsd(c.apiEquivalentUsd)} (not billed)` : c.basis === 'unpriced' ? 'unpriced model' : 'no usage yet';
     tip.append(b, l1, l2);
+    const why = attentionShort(s);
+    if (why && attentionKind(s) !== 'tool-quiet') { const w = document.createElement('div'); w.className = `tip-attn attn-${attentionKind(s)}`; const f = attentionFor(s); w.textContent = f ? `${why} for ${f}` : why; tip.append(w); }
     if (a) { const d = document.createElement('div'); d.className = 'act'; d.textContent = clip(a.text || a.type, 120); tip.append(d); }
     tip.hidden = false;
     const r = canvas.getBoundingClientRect();

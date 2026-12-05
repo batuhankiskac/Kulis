@@ -16,6 +16,8 @@
  *   event_msg/token_count payload.info {total_token_usage, last_token_usage} - older builds, and a duplicate of the
  *                 record above in newer ones (always emitted right after it)
  *   event_msg/task_complete -> 'end' event (stopReason end_turn: lets the dashboard show "waiting")
+ *   event_msg/token_count payload.rate_limits {primary, secondary, plan_type} -> 'limits' event (official
+ *                 plan usage as of that call; consumed by core/limits.js, ignored by the store)
  *   response_item function_call | custom_tool_call | web_search_call | message
  *
  * Invariants:
@@ -61,6 +63,28 @@ function callSummary(args) {
   if (typeof c === 'string') return clip(c, 100);
   for (const k of ['path', 'file_path', 'query', 'url', 'patch', 'input']) if (typeof a[k] === 'string') return clip(a[k], 100);
   return '';
+}
+
+/** One rate-limit window {used_percent, window_minutes, resets_at (epoch s)} -> normalised, or null. */
+function rlWindow(w) {
+  if (!w || typeof w !== 'object') return null;
+  const used = typeof w.used_percent === 'number' && Number.isFinite(w.used_percent) ? Math.min(100, Math.max(0, w.used_percent)) : null;
+  const minutes = typeof w.window_minutes === 'number' && Number.isFinite(w.window_minutes) && w.window_minutes > 0 ? w.window_minutes : null;
+  if (used === null || minutes === null) return null;
+  return { usedPct: used, windowMinutes: minutes, resetsAt: toMs(w.resets_at) };
+}
+
+/**
+ * token_count.rate_limits -> {planType, primary, secondary} with plain numbers only, or null. This is the
+ * official Codex reading as of that API call; plan_type is a short enum string (free/plus/pro/...).
+ */
+function rateLimitsOf(r) {
+  if (!r || typeof r !== 'object') return null;
+  const primary = rlWindow(r.primary);
+  const secondary = rlWindow(r.secondary);
+  if (!primary && !secondary) return null;
+  const plan = typeof r.plan_type === 'string' && /^[a-z0-9_-]{1,24}$/i.test(r.plan_type) ? r.plan_type.toLowerCase() : null;
+  return { provider: 'codex', planType: plan, primary, secondary };
 }
 
 const adapter = {
@@ -169,8 +193,11 @@ const adapter = {
           } else if (p.type === 'task_complete') {
             st.recognized++;
             events.push({ ...base, key: `${ID}:${sid}:end:${typeof p.turn_id === 'string' ? p.turn_id : seq}`, type: 'end', stopReason: 'end_turn' });
-          } else if (p.type === 'token_count' && p.info && typeof p.info === 'object') {
+          } else if (p.type === 'token_count' && (p.info || p.rate_limits) && typeof (p.info || p.rate_limits) === 'object') {
             st.recognized++;
+            const rl = rateLimitsOf(p.rate_limits);
+            if (rl) events.push({ ...base, key: `${ID}:${sid}:rl:${seq}`, type: 'limits', limits: rl });
+            if (!p.info || typeof p.info !== 'object') continue;
             const last = p.info.last_token_usage;
             const tot = p.info.total_token_usage;
             const u = last && typeof last === 'object' ? last : null;
@@ -199,7 +226,10 @@ const adapter = {
           if (p.type === 'web_search_call') {
             events.push({ ...base, key: `${ID}:${sid}:tool:ws${seq}`, type: 'tool', tool: { name: 'web_search', summary: '' } });
           } else if ((p.type === 'function_call' || p.type === 'custom_tool_call') && typeof p.name === 'string') {
-            events.push({ ...base, key: `${ID}:${sid}:tool:${p.call_id || p.id || seq}`, type: 'tool', tool: { name: p.name, summary: callSummary(p.arguments ?? p.input) } });
+            events.push({ ...base, key: `${ID}:${sid}:tool:${p.call_id || p.id || seq}`, type: 'tool', ...(typeof p.call_id === 'string' && p.call_id ? { callId: p.call_id } : {}), tool: { name: p.name, summary: callSummary(p.arguments ?? p.input) } });
+          } else if ((p.type === 'function_call_output' || p.type === 'custom_tool_call_output') && typeof p.call_id === 'string' && p.call_id) {
+            // The result of a call: lets the store resolve exactly this call (parallel calls resolve one by one).
+            events.push({ ...base, key: `${ID}:${sid}:res:${p.call_id}`, type: 'progress', callId: p.call_id });
           } else if (p.type === 'message' && (p.role === 'assistant' || p.role === 'user') && Array.isArray(p.content)) {
             const text = clip(p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' '), 160);
             if (text && !text.startsWith('<')) events.push({ ...base, key: `${ID}:${sid}:${p.role}:${seq}`, type: 'message', role: p.role, text });

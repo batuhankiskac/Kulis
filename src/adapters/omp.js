@@ -6,7 +6,9 @@
  *   ~/.omp/agent/sessions/<cwd-slug>/<ISOts>_<id>/**.jsonl  nested files: best-effort subagent links
  *   ~/.omp/agent/agent.db                                 optional sqlite (WAL); usage tables ONLY
  *
- * Record types handled: session, model_change, message, model_usage, title, title_change.
+ * Record types handled: session, model_change, message, model_usage, title, title_change, and the custom
+ * records tool_execution_start / session_exit / session_activation (liveness only).
+ *  - A shell tool call that starts another agent CLI emits a `spawn` event (see safe.spawnedHarnesses).
  * Everything else is counted in ctx.fileState.unknown (never thrown).
  *
  * Invariants:
@@ -28,12 +30,12 @@
  * Side effects: readdir/stat in discover only.
  */
 import path from 'node:path';
-import { clip, toMs, cutoffMs, walkFiles, dirExists, guardTable, safeColumns, safeSelect, safeCount, safeCost, isBusyError } from './safe.js';
+import { clip, toMs, cutoffMs, walkFiles, dirExists, guardTable, safeColumns, safeSelect, safeCount, safeCost, isBusyError, spawnedHarnesses } from './safe.js';
 
 const ID = 'omp';
 const KNOWN_TYPES = new Set([
   'session', 'model_change', 'thinking_level_change', 'message', 'model_usage', 'title',
-  'title_change', 'custom', 'custom_message', 'change', 'compaction', 'branch_summary', 'label',
+  'title_change', 'custom', 'custom_message', 'change', 'compaction', 'branch_summary', 'label', 'mode_change',
 ]);
 const ARG_KEYS = ['command', 'path', 'file_path', 'pattern', 'query', 'url', 'description', 'prompt', 'task'];
 
@@ -217,7 +219,14 @@ const adapter = {
               for (const b of content) {
                 if (!b || typeof b !== 'object') continue;
                 if ((b.type === 'toolCall' || b.type === 'tool_use' || b.type === 'tool_call') && typeof b.name === 'string') {
-                  events.push({ ...base, key: `${ID}:${sid}:tool:${b.id || `${idk}:${b.name}`}`, type: 'tool', tool: { name: b.name, summary: argSummary(b.arguments ?? b.input) } });
+                  const tid = b.id || `${idk}:${b.name}`;
+                  events.push({ ...base, key: `${ID}:${sid}:tool:${tid}`, type: 'tool', ...(typeof b.id === 'string' && b.id ? { callId: b.id } : {}), tool: { name: b.name, summary: argSummary(b.arguments ?? b.input) } });
+                  // `omp -p ...` started from the shell tool becomes an unrelated top-level session on disk:
+                  // a spawn event lets the store adopt it as this session's child.
+                  const args = b.arguments ?? b.input;
+                  if (args && typeof args === 'object' && typeof args.command === 'string') {
+                    spawnedHarnesses(args.command).forEach((h, i) => events.push({ ...base, key: `${ID}:${sid}:spawn:${tid}:${i}`, type: 'spawn', spawn: { harness: h } }));
+                  }
                 } else if (b.type === 'text' && typeof b.text === 'string') text += ' ' + b.text;
               }
               text = clip(text, 160);
@@ -228,11 +237,22 @@ const adapter = {
               const text = clip(raw, 160);
               if (text) events.push({ ...base, key: `${ID}:${sid}:user:${idk}`, type: 'message', role: 'user', text });
             }
-            // toolResult and other roles carry no dashboard signal.
+            else if (m.role === 'toolResult') {
+              // No visible activity, but it proves the tool ran: clears the pending-tool state and counts as life.
+              events.push({ ...base, key: `${ID}:${sid}:res:${idk}`, type: 'progress', ...(typeof m.toolCallId === 'string' && m.toolCallId ? { callId: m.toolCallId } : {}) });
+            }
+            break;
+          }
+          case 'custom': {
+            // tool_execution_start: the tool really began (so the agent is not waiting for approval).
+            // session_exit: the omp process ended; without it a quiet transcript only looks finished after minutes.
+            if (o.customType === 'tool_execution_start') events.push({ ...base, key: `${ID}:${sid}:start:${idk}`, type: 'progress', toolStarted: true, ...(o.data && typeof o.data.toolCallId === 'string' && o.data.toolCallId ? { callId: o.data.toolCallId } : {}) });
+            else if (o.customType === 'session_exit') events.push({ ...base, key: `${ID}:${sid}:exit:${idk}`, type: 'exit' });
+            else if (o.customType === 'session_activation') events.push({ ...base, key: `${ID}:${sid}:act:${idk}`, type: 'progress' });
             break;
           }
           default:
-            break; // known but uninteresting (thinking_level_change, custom, ...)
+            break; // known but uninteresting (thinking_level_change, mode_change, ...)
         }
       }
     } catch {

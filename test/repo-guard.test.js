@@ -107,3 +107,26 @@ test('AC16 server binds loopback only', () => {
   const c = code(f);
   assert.doesNotMatch(c, /['"]0\.0\.0\.0['"]|['"]::['"]/);
 });
+
+test('AC16 the only filesystem writes in src are core/history.js (guarded) and the desktop installer', () => {
+  const WRITE = /\b(writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream|renameSync|rename|mkdirSync|mkdir|rmSync|rm|unlinkSync|unlink|chmodSync|chmod|copyFileSync|copyFile|symlinkSync|truncateSync|openSync)\s*\(/;
+  const bad = [];
+  for (const f of src) {
+    const c = code(f).replace(/\b(?:res|c\.res|sock)\.\w+\(/g, '');
+    if (!WRITE.test(c)) continue;
+    const rel = relative(repo, f).split('\\').join('/');
+    if (rel === 'src/desktop.js') continue; // owned by the macOS lane: writes its own app bundle only
+    if (rel !== 'src/core/history.js') { bad.push(`${rel}: ${c.match(WRITE)[1]}`); continue; }
+    // history.js: every write is preceded by the state-dir guard, and only Kulis' own directory is used.
+    assert.match(c, /assertKulisWritable\(file, home\)[\s\S]*mkdirSync[\s\S]*writeFileSync\(tmp[\s\S]*renameSync\(tmp, file\)/);
+    assert.match(c, /mode: 0o600/);
+    assert.doesNotMatch(c, /\.claude|\.omp|\.codex|\.gemini|\.vibe/);
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('AC16 the ~/.claude.json reader keeps the path guard and never logs', () => {
+  const c = code(join(repo, 'src/core/limits.js'));
+  assert.match(c, /assertReadable\('claude-account', file/);
+  assert.doesNotMatch(c, /console\.|process\.std(out|err)/);
+});

@@ -6,10 +6,16 @@ const MAX = 5;
 
 export function initToasts(el) { host = el; }
 
-export function toast({ title, body, level = 'info', ttl = 7000 }) {
+// Kinds from SSE 'notify': finished | input | permission | stalled | batch. Permission asks stay up longest.
+const KIND_TTL = { permission: 14000, input: 10000, stalled: 10000 };
+const KINDS = new Set(['finished', 'input', 'permission', 'stalled', 'batch']);
+
+export function toast({ title, body, level = 'info', kind, ttl }) {
   if (!host) return;
+  const k = KINDS.has(kind) ? kind : null;
+  ttl ??= KIND_TTL[k] ?? 7000;
   const t = document.createElement('div');
-  t.className = `toast toast-${level}`;
+  t.className = `toast toast-${level}${k ? ` toast-k-${k}` : ''}`;
   t.setAttribute('role', 'status');
   const h = document.createElement('strong');
   h.textContent = title ?? '';

@@ -6,11 +6,23 @@
 //   1. Reads Contents/Resources/launch.json: { node, script, port } written by the installer.
 //   2. If a Kulis server already answers on that port, shows it. Otherwise starts `node <script> serve`
 //      as a child, reads the "listening on http://127.0.0.1:<port>" line from its stdout and shows that.
-//   3. Quitting the app (or closing the window) stops the child it started. A server it did not start is left alone.
+//   3. Menu bar item (NSStatusItem) that lives as long as the app: running agents, whether something needs
+//      the user, today's API-equivalent cost and the most used limit. Polls GET /api/summary every few seconds
+//      (falls back to /api/snapshot totals while an older server answers 404). Its menu lists the sessions that
+//      need attention and the limit windows, plus "Open Kulis" and "Quit Kulis".
+//   4. Closing the window only hides it: the server and the menu bar item keep running. While the window is
+//      hidden the app is an accessory (no Dock icon, no app menu); "Open Kulis", the menu bar item, a click on
+//      the Dock icon or launching the app again brings the window back and restores the Dock icon.
+//   5. Quit (menu bar, app menu, Cmd-Q) stops the child it started. A server it did not start is left alone.
+//   6. Downloads: `<a download>` links (including blob: URLs) are saved by WKDownload into ~/Downloads under a
+//      non-clobbering name and revealed in Finder; a failure shows an alert.
 //
 // Invariants:
 //   - Loads only http://127.0.0.1:<port>. Any other navigation is handed to the default browser.
-//   - Read-only like the rest of Kulis: this file starts and stops the Kulis server and nothing else.
+//     The only extra scheme allowed is blob:, which the page itself creates for downloads.
+//   - Read-only like the rest of Kulis: this file starts and stops the Kulis server and nothing else. The only
+//     network traffic is GET requests to the loopback server (/api/health, /api/summary, /api/snapshot).
+//   - The only file it writes is a download the user triggered, into ~/Downloads.
 //   - `--make-icon <dir>` renders the icon PNGs for iconutil and exits without opening a window.
 
 import Cocoa
@@ -55,16 +67,23 @@ func writeIconset(to dir: String) -> Bool {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDownloadDelegate, NSWindowDelegate, NSMenuDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var child: Process?            // only set when this app started the server
     var base: URL?                 // http://127.0.0.1:<port>, set once the server is known
     var stderrTail = ""
     var quitting = false
+    var statusItem: NSStatusItem!
+    var summary: [String: Any]?    // last /api/summary (or snapshot-derived) payload; nil = server unreachable
+    var summaryMissing = false     // the server answered 404 for /api/summary: use /api/snapshot totals
+    var pollCount = 0
+    var pollTimer: Timer?
+    var downloadTargets: [ObjectIdentifier: URL] = [:]
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
+        buildStatusItem()
         let cfg = WKWebViewConfiguration()
         web = WKWebView(frame: .zero, configuration: cfg)
         web.navigationDelegate = self
@@ -93,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         NSApp.activate(ignoringOtherApps: true)
         note_("Raising the curtain…", detail: "")
         start()
+        pollTimer = Timer(timeInterval: 4, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(pollTimer!, forMode: .common) // common mode: keep ticking while the menu is open
     }
 
     // MARK: server
@@ -193,8 +214,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let u = action.request.url else { decisionHandler(.cancel); return }
-        let local = u.scheme == "about" || (u.host == "127.0.0.1" && u.port == base?.port)
+        if action.shouldPerformDownload { decisionHandler(.download); return } // <a download>, blob: included
+        let local = u.scheme == "about" || u.scheme == "blob" || (u.host == "127.0.0.1" && u.port == base?.port)
         if local { decisionHandler(.allow) } else { NSWorkspace.shared.open(u); decisionHandler(.cancel) }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(response.canShowMIMEType ? .allow : .download)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+
+    // MARK: downloads
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory() + "/Downloads")
+        var name = (suggestedFilename as NSString).lastPathComponent.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty || name == "." || name == ".." { name = "kulis-download" }
+        let ext = (name as NSString).pathExtension, stem = (name as NSString).deletingPathExtension
+        var dest = dir.appendingPathComponent(name), n = 1
+        while FileManager.default.fileExists(atPath: dest.path) { // never overwrite: "name 2.png", "name 3.png", ...
+            n += 1
+            dest = dir.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
+        }
+        downloadTargets[ObjectIdentifier(download)] = dest
+        completionHandler(dest)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let dest = downloadTargets.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([dest]) // the brief confirmation: Finder shows the saved file
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloadTargets.removeValue(forKey: ObjectIdentifier(download))
+        let a = NSAlert(); a.messageText = "The download failed"; a.informativeText = error.localizedDescription
+        if window.isVisible { a.beginSheetModal(for: window, completionHandler: nil) } else { a.runModal() }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -206,10 +262,166 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // MARK: lifecycle
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false } // the menu bar item keeps the app alive
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { openWindow(nil); return true } // Dock click, relaunch from Finder
     func applicationWillTerminate(_ note: Notification) {
         quitting = true
+        pollTimer?.invalidate()
         if let p = child, p.isRunning { p.terminate() } // SIGTERM: the server closes its watchers and exits
+    }
+
+    /// Closing hides the window instead: server and menu bar item stay. No Dock icon while hidden (accessory).
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.orderOut(nil)
+        NSApp.setActivationPolicy(.accessory)
+        return false
+    }
+
+    @objc func openWindow(_ sender: Any?) {
+        NSApp.setActivationPolicy(.regular)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if base == nil && child == nil { start() } // the server went away while the window was hidden
+    }
+
+    @objc func quit(_ sender: Any?) { NSApp.terminate(nil) }
+
+    // MARK: menu bar item
+
+    func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { r in
+            // Template version of the favicon mark: curtain valance over a dot.
+            func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 1 + x * 16 / 32, y: 1 + (32 - y) * 16 / 32) }
+            let c = NSBezierPath()
+            c.move(to: p(3, 4)); c.line(to: p(29, 4)); c.line(to: p(29, 9))
+            c.curve(to: p(20, 14), controlPoint1: p(25, 9), controlPoint2: p(25, 14))
+            c.curve(to: p(12, 9), controlPoint1: p(16, 14), controlPoint2: p(16, 9))
+            c.curve(to: p(3, 14), controlPoint1: p(8, 9), controlPoint2: p(7, 14))
+            c.close(); NSColor.black.setFill(); c.fill()
+            NSBezierPath(ovalIn: NSRect(x: p(16, 23).x - 3.5, y: p(16, 23).y - 3.5, width: 7, height: 7)).fill()
+            return true
+        }
+        img.isTemplate = true
+        statusItem.button?.image = img
+        statusItem.button?.imagePosition = .imageLeading
+        let menu = NSMenu(); menu.delegate = self; menu.autoenablesItems = false
+        statusItem.menu = menu
+        renderStatus()
+    }
+
+    /// Fetch the summary. /api/summary is preferred; a 404 (older server) falls back to the totals in /api/snapshot.
+    func poll() {
+        pollCount += 1
+        guard let b = base else { summary = nil; renderStatus(); return }
+        if summaryMissing && pollCount % 10 != 0 { fetchSnapshotTotals(b); return } // re-probe /api/summary now and then
+        fetch(b.appendingPathComponent("api/summary")) { code, obj in
+            if code == 200, let o = obj {
+                self.summaryMissing = false; self.summary = o; self.renderStatus()
+            } else if code == 404 {
+                self.summaryMissing = true; self.fetchSnapshotTotals(b)
+            } else { self.summary = nil; self.renderStatus() }
+        }
+    }
+
+    func fetchSnapshotTotals(_ b: URL) {
+        fetch(b.appendingPathComponent("api/snapshot")) { code, obj in
+            guard code == 200, let t = obj?["totals"] as? [String: Any] else { self.summary = nil; self.renderStatus(); return }
+            let waiting = (t["waiting"] as? NSNumber)?.intValue ?? 0
+            self.summary = ["running": t["running"] ?? 0, "waiting": waiting, "attention": [], "limits": [],
+                            "today": ["apiEquivalentUsd": t["apiEquivalentUsd"] ?? 0], "fallback": true]
+            self.renderStatus()
+        }
+    }
+
+    func fetch(_ url: URL, done: @escaping (Int, [String: Any]?) -> Void) {
+        var req = URLRequest(url: url); req.timeoutInterval = 2.5; req.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            DispatchQueue.main.async { done(code, obj) }
+        }.resume()
+    }
+
+    func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+    /// Sessions that need the human. "tool-quiet" is a soft hint (a slow tool, not a request): older servers still
+    /// list it, so it is filtered here as well as on the server.
+    func attentionList() -> [[String: Any]] { ((summary?["attention"] as? [[String: Any]]) ?? []).filter { ($0["kind"] as? String) != "tool-quiet" } }
+    func limitList() -> [[String: Any]] { (summary?["limits"] as? [[String: Any]]) ?? [] }
+    func needsUser() -> Int { max(attentionList().count, Int(num(summary?["waiting"]) ?? 0)) }
+    func usd(_ v: Double) -> String { String(format: "$%.2f", v) }
+
+    /// Menu bar text: "<running> · $<today>[ · <worst limit>%]", with an orange "!" prefix when something needs the user.
+    func renderStatus() {
+        guard let btn = statusItem?.button else { return }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        guard let s = summary else {
+            btn.attributedTitle = NSAttributedString(string: base == nil ? " …" : " –", attributes: [.font: font])
+            btn.toolTip = base == nil ? "Kulis: server not running" : "Kulis: server not answering"
+            return
+        }
+        let running = Int(num(s["running"]) ?? 0), waiting = needsUser()
+        let cost = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]) ?? 0
+        var text = " \(running) · \(usd(cost))"
+        if let worst = limitList().compactMap({ num($0["usedPct"]) }).max() { text += " · \(Int(worst.rounded()))%" }
+        let out = NSMutableAttributedString()
+        if waiting > 0 { out.append(NSAttributedString(string: " !\(waiting)", attributes: [.font: font, .foregroundColor: NSColor(srgbRed: 0xf0 / 255.0, green: 0x8a / 255.0, blue: 0x5d / 255.0, alpha: 1)])) }
+        out.append(NSAttributedString(string: text, attributes: [.font: font]))
+        btn.attributedTitle = out
+        btn.toolTip = "Kulis: \(running) running, \(waiting) need you, \(usd(cost)) today (API equivalent)"
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        func label(_ t: String, bold: Bool = false) {
+            let i = NSMenuItem(title: t, action: nil, keyEquivalent: ""); i.isEnabled = false
+            if bold { i.attributedTitle = NSAttributedString(string: t, attributes: [.font: NSFont.menuFont(ofSize: 0).withWeight(.semibold), .foregroundColor: NSColor.secondaryLabelColor]) }
+            menu.addItem(i)
+        }
+        if let s = summary {
+            let running = Int(num(s["running"]) ?? 0), cost = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]) ?? 0
+            label("\(running) running · \(usd(cost)) today (API equivalent)")
+            let att = attentionList()
+            if !att.isEmpty {
+                menu.addItem(.separator()); label("Needs you", bold: true)
+                for a in att.prefix(12) {
+                    let kind = (a["kind"] as? String) ?? ""
+                    let what = ["input": "waiting for input", "permission": "waiting for permission", "stalled": "stalled"][kind] ?? kind
+                    let i = NSMenuItem(title: "\((a["label"] as? String) ?? "session") — \(what)", action: #selector(openWindow(_:)), keyEquivalent: ""); i.target = self
+                    menu.addItem(i)
+                }
+                if att.count > 12 { label("+\(att.count - 12) more") }
+            } else if needsUser() > 0 {
+                menu.addItem(.separator()); label("\(needsUser()) waiting for you")
+            }
+            let lims = limitList()
+            if !lims.isEmpty {
+                menu.addItem(.separator()); label("Limits", bold: true)
+                for l in lims {
+                    let pct = num(l["usedPct"]).map { "\(Int($0.rounded()))%" } ?? "n/a"
+                    var t = "\((l["label"] as? String) ?? "limit"): \(pct)"
+                    if (l["estimated"] as? Bool) == true { t += " (est.)" }
+                    if let r = num(l["resetsAt"]) { t += " · resets \(resetText(r))" }
+                    label(t)
+                }
+            }
+        } else {
+            label(base == nil ? "Server not running" : "Server not answering")
+        }
+        menu.addItem(.separator())
+        let open = NSMenuItem(title: "Open Kulis", action: #selector(openWindow(_:)), keyEquivalent: ""); open.target = self; menu.addItem(open)
+        let q = NSMenuItem(title: "Quit Kulis", action: #selector(quit(_:)), keyEquivalent: ""); q.target = self; menu.addItem(q)
+    }
+
+    /// "in 2h 10m" for a reset time given in epoch milliseconds (seconds are accepted too).
+    func resetText(_ t: Double) -> String {
+        let secs = (t > 1e11 ? t / 1000 : t) - Date().timeIntervalSince1970
+        if secs <= 0 { return "now" }
+        let m = Int(secs / 60)
+        if m < 60 { return "in \(m)m" }
+        if m < 48 * 60 { return "in \(m / 60)h \(m % 60)m" }
+        return "in \(m / 1440)d"
     }
 
     func buildMenu() {
@@ -223,6 +435,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         add("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Close", #selector(NSWindow.performClose(_:)), "w")])
         NSApp.mainMenu = main
     }
+}
+
+extension NSFont {
+    func withWeight(_ w: NSFont.Weight) -> NSFont { NSFont.systemFont(ofSize: pointSize, weight: w) }
 }
 
 if let i = CommandLine.arguments.firstIndex(of: "--make-icon"), i + 1 < CommandLine.arguments.count {

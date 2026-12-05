@@ -3,7 +3,8 @@
  *
  * Maintainer notes (invariants):
  *  - kulis is READ-ONLY with respect to agent data dirs (~/.claude, ~/.omp, ~/.gemini, ~/.codex, ~/.vibe).
- *    Nothing in this file writes, locks or opens anything; it only decides what MAY be read.
+ *    Nothing in this file writes, locks or opens anything; it only decides what MAY be read, plus the one
+ *    place Kulis may write (assertKulisWritable: files directly inside ~/.config/kulis).
  *  - The core's tailer/reader must call assertReadable(adapterId, path, env) before every open().
  *    Adapters themselves never open transcript files (discover() only lists and stats).
  *  - Deny rules always win over allow rules: isAllowedPath() starts with isDeniedPath().
@@ -100,6 +101,13 @@ const RULES = {
     const base = path.basename(p).toLowerCase();
     if (base.endsWith('.lock.json') || base.startsWith('.')) return false;
     return ext(p) === '.json' || ext(p) === '.jsonl';
+  },
+  // Not an adapter: core/limits.js reads exactly ONE file, ~/.claude.json, for the cached plan-usage
+  // reading (cachedUsageUtilization) and the rate-limit tier, and drops every other key at once. The
+  // tailer's guard only consults adapter ids, so transcripts can never be read under this id, and a
+  // symlinked ~/.claude.json that points anywhere but itself is refused.
+  'claude-account'(p, home) {
+    return p === path.join(home, '.claude.json');
   },
   agy(p, home) {
     // v1 is mtime-only: this allows stat() of presence markers. No adapter opens these files.
@@ -236,6 +244,9 @@ const ROOT_DIRS = {
   codex: [['.codex', 'sessions'], ['.codex', 'archived_sessions']],
   vibe: [['.vibe', 'logs', 'session']],
   agy: [['.gemini', 'antigravity', 'conversations'], ['.gemini', 'antigravity', 'brain']],
+  // home itself: lets a symlinked HOME resolve, while a symlinked .claude.json pointing at any other
+  // file still fails the rule after mapping back.
+  'claude-account': [[]],
 };
 
 /**
@@ -293,6 +304,52 @@ export function assertReadable(adapterId, p, env) {
     const err = new Error(`kulis: read denied for ${adapterId}:${name}`);
     err.code = 'KULIS_DENIED';
     throw err;
+  }
+}
+
+// ---------------------------------------------------------------- kulis' own state (the ONLY write target)
+
+/** Kulis' private state directory: <home>/.config/kulis. Everything Kulis writes lives directly inside it. */
+export function kulisStateDir(home) {
+  return path.join(path.resolve(home), '.config', 'kulis');
+}
+
+/** Agent data dirs Kulis must never write into (relative to home). */
+const AGENT_DIRS = [['.claude'], ['.omp'], ['.gemini'], ['.codex'], ['.vibe'], ['.claude.json']];
+
+/**
+ * Throws Error{code:'KULIS_DENIED'} unless `p` is a plain file name directly inside kulisStateDir(home),
+ * the directory is not a symlink, and neither it nor `p` resolves into an agent data dir. Pure check plus
+ * lstat/realpath; never creates anything. Every write in src/ must call this first (repo-guard enforces it).
+ */
+export function assertKulisWritable(p, home) {
+  const deny = (why) => {
+    const err = new Error(`kulis: write denied (${why}): ${typeof p === 'string' ? path.basename(p) : String(p)}`);
+    err.code = 'KULIS_DENIED';
+    throw err;
+  };
+  if (typeof p !== 'string' || !p || p.includes('\0') || typeof home !== 'string' || !home) deny('bad path');
+  const dir = kulisStateDir(home);
+  const abs = path.resolve(p);
+  if (path.dirname(abs) !== dir) deny('outside state dir');
+  const homeAbs = path.resolve(home);
+  const inAgentDir = (x) => AGENT_DIRS.some((parts) => { const d = path.join(homeAbs, ...parts); return x === d || isInside(d, x); });
+  if (inAgentDir(abs)) deny('agent dir');
+  try {
+    const st = fs.lstatSync(dir);
+    if (st.isSymbolicLink() || !st.isDirectory()) deny('state dir is not a plain directory');
+    const real = fs.realpathSync(dir);
+    let realHome = homeAbs;
+    try { realHome = fs.realpathSync(homeAbs); } catch { /* keep lexical */ }
+    if (AGENT_DIRS.some((parts) => { const d = path.join(realHome, ...parts); return real === d || isInside(d, real); })) deny('agent dir');
+  } catch (e) {
+    if (e && e.code === 'KULIS_DENIED') throw e;
+    /* missing dir: the caller creates it, then calls again */
+  }
+  try {
+    if (fs.lstatSync(abs).isSymbolicLink()) deny('symlink');
+  } catch (e) {
+    if (e && e.code === 'KULIS_DENIED') throw e;
   }
 }
 
@@ -494,4 +551,88 @@ export function dirExists(p) {
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------- agent CLI spawn detection
+
+/** Command name -> harness id for agent CLIs that another agent may start from its shell tool. */
+const AGENT_CLIS = {
+  omp: 'omp', agy: 'agy', codex: 'codex', claude: 'claude', gemini: 'gemini', vibe: 'vibe', opencode: 'opencode',
+  goose: 'goose', amp: 'amp', qwen: 'qwen', droid: 'droid', pi: 'pi', kit: 'kit', copilot: 'copilot',
+};
+// A command word: at the start, or after ; & | ( ` newline, optionally behind do/then/else and wrappers such as
+// `timeout 200`, `nohup`, `env A=b`, and optionally with a directory prefix (/opt/bin/omp). Generic option
+// wrappers (`command -v codex`, `type -p x`) are NOT skipped: they only look the binary up. The word must be
+// followed by whitespace: a bare `omp` is an interactive start the user sees anyway, and `omp.json` / `ompx`
+// are not agent runs. The argument tail is a lookahead so it never swallows the next command of the same line.
+// It runs on text where heredoc bodies are removed and quoted strings are blanked (see maskShell), so prose
+// that merely starts with an agent name ("claude fixed ...", "omp is great") is never in command position.
+const SPAWN_RE = /(?:^|[;&|(`\n])[ \t]*(?:(?:do|then|else|nohup|time|exec|caffeinate(?:[ \t]+-\w+)*|sudo|xargs|timeout[ \t]+\S+|env|\w+=\S+)[ \t]+)*(?:[\w.~-]*\/)*([a-z]+)(?=[ \t])(?=([^;&|\n]{0,300}))/g;
+// A run-style invocation: print/prompt flag, an exec/run subcommand, or a prompt as the first argument.
+// Everything else (`omp --version`, `claude mcp list`, `codex login`, a bare `gemini --help`) starts nothing.
+const RUN_STYLE = /(?:^|\s)(?:-p|--print|--prompt|-x|--execute)(?=[\s=]|$)|^(?:\s+-[\w-]+(?:=\S+)?)*\s+(?:exec|run|e)(?=\s|$)|^\s+["']/;
+// Runs that persist no session (omp -p --no-session, codex exec --ephemeral): a hint for them could only
+// ever adopt an unrelated session, so they are not reported.
+const NO_SESSION = /\s--(?:no-session|ephemeral)\b/;
+
+/**
+ * Prepare a shell command for command-position matching: join `\` line continuations, drop heredoc bodies
+ * (everything between `<<TAG` and the line that is TAG) and blank the contents of '...' and "..." strings.
+ * `$(...)` inside double quotes stays visible because it really runs. Pure and bounded; a best-effort scan,
+ * not a shell parser (an unbalanced quote simply blanks to the end).
+ */
+function maskShell(text) {
+  const lines = text.replace(/\\\r?\n/g, ' ').split('\n');
+  const kept = [];
+  let tag = null;
+  for (const line of lines) {
+    if (tag !== null) {
+      if (line.trim() === tag) tag = null;
+      continue;
+    }
+    kept.push(line);
+    const h = /<<(?!<)-?[ \t]*(?:'([^']+)'|"([^"]+)"|([\w.-]+))/.exec(line);
+    if (h) tag = h[1] ?? h[2] ?? h[3];
+  }
+  const src = kept.join('\n');
+  let out = '';
+  let q = null; // null | "'" | '"'
+  let depth = 0; // inside "$( ... )" within a double quote
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (q === null) {
+      if (c === '\\') { out += ' '; i++; continue; }
+      if (c === "'" || c === '"') { q = c; out += c; continue; }
+      out += c;
+    } else if (q === "'") {
+      if (c === "'") { q = null; out += c; } else out += c === '\n' ? ' ' : '_';
+    } else if (depth > 0) {
+      if (c === '(') depth++;
+      else if (c === ')') depth--;
+      out += c;
+    } else if (c === '\\') { out += '__'; i++; }
+    else if (c === '$' && src[i + 1] === '(') { depth = 1; out += '$('; i++; }
+    else if (c === '"') { q = null; out += c; }
+    else out += c === '\n' ? ' ' : '_';
+  }
+  return out;
+}
+
+/**
+ * Harness ids of the agent CLIs a shell command starts, one entry per invocation (max 8).
+ * Used to link a session to the agent that launched it: such children are separate top-level sessions on
+ * disk with no recorded parent. Pure, never throws; housekeeping calls (`omp --version`), lookups
+ * (`command -v codex`), prose (commit messages, heredoc bodies) and --no-session runs are ignored.
+ */
+export function spawnedHarnesses(command) {
+  const out = [];
+  if (typeof command !== 'string' || !command) return out;
+  const text = maskShell(command.length > 20000 ? command.slice(0, 20000) : command);
+  SPAWN_RE.lastIndex = 0;
+  let m;
+  while ((m = SPAWN_RE.exec(text)) && out.length < 8) {
+    const h = AGENT_CLIS[m[1]];
+    if (h && RUN_STYLE.test(m[2]) && !NO_SESSION.test(m[2])) out.push(h);
+  }
+  return out;
 }

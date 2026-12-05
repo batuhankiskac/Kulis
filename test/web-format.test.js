@@ -46,7 +46,7 @@ test('AC17 fmtAgo is relative and tolerates a fixed clock', () => {
   for (const bad of [undefined, null, NaN]) assert.equal(typeof fmtAgo(bad, now), 'string');
 });
 
-const webFiles = ['index.html', 'styles.css', 'app.js', 'stage.js', 'views/sessions.js', 'views/stats.js', 'views/records.js', 'views/health.js', 'lib/charts.js', 'lib/format.js', 'lib/toast.js', 'lib/sound.js'];
+const webFiles = ['index.html', 'styles.css', 'app.js', 'stage.js', 'views/sessions.js', 'views/stats.js', 'views/records.js', 'views/health.js', 'lib/charts.js', 'lib/format.js', 'lib/toast.js', 'lib/sound.js', 'lib/attention.js', 'lib/limits.js', 'lib/timeline.js', 'views/limits.js', 'views/timeline.js', 'views/weekly.js'];
 
 test('AC17 all web files exist', () => {
   for (const f of webFiles) assert.ok(existsSync(join(repo, 'web', f)), `web/${f}`);

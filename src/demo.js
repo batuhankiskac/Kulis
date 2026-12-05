@@ -14,6 +14,12 @@
  *  - liveHints (optional Map-like): demo sets {pidAlive:true, registryStatus:'busy'|'waiting'} for live
  *    sessions and deletes the entry when a session ends, so the store's liveness sees them as alive.
  *  - Events are NormalizedEvents (see docs/ADAPTERS.md). Keys are deterministic per session + counter.
+ *  - The opening scene also contains three "needs you" sessions (backdated, then quiet) so every attention
+ *    kind is visible at once: an omp agent waiting for tool approval ('permission'), a codex agent quiet
+ *    on a tool call ('tool-quiet') and a claude agent that went silent mid-turn ('stalled'). 'input' comes
+ *    from the periodic registry 'waiting' toggles of live roots.
+ *  - limits(at) returns a synthetic /api/limits payload (fictional plans and percentages that drift slowly
+ *    with the clock) so the limits UI can be built and screenshotted without real accounts.
  */
 
 const MIN = 60000;
@@ -124,6 +130,9 @@ function sessionEmitter(spec) {
       return { ...common('tool', ts), tool: { name, summary } };
     },
     message: (ts, rng) => ({ ...common('message', ts), text: rng.pick(SNIPPETS) }),
+    say: (ts, text, role = 'assistant') => ({ ...common('message', ts), role, text }),
+    call: (ts, name, summary) => ({ ...common('tool', ts), tool: { name, summary } }),
+    progress: (ts, started) => ({ ...common('progress', ts), ...(started ? { toolStarted: true } : {}) }),
     end: (ts) => ({ ...common('end', ts), stopReason: 'end_turn' }),
   };
 }
@@ -295,6 +304,28 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
   // so a restart never stacks a second scene on top of the sessions the first start() created.
   let spawned = false;
 
+  /** Backdated sessions that sit in each attention state (see header). They stay quiet on purpose. */
+  function attentionScene(evs) {
+    const ts = now();
+    const perm = makeSpec(rng, 'omp');
+    const pe = sessionEmitter(perm);
+    evs.push(pe.session(ts - 120_000), pe.title(ts - 119_000), pe.usage(ts - 100_000, makeTokens(rng, perm)));
+    evs.push(pe.call(ts - 95_000, 'read', 'src/routes/orders.ts'), pe.progress(ts - 94_000, true), pe.progress(ts - 93_000, false));
+    evs.push(pe.usage(ts - 62_000, makeTokens(rng, perm)), pe.call(ts - 61_000, 'bash', 'git push origin feature/csv-export'));
+    setHint(perm.id, 'busy');
+
+    const quiet = makeSpec(rng, 'codex');
+    const qe = sessionEmitter(quiet);
+    evs.push(qe.session(ts - 150_000), qe.title(ts - 149_000), qe.usage(ts - 80_000, makeTokens(rng, quiet)), qe.call(ts - 75_000, 'shell', 'npm run build'));
+    setHint(quiet.id, 'busy');
+
+    const stall = makeSpec(rng, 'claude');
+    const se = sessionEmitter(stall);
+    evs.push(se.session(ts - 16 * MIN), se.title(ts - 16 * MIN + 1000), se.usage(ts - 15 * MIN, makeTokens(rng, stall)));
+    evs.push(se.say(ts - 12 * MIN, 'Also cover the refund path, please.', 'user'));
+    setHint(stall.id, 'busy');
+  }
+
   function start() {
     if (timer) return;
     if (!spawned) {
@@ -305,6 +336,7 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
       spawn('omp-nim', evs);
       spawn('codex', evs);
       spawn('vibe', evs);
+      attentionScene(evs);
       emit(evs);
     }
     timer = setInterval(step, intervalMs);
@@ -316,5 +348,48 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     timer = null;
   }
 
-  return { history, start, stop };
+  /** Synthetic /api/limits payload: fictional but plausible, deterministic in (t0, at). */
+  function limits(at = now()) {
+    const mins = Math.max(0, (at - t0) / MIN);
+    const wave = (period, amp) => amp * Math.sin((mins / period) * 2 * Math.PI);
+    const fiveStart = Math.floor(t0 / HOUR) * HOUR - 2 * HOUR;
+    let fiveReset = fiveStart + 5 * HOUR;
+    while (fiveReset <= at) fiveReset += 5 * HOUR;
+    const fivePct = Math.round(Math.min(96, 31 + mins * 0.15) * 10) / 10;
+    const weekReset = Math.floor(t0 / DAY) * DAY + 3 * DAY + 8 * HOUR;
+    const weekPct = Math.round(Math.min(99, 57.5 + mins * 0.02) * 10) / 10;
+    const proj = (pct, perHour, reset) => {
+      const fullAt = Math.round(at + ((100 - pct) / perHour) * HOUR);
+      return { pctPerHour: perHour, fullAt: fullAt < reset ? fullAt : null };
+    };
+    return {
+      generatedAt: at,
+      providers: [
+        {
+          id: 'claude', label: 'Claude', plan: { name: 'Max 5x', monthlyUsd: 100 }, source: 'estimate', asOf: t0 - 2 * DAY - 3 * HOUR,
+          note: 'Estimated from local Claude Code usage; last official reading 2 d ago',
+          windows: [
+            { id: 'five_hour', label: '5-hour', usedPct: fivePct, estimated: true, resetsAt: fiveReset, windowMs: 5 * HOUR, projection: proj(fivePct, 9, fiveReset), localUsd: Math.round((fivePct * 0.42) * 100) / 100 },
+            { id: 'seven_day', label: 'Weekly', usedPct: weekPct, estimated: true, resetsAt: weekReset, windowMs: 7 * DAY, projection: proj(weekPct, 1.2, weekReset), localUsd: Math.round((weekPct * 3.9) * 100) / 100 },
+          ],
+          rates: [], value: { apiEquivalentUsd30d: 1184.37, planUsd: 100 },
+        },
+        {
+          id: 'codex', label: 'Codex', plan: { name: 'Plus', monthlyUsd: 20 }, source: 'transcript', asOf: at - 7 * MIN, note: null,
+          windows: [
+            { id: 'primary', label: '5-hour', usedPct: 22, estimated: false, resetsAt: t0 + 3 * HOUR, windowMs: 5 * HOUR, projection: { pctPerHour: 4.5, fullAt: null }, localUsd: 3.81 },
+            { id: 'secondary', label: 'Weekly', usedPct: 41, estimated: false, resetsAt: t0 + 4 * DAY, windowMs: 7 * DAY, projection: null, localUsd: 27.4 },
+          ],
+          rates: [], value: { apiEquivalentUsd30d: 86.2, planUsd: 20 },
+        },
+        {
+          id: 'nvidia-nim', label: 'NVIDIA NIM', plan: null, source: 'local', asOf: at, note: 'free tier: 40 requests per minute per API key',
+          windows: [], rates: [{ id: 'rpm', label: 'Requests / min', used: Math.max(0, Math.round(14 + wave(3, 9))), cap: 40, windowMs: MIN }], value: null,
+        },
+        { id: 'agy', label: 'Antigravity', plan: null, source: 'none', asOf: null, note: 'no local limit data', windows: [], rates: [], value: null },
+      ],
+    };
+  }
+
+  return { history, start, stop, limits };
 }

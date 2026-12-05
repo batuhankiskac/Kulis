@@ -3,6 +3,8 @@
 // position, hover and expanded state survive SSE patches); all text via textContent; read-only.
 import { el, harnessChip, costChip } from '../lib/charts.js';
 import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel } from '../lib/format.js';
+import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence } from '../lib/attention.js';
+import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.js';
 
 const ROOT_LIMIT = 150;
 const totalTok = (t) => (t?.in ?? 0) + (t?.out ?? 0) + (t?.cacheRead ?? 0) + (t?.cacheWrite ?? 0);
@@ -53,7 +55,8 @@ export function createSessionsView(root, { select, getSessions }) {
     const subtreeOk = (s) => (state.filter === 'all' ? true : state.filter === 'active' ? isActive(s) : !isActive(s)) && match(s);
     const treeOk = (s) => subtreeOk(s) || (byParent.get(s.id) ?? []).some(treeOk);
     const rank = { running: 0, waiting: 1, idle: 2, finished: 3 };
-    const sortFn = (a, b) => (rank[a.status] - rank[b.status]) || (b.lastActivityAt - a.lastActivityAt);
+    // Sessions that need the human float to the top of their status group.
+    const sortFn = (a, b) => (needsUser(b) - needsUser(a)) || (rank[a.status] - rank[b.status]) || (b.lastActivityAt - a.lastActivityAt);
     const vis = roots.filter(treeOk).sort(sortFn);
     state.total = vis.length;
     const out = [];
@@ -72,7 +75,8 @@ export function createSessionsView(root, { select, getSessions }) {
   }
 
   function paint(tr, { s, depth, kids }, now) {
-    const sig = [s.status, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, depth, kids, collapsed.has(s.id), Math.floor(now / 1000)].join('|');
+    const ak = attentionKind(s);
+    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, depth, kids, collapsed.has(s.id), Math.floor(now / 1000)].join('|');
     if (tr._sig === sig) return;
     const fresh = tr._sig !== undefined && tr._lastAct !== s.lastActivityAt;
     tr._sig = sig; tr._lastAct = s.lastActivityAt;
@@ -82,7 +86,7 @@ export function createSessionsView(root, { select, getSessions }) {
     name.style.paddingLeft = depth * 22 + 'px';
     const caret = el('span', 'caret' + (kids ? ' has' : ''), kids ? (collapsed.has(s.id) ? '▸' : '▾') : '');
     if (kids) caret.addEventListener('click', (ev) => { ev.stopPropagation(); collapsed.has(s.id) ? collapsed.delete(s.id) : collapsed.add(s.id); render(); });
-    const dot = el('span', `dot s-${s.status}`); dot.title = s.status;
+    const dot = el('span', `dot s-${s.status}${needsUser(s) ? ' needs' : ''}`); dot.title = needsUser(s) ? attentionShort(s) : s.status;
     const t = el('span', 't', s.title || s.project || s.id.slice(0, 8));
     name.append(caret, dot, t);
     if (kids) name.append(el('span', 'sub', `${kids} sub`));
@@ -90,7 +94,13 @@ export function createSessionsView(root, { select, getSessions }) {
     td[0].replaceChildren(name);
     td[1].replaceChildren(harnessChip(s.harness));
     td[2].textContent = s.model ? shortModel(s.model) : '—'; td[2].title = [s.provider, s.model].filter(Boolean).join(' / ');
-    td[3].className = 'act-cell'; td[3].textContent = actText(s) || s.project || '';
+    td[3].className = 'act-cell';
+    if (ak && ak !== 'tool-quiet') {
+      // Why it needs you, and for how long: a lit lamp plus plain words, in place of the last activity line.
+      const w = el('span', `attn attn-${ak}`); w.append(el('span', '', attentionShort(s)));
+      const dur = attentionFor(s, now); if (dur) w.append(el('small', '', dur));
+      td[3].replaceChildren(w); td[3].title = attentionSentence(s, now);
+    } else { td[3].textContent = (ak === 'tool-quiet' ? `${attentionShort(s)} · ` : '') + (actText(s) || s.project || ''); td[3].title = ak ? attentionSentence(s, now) : ''; }
     td[4].className = 'num'; td[4].textContent = fmtDuration((s.status === 'finished' ? s.lastActivityAt : now) - s.startedAt);
     td[5].className = 'num'; td[5].textContent = fmtTokens(totalTok(s.tokens));
     td[6].replaceChildren(costChip(s.cost));
@@ -130,7 +140,28 @@ export function createSessionsView(root, { select, getSessions }) {
 // ---- drawer -----------------------------------------------------------------------------------
 export function createDrawer(root, { getSession, select }) {
   let openId = null;
-  const close = () => { openId = null; root.classList.remove('open'); root.setAttribute('aria-hidden', 'true'); };
+  // Timeline detail from GET /api/session. null = not loaded or endpoint missing (falls back to s.activity).
+  let detail = null, detailId = null, pollTimer = 0, missing = false;
+  // Per-open token: every open()/close() bumps it, so a fetch still in flight from an earlier open (even of the
+  // same session) ends its polling chain instead of running next to the new one.
+  let gen = 0;
+  const close = () => { gen++; openId = null; detail = null; detailId = null; clearTimeout(pollTimer); root.classList.remove('open'); root.setAttribute('aria-hidden', 'true'); };
+
+  async function loadDetail(id, tok) {
+    clearTimeout(pollTimer);
+    if (openId !== id || tok !== gen) return;
+    if (!document.hidden) {
+      let d = null;
+      try {
+        const r = await fetch(`/api/session?id=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
+        if (r.ok) d = await r.json(); else missing = r.status === 404 || r.status === 501;
+      } catch { /* offline or server restarting: keep what we have */ }
+      if (openId !== id || tok !== gen) return; // the user moved on (or reopened) while the request was in flight
+      if (d && Array.isArray(d.timeline)) { detail = d; detailId = id; missing = false; render(); }
+    }
+    // Keep polling while the drawer stays open; much slower when the endpoint is not there.
+    pollTimer = setTimeout(() => loadDetail(id, tok), missing ? 30000 : 4000);
+  }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 
   function render() {
@@ -142,6 +173,8 @@ export function createDrawer(root, { getSession, select }) {
     root.append(x, el('h2', '', s.title || s.project || s.id));
     const head = el('div', 'row'); head.append(harnessChip(s.harness), el('span', `chip-status s-${s.status}`, `● ${s.status}`), costChip(s.cost));
     root.append(head);
+    const ak = attentionKind(s);
+    if (ak) root.append(el('div', `attn-banner attn-${ak}`, attentionSentence(s, now)));
     const kv = el('dl', 'kv');
     const add = (k, v) => { if (v === null || v === undefined || v === '') return; kv.append(el('dt', '', k), el('dd', '', v)); };
     add('Project', s.project);
@@ -174,17 +207,31 @@ export function createDrawer(root, { getSession, select }) {
       for (const cid of s.children.slice(0, 40)) { const cs = getSession(cid); const li = el('li'); const b = el('button', 'link', `${cs ? (cs.title || shortModel(cs.model)) : cid.slice(0, 8)} · ${cs?.status ?? ''}`); b.type = 'button'; b.addEventListener('click', () => select(cid)); li.append(b); ul.append(li); }
       root.append(ul);
     }
-    root.append(el('div', 'section-title', 'Recent activity'));
-    const ul = el('ul', 'actlist');
-    const acts = [...(s.activity ?? [])].sort((a, b) => b.ts - a.ts);
-    for (const a of acts) { const li = el('li'); li.append(el('b', '', a.type), document.createTextNode(`${fmtAgo(a.ts, now)}  ${a.text ?? ''}`)); ul.append(li); }
-    if (!acts.length) ul.append(el('li', '', 'No activity recorded yet.'));
-    root.append(ul);
+    const lanes = laneChart(s, getSession, select, now);
+    if (lanes) {
+      root.append(el('div', 'section-title', 'Subagent lanes'), lanes);
+      if (Number(lanes.dataset.hidden) > 0) root.append(el('div', 'sub', `${lanes.dataset.hidden} more subagents not shown.`));
+    }
+    if (detail && detailId === s.id) {
+      root.append(el('div', 'section-title', 'Timeline'));
+      const pn = pendingNote(detail, now); if (pn) root.append(pn);
+      root.append(timelineChart(detail, s, now));
+      const key = el('div', 'tl-key');
+      for (const [c, l] of [['tl-k-user', 'you'], ['tl-k-msg', 'agent message'], ['tl-k-tool', 'tool call'], ['tl-k-gap', 'quiet stretch']]) { const sp = el('span'); sp.append(el('i', c), document.createTextNode(l)); key.append(sp); }
+      root.append(key, timelineList(detail, now));
+    } else {
+      root.append(el('div', 'section-title', 'Recent activity'));
+      const ul = el('ul', 'actlist');
+      const acts = [...(s.activity ?? [])].sort((a, b) => b.ts - a.ts);
+      for (const a of acts) { const li = el('li'); li.append(el('b', '', a.type), document.createTextNode(`${fmtAgo(a.ts, now)}  ${a.text ?? ''}`)); ul.append(li); }
+      if (!acts.length) ul.append(el('li', '', 'No activity recorded yet.'));
+      root.append(ul);
+    }
     root.append(el('div', 'note', `Source: ${hLabel(s.harness)}. Kulis is read-only; it cannot stop or message this session.`));
   }
 
   return {
-    open(id) { openId = id; root.classList.add('open'); root.setAttribute('aria-hidden', 'false'); render(); },
+    open(id) { if (id !== openId) { detail = null; detailId = null; } openId = id; const tok = ++gen; root.classList.add('open'); root.setAttribute('aria-hidden', 'false'); render(); loadDetail(id, tok); },
     close,
     update() { if (openId) render(); },
     get id() { return openId; },

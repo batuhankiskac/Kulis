@@ -47,12 +47,31 @@ export default {
   agentId?,
   ts,                  // epoch milliseconds
   type,                // 'session'|'usage'|'tool'|'message'|'title'|'model'|'end'
+                       // |'progress'|'exit'|'spawn'|'limits' (optional, see below)
   cwd?, model?, provider?, title?,
   tokens?: {in, out, cacheRead, cacheWrite},
   reportedCost?,       // USD the harness itself recorded (counts as billed for paid providers only)
-  stopReason?, tool?: {name, summary}, text?   // text is at most 160 chars
+  stopReason?, tool?: {name, summary}, text?,  // text is at most 160 chars
+  role?,               // 'user'|'assistant' on message events
+  toolStarted?, heartbeat?, callId?, spawn?: {harness}, limits?
 }
 ```
+
+Optional event types that sharpen the live view (emit them only when the format really records them):
+
+* `progress`: a tool result or progress line. It clears the "quiet on a tool call" state. Set
+  `toolStarted: true` only when the record proves the tool began executing (not hook progress that runs
+  before an approval prompt); a harness that emits these can show "waiting for approval" (the store only
+  derives `permission` for harnesses whose start markers it trusts: omp). `heartbeat: true` is life only: it
+  keeps the pending call. Put the call id in `callId` on `tool` and on `progress` events so parallel calls are
+  tracked one by one; without it the store falls back to one slot holding the newest call.
+* `exit`: the harness wrote its own process-exit marker. The session finishes after the 20 s grace
+  window instead of after `--finish-ms`.
+* `spawn: {harness}`: a shell tool call started another agent CLI (`safe.spawnedHarnesses(command)`).
+  The store links the next parentless session of that harness (within 2 minutes, preferring one in the
+  spawner's cwd) as an inferred child. Only run-style invocations count (`omp -p`, `codex exec`, a prompt
+  argument); lookups, quoted text and heredoc bodies do not.
+* `limits`: an official plan-usage reading (Codex `rate_limits`), consumed by `core/limits.js`.
 
 ### The key invariant
 

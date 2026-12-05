@@ -21,6 +21,15 @@
  *        bestCacheHit{rate,key,...} (per call: cacheRead/(in+cacheRead+cacheWrite)), nightOwlHour = busiest
  *        hour within 00-05 local (number | null). Missing records are null.
  *  - null apiEquivalentUsd / billedUsd count as 0 in sums. USD outputs are rounded to 1e-9.
+ *  - history: {firstDay:'YYYY-MM-DD'|null, days:number} = first local day with any data and the number of
+ *    distinct local days with data (archive + live).
+ *  - ARCHIVE MERGE (persistent history, see core/history.js): loadArchive() supplies per (local day,
+ *    harness) cells {calls, tokens, roots, agents, buckets}. For every (day, harness) exactly ONE source is
+ *    used: the archive cell only when it is strictly richer than the live data for that cell, compared as
+ *    (calls, tokens, agents) lexicographically; ties go to live (fresher). The two are never added, so a
+ *    rescan of the same 30 days can never double count, and a harness that deleted old transcripts (live
+ *    cell poorer or empty) falls back to the archive. Records are best-ever: max(archive record, live).
+ *    exportArchive() returns the merged (effective) cells + records, which is what gets persisted.
  *  - Pure in-memory; no I/O.
  */
 
@@ -38,12 +47,18 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   const weekdayOf = (day) => (((day + 4) % 7) + 7) % 7; // 1970-01-01 was a Thursday
   const dayLabel = (day) => new Date(day * DAY).toISOString().slice(0, 10);
 
+  const labelDay = (label) => Math.floor(Date.parse(`${label}T00:00:00Z`) / DAY);
+
   const buckets = new Map();
   const calls = new Map();
   const sessions = new Map();
+  /** @type {Map<string, {day:number, harness:string, calls:number, tokens:number, roots:number, agents:number, buckets:object[]}>} */
+  let archive = new Map();
+  let archiveRecords = {};
   let anon = 0;
   let version = 0;
   let cache = { version: -1 };
+  let effCache = { version: -1 };
 
   function bucketAdd(rec, sign) {
     const bk = `${rec.day}|${rec.hour}|${rec.harness}|${rec.provider}|${rec.model}|${rec.project}`;
@@ -115,40 +130,84 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   }
   const finish = (a) => ({ ...a, apiEquivalentUsd: r9(a.apiEquivalentUsd), billedUsd: r9(a.billedUsd) });
 
-  function sessionCounts(harness, minDay, maxDay) {
+  const startOf = (x) => (Number.isFinite(x.startedAt) ? x.startedAt : x.lastActivityAt);
+
+  /**
+   * Effective data after the archive merge (see header): buckets[] and per (day, harness) session counts.
+   * Cached per version; loadArchive() and every live change bump the version.
+   */
+  function effective() {
+    if (effCache.version === version) return effCache;
+    const live = new Map(); // day|harness -> {calls, tokens, roots, agents}
+    const cell = (day, harness) => {
+      const k = `${day}|${harness}`;
+      let c = live.get(k);
+      if (!c) live.set(k, (c = { day, harness, calls: 0, tokens: 0, roots: 0, agents: 0 }));
+      return c;
+    };
+    for (const b of buckets.values()) {
+      const c = cell(b.day, b.harness);
+      c.calls += b.calls;
+      c.tokens += b.in + b.out + b.cacheRead + b.cacheWrite;
+    }
+    let undated = { roots: 0, agents: 0 };
+    for (const x of sessions.values()) {
+      const st = startOf(x);
+      if (!Number.isFinite(st)) {
+        undated.agents++;
+        if (x.parentId == null) undated.roots++;
+        continue;
+      }
+      const c = cell(dayOf(st), x.harness ?? 'unknown');
+      c.agents++;
+      if (x.parentId == null) c.roots++;
+    }
+    const richer = (a, l) => a.calls !== l.calls ? a.calls > l.calls : a.tokens !== l.tokens ? a.tokens > l.tokens : a.agents > l.agents;
+    const fromArchive = new Set();
+    for (const [k, a] of archive) if (!live.has(k) || richer(a, live.get(k))) fromArchive.add(k);
+    const effBuckets = [];
+    for (const b of buckets.values()) if (!fromArchive.has(`${b.day}|${b.harness}`)) effBuckets.push(b);
+    const counts = new Map(); // day|harness -> {day, harness, roots, agents}
+    for (const [k, c] of live) if (!fromArchive.has(k)) counts.set(k, { day: c.day, harness: c.harness, roots: c.roots, agents: c.agents, calls: c.calls, tokens: c.tokens });
+    for (const k of fromArchive) {
+      const a = archive.get(k);
+      for (const b of a.buckets) effBuckets.push(b);
+      counts.set(k, { day: a.day, harness: a.harness, roots: a.roots, agents: a.agents, calls: a.calls, tokens: a.tokens });
+    }
+    effCache = { version, buckets: effBuckets, counts, undated, fromArchive };
+    return effCache;
+  }
+
+  function sessionCounts(eff, harness, minDay, maxDay) {
     let roots = 0;
     let agents = 0;
-    for (const x of sessions.values()) {
-      if ((x.harness ?? 'unknown') !== harness) continue;
-      const st = Number.isFinite(x.startedAt) ? x.startedAt : x.lastActivityAt;
-      if (Number.isFinite(st) && (dayOf(st) < minDay || dayOf(st) > maxDay)) continue;
-      agents++;
-      if (x.parentId == null) roots++;
+    for (const c of eff.counts.values()) {
+      if (c.harness !== harness || c.day < minDay || c.day > maxDay) continue;
+      roots += c.roots;
+      agents += c.agents;
     }
     return { sessions: roots, agents };
   }
 
   /** Same [minDay, maxDay] day window as windows.*: future-dated usage must not make `by` disagree with them. */
-  function breakdown(minDay, maxDay) {
+  function breakdown(eff, minDay, maxDay) {
     const out = {};
     for (const dim of ['model', 'provider', 'project', 'harness']) {
       const m = new Map();
-      for (const b of buckets.values()) {
+      for (const b of eff.buckets) {
         if (b.day < minDay || b.day > maxDay) continue;
         let a = m.get(b[dim]);
         if (!a) m.set(b[dim], (a = newAgg()));
         addTo(a, b);
       }
       if (dim === 'harness') {
-        for (const x of sessions.values()) {
-          const st = Number.isFinite(x.startedAt) ? x.startedAt : x.lastActivityAt;
-          if (Number.isFinite(st) && (dayOf(st) < minDay || dayOf(st) > maxDay)) continue;
-          const h = x.harness ?? 'unknown';
-          if (!m.has(h)) m.set(h, newAgg());
+        for (const c of eff.counts.values()) {
+          if (c.day < minDay || c.day > maxDay || c.agents === 0) continue;
+          if (!m.has(c.harness)) m.set(c.harness, newAgg());
         }
       }
       out[dim] = [...m.entries()]
-        .map(([name, a]) => ({ name, ...finish(a), ...(dim === 'harness' ? sessionCounts(name, minDay, maxDay) : {}) }))
+        .map(([name, a]) => ({ name, ...finish(a), ...(dim === 'harness' ? sessionCounts(eff, name, minDay, maxDay) : {}) }))
         .sort((x, y) => y.apiEquivalentUsd - x.apiEquivalentUsd || y.tokens.total - x.tokens.total || (x.name < y.name ? -1 : 1));
     }
     return out;
@@ -211,40 +270,50 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     return cache;
   }
 
+  /** Best-ever merge of one record: `metric` picks the comparable number; live wins ties (fresher ids). */
+  function best(live, old, metric) {
+    if (!old || typeof old !== 'object' || !Number.isFinite(metric(old))) return live;
+    if (!live) return old;
+    return metric(old) > metric(live) ? old : live;
+  }
+
   function compute(at = now()) {
     const today = dayOf(at);
+    const eff = effective();
     const spans = { today: 1, d7: 7, d30: 30 };
     const windows = {};
     const byWindow = {};
     for (const [name, len] of Object.entries(spans)) {
       const minDay = today - len + 1;
       const a = newAgg();
-      for (const b of buckets.values()) if (b.day >= minDay && b.day <= today) addTo(a, b);
+      for (const b of eff.buckets) if (b.day >= minDay && b.day <= today) addTo(a, b);
       let roots = 0;
       let agents = 0;
-      for (const s of sessions.values()) {
-        const d = dayOf(Number.isFinite(s.startedAt) ? s.startedAt : s.lastActivityAt);
-        if (!(d >= minDay && d <= today)) continue;
-        agents++;
-        if (s.parentId == null) roots++;
+      for (const c of eff.counts.values()) {
+        if (c.day < minDay || c.day > today) continue;
+        roots += c.roots;
+        agents += c.agents;
       }
       windows[name] = { ...finish(a), sessions: roots, agents };
-      byWindow[name] = breakdown(minDay, today);
+      byWindow[name] = breakdown(eff, minDay, today);
     }
-    let allRoots = 0;
-    for (const s of sessions.values()) if (s.parentId == null) allRoots++;
+    let allRoots = eff.undated.roots;
+    let allAgents = eff.undated.agents;
+    for (const c of eff.counts.values()) { allRoots += c.roots; allAgents += c.agents; }
 
     const heatmap = Array.from({ length: 7 }, () => new Array(24).fill(0));
     const hourTotals = new Array(24).fill(0);
     const dayTokens = new Map();
     const activeDays = new Set();
-    for (const b of buckets.values()) {
+    for (const b of eff.buckets) {
       const tok = b.in + b.out + b.cacheRead + b.cacheWrite;
       heatmap[weekdayOf(b.day)][b.hour] += tok;
       hourTotals[b.hour] += tok;
       dayTokens.set(b.day, (dayTokens.get(b.day) || 0) + tok);
       activeDays.add(b.day);
     }
+    const dataDays = new Set(activeDays);
+    for (const c of eff.counts.values()) if (c.agents > 0 || c.calls > 0) dataDays.add(c.day);
     let busiestHour = null;
     let bestH = 0;
     hourTotals.forEach((v, h) => {
@@ -265,11 +334,11 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     for (const [d, t] of dayTokens) if (t > 0 && (!mostTokensDay || t > mostTokensDay.tokens)) mostTokensDay = { day: dayLabel(d), tokens: t };
 
     const sorted = [...activeDays].sort((a, b) => a - b);
-    let best = 0;
+    let bestRun = 0;
     let run = 0;
     for (let i = 0; i < sorted.length; i++) {
       run = i > 0 && sorted[i] === sorted[i - 1] + 1 ? run + 1 : 1;
-      if (run > best) best = run;
+      if (run > bestRun) bestRun = run;
     }
     let current = 0;
     let d = activeDays.has(today) ? today : today - 1;
@@ -279,25 +348,95 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
 
     const dv = derived();
+    const ar = archiveRecords;
+    const firstDay = dataDays.size ? Math.min(...dataDays) : null;
     return {
       windows,
-      by: breakdown(-Infinity, today),
+      by: breakdown(eff, -Infinity, today),
       byWindow,
-      counts: { sessions: allRoots, agents: sessions.size },
+      counts: { sessions: allRoots, agents: allAgents },
       heatmap,
       busiestHour,
-      streak: { current, best },
+      streak: { current, best: Math.max(bestRun, Number.isFinite(ar.streakBest) ? ar.streakBest : 0) },
       records: {
-        longestSession: dv.longest,
-        biggestCall: dv.biggest,
-        mostSubagents: dv.most,
-        mostTokensDay,
-        peakParallel: dv.peak,
-        bestCacheHit: dv.bestCache,
+        longestSession: best(dv.longest, ar.longestSession, (r) => r.durationMs),
+        biggestCall: best(dv.biggest, ar.biggestCall, (r) => r.tokens),
+        mostSubagents: best(dv.most, ar.mostSubagents, (r) => r.count),
+        mostTokensDay: best(mostTokensDay, ar.mostTokensDay, (r) => r.tokens),
+        peakParallel: best(dv.peak, ar.peakParallel, (r) => r.count),
+        bestCacheHit: best(dv.bestCache, ar.bestCacheHit, (r) => r.rate),
         nightOwlHour,
       },
+      history: { firstDay: firstDay === null ? null : dayLabel(firstDay), days: dataDays.size },
     };
   }
 
-  return { addUsage, upsertSession, compute };
+  const RECORD_KEYS = ['longestSession', 'biggestCall', 'mostSubagents', 'mostTokensDay', 'peakParallel', 'bestCacheHit'];
+  const BUCKET_FIELDS = ['hour', 'provider', 'model', 'project', 'in', 'out', 'cacheRead', 'cacheWrite', 'api', 'billed', 'calls'];
+
+  /**
+   * Replace the archive (persisted history). `data` = {days:{'YYYY-MM-DD':{<harness>:{calls,tokens,roots,agents,
+   * buckets:[[hour,provider,model,project,in,out,cacheRead,cacheWrite,api,billed,calls],...]}}}, records:{...}}.
+   * Untrusted input: every number is sanitised, malformed cells are skipped, never throws.
+   */
+  function loadArchive(data) {
+    const next = new Map();
+    const fin = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+    const str = (v) => (typeof v === 'string' && v.length <= 200 ? v : 'unknown');
+    try {
+      const days = data && typeof data.days === 'object' && data.days ? data.days : {};
+      for (const [label, hs] of Object.entries(days)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(label) || !hs || typeof hs !== 'object') continue;
+        const day = labelDay(label);
+        if (!Number.isFinite(day)) continue;
+        for (const [harness, c] of Object.entries(hs)) {
+          if (!c || typeof c !== 'object' || harness.length > 64) continue;
+          const bs = [];
+          for (const row of Array.isArray(c.buckets) ? c.buckets : []) {
+            if (!Array.isArray(row) || row.length !== BUCKET_FIELDS.length) continue;
+            const hour = Number.isInteger(row[0]) && row[0] >= 0 && row[0] < 24 ? row[0] : null;
+            if (hour === null) continue;
+            bs.push({ day, hour, harness, provider: str(row[1]), model: str(row[2]), project: str(row[3]), in: fin(row[4]), out: fin(row[5]), cacheRead: fin(row[6]), cacheWrite: fin(row[7]), api: fin(row[8]), billed: fin(row[9]), calls: fin(row[10]) });
+          }
+          next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs });
+        }
+      }
+      const recs = data && data.records && typeof data.records === 'object' ? data.records : {};
+      archiveRecords = {};
+      for (const k of RECORD_KEYS) if (recs[k] && typeof recs[k] === 'object' && !Array.isArray(recs[k])) archiveRecords[k] = recs[k];
+      if (Number.isFinite(recs.streakBest)) archiveRecords.streakBest = recs.streakBest;
+    } catch {
+      /* a corrupt archive degrades to "no archive" */
+    }
+    archive = next;
+    version++;
+  }
+
+  /** The merged (effective) cells and best-ever records, in loadArchive()'s format. Newest maxDays days only. */
+  function exportArchive(at = now(), maxDays = 1100) {
+    const eff = effective();
+    const today = dayOf(at);
+    const days = {};
+    const cellOf = (day, harness) => {
+      const label = dayLabel(day);
+      const hs = (days[label] ??= {});
+      return (hs[harness] ??= { calls: 0, tokens: 0, roots: 0, agents: 0, buckets: [] });
+    };
+    for (const c of eff.counts.values()) {
+      if (c.day > today || c.day <= today - maxDays) continue;
+      const o = cellOf(c.day, c.harness);
+      o.calls = c.calls; o.tokens = c.tokens; o.roots = c.roots; o.agents = c.agents;
+    }
+    for (const b of eff.buckets) {
+      if (b.day > today || b.day <= today - maxDays) continue;
+      cellOf(b.day, b.harness).buckets.push([b.hour, b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, r9(b.api), r9(b.billed), b.calls]);
+    }
+    const r = compute(at);
+    const records = {};
+    for (const k of RECORD_KEYS) if (r.records[k]) records[k] = r.records[k];
+    records.streakBest = r.streak.best;
+    return { days, records };
+  }
+
+  return { addUsage, upsertSession, compute, loadArchive, exportArchive };
 }

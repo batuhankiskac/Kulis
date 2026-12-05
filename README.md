@@ -23,10 +23,26 @@ You just watch, which is half the fun.
   green **Billed** chip is real spend. A dashed amber **API-equiv.** chip is notional: free
   providers such as NVIDIA NIM (and flat-rate subscriptions) still show tokens and what they would
   have cost at API prices. A dotted grey **unpriced** chip means the model is not in the table; it is never shown as $0.
+* **Needs you.** Each session carries an attention state: *your turn* (a root agent ended its
+  turn), *waiting for approval* (a tool call that never started, for harnesses that record tool
+  starts), *went quiet* (a live agent silent for 10 minutes while it should be working) and the
+  softer *quiet on a tool call*. A per-session timeline (`/api/session?id=`) shows recent tool calls
+  and messages.
+* **Agents that start agents.** When an agent runs another agent CLI from its shell tool
+  (`omp -p ...`, `codex exec ...`, `claude -p ...`), the new session is linked as its inferred
+  child, and a parent stays "running" while its children work. Harness exit markers (omp) end a
+  session at once instead of after the idle timeout.
 * **Notifications.** A native macOS notification plus an in-dashboard toast (and an optional
-  chime) when an agent finishes. No startup flood, no duplicates, and bursts are batched.
+  chime) when an agent finishes or needs you. No startup flood, no duplicates, bursts are batched
+  and subagent finishes are merged into one toast.
+* **Plan limits.** Claude 5-hour and weekly usage, estimated locally and calibrated against the
+  official reading Claude Code caches in `~/.claude.json` (marked as an estimate with the age of
+  that reading, plus a projection of when the window would fill at the recent pace); Codex plan
+  windows as of its last call; requests per minute for capped free providers such as NVIDIA NIM;
+  and what 30 days of subscription use would have cost at API prices against the plan price.
 * **Stats and records.** Today, 7 and 30 day totals, breakdowns by model, provider, project and
-  harness, a weekday-by-hour heatmap, streaks and a trophy cabinet of fun records.
+  harness, a weekday-by-hour heatmap, streaks and a trophy cabinet of fun records. Kept beyond the
+  harnesses' own retention in a small local history file.
 
 ## Quickstart
 
@@ -92,10 +108,34 @@ entries are checked before the bundled ones:
 A broken override file is ignored (a warning appears on the Health page). Models that match
 nothing are listed under **Needs pricing** on the Health page.
 
+### Plan limits and plan prices
+
+`pricing/limits.json` holds plan prices (USD per month) keyed by the plan id the harness records
+(`default_claude_max_5x`, Codex `plus`, ...), request caps (`"perMinute": 40` for NVIDIA NIM) and
+which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Override or extend it in
+`~/.config/kulis/limits.json`. How the numbers are made:
+
+* **Claude** has no live local counter. Claude Code caches one official reading in `~/.claude.json`
+  and refreshes it rarely. Kulis reads only that reading and the plan tier from the file. Each new
+  reading calibrates "API-equivalent USD per 1%" from the local usage inside its window; the current
+  5-hour and weekly windows are then estimated from local usage and labelled as estimates with the
+  age of the reading. A reading whose window holds usage that is not on this disk (another machine,
+  cloud sessions, deleted transcripts) is rejected instead of producing a wild number; the view
+  then shows local USD only until a reading that this machine's transcripts cover arrives.
+* **Codex** writes the official plan windows into every rollout; they are shown as of the last call.
+* **Antigravity** keeps no local quota data, so it is listed as "no local limit data".
+
 ## Privacy and guarantees
 
 * **Read-only.** Kulis never writes to, locks or modifies anything inside an agent directory.
   SQLite databases are opened read-only and only the usage tables are queried, through an explicit allowlist.
+  From `~/.claude.json` only the cached plan-usage reading and the plan tier are kept; the rest of
+  the file is discarded on read.
+* **One file of its own.** The only file Kulis writes is `~/.config/kulis/history.json` (mode
+  0600, atomic rename): daily usage aggregates, record summaries and the limits calibration, so stats
+  survive harnesses pruning old transcripts. Per day and harness either the history or the live scan
+  is used, never both, so nothing is counted twice. Demo mode never reads or writes it; delete the
+  file to forget the history.
 * **Credentials are off limits.** Files such as `*.key`, `auth*`, `*oauth*`, `*credential*`,
   `*cache.json`, `whoami*`, `config*` and `.env*`, and any database table that looks like
   auth, credentials, tokens or keys, are refused by a central denylist, and covered by tests.
@@ -199,7 +239,8 @@ no tokens; `dev_data` events have no session id), **Kiro** (no token data, sever
 
 Kulis v0.1. Several adapters are "from docs" and wait for a real machine to confirm them (see the table above and the TODO in
 [docs/ADAPTERS.md](docs/ADAPTERS.md)). Out of scope: controlling agents, remote or multi-machine access, authentication,
-persisting its own database, and fetching live prices from the network.
+a database of its own (the history file holds daily aggregates only), and fetching live prices or
+plan usage from the network.
 
 ## License
 

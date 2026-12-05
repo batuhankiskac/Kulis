@@ -12,6 +12,9 @@ import { createSessionsView, createDrawer } from './views/sessions.js';
 import { createStatsView, tokensOf, apiOf, billedOf } from './views/stats.js';
 import { createRecordsView } from './views/records.js';
 import { createHealthView } from './views/health.js';
+import { createLimitsView } from './views/limits.js';
+import { countNeedingUser } from './lib/attention.js';
+import { mostUrgent, fmtReset } from './lib/limits.js';
 import { initToasts, toast } from './lib/toast.js';
 import { soundEnabled, setSound, chime } from './lib/sound.js';
 import { fmtUsd, fmtTokens, hColor, hLabel, HARNESS_ORDER, learnHarnesses } from './lib/format.js';
@@ -23,7 +26,7 @@ const $ = (id) => document.getElementById(id);
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 void reducedMotion; // stage.js reads the media query itself ('prefers-reduced-motion')
 
-const state = { sessions: new Map(), stats: null, health: null, pricing: null, demo: false, connected: false };
+const state = { sessions: new Map(), stats: null, health: null, pricing: null, limits: null, limitsLoaded: false, demo: false, connected: false };
 let view = 'stage';
 
 // ---- views ------------------------------------------------------------------------------------
@@ -33,6 +36,7 @@ const select = (id) => drawer.open(id);
 const stage = createStage({ canvas: $('stage'), tip: $('stage-tip'), onSelect: select });
 const views = {
   sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions }),
+  limits: createLimitsView($('view-limits')),
   stats: createStatsView($('view-stats')),
   records: createRecordsView($('view-records')),
   health: createHealthView($('view-health')),
@@ -72,22 +76,36 @@ function burn() {
 // ---- KPI strip + stage HUD -------------------------------------------------------------------------
 const kpiEls = {};
 function kpi(id, label) {
-  const d = el('div', 'kpi'); const l = el('label', '', label); const b = el('b', '', '-'); const s = el('small', '', '');
+  const d = el(id === 'limit' ? 'a' : 'div', 'kpi'); if (id === 'limit') { d.href = '#limits'; d.hidden = true; } const l = el('label', '', label); const b = el('b', '', '-'); const s = el('small', '', '');
   d.append(l, b, s); $('kpis').append(d); kpiEls[id] = { d, b, s };
 }
-for (const [id, l] of [['run', 'Playing now'], ['wait', 'Waiting on you'], ['burn', 'Burn / min'], ['tps', 'Tokens / sec'], ['tok', 'Tokens today'], ['cost', 'Today']]) kpi(id, l);
+for (const [id, l] of [['run', 'Playing now'], ['wait', 'Waiting on you'], ['burn', 'Burn / min'], ['tps', 'Tokens / sec'], ['tok', 'Tokens today'], ['cost', 'Today'], ['limit', 'Closest limit']]) kpi(id, l);
 
 function renderKpis() {
-  let running = 0, waiting = 0, total = 0;
-  for (const s of state.sessions.values()) { total++; if (s.status === 'running') running++; else if (s.status === 'waiting') waiting++; }
+  let running = 0, total = 0;
+  for (const s of state.sessions.values()) { total++; if (s.status === 'running') running++; }
+  const waiting = countNeedingUser(state.sessions);
   const b = burn();
   const today = state.stats?.windows?.today;
   kpiEls.run.b.textContent = String(running); kpiEls.run.s.textContent = `${total} sessions known`; kpiEls.run.d.classList.toggle('live-k', running > 0);
-  kpiEls.wait.b.textContent = String(waiting); kpiEls.wait.s.textContent = 'paused for input';
+  kpiEls.wait.b.textContent = String(waiting); kpiEls.wait.s.textContent = waiting ? 'need a reply or approval' : 'nothing is waiting'; kpiEls.wait.d.classList.toggle('needs-k', waiting > 0);
+  renderLimitKpi();
   kpiEls.burn.b.textContent = fmtUsd(b.api); kpiEls.burn.s.textContent = `API-equiv. · billed ${fmtUsd(b.billed)}/min`;
   kpiEls.tps.b.textContent = fmtTokens(Math.round(b.tps)); kpiEls.tps.s.textContent = 'in + out, last 30 s';
   kpiEls.tok.b.textContent = today ? fmtTokens(tokensOf(today)) : '-'; kpiEls.tok.s.textContent = 'all harnesses';
   kpiEls.cost.b.textContent = today ? fmtUsd(apiOf(today)) : '-'; kpiEls.cost.s.textContent = today ? `API-equiv. · billed ${fmtUsd(billedOf(today))}` : '';
+}
+
+// The closest limit, compactly, where the eyes already are. Hidden when no provider reports a reading.
+function renderLimitKpi() {
+  const u = mostUrgent(state.limits);
+  const k = kpiEls.limit;
+  k.d.hidden = !u;
+  if (!u) return;
+  const now = Date.now();
+  k.b.textContent = `${u.window.estimated ? '~' : ''}${Math.round(u.pct)}%`;
+  k.s.textContent = `${u.provider.label ?? u.provider.id} ${u.window.label ?? ''} · ${fmtReset(u.window.resetsAt, now)}`;
+  k.d.className = `kpi lim-k lv-${u.level}`;
 }
 
 let hudSig = '';
@@ -96,12 +114,14 @@ function renderHud() {
   let live = 0;
   for (const s of state.sessions.values()) if (s.status !== 'finished') { counts[s.harness] = (counts[s.harness] ?? 0) + 1; live++; }
   const b = burn();
-  const sig = JSON.stringify([counts, b.api.toFixed(3), b.billed.toFixed(3), b.tps.toFixed(0)]);
+  const need = countNeedingUser(state.sessions);
+  const sig = JSON.stringify([counts, need, b.api.toFixed(3), b.billed.toFixed(3), b.tps.toFixed(0)]);
   if (sig !== hudSig) {
     hudSig = sig;
     const lg = $('hud-legend'); lg.replaceChildren();
     const ids = [...new Set([...HARNESS_ORDER, ...Object.keys(counts)])].filter((h) => counts[h]);
     for (const h of ids) { const sp = el('span'); const i = el('i'); i.style.background = hColor(h); sp.append(i, document.createTextNode(`${hLabel(h)} ${counts[h]}`)); lg.append(sp); }
+    if (need) { const sp = el('span', 'hud-need'); sp.append(el('i'), document.createTextNode(`${need} need${need === 1 ? 's' : ''} you`)); lg.append(sp); }
     const hb = $('hud-burn'); hb.replaceChildren();
     const mk = (label, val, cls) => { const d = el('div'); const l = el('label', '', label); const v = el('b', cls, val); d.append(l, v); hb.append(d); };
     mk('burn · API-equiv. (notional)', `${fmtUsd(b.api)}/min`, 'chip-notional-text');
@@ -128,6 +148,7 @@ function renderNow() {
   renderKpis();
   if (view === 'stage') renderHud();
   else if (view === 'sessions') views.sessions.update();
+  else if (view === 'limits') views.limits.update({ limits: state.limits, loaded: state.limitsLoaded });
   else if (view === 'stats') views.stats.update(state.stats);
   else if (view === 'records') views.records.update(state.stats);
   else if (view === 'health') views.health.update({ health: state.health, pricing: state.pricing });
@@ -136,7 +157,7 @@ function renderNow() {
 
 function route() {
   const v = (location.hash || '#stage').slice(1);
-  view = ['stage', 'sessions', 'stats', 'records', 'health'].includes(v) ? v : 'stage';
+  view = ['stage', 'sessions', 'limits', 'stats', 'records', 'health'].includes(v) ? v : 'stage';
   for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.view === view);
   for (const s of document.querySelectorAll('.view')) s.hidden = s.id !== `view-${view}`;
   if (view === 'stage') { stage.resize(); stage.start(); } else stage.stop();
@@ -149,6 +170,7 @@ async function getJson(path) {
   try { const r = await fetch(path, { headers: { Accept: 'application/json' } }); return r.ok ? await r.json() : null; } catch { return null; }
 }
 async function refreshStats() { const s = await getJson('/api/stats'); if (s) { state.stats = s; scheduleRender(); } }
+async function refreshLimits() { const l = await getJson('/api/limits'); state.limitsLoaded = true; if (l && Array.isArray(l.providers)) state.limits = l; scheduleRender(); }
 async function refreshPricing() { const p = await getJson('/api/pricing'); if (p) { state.pricing = p; scheduleRender(); } }
 
 function setLive(on) {
@@ -173,7 +195,7 @@ function connect() {
         state.demo = !!d.snapshot?.demo;
         document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
         stage.setSessions(state.sessions);
-        refreshStats(); refreshPricing(); setLive(true);
+        refreshStats(); refreshPricing(); refreshLimits(); setLive(true);
         break;
       case 'patch': {
         const list = d.sessions ?? [];
@@ -184,7 +206,8 @@ function connect() {
       }
       case 'stats': state.stats = d; break;
       case 'health': state.health = d; learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') refreshPricing(); break;
-      case 'notify': toast(d); chime(); break;
+      case 'limits': if (d && Array.isArray(d.providers)) { state.limits = d; state.limitsLoaded = true; } break;
+      case 'notify': toast(d); if (d?.kind !== 'stalled') chime(); break;
       default: return;
     }
     scheduleRender();
@@ -200,6 +223,8 @@ paintSound();
 // ---- boot ---------------------------------------------------------------------------------------------------
 setInterval(() => { if (!document.hidden) { sampleBurn(); dirtyViews = true; scheduleRender(); } }, 1000);
 setInterval(() => { if (!document.hidden && view === 'health') refreshPricing(); }, 15000);
+// Limits also arrive over SSE; this slow poll covers a server that only answers GET /api/limits.
+setInterval(() => { if (!document.hidden) refreshLimits(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleRender(); });
 connect();
 route();

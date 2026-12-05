@@ -22,7 +22,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount } from './safe.js';
+import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount, spawnedHarnesses } from './safe.js';
 
 const ID = 'claude';
 const KNOWN_TYPES = new Set([
@@ -204,12 +204,19 @@ const adapter = {
           if (Array.isArray(m.content)) {
             for (const b of m.content) {
               if (b && b.type === 'tool_use' && typeof b.name === 'string') {
+                const tid = b.id || `${mid}:${off}`;
                 events.push({
                   ...base,
-                  key: `${ID}:${sid}:tool:${b.id || `${mid}:${off}`}`,
+                  key: `${ID}:${sid}:tool:${tid}`,
                   type: 'tool',
+                  ...(typeof b.id === 'string' && b.id ? { callId: b.id } : {}),
                   tool: { name: b.name, summary: toolSummary(b.input) },
                 });
+                // An agent CLI started from Bash (omp -p, codex exec, ...) is a separate session on disk:
+                // the spawn event lets the store adopt it as a child of this session.
+                if (b.input && typeof b.input === 'object' && typeof b.input.command === 'string') {
+                  spawnedHarnesses(b.input.command).forEach((h, i) => events.push({ ...base, key: `${ID}:${sid}:spawn:${tid}:${i}`, type: 'spawn', spawn: { harness: h } }));
+                }
               }
             }
           }
@@ -217,10 +224,28 @@ const adapter = {
           if (text) {
             events.push({ ...base, key: `${ID}:${sid}:text:${o.uuid || `${mid}:${off}`}`, type: 'message', role: 'assistant', text });
           }
+        } else if (o.type === 'progress') {
+          // bash/agent progress lines: the tool is running, so it is not waiting for an approval. Hook progress
+          // (PreToolUse hooks) runs BEFORE the permission prompt, so it proves life but not that the tool started.
+          const dt = o.data && typeof o.data === 'object' && typeof o.data.type === 'string' ? o.data.type : '';
+          // Hook progress is a pure heartbeat: it must not clear (nor start) the pending call. Real progress
+          // lines carry the tool_use id of their call in parentToolUseID.
+          const pid = typeof o.parentToolUseID === 'string' && o.parentToolUseID ? o.parentToolUseID : null;
+          events.push({ ...base, key: `${ID}:${sid}:prog:${o.uuid || `o${off}`}`, type: 'progress', ...(pid ? { callId: pid } : {}), ...(/hook/i.test(dt) ? { heartbeat: true } : { toolStarted: true }) });
         } else if (o.type === 'user') {
           if (o.isMeta) continue;
           const text = clip(textOf(o.message && o.message.content), 160);
-          if (!text || text.startsWith('<')) continue; // tool_result-only / system-injected wrappers
+          if (!text || text.startsWith('<')) {
+            // tool_result-only / system-injected wrappers: nothing to show, but a tool result proves the
+            // pending tool finished and that the session is alive.
+            const c = o.message && o.message.content;
+            // One result event per tool_result block (parallel calls come back in one record), each naming its call.
+            if (Array.isArray(c)) {
+              const rs = c.filter((b) => b && b.type === 'tool_result');
+              rs.forEach((b, i) => events.push({ ...base, key: `${ID}:${sid}:res:${o.uuid || `o${off}`}${i ? `:${i}` : ''}`, type: 'progress', ...(typeof b.tool_use_id === 'string' && b.tool_use_id ? { callId: b.tool_use_id } : {}) }));
+            }
+            continue;
+          }
           events.push({ ...base, key: `${ID}:${sid}:user:${o.uuid || `o${off}`}`, type: 'message', role: 'user', text });
           if (isSub && !fs_.titled) {
             fs_.titled = true;

@@ -4,6 +4,7 @@
 // change degrades to empty cards instead of a blank page. Read-only; text via textContent.
 import { el, barList, heatmap, donut, costChip } from '../lib/charts.js';
 import { fmtTokens, fmtUsd, hColor, hLabel } from '../lib/format.js';
+import { drawCard, cardBlob } from './weekly.js';
 
 const first = (o, ...ks) => { for (const k of ks) if (o && o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
 const n = (v) => (Number.isFinite(v) ? v : 0);
@@ -34,9 +35,42 @@ export function createStatsView(root) {
     b.addEventListener('click', () => { metric = k; for (const x of seg.children) x.classList.toggle('on', x === b); if (last) draw(last); });
     seg.append(b);
   }
-  head.append(seg, el('span', 'sub', 'API-equiv. is notional for free/subscription providers; billed is real spend.'));
+  const histNote = el('span', 'sub');
+  const cardBtn = el('button', 'icon-btn', 'Weekly card'); cardBtn.type = 'button';
+  cardBtn.title = 'Make a shareable picture of your last 7 days. No project names or paths are on it.';
+  cardBtn.addEventListener('click', () => { if (last) showCard(last); });
+  head.append(seg, cardBtn, el('span', 'sub', 'API-equiv. is notional for free/subscription providers; billed is real spend.'), histNote);
+  const cardHost = el('div'); // survives redraws: the stats payload updates every few seconds
   const body = el('div');
-  root.append(head, body);
+  root.append(head, cardHost, body);
+
+  // ---- weekly card: canvas preview, <a download> PNG link, optional clipboard copy ----------------
+  let cardUrl = null;
+  function closeCard() { if (cardUrl) URL.revokeObjectURL(cardUrl); cardUrl = null; cardHost.replaceChildren(); }
+  async function showCard(s) {
+    closeCard();
+    const panel = el('div', 'card weekly');
+    const canvas = document.createElement('canvas');
+    canvas.className = 'weekly-canvas'; canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Weekly summary card preview');
+    drawCard(canvas, s);
+    const actions = el('div', 'row weekly-actions');
+    const dl = el('a', 'icon-btn', 'Download PNG'); dl.download = `kulis-week-${new Date().toISOString().slice(0, 10)}.png`;
+    const copy = el('button', 'icon-btn', 'Copy image'); copy.type = 'button';
+    const status = el('span', 'sub', 'Counted on this machine. No project names or paths on the card.');
+    const closeBtn = el('button', 'icon-btn', 'Close'); closeBtn.type = 'button'; closeBtn.addEventListener('click', closeCard);
+    actions.append(dl, copy, closeBtn, status);
+    panel.append(el('h3', '', 'Weekly card'), canvas, actions);
+    cardHost.append(panel);
+    const blob = await cardBlob(canvas);
+    if (!blob) { dl.hidden = true; copy.hidden = true; status.textContent = 'This browser cannot save the picture. Take a screenshot of the card instead.'; return; }
+    cardUrl = URL.createObjectURL(blob); dl.href = cardUrl;
+    if (!(navigator.clipboard?.write && window.ClipboardItem)) copy.hidden = true;
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); status.textContent = 'Copied to the clipboard.'; }
+      catch { status.textContent = 'Copy is not allowed here. Use Download PNG instead.'; }
+    });
+  }
 
   function winCard(title, w) {
     const c = el('div', 'card');
@@ -64,6 +98,8 @@ export function createStatsView(root) {
 
   function draw(s) {
     body.replaceChildren();
+    const hi = s.history;
+    histNote.textContent = hi && Number.isFinite(hi.days) && hi.days > 0 ? `History: ${hi.days} day${hi.days === 1 ? '' : 's'}${hi.firstDay ? ` since ${hi.firstDay}` : ''}.` : '';
     const w = s.windows ?? {};
     const g1 = el('div', 'grid g3');
     g1.append(winCard('Today', w.today), winCard('Last 7 days', w.d7), winCard('Last 30 days', w.d30));

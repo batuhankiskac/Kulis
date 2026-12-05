@@ -125,12 +125,14 @@ export async function createServer(opts = {}) {
     try { broadcast(fn.type, payload !== undefined ? payload : await fn()); } catch { /* api failure must not kill the bus */ }
   };
   const onStats = lazy(Object.assign(() => api.stats(), { type: 'stats' }));
+  const onLimits = lazy(Object.assign(() => api.limits?.(), { type: 'limits' }));
   const onHealth = lazy(Object.assign(() => api.health(), { type: 'health' }));
   const onNotify = (n) => broadcast('notify', n);
   bus.on('patch', onPatch);
   bus.on('stats', onStats);
   bus.on('health', onHealth);
   bus.on('notify', onNotify);
+  bus.on('limits', onLimits);
 
   async function openStream(req, res) {
     res.writeHead(200, securityHeaders({
@@ -151,6 +153,10 @@ export async function createServer(opts = {}) {
     c.hb.unref?.();
     req.on('close', () => { clearInterval(c.hb); clients.delete(c); });
     writeFrame(c, 'hello', { apiVersion: API_VERSION, snapshot });
+    // Limits change slowly (frames only on change, checked every 5 s): give a new client the current state now.
+    if (typeof api.limits === 'function') {
+      try { const l = await api.limits(); if (l) writeFrame(c, 'limits', l); } catch { /* optional */ }
+    }
   }
 
   // ---- static -------------------------------------------------------------
@@ -182,11 +188,16 @@ export async function createServer(opts = {}) {
     }
   }
 
+  // A route returning null/undefined is a 404 (e.g. an unknown session id). Optional api members are
+  // only routed when the caller provides them.
   const routes = {
     '/api/snapshot': () => api.snapshot(),
     '/api/stats': () => api.stats(),
     '/api/health': () => api.health(),
     '/api/pricing': () => api.pricing(),
+    ...(api.limits ? { '/api/limits': () => api.limits() } : {}),
+    ...(api.summary ? { '/api/summary': () => api.summary() } : {}),
+    ...(api.session ? { '/api/session': (url) => api.session(url.searchParams.get('id')) } : {}),
   };
 
   async function handle(req, res) {
@@ -209,7 +220,9 @@ export async function createServer(opts = {}) {
       const fn = routes[pathname];
       if (!fn) return sendText(res, 404, 'not found', { 'Cache-Control': 'no-store' });
       try {
-        const buf = Buffer.from(JSON.stringify(await fn()));
+        const result = await fn(url);
+        if (result === null || result === undefined) return sendText(res, 404, 'not found', { 'Cache-Control': 'no-store' });
+        const buf = Buffer.from(JSON.stringify(result));
         res.writeHead(200, securityHeaders({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': buf.length, 'Cache-Control': 'no-store' }));
         res.end(req.method === 'HEAD' ? undefined : buf);
       } catch {
@@ -236,7 +249,7 @@ export async function createServer(opts = {}) {
     async close() {
       if (closed) return;
       closed = true;
-      bus.off('patch', onPatch); bus.off('stats', onStats); bus.off('health', onHealth); bus.off('notify', onNotify);
+      bus.off('patch', onPatch); bus.off('stats', onStats); bus.off('health', onHealth); bus.off('notify', onNotify); bus.off('limits', onLimits);
       if (pendingTimer) clearTimeout(pendingTimer);
       for (const c of [...clients]) { clearInterval(c.hb); try { c.res.end(); } catch { /* ignore */ } c.res.destroy(); }
       clients.clear();

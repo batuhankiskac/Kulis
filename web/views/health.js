@@ -23,6 +23,13 @@ export function createHealthView(root) {
       if (pr < 1) { top.append(el('div', '', `Indexing history… ${Math.round(pr * 100)}%`)); const p = el('div', 'progress'); const i = el('i'); i.style.width = pr * 100 + '%'; p.append(i); top.append(p); }
       else top.append(el('div', 'sub', `Index ready · up for ${fmtDuration(health.uptimeMs)} · ${health.showPaths ? 'showing full paths' : 'paths hidden (project names only)'}`));
       body.append(top);
+      if (health.history?.state === 'unusable') {
+        const hc = el('div', 'card');
+        hc.append(el('h3', '', 'History file could not be read'));
+        const h = health.history;
+        hc.append(el('div', 'note', `Reason: ${h.reason ?? 'unknown'}. ${h.savingDisabled ? 'Saving history is disabled for this run.' : h.movedTo ? `The old file was kept as ${h.movedTo} next to the new one.` : 'The old file is kept aside before the first save, never overwritten.'}`));
+        body.append(hc);
+      }
 
       body.append(el('div', 'section-title', 'Adapters'));
       const g = el('div', 'grid g3');

@@ -2,15 +2,20 @@
  * app.js - composition root. Wires adapters -> core -> server; the browser sits behind SSE.
  *
  * Invariants (for the AI maintainer):
- *  - READ-ONLY toward agent dirs: this file never writes anywhere. All transcript reads go
- *    through core/tailer (guarded by adapters/safe.assertReadable); sqlite is opened readOnly.
- *  - EVERY outbound payload (snapshot, patch, stats, health, pricing, notify) passes through
- *    the redactor (`out()` below). Never hand raw store objects to the server.
+ *  - READ-ONLY toward agent dirs: all transcript reads go through core/tailer (guarded by
+ *    adapters/safe.assertReadable); sqlite is opened readOnly. The ONLY write is core/history.js
+ *    (~/.config/kulis/history.json, atomic, 0600), never in demo mode.
+ *  - EVERY outbound payload (snapshot, patch, stats, health, pricing, notify, limits, summary, session
+ *    detail) passes through the redactor (`out()` below). Never hand raw store objects to the server.
+ *  - Usage events feed three consumers with the same key (store tokens, stats buckets, limits ledger); all
+ *    three are replace-by-key, so rescans never double count. Persisted history is merged by stats per
+ *    (local day, harness), richer source wins (see core/stats.js), never added on top.
  *  - No notification may fire before the first full scan finished (notifier.markReady) and
  *    only finishes of sessions this process saw active (transition.from !== 'idle') may notify.
  *  - Cost is computed HERE (store holds tokens only): per usage key, replace semantics, so
  *    re-applied or streaming-duplicate events never double count.
- *  - Demo mode loads no adapters, touches no home dir and starts no watcher.
+ *  - Demo mode loads no adapters, touches no home dir, starts no watcher, loads/saves no history and serves
+ *    synthetic limits (demo.limits()).
  *  - No network, no telemetry. Only child process is osascript, owned by core/notifier.
  * Side effects: starts an HTTP server on 127.0.0.1, fs watchers + timers (all released by close()).
  */
@@ -31,6 +36,8 @@ import { loadPricing, createPricer } from './core/pricing.js';
 import { createNotifier } from './core/notifier.js';
 import { createStats } from './core/stats.js';
 import { createRedactor } from './core/redact.js';
+import { createLimits, loadLimitsConfig, createClaudeAccountReader, summarizeLimits } from './core/limits.js';
+import { createHistory } from './core/history.js';
 import { createDemo } from './demo.js';
 import { createServer, API_VERSION } from './server.js';
 
@@ -58,6 +65,8 @@ export async function startApp(opts = {}) {
     finishMs,
     showPaths = false,
     pricingOverridePath,
+    limitsOverridePath,
+    history: historyEnabled = true,
     seed,
     onListening,
   } = opts;
@@ -83,6 +92,25 @@ export async function startApp(opts = {}) {
   });
   const pricer = createPricer(table);
   const notifier = createNotifier({ notify: notify && !demo });
+
+  // ---- persistent history + limits -------------------------------------------
+  // Loaded BEFORE the first scan so the archive and the calibration state are in place when usage arrives.
+  const history = !demo && historyEnabled ? createHistory({ home }) : null;
+  const saved = history ? history.load() : { stats: null, limits: null };
+  if (saved.stats) stats.loadArchive(saved.stats);
+  const limitsCfg = loadLimitsConfig({
+    bundledPath: join(REPO, 'pricing', 'limits.json'),
+    overridePath: limitsOverridePath ?? join(home, '.config', 'kulis', 'limits.json'),
+  });
+  const limits = demo ? null : createLimits({
+    config: limitsCfg,
+    state: saved.limits,
+    readClaudeAccount: createClaudeAccountReader({ home, env: { home, platform } }),
+  });
+  function saveHistory() {
+    if (!history || !ready) return false;
+    try { return history.save({ stats: stats.exportArchive(Date.now()), limits: limits.exportState() }); } catch { return false; }
+  }
 
   // ---- cost bookkeeping (replace-by-key so it is idempotent) ---------------
   /** key -> {sid, api, billed, basis} */
@@ -135,6 +163,7 @@ export async function startApp(opts = {}) {
       activity: s.activity ?? [],
       tokens: s.tokens ?? { in: 0, out: 0, cacheRead: 0, cacheWrite: 0 },
       children: s.children ?? [],
+      attention: s.attention ?? null,
       cost: costView(s.id),
     });
   }
@@ -145,7 +174,7 @@ export async function startApp(opts = {}) {
     for (const s of store.list()) {
       t.sessions += 1;
       if (s.status === 'running') t.running += 1;
-      if (s.status === 'waiting') t.waiting += 1;
+      if (s.attention && s.attention.kind !== 'tool-quiet') t.waiting += 1;
       for (const k of Object.keys(t.tokens)) t.tokens[k] += num(s.tokens?.[k]);
     }
     for (const c of costBySession.values()) { t.apiEquivalentUsd += Math.max(0, c.api); t.billedUsd += Math.max(0, c.billed); }
@@ -171,11 +200,25 @@ export async function startApp(opts = {}) {
       ready,
       demo,
       version: VERSION,
+      history: history ? history.status() : { state: 'off' },
       uptimeMs: Date.now() - startedAt,
       showPaths,
       serverTime: Date.now(),
     });
   }
+
+  /** stats.compute is the heaviest view; summary polls (menu bar) reuse a result younger than 2 s. */
+  let statsMemo = { at: -Infinity, value: null };
+  const statsNow = () => {
+    const t = Date.now();
+    if (!statsMemo.value || t - statsMemo.at > 2000) statsMemo = { at: t, value: stats.compute(t) };
+    return statsMemo.value;
+  };
+  const present = (harness) => {
+    if (!registry) return false;
+    try { return registry.health().some((h) => h.id === harness && h.state !== 'absent'); } catch { return false; }
+  };
+  const limitsNow = () => (demo ? demoRun.limits(Date.now()) : limits.compute(Date.now(), { present }));
 
   const api = {
     snapshot: () => ({
@@ -186,7 +229,28 @@ export async function startApp(opts = {}) {
       totals: out(totals()),
       health: healthView(),
     }),
-    stats: () => out({ ...stats.compute(Date.now()), generatedAt: Date.now() }),
+    stats: () => out({ ...statsNow(), generatedAt: Date.now() }),
+    limits: () => out(limitsNow()),
+    summary: () => {
+      const t = totals();
+      const attention = store.list()
+        .filter((s) => s.attention && s.attention.kind !== 'tool-quiet') // soft state: never "needs you"
+        .sort((a, b) => a.attention.since - b.attention.since)
+        .map((s) => ({ id: s.id, label: label(s.id), kind: s.attention.kind }));
+      const today = statsNow().windows.today;
+      return out({
+        running: t.running,
+        waiting: t.waiting,
+        attention,
+        today: { apiEquivalentUsd: today.apiEquivalentUsd, billedUsd: today.billedUsd, tokens: today.tokens.total },
+        limits: summarizeLimits(limitsNow()),
+      });
+    },
+    /** Detail for one session, or null (server -> 404). */
+    session: (id) => {
+      const d = typeof id === 'string' && id ? store.detail(id) : null;
+      return d ? out(d) : null;
+    },
     health: () => healthView(),
     pricing: () => out({
       updated: table.updated ?? null,
@@ -209,6 +273,7 @@ export async function startApp(opts = {}) {
     const changed = store.apply(events);
     for (const id of changed) dirty.add(id);
     for (const ev of events) {
+      if (ev.type === 'limits') { limits?.observe(ev); continue; }
       if (ev.type !== 'usage' || !ev.tokens) continue;
       const s = store.get(ev.sessionId);
       const model = ev.model ?? s?.model ?? null;
@@ -219,6 +284,7 @@ export async function startApp(opts = {}) {
         key: ev.key, ts: ev.ts, harness: ev.harness, provider, model, project: s?.project ?? '',
         tokens: ev.tokens, apiEquivalentUsd: p.apiEquivalentUsd, billedUsd: p.billedUsd,
       });
+      limits?.addUsage({ key: ev.key, ts: ev.ts, harness: ev.harness, provider, apiEquivalentUsd: p.apiEquivalentUsd });
       dirty.add(ev.sessionId);
     }
     for (const id of changed) {
@@ -259,10 +325,10 @@ export async function startApp(opts = {}) {
     // store.tick reports only 'finished' transitions, with from='idle' for sessions this process never
     // saw active (e.g. already old at startup): those must never notify.
     const finished = transitions
-      .filter((t) => t.to === 'finished' && t.from !== 'idle')
+      .filter((t) => (t.to === 'finished' && t.from !== 'idle') || t.to === 'attention')
       .map((t) => ({ ...t, label: label(t.id) }));
     // While seeding (silent) every finish is fed to the notifier BEFORE markReady so its dedupe set remembers them.
-    const seed = transitions.filter((t) => t.to === 'finished').map((t) => ({ ...t, label: label(t.id) }));
+    const seed = transitions.filter((t) => t.to === 'finished' || t.to === 'attention').map((t) => ({ ...t, label: label(t.id) }));
     const notes = notifier.observe(silent ? seed : finished) ?? [];
     for (const n of notes) bus.emit('notify', out(n));
     flushDirty();
@@ -325,7 +391,12 @@ export async function startApp(opts = {}) {
   tickOnce(true, (cfg.graceMs ?? 20000) + 1);
   ready = true;
   notifier.markReady();
-  demoRun?.start();
+  limits?.markReady(); // calibration needs the full initial scan in the ledger
+  saveHistory();
+  if (demoRun) {
+    demoRun.start();
+    tickOnce(false); // the opening scene's attention states are visible at once, not after the first timer tick
+  }
   // Clients that connected while indexing get the full session list as one patch.
   bus.emit('patch', { sessions: store.list().map(sessionView) });
   bus.emit('health', healthView());
@@ -333,6 +404,7 @@ export async function startApp(opts = {}) {
   // ---- timers ------------------------------------------------------------------
   let lastStats = '';
   let lastHealth = '';
+  let lastLimits = '';
   timers.push(setInterval(() => { if (closed) return; tickOnce(false); if (!ready) bus.emit('health', healthView()); }, 1000));
   timers.push(setInterval(() => {
     if (closed) return;
@@ -340,7 +412,14 @@ export async function startApp(opts = {}) {
     if (s !== lastStats) { lastStats = s; bus.emit('stats', api.stats()); }
     const h = JSON.stringify({ ...healthView(), uptimeMs: 0, serverTime: 0 });
     if (h !== lastHealth) { lastHealth = h; bus.emit('health', healthView()); }
+    try {
+      const l = api.limits();
+      const k = JSON.stringify({ ...l, generatedAt: 0 });
+      if (k !== lastLimits) { lastLimits = k; bus.emit('limits', l); }
+    } catch { /* limits are best-effort */ }
   }, 5000));
+  // History: persisted every 10 minutes (skipped when unchanged) and once more on close.
+  if (history) timers.push(setInterval(() => { if (!closed) saveHistory(); }, 600_000));
   for (const t of timers) t.unref?.();
 
   return {
@@ -353,6 +432,7 @@ export async function startApp(opts = {}) {
       demoRun?.stop();
       watcher?.stop();
       await scanChain.catch(() => {});
+      saveHistory();
       await server.close();
     },
   };

@@ -1,0 +1,41 @@
+{
+  "updated": "2026-12-05",
+  "_note": "Editable. Plan prices (USD per month, list price) and request caps used by the Limits view. A user copy at ~/.config/kulis/limits.json is merged on top (same keys win). 'usage' says which local usage counts toward a provider's plan windows: an entry matches when every field it names equals the usage event's harness/provider (case-insensitive). A plan id missing here is shown by its raw id with no price (add it to get the plan value). Kulis never fetches these numbers: they are local estimates and list prices only.",
+  "providers": {
+    "claude": {
+      "label": "Claude",
+      "usage": [{ "harness": "claude" }],
+      "windows": {
+        "five_hour": { "label": "5-hour", "windowMs": 18000000 },
+        "seven_day": { "label": "Weekly", "windowMs": 604800000 }
+      },
+      "plans": {
+        "default_claude_max_5x": { "name": "Max 5x", "monthlyUsd": 100 },
+        "default_claude_max_20x": { "name": "Max 20x", "monthlyUsd": 200 }
+      }
+    },
+    "codex": {
+      "label": "Codex",
+      "usage": [{ "harness": "codex" }],
+      "plans": {
+        "free": { "name": "Free", "monthlyUsd": 0 },
+        "plus": { "name": "Plus", "monthlyUsd": 20 },
+        "pro": { "name": "Pro", "monthlyUsd": 200 }
+      }
+    },
+    "agy": {
+      "label": "Antigravity",
+      "usage": [{ "harness": "agy" }],
+      "note": "no local limit data"
+    }
+  },
+  "rates": [
+    {
+      "id": "nvidia-nim",
+      "label": "NVIDIA NIM",
+      "providers": ["nvidia-nim", "nvidia", "nim"],
+      "perMinute": 40,
+      "note": "free tier: 40 requests per minute per API key"
+    }
+  ]
+}
