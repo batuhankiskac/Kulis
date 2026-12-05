@@ -80,12 +80,19 @@ test('AC16 src has no outbound network primitives', () => {
   assert.deepEqual(bad, []);
 });
 
-test('AC16 child_process is used only as execFile osascript in the notifier', () => {
+test('AC16 child_process is used only as execFile: osascript in the notifier, the window toolchain in desktop.js', () => {
   const bad = [];
   for (const f of src) {
     const c = code(f);
     const uses = /child_process/.test(c);
     if (!uses) continue;
+    if (basename(f) === 'desktop.js') {
+      // The window installer may start a fixed set of programs, always through execFile with an argument array.
+      if (/\b(spawn|spawnSync|fork|execSync|execFileSync)\s*\(/.test(c) || /\bexec\s*\(/.test(c)) bad.push(`${relative(repo, f)}: non-execFile process API`);
+      const progs = [...c.matchAll(/\bexecFile(?:Cb)?\s*\(\s*([^,)]+)/g)].map((m) => m[1].trim());
+      for (const a of progs) if (!["'swiftc'", "'iconutil'", "'open'", 'bin', 'chromium'].includes(a)) bad.push(`${relative(repo, f)}: execFile(${a})`);
+      continue;
+    }
     if (basename(f) !== 'notifier.js') { bad.push(`${relative(repo, f)}: child_process outside notifier`); continue; }
     if (/\b(spawn|spawnSync|fork|execSync|execFileSync|exec)\s*\(/.test(c.replace(/\bexecFile\s*\(/g, ''))) bad.push(`${relative(repo, f)}: non-execFile process API`);
     const calls = [...c.matchAll(/\bexecFile\s*\(\s*([^,)]+)/g)].map((m) => m[1].trim());

@@ -38,24 +38,35 @@ const views = {
   health: createHealthView($('view-health')),
 };
 
-// ---- burn rate (client-side: sample summed session cost once per second) --------------------------
-const samples = []; // {t, api, billed, tok}
+// ---- burn rate (client-side: per-session deltas, summed over the last 30 s) -----------------------
+// Invariant: only growth of a session that was already known one second ago counts. A session seen for the
+// first time contributes nothing, and finished sessions never count, so the startup backfill of history
+// (hundreds of old sessions arriving at once) cannot show up as a huge "burn per minute".
+const BURN_WINDOW_MS = 30000;
+const samples = []; // {t, api, billed, tok}: increments since the previous sample
+const prevCost = new Map(); // session id -> {api, billed, tok}
 function sampleBurn() {
-  let api = 0, billed = 0, tok = 0;
-  for (const s of state.sessions.values()) {
-    api += s.cost?.apiEquivalentUsd ?? 0; billed += s.cost?.billedUsd ?? 0;
-    tok += (s.tokens?.in ?? 0) + (s.tokens?.out ?? 0);
-  }
   const t = Date.now();
+  let api = 0, billed = 0, tok = 0;
+  const seen = new Set();
+  for (const s of state.sessions.values()) {
+    if (s.status === 'finished') continue;
+    seen.add(s.id);
+    const cur = { api: s.cost?.apiEquivalentUsd ?? 0, billed: s.cost?.billedUsd ?? 0, tok: (s.tokens?.in ?? 0) + (s.tokens?.out ?? 0) };
+    const was = prevCost.get(s.id);
+    if (was) { api += Math.max(0, cur.api - was.api); billed += Math.max(0, cur.billed - was.billed); tok += Math.max(0, cur.tok - was.tok); }
+    prevCost.set(s.id, cur);
+  }
+  for (const id of prevCost.keys()) if (!seen.has(id)) prevCost.delete(id);
   samples.push({ t, api, billed, tok });
-  while (samples.length > 2 && t - samples[0].t > 30000) samples.shift();
+  while (samples.length && t - samples[0].t > BURN_WINDOW_MS) samples.shift();
 }
 function burn() {
   if (samples.length < 2) return { api: 0, billed: 0, tps: 0 };
-  const a = samples[0], b = samples[samples.length - 1];
-  const dt = (b.t - a.t) / 1000;
-  if (dt < 2) return { api: 0, billed: 0, tps: 0 };
-  return { api: Math.max(0, ((b.api - a.api) / dt) * 60), billed: Math.max(0, ((b.billed - a.billed) / dt) * 60), tps: Math.max(0, (b.tok - a.tok) / dt) };
+  const dt = Math.max(2, (samples[samples.length - 1].t - samples[0].t) / 1000);
+  let api = 0, billed = 0, tok = 0;
+  for (const x of samples.slice(1)) { api += x.api; billed += x.billed; tok += x.tok; } // samples[0] opens the window
+  return { api: (api / dt) * 60, billed: (billed / dt) * 60, tps: tok / dt };
 }
 
 // ---- KPI strip + stage HUD -------------------------------------------------------------------------

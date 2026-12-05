@@ -33,13 +33,22 @@ You just watch, which is half the fun.
 Requirements: Node 24 or newer (developed on Node 26). No dependencies, no build step.
 
 ```sh
-npx kulis          # once published to npm
-npm start          # from a clone: serves real data on http://127.0.0.1:4317
-npm run demo       # synthetic data only: safe for screenshots and showing people
-npm test           # node --test
+npm start          # opens Kulis in its own window
 ```
 
-Open <http://127.0.0.1:4317>. Use `--port` if 4317 is taken.
+On macOS the first run builds `~/Applications/Kulis.app` (about 20 seconds, needs the Xcode command line
+tools) and opens it. After that Kulis is a normal app: open it from Spotlight, Launchpad or the Dock, no
+terminal needed. The app starts the local server when it opens and stops it when you quit.
+
+On Linux and Windows, or on a Mac without `swiftc`, `npm start` runs the server and opens a chromeless
+Chrome, Edge or Brave window on it. Without one of those it prints the address to open.
+
+```sh
+npm run serve        # server only, prints http://127.0.0.1:4317 (for a browser tab or a remote shell)
+npm run install-app  # rebuild the macOS app, for example after moving this folder
+npm run demo         # the window with synthetic data: safe for screenshots and showing people
+npm test             # node --test
+```
 
 Demo mode loads no adapters and never touches your home directory. All demo projects
 (`acme-api`, `moon-cafe`, ...) are fictional.

@@ -4,12 +4,27 @@
   "description": "Read-only backstage dashboard for AI coding agents (Claude Code, Codex, OpenCode, Gemini CLI, Goose, Cline and more).",
   "type": "module",
   "license": "MIT",
-  "bin": { "kulis": "bin/kulis.js" },
+  "bin": {
+    "kulis": "bin/kulis.js"
+  },
   "scripts": {
     "start": "node bin/kulis.js",
+    "serve": "node bin/kulis.js serve",
     "demo": "node bin/kulis.js --demo",
+    "install-app": "node bin/kulis.js install-app",
     "test": "node --test"
   },
-  "engines": { "node": ">=24" },
-  "files": ["bin", "src", "web", "pricing", "docs", "README.md", "LICENSE"]
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "bin",
+    "src",
+    "native",
+    "web",
+    "pricing",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ]
 }

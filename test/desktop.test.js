@@ -1,0 +1,56 @@
+// Unit tests for src/desktop.js pure helpers. Nothing here compiles Swift, opens a window or writes outside a temp dir.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, delimiter } from 'node:path';
+import { appPath, infoPlist, isCurrent, launchConfig, stableNodePath, findChromium, APP_NAME } from '../src/desktop.js';
+
+const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'kulis-desktop-')));
+
+test('desktop: the bundle lives in the user Applications folder under the product name', () => {
+  assert.equal(appPath(join('/', 'home', 'demo')), join('/', 'home', 'demo', 'Applications', 'Kulis.app'));
+});
+
+test('desktop: Info.plist allows loopback http only and carries a sanitised version', () => {
+  const p = infoPlist('1.2.3-beta<x>');
+  assert.match(p, /<key>NSAllowsLocalNetworking<\/key><true\/>/);
+  assert.doesNotMatch(p, /NSAllowsArbitraryLoads/);
+  assert.match(p, /<key>CFBundleShortVersionString<\/key><string>1\.2\.3<\/string>/);
+  assert.match(p, new RegExp(`<key>CFBundleExecutable</key><string>${APP_NAME}</string>`));
+});
+
+test('desktop: isCurrent is false until launch.json and the binary both exist and match', () => {
+  const dir = tmp();
+  try {
+    const bundle = join(dir, 'Kulis.app');
+    const want = launchConfig({ node: '/n', script: '/s', port: 1, version: '9', swiftSrc: join(dir, 'missing.swift') });
+    assert.equal(isCurrent(bundle, want), false);
+    mkdirSync(join(bundle, 'Contents', 'Resources'), { recursive: true });
+    writeFileSync(join(bundle, 'Contents', 'Resources', 'launch.json'), JSON.stringify(want));
+    assert.equal(isCurrent(bundle, want), false, 'stamp without a binary is not an install');
+    mkdirSync(join(bundle, 'Contents', 'MacOS'), { recursive: true });
+    writeFileSync(join(bundle, 'Contents', 'MacOS', APP_NAME), '');
+    assert.equal(isCurrent(bundle, want), true);
+    assert.equal(isCurrent(bundle, { ...want, script: '/moved' }), false, 'a moved checkout forces a rebuild');
+    assert.equal(isCurrent(bundle, { ...want, sourceHash: 'other' }), false, 'changed Swift source forces a rebuild');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('desktop: stableNodePath prefers a PATH symlink to the resolved binary', () => {
+  const dir = tmp();
+  try {
+    const real = join(dir, 'cellar', 'node'); mkdirSync(join(dir, 'cellar')); writeFileSync(real, '');
+    mkdirSync(join(dir, 'bin')); symlinkSync(real, join(dir, 'bin', 'node'));
+    mkdirSync(join(dir, 'other'));
+    assert.equal(stableNodePath(real, [join(dir, 'other'), join(dir, 'bin')].join(delimiter)), join(dir, 'bin', 'node'));
+    assert.equal(stableNodePath(real, join(dir, 'other')), real, 'no PATH match falls back to the resolved path');
+    assert.equal(stableNodePath(join(dir, 'nope'), ''), join(dir, 'nope'), 'never throws on a missing binary');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('desktop: findChromium returns the first installed browser or null', () => {
+  assert.equal(findChromium('linux', (p) => p === '/usr/bin/chromium'), '/usr/bin/chromium');
+  assert.equal(findChromium('linux', () => false), null);
+  assert.equal(findChromium('plan9', () => true), null);
+});

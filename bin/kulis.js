@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 /**
- * bin/kulis.js - CLI entry. Parses flags and calls startApp(); nothing else.
+ * bin/kulis.js - CLI entry. Parses the command and flags, then opens the window or runs the server.
+ *
+ * Commands: (none)/app = open the Kulis window; serve = run only the local server; install-app /
+ * uninstall-app = manage ~/Applications/Kulis.app (macOS).
  *
  * Invariants: read-only dashboard; binds 127.0.0.1 only; no network. Exits non-zero on bad flags.
  * Flags: --port N, --idle-ms N, --finish-ms N, --no-notify, --demo, --show-paths, --help.
@@ -9,7 +12,15 @@ import { startApp } from '../src/app.js';
 
 const HELP = `Kulis - read-only backstage dashboard for AI coding agents
 
-Usage: kulis [options]
+Usage: kulis [command] [options]
+
+Commands:
+  (none), app       open Kulis in its own window (macOS app; a chromeless browser window elsewhere)
+  serve             run only the local server and print its address
+  install-app       build or refresh ~/Applications/Kulis.app (macOS)
+  uninstall-app     remove ~/Applications/Kulis.app
+
+Options:
   --port <n>        port to listen on (default 4317, 127.0.0.1 only)
   --idle-ms <n>     quiet time before a session counts as idle (default 90000)
   --finish-ms <n>   quiet time before a session counts as finished (default 300000)
@@ -19,8 +30,13 @@ Usage: kulis [options]
   -h, --help        show this help
 `;
 
+const COMMANDS = ['app', 'serve', 'install-app', 'uninstall-app'];
+
 function parse(argv) {
   const o = {};
+  // `flags` keeps the raw server flags so the app bundle can forward them to `kulis serve`.
+  o.command = COMMANDS.includes(argv[0]) ? argv.shift() : 'app';
+  o.flags = [...argv];
   const numArg = (name, v) => {
     const n = Number(v);
     if (v === undefined || !Number.isFinite(n) || n < 0) { console.error(`kulis: ${name} needs a non-negative number`); process.exit(2); }
@@ -43,17 +59,49 @@ function parse(argv) {
   return o;
 }
 
-const opts = parse(process.argv.slice(2));
-const app = await startApp({
-  ...opts,
-  onListening: (port) => {
-    console.log(`Kulis ${opts.demo ? '(demo) ' : ''}listening on http://127.0.0.1:${port}  - Ctrl+C to quit`);
-  },
-}).catch((e) => {
-  console.error(e.code === 'EADDRINUSE' ? `kulis: port ${opts.port ?? 4317} is already in use (try --port)` : `kulis: ${e.message}`);
-  process.exit(1);
-});
+const { command, flags, ...opts } = parse(process.argv.slice(2));
 
-const stop = async () => { await app.close(); process.exit(0); };
-process.on('SIGINT', stop);
-process.on('SIGTERM', stop);
+async function serve({ announce = true } = {}) {
+  const app = await startApp({
+    ...opts,
+    onListening: (port) => {
+      // native/KulisWindow.swift reads this line to find the port: keep the URL form stable.
+      if (announce) console.log(`Kulis ${opts.demo ? '(demo) ' : ''}listening on http://127.0.0.1:${port}  - Ctrl+C to quit`);
+      serve.port = port;
+    },
+  }).catch((e) => {
+    console.error(e.code === 'EADDRINUSE' ? `kulis: port ${opts.port ?? 4317} is already in use (try --port)` : `kulis: ${e.message}`);
+    process.exit(1);
+  });
+  const stop = async () => { await app.close(); process.exit(0); };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  return app;
+}
+
+if (command === 'serve') {
+  await serve();
+} else if (command === 'install-app') {
+  const { installApp } = await import('../src/desktop.js');
+  try {
+    const r = await installApp({ force: true, log: (m) => console.log(m) });
+    console.log(`Installed ${r.bundle}`);
+  } catch (e) { console.error(`kulis: ${e.message}`); process.exit(1); }
+} else if (command === 'uninstall-app') {
+  const { uninstallApp, appPath } = await import('../src/desktop.js');
+  console.log(uninstallApp() ? `Removed ${appPath()}` : 'Kulis.app is not installed.');
+} else {
+  // Default: a window, not a terminal and a browser tab.
+  const desktop = await import('../src/desktop.js');
+  let opened = false;
+  if (process.platform === 'darwin') {
+    try { await desktop.openApp(flags); opened = true; console.log('Kulis is open. Quit the app to stop it.'); }
+    catch (e) { console.error(`kulis: ${e.message}\nFalling back to a browser window.`); }
+  }
+  if (!opened) {
+    await serve({ announce: false });
+    const url = `http://127.0.0.1:${serve.port}`;
+    const ok = await desktop.openBrowserWindow(url);
+    console.log(ok ? `Kulis is open in its own window (${url}). Ctrl+C here stops it.` : `Kulis is running at ${url}  - open it in a browser. Ctrl+C to quit`);
+  }
+}

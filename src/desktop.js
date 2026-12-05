@@ -1,0 +1,158 @@
+/**
+ * src/desktop.js - the Kulis window: install and open ~/Applications/Kulis.app on macOS, or a
+ * chromeless browser window elsewhere.
+ *
+ * Why a bundle: a real .app gets its own Dock icon, name and single-instance behaviour from
+ * LaunchServices, and it owns the server's lifetime (native/KulisWindow.swift starts `kulis serve`
+ * and stops it on quit). No terminal has to stay open and no browser tab is involved.
+ *
+ * Invariants:
+ *  - The only processes started here are swiftc, iconutil, open, the freshly built bundle binary
+ *    (icon rendering only) and, off macOS, a Chromium-family browser in --app mode. All via execFile
+ *    with argument arrays, never a shell. test/repo-guard.test.js pins this list.
+ *  - Nothing is written outside the bundle directory and a temp iconset inside it.
+ *  - installApp is idempotent: launch.json doubles as the stamp, so an unchanged install is a no-op.
+ *
+ * Side effects: installApp compiles Swift (needs the Xcode command line tools) and rewrites the bundle.
+ */
+import { execFile as execFileCb } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, delimiter, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFile = promisify(execFileCb);
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SWIFT_SRC = join(ROOT, 'native', 'KulisWindow.swift');
+const SCRIPT = join(ROOT, 'bin', 'kulis.js');
+export const APP_NAME = 'Kulis';
+export const BUNDLE_ID = 'dev.kulis.app';
+export const DEFAULT_PORT = 4317;
+
+export const appPath = (home = homedir()) => join(home, 'Applications', `${APP_NAME}.app`);
+
+/** Everything the bundle depends on. A change in any field means the bundle must be rebuilt. */
+export function launchConfig({ node = stableNodePath(), script = SCRIPT, port = DEFAULT_PORT, version = pkgVersion(), swiftSrc = SWIFT_SRC } = {}) {
+  const sourceHash = existsSync(swiftSrc) ? createHash('sha256').update(readFileSync(swiftSrc)).digest('hex').slice(0, 16) : 'missing';
+  return { node, script, port, version, sourceHash };
+}
+
+/**
+ * process.execPath is fully resolved (Homebrew: .../Cellar/node/<version>/bin/node), so it dies on the next
+ * Node upgrade. Prefer a PATH entry that points at the same binary; fall back to execPath.
+ */
+export function stableNodePath(execPath = process.execPath, pathVar = process.env.PATH ?? '') {
+  let real; try { real = realpathSync(execPath); } catch { return execPath; }
+  for (const dir of pathVar.split(delimiter)) {
+    if (!dir) continue;
+    const cand = join(dir, basename(execPath));
+    try { if (realpathSync(cand) === real) return cand; } catch { /* not in this dir */ }
+  }
+  return execPath;
+}
+
+function pkgVersion() {
+  try { return JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version ?? '0.0.0'; } catch { return '0.0.0'; }
+}
+
+/** Info.plist text. NSAllowsLocalNetworking lets WKWebView load plain http from 127.0.0.1 and nothing else. */
+export function infoPlist(version) {
+  const v = String(version).replace(/[^0-9.]/g, '') || '0.0.0';
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>${APP_NAME}</string>
+  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
+  <key>CFBundleExecutable</key><string>${APP_NAME}</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${v}</string>
+  <key>CFBundleVersion</key><string>${v}</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict></plist>
+`;
+}
+
+/** True when the installed bundle was built from this checkout, this Node and this Swift source. */
+export function isCurrent(bundle = appPath(), want = launchConfig()) {
+  try {
+    const have = JSON.parse(readFileSync(join(bundle, 'Contents', 'Resources', 'launch.json'), 'utf8'));
+    return existsSync(join(bundle, 'Contents', 'MacOS', APP_NAME)) && Object.keys(want).every((k) => have[k] === want[k]);
+  } catch { return false; }
+}
+
+/**
+ * Build ~/Applications/Kulis.app. Returns { bundle, built }.
+ * Throws an Error with code 'KULIS_NO_SWIFT' when swiftc is missing, so callers can fall back.
+ */
+export async function installApp({ force = false, log = () => {} } = {}) {
+  if (process.platform !== 'darwin') throw Object.assign(new Error('the Kulis app bundle is macOS only'), { code: 'KULIS_NOT_MAC' });
+  const bundle = appPath();
+  const cfg = launchConfig();
+  if (!force && isCurrent(bundle, cfg)) return { bundle, built: false };
+  const macos = join(bundle, 'Contents', 'MacOS');
+  const res = join(bundle, 'Contents', 'Resources');
+  mkdirSync(macos, { recursive: true }); mkdirSync(res, { recursive: true });
+  const bin = join(macos, APP_NAME);
+  log('Building the Kulis window (one-time, about 20 seconds)...');
+  try {
+    await execFile('swiftc', ['-O', SWIFT_SRC, '-o', bin]);
+  } catch (e) {
+    if (e.code === 'ENOENT') throw Object.assign(new Error('swiftc not found: install the Xcode command line tools (xcode-select --install)'), { code: 'KULIS_NO_SWIFT' });
+    throw new Error(`could not build the Kulis window: ${String(e.stderr || e.message).slice(0, 600)}`);
+  }
+  // The icon is drawn by the binary itself, so the repo ships no binary assets.
+  const iconset = join(res, 'AppIcon.iconset');
+  try {
+    await execFile(bin, ['--make-icon', iconset]);
+    await execFile('iconutil', ['-c', 'icns', iconset, '-o', join(res, 'AppIcon.icns')]);
+  } catch { /* an app without a custom icon still works */ }
+  rmSync(iconset, { recursive: true, force: true });
+  writeFileSync(join(bundle, 'Contents', 'Info.plist'), infoPlist(cfg.version));
+  writeFileSync(join(res, 'launch.json'), JSON.stringify(cfg, null, 2) + '\n'); // written last: it is the "install complete" stamp
+  return { bundle, built: true };
+}
+
+/** Remove the bundle. Returns true when something was removed. */
+export function uninstallApp() {
+  const bundle = appPath();
+  if (!existsSync(bundle)) return false;
+  rmSync(bundle, { recursive: true, force: true });
+  return true;
+}
+
+/** Open the installed app, forwarding server flags (only honoured when the app is not already running). */
+export async function openApp(flags = []) {
+  const { bundle } = await installApp({ log: (m) => console.log(m) });
+  await execFile('open', flags.length ? [bundle, '--args', ...flags] : [bundle]);
+  return bundle;
+}
+
+const CHROMIUM = {
+  darwin: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Chromium.app/Contents/MacOS/Chromium'],
+  linux: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge', '/usr/bin/brave-browser', '/snap/bin/chromium'],
+  win32: ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'],
+};
+
+/** A Chromium-family browser that can open a chromeless --app window, or null. */
+export function findChromium(platform = process.platform, exists = existsSync) {
+  return (CHROMIUM[platform] ?? []).find((p) => exists(p)) ?? null;
+}
+
+/**
+ * Fallback window for platforms without the bundle: a browser window with no tabs or address bar.
+ * Resolves true when a window was opened. The caller keeps the server running.
+ */
+export async function openBrowserWindow(url) {
+  const chromium = findChromium();
+  if (!chromium) return false;
+  const child = execFileCb(chromium, [`--app=${url}`, '--new-window'], () => {});
+  child.unref?.();
+  return true;
+}
