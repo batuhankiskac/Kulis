@@ -1,0 +1,333 @@
+/**
+ * adapters/safe.js - central read-safety policy for every kulis adapter and for the core reader.
+ *
+ * Maintainer notes (invariants):
+ *  - kulis is READ-ONLY with respect to agent data dirs (~/.claude, ~/.omp, ~/.gemini, ~/.codex, ~/.vibe).
+ *    Nothing in this file writes, locks or opens anything; it only decides what MAY be read.
+ *  - The core's tailer/reader must call assertReadable(adapterId, path, env) before every open().
+ *    Adapters themselves never open transcript files (discover() only lists and stats).
+ *  - Deny rules always win over allow rules: isAllowedPath() starts with isDeniedPath().
+ *  - SQLite access goes only through guardTable()/safeSelect()/safeColumns(): table allowlist
+ *    {model_usage, usage_history}, a regex refusal of auth/cred/token/key/secret tables, explicit
+ *    column lists, never SELECT *. agent.db also holds auth_* tables - they must stay unreachable.
+ *  - No network, no child processes, no timers here.
+ *  - Also hosts two small filesystem helpers shared by adapters (walkFiles, clip) so adapters stay
+ *    pure parsers with one consistent, bounded, symlink-free directory walk.
+ * Side effects: walkFiles() performs readdir/stat calls only.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+// ---------------------------------------------------------------- deny rules
+
+/** Basename patterns that must never be read, anywhere. Lower-cased basename is tested. */
+const DENIED_BASENAME = [
+  /\.key$/, // claude sessions/<pid>.key etc.
+  /^auth/, // auth.json, auth_credentials ...
+  /credential/,
+  /oauth/,
+  /cache\.json$/, // whoami_cache.json, managed_config_cache.json
+  /^whoami/,
+  /^config.*\.(toml|json)$/, // config.toml, config.json, config.local.json
+  /^\.env/, // .env, .env.local
+  /\.(pem|p12|pfx)$/,
+  /^id_(rsa|dsa|ecdsa|ed25519)/,
+];
+
+/** Exact directory names that are never traversed into for reading. */
+const DENIED_SEGMENT = new Set(['credentials', '.credentials', 'oauth', '.ssh', '.gnupg', '.aws']);
+
+/**
+ * True when the path points at something secret-bearing. Pure string check, no fs access.
+ * @param {string} p
+ * @returns {boolean}
+ */
+export function isDeniedPath(p) {
+  if (typeof p !== 'string' || p.length === 0 || p.includes('\0')) return true;
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  const base = (parts[parts.length - 1] || '').toLowerCase();
+  if (DENIED_BASENAME.some((re) => re.test(base))) return true;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (DENIED_SEGMENT.has(parts[i].toLowerCase())) return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- allowlist
+
+const isInside = (root, p) => {
+  const rel = path.relative(root, p);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+const ext = (p) => path.extname(p).toLowerCase();
+
+/**
+ * Per-adapter allowlist. Each rule receives an already-resolved absolute path and the home dir.
+ * Keep these narrow: only what the adapter genuinely needs.
+ */
+const RULES = {
+  claude(p, home) {
+    const projects = path.join(home, '.claude', 'projects');
+    const sessions = path.join(home, '.claude', 'sessions');
+    if (isInside(projects, p)) return ext(p) === '.jsonl';
+    // Liveness registry: ONLY ^\d+\.json$ directly inside sessions/ (never *.key).
+    if (path.dirname(p) === sessions) return /^\d+\.json$/.test(path.basename(p));
+    return false;
+  },
+  omp(p, home) {
+    const sessions = path.join(home, '.omp', 'agent', 'sessions');
+    const db = path.join(home, '.omp', 'agent', 'agent.db');
+    if (isInside(sessions, p)) return ext(p) === '.jsonl';
+    return p === db || p === db + '-wal' || p === db + '-shm';
+  },
+  codex(p, home) {
+    for (const d of ['sessions', 'archived_sessions']) {
+      if (isInside(path.join(home, '.codex', d), p)) return ext(p) === '.jsonl';
+    }
+    return false;
+  },
+  vibe(p, home) {
+    const root = path.join(home, '.vibe', 'logs', 'session');
+    if (!isInside(root, p)) return false;
+    const rel = path.relative(root, p).split(path.sep);
+    if (rel.includes('active')) return false; // lock/registry files of live sessions
+    const base = path.basename(p).toLowerCase();
+    if (base.endsWith('.lock.json') || base.startsWith('.')) return false;
+    return ext(p) === '.json' || ext(p) === '.jsonl';
+  },
+  agy(p, home) {
+    // v1 is mtime-only: this allows stat() of presence markers. No adapter opens these files.
+    const base = path.join(home, '.gemini', 'antigravity');
+    return isInside(path.join(base, 'conversations'), p) || isInside(path.join(base, 'brain'), p);
+  },
+};
+
+/** Directories (relative to home, as path parts) each RULES entry reads from; used by the symlink re-check. */
+const ROOT_DIRS = {
+  claude: [['.claude', 'projects'], ['.claude', 'sessions']],
+  omp: [['.omp', 'agent', 'sessions'], ['.omp', 'agent']],
+  codex: [['.codex', 'sessions'], ['.codex', 'archived_sessions']],
+  vibe: [['.vibe', 'logs', 'session']],
+  agy: [['.gemini', 'antigravity', 'conversations'], ['.gemini', 'antigravity', 'brain']],
+};
+
+/**
+ * @param {string} adapterId
+ * @param {string} p
+ * @param {{home:string}} env
+ */
+export function isAllowedPath(adapterId, p, env) {
+  try {
+    if (typeof p !== 'string' || isDeniedPath(p)) return false;
+    const home = env && env.home;
+    if (typeof home !== 'string' || !home) return false;
+    const rule = RULES[adapterId];
+    if (!rule) return false;
+    const abs = path.resolve(p);
+    if (rule(abs, path.resolve(home)) !== true) return false;
+    // Symlink defence: the lexical path is allowed; the real target must be too.
+    let real = null;
+    try {
+      real = fs.realpathSync(abs);
+    } catch {
+      return true; // nonexistent: nothing to follow
+    }
+    if (real === abs) return true;
+    if (isDeniedPath(real)) return false;
+    // The real target must live under the REAL location of one of the adapter's allowed roots (the
+    // roots themselves may be symlinks, e.g. ~/.claude -> dotfiles). It is then mapped back to the
+    // lexical root and re-checked by the rule, so a link inside a root that leaves it, or lands on a
+    // sibling that the rule does not allow, is still refused.
+    const homeAbs = path.resolve(home);
+    for (const rel of ROOT_DIRS[adapterId] || []) {
+      const lexRoot = path.join(homeAbs, ...rel);
+      let realRoot;
+      try {
+        realRoot = fs.realpathSync(lexRoot);
+      } catch {
+        continue;
+      }
+      if (!isInside(realRoot, real)) continue;
+      const mapped = path.join(lexRoot, path.relative(realRoot, real));
+      if (!isDeniedPath(mapped) && rule(mapped, homeAbs) === true) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Throws Error{code:'KULIS_DENIED'} unless the path is allow-listed for the adapter and not denied.
+ * The message names only the adapter and basename to avoid leaking full paths into logs.
+ */
+export function assertReadable(adapterId, p, env) {
+  if (!isAllowedPath(adapterId, p, env)) {
+    const name = typeof p === 'string' ? path.basename(p) : String(p);
+    const err = new Error(`kulis: read denied for ${adapterId}:${name}`);
+    err.code = 'KULIS_DENIED';
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------- sqlite guard
+
+const DENIED_TABLE = /auth|cred|token|key|secret/i;
+const ALLOWED_TABLES = new Set(['model_usage', 'usage_history']);
+// Column refusal is narrower than the table one on purpose: omp's model_usage legitimately has
+// a `model_key` column (a model id, not a secret).
+const DENIED_COLUMN =
+  /auth|cred|secret|passw|email|api_?key|access_?key|private|^token$|_token$|^refresh|^session_key$/i;
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Returns the table name unchanged or throws KULIS_DENIED. */
+export function guardTable(name) {
+  if (typeof name !== 'string' || DENIED_TABLE.test(name) || !ALLOWED_TABLES.has(name)) {
+    const err = new Error(`kulis: sqlite table denied: ${String(name).slice(0, 40)}`);
+    err.code = 'KULIS_DENIED';
+    throw err;
+  }
+  return name;
+}
+
+/** Column names of a guarded table, minus secret-looking ones. Uses PRAGMA table_info only. */
+export function safeColumns(db, table) {
+  guardTable(table);
+  return db
+    .prepare(`PRAGMA table_info("${table}")`)
+    .all()
+    .map((c) => String(c.name))
+    .filter((n) => IDENT.test(n) && !DENIED_COLUMN.test(n));
+}
+
+/**
+ * SELECT explicit columns from a guarded table, incrementally by rowid.
+ * Each returned row carries `_rowid`. Never uses SELECT *.
+ * @returns {object[]}
+ */
+export function safeSelect(db, table, columns, { afterRowid = 0, limit = 1000 } = {}) {
+  guardTable(table);
+  if (!Array.isArray(columns) || columns.length === 0) {
+    const err = new Error('kulis: safeSelect needs an explicit column list');
+    err.code = 'KULIS_DENIED';
+    throw err;
+  }
+  for (const c of columns) {
+    if (typeof c !== 'string' || !IDENT.test(c) || DENIED_COLUMN.test(c)) {
+      const err = new Error(`kulis: sqlite column denied: ${String(c).slice(0, 40)}`);
+      err.code = 'KULIS_DENIED';
+      throw err;
+    }
+  }
+  const lim = Math.max(1, Math.min(10000, Number(limit) | 0 || 1000));
+  const after = Number(afterRowid) || 0;
+  const sql = `SELECT rowid AS _rowid, ${columns.map((c) => `"${c}"`).join(', ')} FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`;
+  return db.prepare(sql).all(after, lim);
+}
+
+// ---------------------------------------------------------------- shared helpers
+
+/** Upper bounds that keep per-record values (and their integer sums) far below 2^53. */
+export const MAX_TOKENS = 1e12;
+export const MAX_COST_USD = 1e6;
+
+/**
+ * Token counter from untrusted input: always a finite integer in [0, MAX_TOKENS]. NaN, Infinity
+ * (JSON 1e999), negatives, non-numeric values all become 0. Never use bare Number(x)||0 for counters.
+ */
+export function safeCount(v) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(Math.trunc(n), MAX_TOKENS);
+}
+
+/** Agent-reported cost in USD: a finite number in [0, MAX_COST_USD], else undefined (= not reported). */
+export function safeCost(v) {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return undefined;
+  return Math.min(v, MAX_COST_USD);
+}
+
+/** True for transient sqlite contention errors (SQLITE_BUSY/LOCKED) as opposed to a missing/corrupt db. */
+export function isBusyError(e) {
+  if (!e) return false;
+  const code = Number(e.errcode) & 0xff;
+  if (code === 5 || code === 6) return true;
+  return /database (table )?is (locked|busy)|SQLITE_(BUSY|LOCKED)/i.test(String(e.message || e.code || ''));
+}
+
+/** Collapse whitespace and truncate to at most n chars (with an ellipsis). */
+export function clip(s, n = 160) {
+  if (s === null || s === undefined) return '';
+  const t = (typeof s === 'string' ? s : String(s)).replace(/\s+/g, ' ').trim();
+  return t.length > n ? t.slice(0, Math.max(0, n - 1)) + '…' : t;
+}
+
+/** Epoch ms from an ISO string / epoch seconds / epoch ms; null when unparseable. */
+export function toMs(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v < 1e11 ? Math.round(v * 1000) : v;
+  if (typeof v === 'string' && v) {
+    const t = Date.parse(v);
+    return Number.isNaN(t) ? null : t;
+  }
+  return null;
+}
+
+/**
+ * Interpret discover()'s `sinceMs`: values below 1e12 are a window ("last N ms"), larger values an
+ * absolute epoch cutoff. Returns an absolute cutoff in epoch ms.
+ */
+export function cutoffMs(sinceMs, now) {
+  const n = typeof now === 'number' ? now : Date.now();
+  if (typeof sinceMs !== 'number' || !Number.isFinite(sinceMs)) return 0;
+  return sinceMs < 1e12 ? n - sinceMs : sinceMs;
+}
+
+/**
+ * Bounded, symlink-free directory walk. Lists and stats only; never reads file contents.
+ * @param {string} root
+ * @param {{maxDepth?:number, maxFiles?:number, minMtimeMs?:number,
+ *          accept:(rel:string[], name:string)=>boolean}} o  rel = path parts below root (incl. name)
+ * @returns {Array<{path:string, rel:string[], mtimeMs:number, size:number}>} newest first, <= maxFiles
+ */
+export function walkFiles(root, { maxDepth = 8, maxFiles = 20000, minMtimeMs = 0, accept }) {
+  const out = [];
+  const cap = Math.max(1, maxFiles) * 4; // bound memory on pathological trees
+  const stack = [{ dir: root, rel: [], depth: 0 }];
+  while (stack.length && out.length < cap) {
+    const { dir, rel, depth } = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (e.isSymbolicLink()) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (depth + 1 < maxDepth) stack.push({ dir: full, rel: [...rel, e.name], depth: depth + 1 });
+      } else if (e.isFile()) {
+        const parts = [...rel, e.name];
+        if (isDeniedPath(full) || !accept(parts, e.name)) continue;
+        try {
+          const st = fs.statSync(full);
+          if (st.mtimeMs < minMtimeMs) continue;
+          out.push({ path: full, rel: parts, mtimeMs: st.mtimeMs, size: st.size });
+        } catch {
+          /* vanished between readdir and stat */
+        }
+      }
+    }
+  }
+  out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return out.slice(0, maxFiles);
+}
+
+/** True when the path exists and is a directory (never throws). */
+export function dirExists(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}

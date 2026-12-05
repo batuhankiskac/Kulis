@@ -1,0 +1,194 @@
+// app.js - browser entry: SSE client, state, router, KPI strip, burn-rate HUD.
+//
+// Invariants (for the AI maintainer):
+//  - Read-only dashboard: the only network calls are same-origin GETs to /api/* (EventSource
+//    for /api/events, fetch for /api/stats and /api/pricing). No external origins, no telemetry.
+//  - State is replaced wholesale on every SSE 'hello' (reconnects resend a fresh snapshot;
+//    there is no resume), and patched per session id on 'patch'.
+//  - Rendering is throttled: the stage updates its layout on change, DOM views repaint at most
+//    every RENDER_MS and only when visible. Animation pauses when the tab is hidden.
+import { createStage } from './stage.js';
+import { createSessionsView, createDrawer } from './views/sessions.js';
+import { createStatsView, tokensOf, apiOf, billedOf } from './views/stats.js';
+import { createRecordsView } from './views/records.js';
+import { createHealthView } from './views/health.js';
+import { initToasts, toast } from './lib/toast.js';
+import { soundEnabled, setSound, chime } from './lib/sound.js';
+import { fmtUsd, fmtTokens, hColor, hLabel, HARNESS_ORDER } from './lib/format.js';
+import { el } from './lib/charts.js';
+
+const RENDER_MS = 700;
+const $ = (id) => document.getElementById(id);
+// Honour reduced motion for all CSS animation too (see styles.css) and for the stage (stage.js).
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+void reducedMotion; // stage.js reads the media query itself ('prefers-reduced-motion')
+
+const state = { sessions: new Map(), stats: null, health: null, pricing: null, demo: false, connected: false };
+let view = 'stage';
+
+// ---- views ------------------------------------------------------------------------------------
+initToasts($('toasts'));
+const drawer = createDrawer($('drawer'), { getSession: (id) => state.sessions.get(id), select: (id) => drawer.open(id) });
+const select = (id) => drawer.open(id);
+const stage = createStage({ canvas: $('stage'), tip: $('stage-tip'), onSelect: select });
+const views = {
+  sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions }),
+  stats: createStatsView($('view-stats')),
+  records: createRecordsView($('view-records')),
+  health: createHealthView($('view-health')),
+};
+
+// ---- burn rate (client-side: sample summed session cost once per second) --------------------------
+const samples = []; // {t, api, billed, tok}
+function sampleBurn() {
+  let api = 0, billed = 0, tok = 0;
+  for (const s of state.sessions.values()) {
+    api += s.cost?.apiEquivalentUsd ?? 0; billed += s.cost?.billedUsd ?? 0;
+    tok += (s.tokens?.in ?? 0) + (s.tokens?.out ?? 0);
+  }
+  const t = Date.now();
+  samples.push({ t, api, billed, tok });
+  while (samples.length > 2 && t - samples[0].t > 30000) samples.shift();
+}
+function burn() {
+  if (samples.length < 2) return { api: 0, billed: 0, tps: 0 };
+  const a = samples[0], b = samples[samples.length - 1];
+  const dt = (b.t - a.t) / 1000;
+  if (dt < 2) return { api: 0, billed: 0, tps: 0 };
+  return { api: Math.max(0, ((b.api - a.api) / dt) * 60), billed: Math.max(0, ((b.billed - a.billed) / dt) * 60), tps: Math.max(0, (b.tok - a.tok) / dt) };
+}
+
+// ---- KPI strip + stage HUD -------------------------------------------------------------------------
+const kpiEls = {};
+function kpi(id, label) {
+  const d = el('div', 'kpi'); const l = el('label', '', label); const b = el('b', '', '-'); const s = el('small', '', '');
+  d.append(l, b, s); $('kpis').append(d); kpiEls[id] = { d, b, s };
+}
+for (const [id, l] of [['run', 'Playing now'], ['wait', 'Waiting on you'], ['burn', 'Burn / min'], ['tps', 'Tokens / sec'], ['tok', 'Tokens today'], ['cost', 'Today']]) kpi(id, l);
+
+function renderKpis() {
+  let running = 0, waiting = 0, total = 0;
+  for (const s of state.sessions.values()) { total++; if (s.status === 'running') running++; else if (s.status === 'waiting') waiting++; }
+  const b = burn();
+  const today = state.stats?.windows?.today;
+  kpiEls.run.b.textContent = String(running); kpiEls.run.s.textContent = `${total} sessions known`; kpiEls.run.d.classList.toggle('live-k', running > 0);
+  kpiEls.wait.b.textContent = String(waiting); kpiEls.wait.s.textContent = 'paused for input';
+  kpiEls.burn.b.textContent = fmtUsd(b.api); kpiEls.burn.s.textContent = `API-equiv. · billed ${fmtUsd(b.billed)}/min`;
+  kpiEls.tps.b.textContent = fmtTokens(Math.round(b.tps)); kpiEls.tps.s.textContent = 'in + out, last 30 s';
+  kpiEls.tok.b.textContent = today ? fmtTokens(tokensOf(today)) : '-'; kpiEls.tok.s.textContent = 'all harnesses';
+  kpiEls.cost.b.textContent = today ? fmtUsd(apiOf(today)) : '-'; kpiEls.cost.s.textContent = today ? `API-equiv. · billed ${fmtUsd(billedOf(today))}` : '';
+}
+
+let hudSig = '';
+function renderHud() {
+  const counts = {};
+  let live = 0;
+  for (const s of state.sessions.values()) if (s.status !== 'finished') { counts[s.harness] = (counts[s.harness] ?? 0) + 1; live++; }
+  const b = burn();
+  const sig = JSON.stringify([counts, b.api.toFixed(3), b.billed.toFixed(3), b.tps.toFixed(0)]);
+  if (sig !== hudSig) {
+    hudSig = sig;
+    const lg = $('hud-legend'); lg.replaceChildren();
+    const ids = [...new Set([...HARNESS_ORDER, ...Object.keys(counts)])].filter((h) => counts[h]);
+    for (const h of ids) { const sp = el('span'); const i = el('i'); i.style.background = hColor(h); sp.append(i, document.createTextNode(`${hLabel(h)} ${counts[h]}`)); lg.append(sp); }
+    const hb = $('hud-burn'); hb.replaceChildren();
+    const mk = (label, val, cls) => { const d = el('div'); const l = el('label', '', label); const v = el('b', cls, val); d.append(l, v); hb.append(d); };
+    mk('burn · API-equiv. (notional)', `${fmtUsd(b.api)}/min`, 'chip-notional-text');
+    mk('burn · billed (real)', `${fmtUsd(b.billed)}/min`, '');
+    mk('throughput', `${fmtTokens(Math.round(b.tps))} tok/s`, '');
+    hb.querySelector('.chip-notional-text')?.style.setProperty('color', 'var(--warn)');
+    hb.children[1]?.querySelector('b')?.style.setProperty('color', 'var(--ok)');
+  }
+  $('hud-empty').hidden = live > 0;
+}
+
+// ---- rendering ----------------------------------------------------------------------------------------
+let dirtyViews = true, lastRender = 0, timer = 0;
+function scheduleRender() {
+  dirtyViews = true;
+  if (timer) return;
+  const wait = Math.max(0, RENDER_MS - (performance.now() - lastRender));
+  timer = setTimeout(() => { timer = 0; renderNow(); }, wait);
+}
+function renderNow() {
+  lastRender = performance.now();
+  if (!dirtyViews) return;
+  dirtyViews = false;
+  renderKpis();
+  if (view === 'stage') renderHud();
+  else if (view === 'sessions') views.sessions.update();
+  else if (view === 'stats') views.stats.update(state.stats);
+  else if (view === 'records') views.records.update(state.stats);
+  else if (view === 'health') views.health.update({ health: state.health, pricing: state.pricing });
+  drawer.update();
+}
+
+function route() {
+  const v = (location.hash || '#stage').slice(1);
+  view = ['stage', 'sessions', 'stats', 'records', 'health'].includes(v) ? v : 'stage';
+  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.view === view);
+  for (const s of document.querySelectorAll('.view')) s.hidden = s.id !== `view-${view}`;
+  if (view === 'stage') { stage.resize(); stage.start(); } else stage.stop();
+  dirtyViews = true; renderNow();
+}
+window.addEventListener('hashchange', route);
+
+// ---- data --------------------------------------------------------------------------------------------
+async function getJson(path) {
+  try { const r = await fetch(path, { headers: { Accept: 'application/json' } }); return r.ok ? await r.json() : null; } catch { return null; }
+}
+async function refreshStats() { const s = await getJson('/api/stats'); if (s) { state.stats = s; scheduleRender(); } }
+async function refreshPricing() { const p = await getJson('/api/pricing'); if (p) { state.pricing = p; scheduleRender(); } }
+
+function setLive(on) {
+  state.connected = on;
+  const live = $('live'); live.classList.toggle('on', on); live.classList.toggle('off', !on);
+  const p = state.health?.progress;
+  $('live-text').textContent = !on ? 'reconnecting' : p != null && p < 1 ? `indexing ${Math.round(p * 100)}%` : 'live';
+}
+
+function connect() {
+  const es = new EventSource('/api/events');
+  es.onopen = () => setLive(true);
+  es.onerror = () => setLive(false); // EventSource retries by itself; next 'hello' resyncs everything.
+  es.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (!m || m.v !== 1) return;
+    const d = m.data;
+    switch (m.type) {
+      case 'hello':
+        state.sessions = new Map((d.snapshot?.sessions ?? []).map((s) => [s.id, s]));
+        state.health = d.snapshot?.health ?? state.health;
+        state.demo = !!d.snapshot?.demo;
+        $('demo-badge').hidden = !state.demo;
+        stage.setSessions(state.sessions);
+        refreshStats(); refreshPricing(); setLive(true);
+        break;
+      case 'patch': {
+        const list = d.sessions ?? [];
+        for (const s of list) state.sessions.set(s.id, s);
+        stage.setSessions(state.sessions);
+        stage.noteChanged(list);
+        break;
+      }
+      case 'stats': state.stats = d; break;
+      case 'health': state.health = d; setLive(state.connected); if (view === 'health') refreshPricing(); break;
+      case 'notify': toast(d); chime(); break;
+      default: return;
+    }
+    scheduleRender();
+  };
+}
+
+// ---- sound toggle ---------------------------------------------------------------------------------------
+const soundBtn = $('sound-btn');
+function paintSound() { const on = soundEnabled(); soundBtn.textContent = `Sound: ${on ? 'on' : 'off'}`; soundBtn.setAttribute('aria-pressed', String(on)); }
+soundBtn.addEventListener('click', () => { setSound(!soundEnabled()); paintSound(); });
+paintSound();
+
+// ---- boot ---------------------------------------------------------------------------------------------------
+setInterval(() => { if (!document.hidden) { sampleBurn(); dirtyViews = true; scheduleRender(); } }, 1000);
+setInterval(() => { if (!document.hidden && view === 'health') refreshPricing(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleRender(); });
+connect();
+route();

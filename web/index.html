@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Kulis - backstage</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314121c'/%3E%3Cpath d='M4 5h24v3c-4 0-4 5-8 5s-4-5-8-5-4 5-8 5z' fill='%23c8344a'/%3E%3Ccircle cx='16' cy='22' r='4' fill='%23f08a5d'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#stage" aria-label="Kulis home">
+      <svg viewBox="0 0 40 28" width="34" height="24" aria-hidden="true"><path d="M0 0h40v6c-5 0-5 8-10 8S25 6 20 6s-5 8-10 8S5 6 0 6z" fill="#c8344a"/><circle cx="20" cy="21" r="5" fill="#f08a5d"/></svg>
+      <span class="brand-name">Kulis</span><span class="brand-sub">backstage</span>
+    </a>
+    <nav class="tabs" id="tabs" aria-label="Views">
+      <a href="#stage" data-view="stage">Stage</a>
+      <a href="#sessions" data-view="sessions">Sessions</a>
+      <a href="#stats" data-view="stats">Stats</a>
+      <a href="#records" data-view="records">Records</a>
+      <a href="#health" data-view="health">Health</a>
+    </nav>
+    <div class="top-right">
+      <span class="demo-badge" id="demo-badge" hidden>DEMO DATA</span>
+      <button class="icon-btn" id="sound-btn" type="button" title="Chime when an agent finishes (off by default)" aria-pressed="false">Sound: off</button>
+      <span class="live" id="live"><i></i><b id="live-text">connecting</b></span>
+    </div>
+  </header>
+
+  <section class="kpis" id="kpis" aria-label="Live totals"></section>
+
+  <main>
+    <section class="view" id="view-stage" hidden>
+      <div class="stage-wrap">
+        <canvas id="stage" aria-label="Live orchestra of running agents"></canvas>
+        <div class="hud hud-tl" id="hud-legend"></div>
+        <div class="hud hud-tr" id="hud-burn"></div>
+        <div class="hud hud-empty" id="hud-empty" hidden>
+          <strong>The stage is quiet.</strong>
+          <span>Start an agent in any terminal and it will walk on. Or run <code>npm run demo</code>.</span>
+        </div>
+        <div class="tooltip" id="stage-tip" hidden></div>
+      </div>
+    </section>
+    <section class="view" id="view-sessions" hidden></section>
+    <section class="view" id="view-stats" hidden></section>
+    <section class="view" id="view-records" hidden></section>
+    <section class="view" id="view-health" hidden></section>
+  </main>
+
+  <aside class="drawer" id="drawer" aria-hidden="true"></aside>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

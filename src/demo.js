@@ -1,0 +1,320 @@
+/**
+ * demo.js - deterministic synthetic scenario for `--demo`, screenshots and tests.
+ *
+ * Maintainer notes (invariants):
+ *  - No fs, no os, no process.env, no home-directory access. Everything is fictional (/home/demo/...).
+ *  - Deterministic: history() depends only on (seed, now() sampled ONCE at createDemo). Live ticks use a
+ *    second PRNG stream (seed + 1) and the injected now() for timestamps only.
+ *  - history(): ~30 days of finished sessions (claude trees with 3-6 sidechains, omp, an omp+NVIDIA NIM
+ *    free agent, codex, vibe). Every history session ends >= 6 min before t0 so it reads as finished.
+ *    Streak shape: always active for the last 9 days, quiet gaps further back.
+ *  - start(): emits the live opening scene synchronously (claude orchestrator + 3-6 subagents, omp, NIM
+ *    agent, codex, vibe), then ticks every intervalMs: activity, occasional 'waiting', finishes and
+ *    replacement spawns. Timer is unref'd; stop() clears it.
+ *  - liveHints (optional Map-like): demo sets {pidAlive:true, registryStatus:'busy'|'waiting'} for live
+ *    sessions and deletes the entry when a session ends, so the store's liveness sees them as alive.
+ *  - Events are NormalizedEvents (see docs/ADAPTERS.md). Keys are deterministic per session + counter.
+ */
+
+const MIN = 60000;
+const HOUR = 3600000;
+const DAY = 86400000;
+
+function makeRng(seed) {
+  let a = seed >>> 0;
+  const f = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    f,
+    int: (lo, hi) => lo + Math.floor(f() * (hi - lo + 1)),
+    pick: (arr) => arr[Math.floor(f() * arr.length)],
+    chance: (p) => f() < p,
+    id: () => Math.floor(f() * 36 ** 6).toString(36).padStart(6, '0'),
+  };
+}
+
+const PROJECTS = ['acme-api', 'moon-cafe', 'pixel-forge', 'orbit-notes', 'tidepool', 'paper-lantern', 'nimbus-dash'];
+const TOPICS = [
+  'Add pagination to orders endpoint', 'Fix flaky checkout test', 'Migrate auth to session tokens', 'Refactor menu card component',
+  'Write onboarding docs', 'Optimise image pipeline', 'Add dark mode toggle', 'Investigate memory leak in worker',
+  'Implement CSV export', 'Harden input validation', 'Upgrade build tooling', 'Draft release notes',
+];
+const FILES = ['src/routes/orders.ts', 'src/components/MenuCard.tsx', 'tests/checkout.spec.ts', 'lib/session.js', 'docs/ONBOARDING.md', 'src/worker/queue.ts', 'package.json'];
+const CMDS = ['npm test', 'npm run build', 'git status', 'git diff --stat', 'npm run lint', 'node scripts/seed.js'];
+const SNIPPETS = [
+  'Tests pass, moving on to the next step.', 'I found the root cause in the queue handler.', 'Let me read the failing spec first.',
+  'Applying the fix and re-running the suite.', 'The refactor keeps the public API unchanged.', 'Summarising findings for the orchestrator.',
+];
+const TOOLS = {
+  claude: ['Read', 'Edit', 'Bash', 'Grep', 'Write', 'Glob'],
+  omp: ['read', 'edit', 'bash', 'search'],
+  codex: ['shell', 'apply_patch', 'read_file'],
+  vibe: ['read_file', 'write_file', 'bash'],
+};
+
+/** Per-harness token profiles: [min, max] for one call. */
+const PROFILES = {
+  claude: { in: [200, 6000], out: [300, 3500], cr: [15000, 160000], cw: [0, 9000] },
+  omp: { in: [800, 9000], out: [200, 2500], cr: [0, 40000], cw: [0, 3000] },
+  codex: { in: [1000, 12000], out: [300, 4000], cr: [5000, 90000], cw: [0, 0] },
+  vibe: { in: [1000, 8000], out: [200, 2000], cr: [0, 0], cw: [0, 0] },
+};
+
+function makeSpec(rng, kind, { project, parent } = {}) {
+  const proj = project || rng.pick(PROJECTS);
+  const base = { project: proj, cwd: `/home/demo/${proj}`, title: rng.pick(TOPICS), parentId: parent?.id ?? null };
+  switch (kind) {
+    case 'claude':
+      return { ...base, harness: 'claude', id: `demo-claude-${rng.id()}`, model: 'claude-opus-4-5', provider: 'anthropic', scale: 1 };
+    case 'claude-sub':
+      return { ...base, harness: 'claude', id: `demo-claude-${rng.id()}`, model: rng.pick(['claude-sonnet-4-5', 'claude-haiku-4-5']), provider: 'anthropic', scale: 0.5, project: parent.project, cwd: parent.cwd };
+    case 'omp':
+      return { ...base, harness: 'omp', id: `demo-omp-${rng.id()}`, model: 'claude-sonnet-4-5', provider: 'anthropic', scale: 0.7 };
+    case 'omp-nim':
+      return { ...base, harness: 'omp', id: `demo-omp-${rng.id()}`, model: 'moonshotai/kimi-k2-instruct', provider: 'nvidia-nim', scale: 0.8 };
+    case 'codex':
+      return { ...base, harness: 'codex', id: `demo-codex-${rng.id()}`, model: 'gpt-5-codex', provider: 'openai', scale: 0.8 };
+    default:
+      return { ...base, harness: 'vibe', id: `demo-vibe-${rng.id()}`, model: 'devstral-medium', provider: 'mistral', scale: 0.7 };
+  }
+}
+
+function makeTokens(rng, spec) {
+  const p = PROFILES[spec.harness];
+  const k = spec.scale * (rng.chance(0.02) ? 6 : 1);
+  const r = ([lo, hi]) => Math.round(rng.int(lo, hi) * k);
+  return { in: r(p.in), out: r(p.out), cacheRead: r(p.cr), cacheWrite: r(p.cw) };
+}
+
+/** Rough omp-style recorded cost (paid providers only; NIM is always 0). */
+function reportedCostFor(spec, t) {
+  if (spec.harness !== 'omp') return undefined;
+  if (spec.provider === 'nvidia-nim') return 0;
+  return (t.in * 3 + t.out * 15 + t.cacheRead * 0.3 + t.cacheWrite * 3.75) / 1e6;
+}
+
+/** Stateful event factory for one session (keeps deterministic per-session counters). */
+function sessionEmitter(spec) {
+  let n = 0;
+  const key = (type) => `${spec.harness}:${spec.id}:${type}:${n++}`;
+  const common = (type, ts) => ({
+    key: key(type),
+    harness: spec.harness,
+    sessionId: spec.id,
+    ...(spec.parentId ? { parentSessionId: spec.parentId } : {}),
+    ts,
+    type,
+  });
+  return {
+    session: (ts) => ({ ...common('session', ts), cwd: spec.cwd, model: spec.model, provider: spec.provider, title: spec.title }),
+    title: (ts) => ({ ...common('title', ts), title: spec.title }),
+    usage: (ts, tokens) => {
+      const e = { ...common('usage', ts), model: spec.model, provider: spec.provider, tokens };
+      const c = reportedCostFor(spec, tokens);
+      if (c !== undefined) e.reportedCost = c;
+      return e;
+    },
+    tool: (ts, rng) => {
+      const name = rng.pick(TOOLS[spec.harness]);
+      const summary = name.toLowerCase().includes('bash') || name === 'shell' ? rng.pick(CMDS) : rng.pick(FILES);
+      return { ...common('tool', ts), tool: { name, summary } };
+    },
+    message: (ts, rng) => ({ ...common('message', ts), text: rng.pick(SNIPPETS) }),
+    end: (ts) => ({ ...common('end', ts), stopReason: 'end_turn' }),
+  };
+}
+
+function genHistory(seed, t0) {
+  const rng = makeRng(seed);
+  const out = [];
+  const push = (e) => out.push(e);
+  const latestEnd = t0 - 6 * MIN;
+
+  const lifecycle = (spec, start, end, calls) => {
+    const em = sessionEmitter(spec);
+    push(em.session(start));
+    push(em.title(start + 2000));
+    for (let i = 0; i < calls; i++) {
+      const ts = start + 5000 + Math.floor(((end - start - 10000) * (i + rng.f() * 0.9)) / calls);
+      push(em.usage(ts, makeTokens(rng, spec)));
+      if (rng.chance(0.75)) push(em.tool(ts + 800, rng));
+      if (rng.chance(0.2)) push(em.message(ts + 1500, rng));
+    }
+    push(em.end(end));
+  };
+
+  const hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
+  for (let day = 29; day >= 0; day--) {
+    const dayMid = new Date(t0 - day * DAY);
+    dayMid.setHours(0, 0, 0, 0);
+    const dow = dayMid.getDay();
+    const weekend = dow === 0 || dow === 6;
+    const gap = day === 17 || day === 18 || (day > 9 && weekend && rng.chance(0.5));
+    if (gap) continue;
+    const count = weekend ? rng.int(1, 3) : rng.int(3, 7);
+    for (let s = 0; s < count; s++) {
+      const hour = rng.chance(0.08) ? rng.int(0, 4) : rng.pick(hours);
+      const start = dayMid.getTime() + hour * HOUR + rng.int(0, 59) * MIN;
+      const roll = rng.f();
+      const kind = roll < 0.45 ? 'claude' : roll < 0.62 ? 'omp' : roll < 0.72 ? 'omp-nim' : roll < 0.88 ? 'codex' : 'vibe';
+      const marathon = rng.chance(0.07);
+      const dur = (marathon ? rng.int(120, 300) : rng.int(6, 70)) * MIN;
+      const spec = makeSpec(rng, kind);
+      const calls = marathon ? rng.int(40, 70) : rng.int(5, 18);
+      if (kind === 'claude' && rng.chance(0.5)) {
+        const subs = rng.int(3, 6);
+        let lastEnd = start + dur;
+        const planned = [];
+        for (let i = 0; i < subs; i++) {
+          const sSpec = makeSpec(rng, 'claude-sub', { parent: spec });
+          const sStart = start + rng.int(30, 180) * 1000 + i * rng.int(10, 90) * 1000;
+          const sEnd = sStart + rng.int(2, 15) * MIN;
+          planned.push([sSpec, sStart, sEnd]);
+          lastEnd = Math.max(lastEnd, sEnd + 20000);
+        }
+        if (lastEnd > latestEnd) continue;
+        lifecycle(spec, start, lastEnd, calls);
+        for (const [sSpec, sStart, sEnd] of planned) lifecycle(sSpec, sStart, sEnd, rng.int(3, 9));
+      } else {
+        if (start + dur > latestEnd) continue;
+        lifecycle(spec, start, start + dur, calls);
+      }
+    }
+  }
+  return out
+    .map((e, i) => [e, i])
+    .sort((a, b) => a[0].ts - b[0].ts || a[1] - b[1])
+    .map(([e]) => e);
+}
+
+export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHints, intervalMs = 1200 } = {}) {
+  const t0 = now();
+  let cachedHistory = null;
+  let timer = null;
+
+  function history() {
+    if (!cachedHistory) cachedHistory = genHistory(seed, t0);
+    return structuredClone(cachedHistory);
+  }
+
+  // ---- live scene -------------------------------------------------------
+  const rng = makeRng(seed + 1);
+  const live = new Map(); // id -> {spec, em, endTick, waitUntil, rate, tokensCalls}
+  const pending = []; // [dueTick, kind]
+  let tick = 0;
+  let subTarget = 0;
+
+  const setHint = (id, status) => {
+    if (liveHints && typeof liveHints.set === 'function') liveHints.set(id, { pidAlive: true, registryStatus: status });
+  };
+  const clearHint = (id) => {
+    if (liveHints && typeof liveHints.delete === 'function') liveHints.delete(id);
+  };
+
+  function spawn(kind, evs, parent) {
+    const spec = makeSpec(rng, kind, { parent });
+    const em = sessionEmitter(spec);
+    const ts = now();
+    const life = rng.int(30, 90);
+    let endTick = tick + life;
+    if (parent) endTick = Math.min(endTick, live.get(parent.id).endTick - 2);
+    live.set(spec.id, { spec, em, endTick: Math.max(endTick, tick + 6), waitUntil: 0, rate: parent ? 0.55 : 0.65, isChild: !!parent });
+    evs.push(em.session(ts), em.title(ts + 1));
+    evs.push(em.usage(ts + 2, makeTokens(rng, spec)));
+    setHint(spec.id, 'busy');
+    return spec;
+  }
+
+  function spawnTree(evs) {
+    const root = spawn('claude', evs);
+    subTarget = rng.int(3, 6);
+    for (let i = 0; i < subTarget; i++) spawn('claude-sub', evs, root);
+  }
+
+  function spawnKind(kind, evs) {
+    if (kind === 'claude') spawnTree(evs);
+    else spawn(kind, evs);
+  }
+
+  function step() {
+    tick++;
+    const evs = [];
+    const ts = now();
+    const childCount = new Map();
+    for (const s of live.values()) if (s.spec.parentId) childCount.set(s.spec.parentId, (childCount.get(s.spec.parentId) || 0) + 1);
+
+    // finishes: children first; a root waits until its children are gone
+    for (const [id, s] of [...live.entries()]) {
+      if (tick < s.endTick || childCount.get(id)) continue;
+      evs.push(s.em.message(ts, rng), s.em.end(ts + 1));
+      live.delete(id);
+      clearHint(id);
+      if (s.spec.parentId) childCount.set(s.spec.parentId, (childCount.get(s.spec.parentId) || 1) - 1);
+      else pending.push([tick + rng.int(2, 5), rng.pick(['claude', 'claude', 'omp', 'omp-nim', 'codex', 'vibe'])]);
+    }
+    // periodic extra subagents for living orchestrators
+    for (const s of [...live.values()]) {
+      if (s.spec.harness === 'claude' && !s.isChild && (childCount.get(s.spec.id) || 0) < 6 && s.endTick - tick > 8 && rng.chance(0.08)) {
+        spawn('claude-sub', evs, s.spec);
+        childCount.set(s.spec.id, (childCount.get(s.spec.id) || 0) + 1);
+      }
+    }
+    // due spawns
+    for (let i = pending.length - 1; i >= 0; i--) {
+      if (pending[i][0] <= tick) {
+        spawnKind(pending[i][1], evs);
+        pending.splice(i, 1);
+      }
+    }
+    // activity and waiting toggles
+    for (const [id, s] of live) {
+      if (s.waitUntil > tick) continue;
+      if (s.waitUntil && s.waitUntil <= tick) {
+        s.waitUntil = 0;
+        setHint(id, 'busy');
+      }
+      if (!s.isChild && rng.chance(0.03)) {
+        s.waitUntil = tick + rng.int(3, 6);
+        setHint(id, 'waiting');
+        continue;
+      }
+      if (rng.chance(s.rate)) {
+        evs.push(s.em.usage(ts, makeTokens(rng, s.spec)));
+        if (rng.chance(0.8)) evs.push(s.em.tool(ts + 1, rng));
+        if (rng.chance(0.12)) evs.push(s.em.message(ts + 2, rng));
+      }
+    }
+    if (evs.length) emit(evs);
+  }
+
+  // The live scene is spawned once per demo instance. start() after stop() only resumes the timer,
+  // so a restart never stacks a second scene on top of the sessions the first start() created.
+  let spawned = false;
+
+  function start() {
+    if (timer) return;
+    if (!spawned) {
+      spawned = true;
+      const evs = [];
+      spawnTree(evs);
+      spawn('omp', evs);
+      spawn('omp-nim', evs);
+      spawn('codex', evs);
+      spawn('vibe', evs);
+      emit(evs);
+    }
+    timer = setInterval(step, intervalMs);
+    timer.unref?.();
+  }
+
+  function stop() {
+    if (timer) clearInterval(timer);
+    timer = null;
+  }
+
+  return { history, start, stop };
+}

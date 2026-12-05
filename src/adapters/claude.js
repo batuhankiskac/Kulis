@@ -1,0 +1,237 @@
+/**
+ * adapters/claude.js - Claude Code adapter (pure parser).
+ *
+ * Source layout (read-only):
+ *   ~/.claude/projects/<cwd-dashed>/<sessionId>.jsonl                          main sessions
+ *   ~/.claude/projects/<cwd-dashed>/<sessionId>/subagents/**\/agent-<id>.jsonl   subagent transcripts
+ *   ~/.claude/sessions/<pid>.json                                              liveness registry
+ *
+ * Invariants:
+ *  - Pure: no timers, watchers, handles. discover() lists/stats only; the core tailer reads content
+ *    and hands parsed records to parse(). Never throws from detect/discover/parse/liveHints.
+ *  - cwd comes from the record's own `cwd` field, NEVER decoded from the dashed directory name
+ *    (decoding would leak the OS username and is lossy).
+ *  - Streaming duplicates: Claude Code writes several assistant lines per API response (one per
+ *    content block), all repeating message.id and usage. The usage event key is
+ *    `claude:msg:<message.id || requestId>` (global: forked/resumed copies must not double count) so replace-by-key keeps the LAST usage
+ *    instead of summing. Tool/text events use different key namespaces so they never collide.
+ *  - Subagent sessions get sessionId `agent-<id>` (file basename; the records inside carry the PARENT
+ *    sessionId, so it cannot be used) and parentSessionId = <sid> from the path.
+ *  - liveHints reads only files matching ^\d+\.json$ in sessions/ (never *.key).
+ * Side effects: readdir/stat in discover and liveHints only.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount } from './safe.js';
+
+const ID = 'claude';
+const KNOWN_TYPES = new Set([
+  'user', 'assistant', 'summary', 'ai-title', 'custom-title', 'system', 'attachment',
+  'queue-operation', 'last-prompt', 'file-history-snapshot', 'cost-state', 'progress',
+  'agent-name', 'pr-link', 'mode', 'permission-mode',
+]);
+const ARG_KEYS = ['command', 'file_path', 'path', 'pattern', 'query', 'url', 'description', 'prompt', 'skill', 'subject'];
+
+const homeOf = (env) => (env && typeof env.home === 'string' ? env.home : null);
+const projectsDir = (env) => (homeOf(env) ? path.join(homeOf(env), '.claude', 'projects') : null);
+const sessionsDir = (env) => (homeOf(env) ? path.join(homeOf(env), '.claude', 'sessions') : null);
+
+function toolSummary(input) {
+  if (!input || typeof input !== 'object') return '';
+  for (const k of ARG_KEYS) {
+    if (typeof input[k] === 'string' && input[k]) return clip(input[k], 100);
+  }
+  return '';
+}
+
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+    .map((b) => b.text)
+    .join(' ');
+}
+
+const adapter = {
+  id: ID,
+  label: 'Claude Code',
+  color: '#d97757',
+  apiVersion: 1,
+
+  roots(env) {
+    const p = projectsDir(env);
+    return p ? [p] : [];
+  },
+
+  detect(env) {
+    try {
+      const p = projectsDir(env);
+      if (!p || !dirExists(p)) return { state: 'absent', reason: 'no ~/.claude/projects directory' };
+      return { state: 'ok', reason: 'projects directory present' };
+    } catch (e) {
+      return { state: 'absent', reason: String(e && e.message) };
+    }
+  },
+
+  discover(env, opts = {}) {
+    try {
+      const root = projectsDir(env);
+      if (!root || !dirExists(root)) return [];
+      const now = typeof env.now === 'number' ? env.now : Date.now();
+      const files = walkFiles(root, {
+        maxDepth: opts.maxDepth ?? 8,
+        maxFiles: opts.maxFiles ?? 20000,
+        minMtimeMs: cutoffMs(opts.sinceMs ?? 30 * 86400000, now),
+        accept: (rel, name) => {
+          if (!name.endsWith('.jsonl')) return false;
+          if (rel.length === 2) return true; // <proj>/<sid>.jsonl
+          return rel.length >= 4 && rel[2] === 'subagents' && name.startsWith('agent-');
+        },
+      });
+      return files.map((f) => {
+        const base = path.basename(f.path, '.jsonl');
+        if (f.rel.length === 2) return { adapterId: ID, path: f.path, kind: 'jsonl', sessionHint: base };
+        return { adapterId: ID, path: f.path, kind: 'jsonl', sessionHint: base, parentHint: f.rel[1] };
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  /**
+   * Registry hints. `readJson` is the core's guarded reader; we only ever pass it ^\d+\.json$ paths.
+   */
+  liveHints(env, readJson) {
+    const out = [];
+    try {
+      const dir = sessionsDir(env);
+      if (!dir || !dirExists(dir)) return out;
+      for (const name of fs.readdirSync(dir)) {
+        if (!/^\d+\.json$/.test(name)) continue; // never *.key
+        const j = readJson(path.join(dir, name));
+        if (!j || typeof j !== 'object' || typeof j.sessionId !== 'string') continue;
+        const pid = Number(j.pid ?? name.slice(0, -5));
+        if (!Number.isInteger(pid) || pid <= 0) continue;
+        out.push({
+          sessionId: j.sessionId,
+          pid,
+          registryStatus: typeof j.status === 'string' ? j.status : undefined,
+          updatedAt: toMs(j.updatedAt) ?? undefined,
+        });
+      }
+    } catch {
+      /* degrade to no hints */
+    }
+    return out;
+  },
+
+  parse(ref, records, ctx = {}) {
+    const events = [];
+    const fs_ = ctx.fileState && typeof ctx.fileState === 'object' ? ctx.fileState : {};
+    fs_.unknown = fs_.unknown || 0;
+    try {
+      const isSub = !!ref.parentHint;
+      const hint = ref.sessionHint || (ref.path ? path.basename(ref.path, '.jsonl') : null);
+      const fallbackTs = ctx.stat?.mtimeMs ?? ctx.now ?? Date.now();
+      for (const rec of Array.isArray(records) ? records : []) {
+        const o = rec && rec.obj;
+        if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.type !== 'string') {
+          fs_.unknown++;
+          continue;
+        }
+        if (!KNOWN_TYPES.has(o.type)) {
+          fs_.unknown++;
+          continue;
+        }
+        const sid = hint || (typeof o.sessionId === 'string' ? o.sessionId : null);
+        if (!sid) {
+          fs_.unknown++;
+          continue;
+        }
+        if (o.type === 'assistant' && (!o.message || typeof o.message !== 'object')) {
+          fs_.unknown++; // wrong shape: do not even open a session for it
+          continue;
+        }
+        const ts = toMs(o.timestamp) ?? fs_.lastTs ?? fallbackTs;
+        fs_.lastTs = ts;
+        const base = { harness: ID, sessionId: sid, ts };
+        if (isSub) {
+          base.parentSessionId = ref.parentHint;
+          base.agentId = sid;
+        }
+        const off = rec.offset ?? 0;
+
+        // Session header: first record, and again when the cwd first becomes known.
+        const cwd = typeof o.cwd === 'string' && o.cwd ? o.cwd : null;
+        if (fs_.firstTs === undefined) fs_.firstTs = ts;
+        if (!fs_.sessionEmitted || (cwd && !fs_.cwd)) {
+          if (cwd) fs_.cwd = cwd;
+          fs_.sessionEmitted = true;
+          events.push({ ...base, key: `${ID}:${sid}:session`, type: 'session', ts: fs_.firstTs, ...(fs_.cwd ? { cwd: fs_.cwd } : {}) });
+        }
+
+        if (o.type === 'summary' && typeof o.summary === 'string') {
+          events.push({ ...base, key: `${ID}:${sid}:title`, type: 'title', title: clip(o.summary, 120) });
+        } else if (o.type === 'ai-title' && typeof o.aiTitle === 'string') {
+          events.push({ ...base, key: `${ID}:${sid}:title`, type: 'title', title: clip(o.aiTitle, 120) });
+        } else if (o.type === 'custom-title' && typeof o.customTitle === 'string') {
+          events.push({ ...base, key: `${ID}:${sid}:title`, type: 'title', title: clip(o.customTitle, 120) });
+        } else if (o.type === 'assistant') {
+          const m = o.message;
+          const mid = (typeof m.id === 'string' && m.id) || (typeof o.requestId === 'string' && o.requestId) || o.uuid || `o${off}`;
+          // Resumed/forked sessions copy earlier messages: key by message id globally so they are not double counted.
+          const gid = (typeof m.id === 'string' && m.id) || (typeof o.requestId === 'string' && o.requestId) || null;
+          const model = typeof m.model === 'string' ? m.model : undefined;
+          const u = m.usage;
+          if (u && typeof u === 'object' && model !== '<synthetic>') {
+            events.push({
+              ...base,
+              key: gid ? `${ID}:msg:${gid}` : `${ID}:${sid}:msg:${mid}`,
+              type: 'usage',
+              model,
+              provider: 'anthropic',
+              tokens: {
+                in: safeCount(u.input_tokens),
+                out: safeCount(u.output_tokens),
+                cacheRead: safeCount(u.cache_read_input_tokens),
+                cacheWrite: safeCount(u.cache_creation_input_tokens),
+              },
+              ...(typeof m.stop_reason === 'string' ? { stopReason: m.stop_reason } : {}),
+            });
+          }
+          if (Array.isArray(m.content)) {
+            for (const b of m.content) {
+              if (b && b.type === 'tool_use' && typeof b.name === 'string') {
+                events.push({
+                  ...base,
+                  key: `${ID}:${sid}:tool:${b.id || `${mid}:${off}`}`,
+                  type: 'tool',
+                  tool: { name: b.name, summary: toolSummary(b.input) },
+                });
+              }
+            }
+          }
+          const text = clip(textOf(m.content), 160);
+          if (text) {
+            events.push({ ...base, key: `${ID}:${sid}:text:${o.uuid || `${mid}:${off}`}`, type: 'message', role: 'assistant', text });
+          }
+        } else if (o.type === 'user') {
+          if (o.isMeta) continue;
+          const text = clip(textOf(o.message && o.message.content), 160);
+          if (!text || text.startsWith('<')) continue; // tool_result-only / system-injected wrappers
+          events.push({ ...base, key: `${ID}:${sid}:user:${o.uuid || `o${off}`}`, type: 'message', role: 'user', text });
+          if (isSub && !fs_.titled) {
+            fs_.titled = true;
+            events.push({ ...base, key: `${ID}:${sid}:title`, type: 'title', title: clip(text, 80) });
+          }
+        }
+      }
+    } catch {
+      fs_.unknown++;
+    }
+    return events;
+  },
+};
+
+export default adapter;

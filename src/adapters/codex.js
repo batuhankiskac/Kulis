@@ -1,0 +1,188 @@
+/**
+ * adapters/codex.js - OpenAI Codex CLI adapter (pure parser, tolerant).
+ *
+ * Source layout (read-only): ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl
+ * (archived_sessions/ is intentionally ignored: archived means finished/not live).
+ * Never touched: anything else under ~/.codex (auth.json, config.toml, sqlite, memories...).
+ *
+ * Record shapes (observed structurally; unrecognised ones are counted, never thrown):
+ *   {type:'session_meta', payload:{id, cwd, timestamp, model_provider, source:{subagent:{...}}}}
+ *   {type:'turn_context', payload:{model, cwd}}
+ *   {type:'event_msg', payload:{type:'token_count', info:{total_token_usage, last_token_usage}}}
+ *   {type:'response_item', payload:{type:'function_call'|'custom_tool_call'|'message', ...}}
+ *
+ * Invariants:
+ *  - Pure; discover lists/stats only; never throws.
+ *  - token_count events re-emit identical totals; the usage key embeds the cumulative total_tokens
+ *    (`codex:<sid>:tok:<total>`) so duplicates collapse under the store's replace-by-key. Tokens use
+ *    last_token_usage (per call). OpenAI `input_tokens` includes cached input, so in = input - cached.
+ *  - If a file yields nothing recognisable (or kind is 'mtime') we emit an mtime-only session event
+ *    `codex:<sid>:mtime` so the session still shows up with liveness.
+ * Side effects: readdir/stat in discover only.
+ */
+import path from 'node:path';
+import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount } from './safe.js';
+
+const ID = 'codex';
+const KNOWN_TYPES = new Set(['session_meta', 'turn_context', 'event_msg', 'response_item', 'compacted']);
+const UUID_TAIL = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+const homeOf = (env) => (env && typeof env.home === 'string' ? env.home : null);
+const sessionsDir = (env) => (homeOf(env) ? path.join(homeOf(env), '.codex', 'sessions') : null);
+
+/** Find a parent thread id inside source.subagent (shape unknown): first string under a key like parent*id. */
+function findParent(x, depth = 0) {
+  if (!x || typeof x !== 'object' || depth > 4) return null;
+  for (const [k, v] of Object.entries(x)) {
+    if (typeof v === 'string' && /parent.*(thread|session|id)/i.test(k) && v) return v;
+  }
+  for (const v of Object.values(x)) {
+    const r = findParent(v, depth + 1);
+    if (r) return r;
+  }
+  return null;
+}
+
+function callSummary(args) {
+  let a = args;
+  if (typeof a === 'string') {
+    try { a = JSON.parse(a); } catch { return clip(a, 100); }
+  }
+  if (!a || typeof a !== 'object') return '';
+  const c = a.cmd ?? a.command;
+  if (Array.isArray(c)) return clip(c.join(' '), 100);
+  if (typeof c === 'string') return clip(c, 100);
+  for (const k of ['path', 'file_path', 'query', 'url', 'patch', 'input']) if (typeof a[k] === 'string') return clip(a[k], 100);
+  return '';
+}
+
+const adapter = {
+  id: ID,
+  label: 'Codex',
+  color: '#10a37f',
+  apiVersion: 1,
+
+  roots(env) {
+    const p = sessionsDir(env);
+    return p ? [p] : [];
+  },
+
+  detect(env) {
+    try {
+      const p = sessionsDir(env);
+      if (!p || !dirExists(p)) return { state: 'absent', reason: 'no ~/.codex/sessions directory' };
+      return { state: 'ok', reason: 'sessions directory present (tolerant parser)' };
+    } catch (e) {
+      return { state: 'absent', reason: String(e && e.message) };
+    }
+  },
+
+  discover(env, opts = {}) {
+    try {
+      const root = sessionsDir(env);
+      if (!root || !dirExists(root)) return [];
+      const now = typeof env.now === 'number' ? env.now : Date.now();
+      const files = walkFiles(root, {
+        maxDepth: opts.maxDepth ?? 8,
+        maxFiles: opts.maxFiles ?? 20000,
+        minMtimeMs: cutoffMs(opts.sinceMs ?? 30 * 86400000, now),
+        accept: (rel, name) => name.endsWith('.jsonl'),
+      });
+      return files.map((f) => {
+        const b = path.basename(f.path, '.jsonl');
+        const m = UUID_TAIL.exec(b);
+        return { adapterId: ID, path: f.path, kind: 'jsonl', sessionHint: m ? m[1] : b };
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  parse(ref, records, ctx = {}) {
+    const events = [];
+    const st = ctx.fileState && typeof ctx.fileState === 'object' ? ctx.fileState : {};
+    st.unknown = st.unknown || 0;
+    st.recognized = st.recognized || 0;
+    const stamp = ctx.stat?.mtimeMs ?? ctx.now ?? Date.now();
+    const hint = ref.sessionHint || (ref.path ? path.basename(ref.path, '.jsonl') : 'unknown');
+    try {
+      for (const rec of Array.isArray(records) ? records : []) {
+        const o = rec && rec.obj;
+        const p = o && typeof o === 'object' ? o.payload : null;
+        if (!o || typeof o !== 'object' || typeof o.type !== 'string' || !KNOWN_TYPES.has(o.type) || !p || typeof p !== 'object') {
+          st.unknown++;
+          continue;
+        }
+        const sid = hint;
+        const ts = toMs(o.timestamp) ?? st.lastTs ?? stamp;
+        st.lastTs = ts;
+        const base = { harness: ID, sessionId: sid, ts };
+        if (st.parent) base.parentSessionId = st.parent;
+        const seq = o.ordinal ?? rec.offset ?? 0;
+
+        if (o.type === 'session_meta') {
+          st.recognized++;
+          if (typeof p.model_provider === 'string') st.provider = p.model_provider;
+          const par = findParent(p.source && p.source.subagent);
+          if (par) {
+            st.parent = par;
+            base.parentSessionId = par;
+          }
+          if (!st.firstTs) st.firstTs = toMs(p.timestamp) ?? ts;
+          events.push({ ...base, key: `${ID}:${sid}:session`, type: 'session', ts: st.firstTs, ...(typeof p.cwd === 'string' ? { cwd: p.cwd } : {}), ...(st.provider ? { provider: st.provider } : {}), ...(p.source && p.source.subagent ? { agentId: sid } : {}) });
+        } else if (o.type === 'turn_context') {
+          st.recognized++;
+          if (typeof p.model === 'string' && p.model !== st.model) {
+            st.model = p.model;
+            events.push({ ...base, key: `${ID}:${sid}:model:${seq}`, type: 'model', model: p.model, ...(st.provider ? { provider: st.provider } : {}) });
+          }
+        } else if (o.type === 'event_msg') {
+          if (p.type === 'token_count' && p.info && typeof p.info === 'object') {
+            st.recognized++;
+            const last = p.info.last_token_usage;
+            const tot = p.info.total_token_usage;
+            const u = last && typeof last === 'object' ? last : null;
+            if (u) {
+              const cached = safeCount(u.cached_input_tokens);
+              const key = `${ID}:${sid}:tok:${tot && tot.total_tokens !== undefined ? tot.total_tokens : seq}`;
+              events.push({
+                ...base,
+                key,
+                type: 'usage',
+                ...(st.model ? { model: st.model } : {}),
+                ...(st.provider ? { provider: st.provider } : {}),
+                tokens: {
+                  in: Math.max(0, safeCount(u.input_tokens) - cached),
+                  out: safeCount(u.output_tokens),
+                  cacheRead: cached,
+                  cacheWrite: safeCount(u.cache_write_input_tokens),
+                },
+              });
+            }
+          } else if (typeof p.type === 'string') {
+            st.recognized++; // task_started / task_complete / agent_message ...: known, no event
+          } else st.unknown++;
+        } else if (o.type === 'response_item') {
+          st.recognized++;
+          if ((p.type === 'function_call' || p.type === 'custom_tool_call') && typeof p.name === 'string') {
+            events.push({ ...base, key: `${ID}:${sid}:tool:${p.call_id || p.id || seq}`, type: 'tool', tool: { name: p.name, summary: callSummary(p.arguments ?? p.input) } });
+          } else if (p.type === 'message' && (p.role === 'assistant' || p.role === 'user') && Array.isArray(p.content)) {
+            const text = clip(p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' '), 160);
+            if (text && !text.startsWith('<')) events.push({ ...base, key: `${ID}:${sid}:${p.role}:${seq}`, type: 'message', role: p.role, text });
+          }
+        } else {
+          st.recognized++;
+        }
+      }
+    } catch {
+      st.unknown++;
+    }
+    // mtime-only fallback: nothing recognisable so far in this file.
+    if (st.recognized === 0 || ref.kind === 'mtime') {
+      events.push({ harness: ID, sessionId: hint, ts: stamp, key: `${ID}:${hint}:mtime`, type: 'session' });
+    }
+    return events;
+  },
+};
+
+export default adapter;

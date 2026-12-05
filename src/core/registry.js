@@ -1,0 +1,414 @@
+/**
+ * registry.js - sandboxed runner for adapters. Turns files on disk into NormalizedEvents.
+ *
+ * MAINTAINER NOTES
+ * - Adapters are pure parsers (detect/discover/parse). This module owns all I/O around them:
+ *   stat, tailer reads, optional read-only sqlite, yielding to the event loop.
+ * - NEVER throws to callers: every adapter call is wrapped. A throwing adapter becomes
+ *   `degraded {reason, since}` and is skipped until its backoff expires (backoffMs, doubling up
+ *   to 8x). Other adapters keep running. File-level read errors skip that file only.
+ * - If an adapter's parse() throws, the file's tailer state is forgotten and it is re-read after
+ *   the backoff; replays are harmless because event keys are deterministic.
+ * - Discovery is stat-based. A ref is re-processed only when (mtimeMs,size) changed.
+ *   Files with mtime older than `sinceMs` are ignored (the 30-day window).
+ * - Scans are serialized (one at a time). The FIRST scan is the "initial scan": it yields to the
+ *   event loop every few files and drives progress() from 0 to 1. progress() stays 1 afterwards.
+ * - scan({paths}) narrows processing to hinted paths (full discovery still maps path->ref).
+ *   scan({onBatch}) streams events per file via onBatch(events) and then returns [] (keeps memory
+ *   flat on huge histories); without onBatch all events are returned.
+ * - sqlite (omp agent.db): only through adapter.sqlite.read(db, cursor), opened readOnly and closed
+ *   right after. A missing/corrupt db disables sqlite for that adapter (JSONL-only, sticky); busy/locked
+ *   errors are transient and retried with exponential backoff (backoffMs, x2 up to 8x). Never degrades.
+ * - `failures` is the consecutive-failed-scan count driving backoff: it is reset to 0 by any scan in which
+ *   the adapter ran and did not degrade.
+ * - liveHints() reads small registry json files via a size-capped reader that honours `guard`.
+ * - No network, never writes to agent directories.
+ */
+import { stat } from 'node:fs/promises';
+import { readFileSync, statSync } from 'node:fs';
+import { isBusyError } from '../adapters/safe.js';
+
+const DAY = 86_400_000;
+const YIELD_EVERY = 16;
+const HINT_CACHE_MS = 1000;
+
+const tick = () => new Promise((r) => setImmediate(r));
+
+function errMsg(e) {
+  return String((e && e.message) || e || 'unknown error').slice(0, 200);
+}
+
+async function defaultOpenSqlite() {
+  const { DatabaseSync } = await import('node:sqlite');
+  return (p) => new DatabaseSync(p, { readOnly: true });
+}
+
+export function createRegistry(
+  adapters,
+  {
+    env,
+    tailer,
+    openSqlite,
+    guard,
+    sinceMs = 30 * DAY,
+    maxDepth = 8,
+    maxFiles = 20000,
+    backoffMs = 30_000,
+    now = Date.now,
+  } = {},
+) {
+  const list = Array.isArray(adapters) ? adapters.filter(Boolean) : [];
+  const E = () => ({ ...env, now: now() });
+  let initialDone = false;
+  let progressVal = 0;
+  let chain = Promise.resolve();
+
+  /** @type {Map<string, any>} */
+  const A = new Map();
+  for (const ad of list) {
+    A.set(ad.id, {
+      ad,
+      state: 'absent',
+      reason: 'not scanned yet',
+      since: undefined,
+      degradedUntil: 0,
+      failures: 0,
+      sessions: new Set(),
+      badLines: 0,
+      lastScanAt: null,
+      files: new Map(), // path -> {mtimeMs, size, fileState}
+      sqliteSig: null,
+      sqliteCursor: null,
+      sqliteOff: false,
+      sqliteBusy: 0, // consecutive busy/locked failures
+      sqliteRetryAt: 0,
+    });
+  }
+
+  let failedNow = new Set(); // adapters that degraded during the current scan
+  function degrade(a, reason) {
+    failedNow.add(a);
+    const t = now();
+    if (a.state !== 'degraded') a.since = t;
+    a.failures++;
+    a.state = 'degraded';
+    a.reason = reason;
+    a.degradedUntil = t + backoffMs * Math.min(8, 2 ** (a.failures - 1));
+  }
+
+  function normPaths(paths) {
+    if (!paths) return null;
+    const s = new Set(paths);
+    return s.size ? s : null;
+  }
+
+  async function statOrNull(p) {
+    try {
+      return await stat(p);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Phase 1 for one adapter: detect + discover + stat filter. Returns work items. */
+  async function plan(a, hint, cutoff) {
+    const ad = a.ad;
+    let det;
+    try {
+      det = ad.detect(E()) || { state: 'unknown-format', reason: 'detect returned nothing' };
+    } catch (e) {
+      degrade(a, 'detect failed: ' + errMsg(e));
+      return [];
+    }
+    const wasDegraded = a.state === 'degraded';
+    if (!wasDegraded) {
+      a.state = det.state;
+      a.reason = det.reason;
+    }
+    if (det.state === 'absent') {
+      a.state = 'absent';
+      a.reason = det.reason;
+      a.since = undefined;
+      a.failures = 0;
+      return [];
+    }
+    let refs;
+    try {
+      refs = ad.discover(E(), { sinceMs, maxDepth, maxFiles }) || [];
+    } catch (e) {
+      degrade(a, 'discover failed: ' + errMsg(e));
+      return [];
+    }
+    if (wasDegraded) {
+      // Recovered: discover worked again. A later parse failure re-degrades it.
+      a.state = det.state;
+      a.reason = det.reason;
+      a.since = undefined;
+    }
+    if (refs.length > maxFiles) refs = refs.slice(0, maxFiles);
+    const items = [];
+    const seen = new Set();
+    for (const ref of refs) {
+      if (!ref || typeof ref.path !== 'string') continue;
+      seen.add(ref.path);
+      if (hint && !hint.has(ref.path)) continue;
+      const st = await statOrNull(ref.path);
+      if (!st) {
+        forgetFile(a, ref.path);
+        continue;
+      }
+      const known = a.files.get(ref.path);
+      const unchanged = known && known.mtimeMs === st.mtimeMs && known.size === st.size;
+      if (unchanged) continue;
+      if (!known && st.mtimeMs < cutoff) continue;
+      items.push({ a, ref, st });
+    }
+    if (!hint) {
+      // Purge entries for files that disappeared / fell out of discovery.
+      for (const p of [...a.files.keys()]) {
+        if (!seen.has(p)) forgetFile(a, p);
+      }
+    }
+    return items;
+  }
+
+  function forgetFile(a, p) {
+    a.files.delete(p);
+    try {
+      tailer.forget(p);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** Phase 2: process one work item. Returns events (never throws). */
+  async function processItem({ a, ref, st }) {
+    const ad = a.ad;
+    let entry = a.files.get(ref.path);
+    if (!entry) {
+      entry = { mtimeMs: 0, size: 0, fileState: { unknown: 0 } };
+      a.files.set(ref.path, entry);
+    }
+    let records = [];
+    if (ref.kind === 'jsonl') {
+      try {
+        const r = await tailer.read(ref.path);
+        records = r.records;
+        a.badLines += r.badLines || 0;
+      } catch {
+        // Denied path or I/O error: skip this file for now (retry on next change).
+        a.files.delete(ref.path);
+        return [];
+      }
+    }
+    const unknownBefore = entry.fileState.unknown || 0;
+    let events;
+    try {
+      events = ad.parse(ref, records, { now: now(), stat: { mtimeMs: st.mtimeMs, size: st.size }, fileState: entry.fileState });
+    } catch (e) {
+      forgetFile(a, ref.path);
+      degrade(a, 'parse failed: ' + errMsg(e));
+      return [];
+    }
+    a.badLines += Math.max(0, (entry.fileState.unknown || 0) - unknownBefore);
+    entry.mtimeMs = st.mtimeMs;
+    entry.size = st.size;
+    if (!Array.isArray(events)) events = [];
+    for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
+    return events;
+  }
+
+  async function scanSqlite(a) {
+    const ad = a.ad;
+    if (!ad.sqlite || a.sqliteOff || a.state === 'absent') return [];
+    if (now() < a.sqliteRetryAt) return [];
+    let db = null;
+    try {
+      const p = ad.sqlite.path(E());
+      if (!p) return [];
+      if (guard) guard(p);
+      const main = await statOrNull(p);
+      if (!main) return [];
+      const wal = await statOrNull(p + '-wal');
+      const sig = `${main.mtimeMs}:${main.size}:${wal ? wal.mtimeMs + ':' + wal.size : ''}`;
+      if (sig === a.sqliteSig) return [];
+      const open = openSqlite || (await defaultOpenSqlite());
+      db = open(p);
+      const out = ad.sqlite.read(db, a.sqliteCursor) || {};
+      a.sqliteCursor = out.cursor ?? a.sqliteCursor;
+      a.sqliteSig = sig;
+      a.sqliteBusy = 0;
+      const events = Array.isArray(out.events) ? out.events : [];
+      for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
+      return events;
+    } catch (e) {
+      if (isBusyError(e)) {
+        // Transient contention: keep sqlite enabled and try again later (signature not recorded).
+        a.sqliteBusy++;
+        a.sqliteRetryAt = now() + backoffMs * Math.min(8, 2 ** (a.sqliteBusy - 1));
+      } else {
+        a.sqliteOff = true; // missing/corrupt db: JSONL-only from now on
+      }
+      return [];
+    } finally {
+      try {
+        db && db.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  async function doScan({ paths, onBatch } = {}) {
+    const hint = normPaths(paths);
+    const cutoff = now() - sinceMs;
+    const out = [];
+    const deliver = (events) => {
+      if (!events.length) return;
+      if (onBatch) {
+        try {
+          onBatch(events);
+        } catch {
+          /* consumer errors must not break scanning */
+        }
+      } else {
+        for (const ev of events) out.push(ev);
+      }
+    };
+    failedNow = new Set();
+    const ran = new Set();
+    const isInitial = !initialDone && !hint; // hint-narrowed scans never count as the first full scan
+    if (isInitial) progressVal = 0;
+
+    // Phase 1: plan every adapter (so progress has a denominator).
+    const plans = [];
+    for (const a of A.values()) {
+      if (a.state === 'degraded' && now() < a.degradedUntil) continue;
+      ran.add(a);
+      try {
+        plans.push(...(await plan(a, hint, cutoff)));
+      } catch (e) {
+        degrade(a, 'scan failed: ' + errMsg(e));
+      }
+    }
+
+    // Phase 2: process.
+    let done = 0;
+    for (const item of plans) {
+      const a = item.a;
+      if (!(a.state === 'degraded' && now() < a.degradedUntil)) {
+        try {
+          deliver(await processItem(item));
+        } catch (e) {
+          degrade(a, 'scan failed: ' + errMsg(e));
+        }
+      }
+      done++;
+      if (isInitial) progressVal = done / plans.length;
+      if (done % YIELD_EVERY === 0) await tick();
+    }
+
+    // Optional sqlite sources (omp agent.db).
+    for (const a of A.values()) {
+      if (a.state === 'degraded' && now() < a.degradedUntil) continue;
+      try {
+        deliver(await scanSqlite(a));
+      } catch {
+        a.sqliteOff = true;
+      }
+    }
+
+    for (const a of ran) if (!failedNow.has(a)) a.failures = 0; // recovered: backoff starts over
+    const t = now();
+    for (const a of A.values()) {
+      if (!(a.state === 'degraded' && t < a.degradedUntil)) a.lastScanAt = t;
+      else a.lastScanAt = a.lastScanAt ?? null;
+    }
+    if (isInitial) {
+      initialDone = true;
+      progressVal = 1;
+    }
+    return out;
+  }
+
+  function scan(opts) {
+    const run = chain.then(() => doScan(opts || {}));
+    chain = run.catch(() => {});
+    return run.catch(() => []);
+  }
+
+  function safeReadJson(p) {
+    try {
+      if (guard) guard(p);
+      const st = statSync(p);
+      if (!st.isFile() || st.size > 65536) return null;
+      return JSON.parse(readFileSync(p, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  let hintCache = { at: -Infinity, value: [] };
+  function liveHints() {
+    const t = now();
+    if (t - hintCache.at < HINT_CACHE_MS) return hintCache.value;
+    const value = [];
+    for (const a of A.values()) {
+      if (typeof a.ad.liveHints !== 'function' || a.state === 'absent') continue;
+      try {
+        const hs = a.ad.liveHints(E(), safeReadJson) || [];
+        for (const h of hs) {
+          if (h && h.sessionId && Number.isFinite(h.pid)) {
+            value.push({ sessionId: h.sessionId, pid: h.pid, registryStatus: h.registryStatus, updatedAt: h.updatedAt });
+          }
+        }
+      } catch {
+        /* hints are best effort */
+      }
+    }
+    hintCache = { at: t, value };
+    return value;
+  }
+
+  function health() {
+    return [...A.values()].map((a) => {
+      if (a.lastScanAt == null && a.state !== 'degraded') {
+        try {
+          const d = a.ad.detect(E());
+          if (d && d.state) {
+            a.state = d.state;
+            a.reason = d.reason;
+          }
+        } catch {
+          /* keep placeholder */
+        }
+      }
+      const h = {
+        id: a.ad.id,
+        label: a.ad.label,
+        color: a.ad.color,
+        state: a.state,
+        sessions: a.sessions.size,
+        badLines: a.badLines,
+        lastScanAt: a.lastScanAt,
+      };
+      if (a.reason !== undefined) h.reason = a.reason;
+      if (a.since !== undefined) h.since = a.since;
+      return h;
+    });
+  }
+
+  function roots() {
+    const out = new Set();
+    for (const a of A.values()) {
+      try {
+        for (const r of a.ad.roots(E()) || []) out.add(r);
+      } catch {
+        /* ignore */
+      }
+    }
+    return [...out];
+  }
+
+  return { scan, liveHints, health, progress: () => progressVal, roots };
+}

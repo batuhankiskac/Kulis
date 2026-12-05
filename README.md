@@ -1,3 +1,168 @@
-# kulis
+# Kulis
 
-Backstage view of your AI agent orchestra.
+*Kulis* is Turkish for **backstage**: the space behind the curtain where you can watch the whole
+orchestra warm up, play and take its bow.
+
+Kulis is a local, read-only dashboard for every AI coding agent running on your machine.
+Claude Code with its subagents, oh-my-pi (omp), Codex, Mistral Vibe and Antigravity all show up
+on one live stage: who is playing right now, what they are doing, how many tokens they burn
+and what that would cost at API prices. It is not a control plane. You cannot start, stop or message an agent from it.
+You just watch, which is half the fun.
+
+![The Kulis stage in demo mode](docs/screenshots/stage.jpg)
+
+*The stage in demo mode (`npm run demo`, synthetic data).*
+
+## What you get
+
+* **The stage.** A canvas orchestra pit. Each root session is a conductor, its subagents are
+  musicians on an arc, colour-coded by harness. Tool calls fly as notes along parent-child edges,
+  token throughput drives glow and tempo, waiting agents sway, idle ones dim, and finished ones
+  bow and walk off to the backstage shelf.
+* **Sessions.** A collapsible tree of orchestrators and subagents with model, current activity,
+  duration, tokens and cost, plus a detail drawer.
+* **Cost, honestly labelled.** Costs are computed from a bundled, editable pricing table. A solid
+  green **Billed** chip is real spend. A dashed amber **API-equiv.** chip is notional: free
+  providers such as NVIDIA NIM (and flat-rate subscriptions) still show tokens and what they would
+  have cost at API prices. A dotted grey **unpriced** chip means the model is not in the table; it is never shown as $0.
+* **Notifications.** A native macOS notification plus an in-dashboard toast (and an optional
+  chime) when an agent finishes. No startup flood, no duplicates, and bursts are batched.
+* **Stats and records.** Today, 7 and 30 day totals, breakdowns by model, provider, project and
+  harness, a weekday-by-hour heatmap, streaks and a trophy cabinet of fun records.
+
+## Quickstart
+
+Requirements: Node 24 or newer (developed on Node 26). No dependencies, no build step.
+
+```sh
+npx kulis          # once published to npm
+npm start          # from a clone: serves real data on http://127.0.0.1:4317
+npm run demo       # synthetic data only: safe for screenshots and showing people
+npm test           # node --test
+```
+
+Open <http://127.0.0.1:4317>. Use `--port` if 4317 is taken.
+
+Demo mode loads no adapters and never touches your home directory. All demo projects
+(`acme-api`, `moon-cafe`, ...) are fictional.
+
+## Configuration
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--port <n>` | `4317` | Port to listen on. The server always binds `127.0.0.1`. |
+| `--idle-ms <n>` | `90000` | Quiet time before a session is shown as idle. |
+| `--finish-ms <n>` | `300000` | Quiet time before a session counts as finished (and notifies). |
+| `--no-notify` | off | Disable native macOS notifications. In-dashboard toasts remain. |
+| `--demo` | off | Serve a seeded synthetic scenario instead of reading agent directories. |
+| `--show-paths` | off | Show full project paths instead of folder names only. |
+
+What gets read: `~/.claude/projects` (and subagent transcripts, plus the pid registry in
+`~/.claude/sessions`), `~/.omp/agent/sessions` and the usage tables of `~/.omp/agent/agent.db`,
+`~/.codex/sessions`, `~/.vibe/logs/session`, and `~/.gemini/antigravity` (file activity only for now).
+Only files modified in the last 30 days are indexed at startup. Missing directories are fine: that adapter simply reports `absent`.
+
+The sound toggle in the header is stored in your browser (`localStorage`, key `kulis.sound`) and is off by default.
+
+## Pricing
+
+The table lives in `pricing/pricing.json`: USD per million tokens for input, output, cache read and cache write, matched by model name with a
+glob (`claude-sonnet-*`) or a `/regex/`. The first match wins, and each provider is marked
+`paid`, `free` or `subscription`. The file carries an `updated` date: prices are list-price
+estimates, so check them before trusting a total.
+
+To change or add prices without touching the repo, create `~/.config/kulis/pricing.json`. Your
+entries are checked before the bundled ones:
+
+```json
+{
+  "models": [
+    { "match": "my-local-model*", "provider": "ollama", "inputPerM": 0.2, "outputPerM": 0.6 }
+  ]
+}
+```
+
+A broken override file is ignored (a warning appears on the Health page). Models that match
+nothing are listed under **Needs pricing** on the Health page.
+
+## Privacy and guarantees
+
+* **Read-only.** Kulis never writes to, locks or modifies anything inside an agent directory.
+  SQLite databases are opened read-only and only the usage tables are queried, through an explicit allowlist.
+* **Credentials are off limits.** Files such as `*.key`, `auth*`, `*oauth*`, `*credential*`,
+  `*cache.json`, `whoami*`, `config*` and `.env*`, and any database table that looks like
+  auth, credentials, tokens or keys, are refused by a central denylist, and covered by tests.
+* **No outbound network and no telemetry.** The server makes no network calls, ever, and a test greps the sources to keep it that way.
+  The only child process is `osascript` for macOS notifications.
+* **Loopback only.** The server binds `127.0.0.1`, rejects foreign `Host` and `Origin` headers
+  (DNS-rebinding protection), allows only `GET` and `HEAD`, and sends a strict CSP.
+* **Redaction at the boundary.** Every string leaving the server has your home directory
+  replaced by `~`, your username scrubbed and secret-looking tokens replaced with `[redacted]`.
+  Projects show as folder names unless you pass `--show-paths`.
+* **Synthetic tests.** The repository contains no real transcripts, usernames or keys; a test scans tracked files to keep it so.
+
+Notifications use `osascript` and therefore only work on macOS. On other platforms the dashboard toast still appears.
+If banners do not show up, allow notifications for your terminal (or Script Editor) in System Settings.
+
+## Architecture
+
+```
+adapters (pure parsers)  ->  core (tailer, watcher, registry, store, pricing, notifier, stats, redact)
+                         ->  server (HTTP + SSE)  ->  web (no framework, ES modules, canvas)
+```
+
+* `src/adapters/`: one file per harness. They list and parse; they own no I/O handles or timers.
+* `src/core/`: the tailer is the only transcript reader (byte-offset tailing, partial-line carry,
+  truncation handling); the watcher uses `fs.watch` as a hint and a stat-only rescan as the correctness path.
+* `src/server.js`, `src/app.js`: wiring, redaction, SSE protocol v1. See [docs/PROTOCOL.md](docs/PROTOCOL.md).
+* `web/`: the UI. `stage.js` is the canvas orchestra; `views/` are the data pages.
+
+## Writing an adapter
+
+Adding a harness means writing one small pure module and listing it in `src/adapters/index.js`.
+The full contract, event shape and safety rules are in [docs/ADAPTERS.md](docs/ADAPTERS.md). A minimal adapter:
+
+```js
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = (env) => path.join(env.home, '.myagent', 'sessions');
+
+export default {
+  id: 'myagent', label: 'My Agent', color: '#ff8800', apiVersion: 1,
+  roots: (env) => [root(env)],
+  detect(env) {
+    return fs.existsSync(root(env))
+      ? { state: 'ok', reason: 'found sessions dir' }
+      : { state: 'absent', reason: 'no ~/.myagent' };
+  },
+  discover(env, { sinceMs, maxFiles }) {
+    try {
+      return fs.readdirSync(root(env)).filter((f) => f.endsWith('.jsonl')).slice(0, maxFiles)
+        .map((f) => ({ adapterId: 'myagent', path: path.join(root(env), f), kind: 'jsonl', sessionHint: f.replace('.jsonl', '') }))
+        .filter((r) => fs.statSync(r.path).mtimeMs >= Date.now() - sinceMs);
+    } catch { return []; }
+  },
+  parse(ref, records, ctx) {
+    const events = [];
+    for (const { obj, offset } of records) {
+      if (obj?.type !== 'usage') { ctx.fileState.unknown = (ctx.fileState.unknown ?? 0) + 1; continue; }
+      events.push({ key: `myagent:${ref.sessionHint}:usage:${offset}`, harness: 'myagent', sessionId: ref.sessionHint,
+        ts: Date.parse(obj.at) || ctx.now, type: 'usage', model: obj.model, tokens: { in: obj.in, out: obj.out, cacheRead: 0, cacheWrite: 0 } });
+    }
+    return events;
+  },
+};
+```
+
+Then add it to `src/adapters/index.js`, add its root to the path allowlist in `src/adapters/safe.js`, and write a test with a synthetic fixture.
+
+## Status and non-goals
+
+Kulis v0.1. Antigravity support is file-activity only (no tokens yet; see the TODO in
+[docs/ADAPTERS.md](docs/ADAPTERS.md)). Out of scope: controlling agents, remote or multi-machine access, authentication,
+persisting its own database, and fetching live prices from the network.
+
+## License
+
+[MIT](LICENSE)
