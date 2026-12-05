@@ -76,6 +76,7 @@ const adapter = {
   id: ID,
   label: 'omp',
   color: '#8b7cf6',
+  confidence: 'verified',
   apiVersion: 1,
 
   roots(env) {

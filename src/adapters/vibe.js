@@ -1,18 +1,26 @@
 /**
- * adapters/vibe.js - Mistral Vibe adapter (pure parser, best-effort).
+ * adapters/vibe.js - Mistral Vibe adapter (pure parser).
+ * Confidence: FROM DOCS. ~/.vibe/logs/session held only an empty `active/` directory on the development
+ * machine, so no real session was available; the layout below is taken from mistralai/mistral-vibe source
+ * (vibe/core/session/session_loader.py, session_index.py, core/types.py SessionMetadata/LLMMessage).
  *
- * Source (read-only): ~/.vibe/logs/session/** (JSON / JSONL). Format is not formally known, so the
- * parser is generic and tolerant. Never touched: ~/.vibe/*cache.json (whoami, managed config),
- * logs/session/active/** (lock/registry files), vibe.log, vibehistory.
+ * Source (read-only): ~/.vibe/logs/session/<prefix>_<date>_<time>_<short id>/{messages.jsonl, meta.json}.
+ *  - messages.jsonl: one LLMMessage per line {role, content, tool_calls[{id,function{name,arguments}}], message_id,
+ *    ...}. There are NO timestamps and NO token usage in it: line times fall back to the file mtime.
+ *  - meta.json (pretty JSON, kind 'json'): {session_id, parent_session_id, start_time, end_time,
+ *    environment.working_directory, title, config{active_model, model_name}, stats{session_prompt_tokens,
+ *    session_completion_tokens, session_cached_tokens}?}. `stats` is read when present (older builds); newer
+ *    builds may omit it, in which case Vibe shows no tokens.
+ * Never touched: ~/.vibe/*cache.json (whoami, managed config), logs/session/active/** (lock files), vibe.log, vibehistory.
  *
  * Invariants:
- *  - Pure; discover lists/stats only; never throws. Unrecognised records are counted in
- *    ctx.fileState.unknown.
- *  - Only `*.jsonl` is tailed as 'jsonl'. Other `.json` files (e.g. a per-session meta.json that is
- *    pretty-printed and cannot be tailed line by line) are listed as kind 'mtime'.
+ *  - Pure; discover lists/stats only; never throws. Unrecognised records are counted in ctx.fileState.unknown.
+ *  - Session id = the 8-char short id at the end of the directory name (Vibe's own shorten_session_id), so
+ *    messages.jsonl and meta.json of one session agree and parent_session_id.slice(0,8) links to the parent.
+ *    Directories that do not follow the pattern use the directory name.
+ *  - meta.json events use their own keys (vibe:<id>:meta, :usage) so they never clash with message events;
+ *    the stats usage event is cumulative and replace-by-key.
  *  - If nothing is recognised the session still exists via a `vibe:<hint>:mtime` session event.
- *  - sessionHint = session directory name when the file sits in a per-session dir, otherwise the
- *    file basename. Several files of one session share the same hint.
  * Side effects: readdir/stat in discover only.
  */
 import path from 'node:path';
@@ -39,6 +47,7 @@ const adapter = {
   id: ID,
   label: 'Mistral Vibe',
   color: '#fa520f',
+  confidence: 'from docs',
   apiVersion: 1,
 
   roots(env) {
@@ -50,7 +59,7 @@ const adapter = {
     try {
       const p = sessionDir(env);
       if (!p || !dirExists(p)) return { state: 'absent', reason: 'no ~/.vibe/logs/session directory' };
-      return { state: 'ok', reason: 'session log directory present (best-effort parser)' };
+      return { state: 'ok', reason: 'session log directory present (layout from source, no real session available to verify) [from docs]' };
     } catch (e) {
       return { state: 'absent', reason: String(e && e.message) };
     }
@@ -73,8 +82,12 @@ const adapter = {
       });
       return files.map((f) => {
         const b = path.basename(f.path).replace(/\.jsonl?$/, '');
-        const hint = f.rel.length >= 2 ? f.rel[f.rel.length - 2] : b;
-        return { adapterId: ID, path: f.path, kind: f.path.endsWith('.jsonl') ? 'jsonl' : 'mtime', sessionHint: hint };
+        const dir = f.rel.length >= 2 ? f.rel[f.rel.length - 2] : b;
+        const short = /_([0-9a-f]{8})$/i.exec(dir);
+        const hint = short ? short[1] : dir;
+        // meta.json is a small whole document (kind 'json'); any other .json stays mtime-only.
+        const kind = f.path.endsWith('.jsonl') ? 'jsonl' : path.basename(f.path) === 'meta.json' ? 'json' : 'mtime';
+        return { adapterId: ID, path: f.path, kind, sessionHint: hint };
       });
     } catch {
       return [];
@@ -93,6 +106,28 @@ const adapter = {
         const o = rec && rec.obj;
         if (!o || typeof o !== 'object' || Array.isArray(o)) {
           st.unknown++;
+          continue;
+        }
+        if (ref.kind === 'json') {
+          // meta.json of a session directory
+          if (!str(o.session_id)) {
+            st.unknown++;
+            continue;
+          }
+          st.recognized++;
+          const env_ = o.environment && typeof o.environment === 'object' ? o.environment : {};
+          const cfg = o.config && typeof o.config === 'object' ? o.config : {};
+          const par = str(o.parent_session_id) ? o.parent_session_id.slice(0, 8) : undefined;
+          const t0 = toMs(o.start_time) ?? stamp;
+          const model = str(cfg.model_name) || str(cfg.active_model);
+          const b0 = { harness: ID, sessionId: hint, ts: toMs(o.end_time) ?? stamp };
+          events.push({ ...b0, ts: t0, key: `${ID}:${hint}:meta`, type: 'session', ...(par && par !== hint ? { parentSessionId: par } : {}), ...(str(env_.working_directory) ? { cwd: env_.working_directory } : {}), ...(str(o.title) ? { title: clip(o.title, 120) } : {}) });
+          if (model) events.push({ ...b0, key: `${ID}:${hint}:model`, type: 'model', model, provider: 'mistral' });
+          const s = o.stats && typeof o.stats === 'object' ? o.stats : null;
+          if (s && (s.session_prompt_tokens || s.session_completion_tokens)) {
+            const cached = safeCount(s.session_cached_tokens);
+            events.push({ ...b0, key: `${ID}:${hint}:usage`, type: 'usage', ...(model ? { model } : {}), provider: 'mistral', tokens: { in: Math.max(0, safeCount(s.session_prompt_tokens) - cached), out: safeCount(s.session_completion_tokens), cacheRead: cached, cacheWrite: 0 } });
+          }
           continue;
         }
         const role = str(o.role) || str(o.message && o.message.role);

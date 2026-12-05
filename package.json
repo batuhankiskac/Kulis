@@ -1,7 +1,7 @@
 {
   "name": "kulis",
   "version": "0.1.0",
-  "description": "Read-only backstage dashboard for AI coding agents (Claude, omp, Codex, Vibe, Antigravity).",
+  "description": "Read-only backstage dashboard for AI coding agents (Claude Code, Codex, OpenCode, Gemini CLI, Goose, Cline and more).",
   "type": "module",
   "license": "MIT",
   "bin": { "kulis": "bin/kulis.js" },

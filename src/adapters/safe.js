@@ -7,9 +7,15 @@
  *  - The core's tailer/reader must call assertReadable(adapterId, path, env) before every open().
  *    Adapters themselves never open transcript files (discover() only lists and stats).
  *  - Deny rules always win over allow rules: isAllowedPath() starts with isDeniedPath().
- *  - SQLite access goes only through guardTable()/safeSelect()/safeColumns(): table allowlist
- *    {model_usage, usage_history}, a regex refusal of auth/cred/token/key/secret tables, explicit
- *    column lists, never SELECT *. agent.db also holds auth_* tables - they must stay unreachable.
+ *  - SQLite access goes only through guardTable()/safeSelect()/safeSelectSince()/safeColumns(): a
+ *    table allowlist (global {model_usage, usage_history} plus a per-adapter extension map, see
+ *    ADAPTER_TABLES), a regex refusal of auth/cred/token/key/secret tables, explicit column lists,
+ *    never SELECT *. agent.db / opencode.db also hold auth/credential tables - they must stay unreachable.
+ *  - Harnesses added after the first five (pi, qwen, gemini, copilot, droid, amp, opencode, kilo, goose,
+ *    cline/roo/kilo-legacy) use the data-driven ADAPTER_ROOTS/ADAPTER_FILES tables below. env.vars (an
+ *    optional {NAME: value} snapshot of process.env injected by the app) feeds XDG_* and per-tool
+ *    overrides; without it everything resolves relative to env.home, so tests with a fake home are
+ *    hermetic regardless of the developer's real environment.
  *  - No network, no child processes, no timers here.
  *  - Also hosts two small filesystem helpers shared by adapters (walkFiles, clip) so adapters stay
  *    pure parsers with one consistent, bounded, symlink-free directory walk.
@@ -102,6 +108,127 @@ const RULES = {
   },
 };
 
+// ---------------------------------------------------------------- env-aware roots (newer adapters)
+
+const VSCODE_APPS = ['Code', 'Code - Insiders', 'VSCodium', 'Cursor', 'Windsurf'];
+
+/** Absolute value of env.vars[name] or null (relative/empty values are ignored on purpose). */
+const envPath = (env, name) => {
+  const v = env && env.vars && env.vars[name];
+  return typeof v === 'string' && path.isAbsolute(v) ? v : null;
+};
+
+/**
+ * XDG base dirs for the injected env. Without env.vars the spec defaults under env.home are used.
+ * Windows has no XDG, but several of these CLIs (opencode, amp, crush) deliberately use the same
+ * ~/.local/share layout there, so the fallback is shared.
+ */
+export function xdgDirs(env) {
+  const home = env.home;
+  return {
+    data: envPath(env, 'XDG_DATA_HOME') || path.join(home, '.local', 'share'),
+    config: envPath(env, 'XDG_CONFIG_HOME') || path.join(home, '.config'),
+    state: envPath(env, 'XDG_STATE_HOME') || path.join(home, '.local', 'state'),
+  };
+}
+
+/** VS Code-family `User/globalStorage` directories for this platform (not checked for existence). */
+export function vscodeGlobalStorageDirs(env) {
+  const home = env.home;
+  return VSCODE_APPS.map((app) => {
+    if (env.platform === 'darwin') return path.join(home, 'Library', 'Application Support', app, 'User', 'globalStorage');
+    if (env.platform === 'win32') return path.join(envPath(env, 'APPDATA') || path.join(home, 'AppData', 'Roaming'), app, 'User', 'globalStorage');
+    return path.join(xdgDirs(env).config, app, 'User', 'globalStorage');
+  });
+}
+
+const fromVar = (env, name, ...fallback) => envPath(env, name) || path.join(env.home, ...fallback);
+const dbName = (stem) => new RegExp(`^${stem}(-[a-z0-9]+)?\\.db(-wal|-shm)?$`, 'i');
+const TASK_ID = /^[A-Za-z0-9_-]{4,80}$/;
+
+/**
+ * Data-driven roots + file rules for adapters added after the first five. `roots(env)` returns the
+ * lexical directories the adapter may read below; `accept(rel, name)` decides on the path parts below
+ * the matching root (rel includes the file name). Keep every accept() narrow: it is the allowlist.
+ */
+export const ADAPTER_SPECS = {
+  pi: {
+    roots: (env) => [envPath(env, 'PI_CODING_AGENT_SESSION_DIR') || path.join(fromVar(env, 'PI_CODING_AGENT_DIR', '.pi', 'agent'), 'sessions')],
+    accept: (rel) => rel.length === 2 && rel[1].endsWith('.jsonl'),
+  },
+  qwen: {
+    roots: (env) => [path.join(envPath(env, 'QWEN_RUNTIME_DIR') || fromVar(env, 'QWEN_HOME', '.qwen'), 'projects')],
+    accept: (rel) => rel.length === 3 && rel[1] === 'chats' && rel[2].endsWith('.jsonl'),
+  },
+  gemini: {
+    roots: (env) => [path.join(fromVar(env, 'GEMINI_CLI_HOME', '.gemini'), 'tmp')],
+    // tmp/<slug|hash>/chats/session-*.json(l) or chats/<parent>/<sub>.jsonl; nothing else under tmp/.
+    accept: (rel) => rel.length >= 3 && rel.length <= 4 && rel[1] === 'chats' && /\.jsonl?$/.test(rel[rel.length - 1]),
+  },
+  copilot: {
+    roots: (env) => [path.join(fromVar(env, 'COPILOT_HOME', '.copilot'), 'session-state')],
+    accept: (rel) => rel.length === 2 && rel[1] === 'events.jsonl',
+  },
+  droid: {
+    roots: (env) => [path.join(fromVar(env, 'FACTORY_DIR', '.factory'), 'sessions')],
+    accept: (rel) => rel.length === 2 && (rel[1].endsWith('.jsonl') || /^[0-9a-f-]{8,}\.settings\.json$/i.test(rel[1])),
+  },
+  amp: {
+    roots: (env) => [path.join(xdgDirs(env).data, 'amp', 'threads')],
+    accept: (rel) => rel.length === 1 && /^T-[0-9a-f-]+\.json$/i.test(rel[0]),
+  },
+  opencode: {
+    roots: (env) => [path.join(xdgDirs(env).data, 'opencode')],
+    accept: (rel) => rel.length === 1 && dbName('opencode').test(rel[0]),
+  },
+  goose: {
+    roots: (env) => [path.join(xdgDirs(env).data, 'goose', 'sessions'), ...(envPath(env, 'GOOSE_PATH_ROOT') ? [path.join(envPath(env, 'GOOSE_PATH_ROOT'), 'data', 'sessions')] : [])],
+    accept: (rel) => rel.length === 1 && /^sessions\.db(-wal|-shm)?$/.test(rel[0]),
+  },
+  cline: {
+    roots: (env) => [
+      ...vscodeGlobalStorageDirs(env).map((d) => path.join(d, 'saoudrizwan.claude-dev', 'tasks')),
+      path.join(envPath(env, 'CLINE_DATA_DIR') || path.join(fromVar(env, 'CLINE_DIR', '.cline'), 'data'), 'sessions'),
+    ],
+    // VS Code tasks/<id>/{ui_messages,task_metadata}.json ; SDK sessions/<id>/<id>.json|<id>.messages.json
+    accept: (rel) => rel.length === 2 && TASK_ID.test(rel[0]) && (rel[1] === 'ui_messages.json' || rel[1] === 'task_metadata.json' || rel[1] === `${rel[0]}.json` || rel[1] === `${rel[0]}.messages.json`),
+  },
+  roo: {
+    roots: (env) => vscodeGlobalStorageDirs(env).map((d) => path.join(d, 'rooveterinaryinc.roo-cline', 'tasks')),
+    accept: (rel) => rel.length === 2 && (rel[1] === 'ui_messages.json' || rel[1] === 'history_item.json'),
+  },
+  kilo: {
+    roots: (env) => [path.join(xdgDirs(env).data, 'kilo'), ...vscodeGlobalStorageDirs(env).map((d) => path.join(d, 'kilocode.kilo-code', 'tasks'))],
+    // kilo.db (+wal/shm) in the data dir; legacy (pre-7) Cline-style task files in globalStorage.
+    accept: (rel) => (rel.length === 1 && dbName('kilo').test(rel[0])) || (rel.length === 2 && (rel[1] === 'ui_messages.json' || rel[1] === 'history_item.json')),
+  },
+};
+
+/** Lexical roots for an adapter: ROOT_DIRS (legacy five, relative to home) or ADAPTER_SPECS. */
+function lexicalRoots(adapterId, homeAbs, env) {
+  if (ROOT_DIRS[adapterId]) return ROOT_DIRS[adapterId].map((rel) => path.join(homeAbs, ...rel));
+  const spec = ADAPTER_SPECS[adapterId];
+  return spec ? spec.roots({ ...env, home: homeAbs }) : [];
+}
+
+/** Roots an adapter reads (public so adapters.roots() and the allowlist can never disagree). */
+export function adapterRoots(adapterId, env) {
+  try {
+    return lexicalRoots(adapterId, path.resolve(env.home), env);
+  } catch {
+    return [];
+  }
+}
+
+for (const [id, spec] of Object.entries(ADAPTER_SPECS)) {
+  RULES[id] = (p, home, env) => {
+    for (const root of spec.roots({ ...env, home })) {
+      if (isInside(root, p) && spec.accept(path.relative(root, p).split(path.sep), p) === true) return true;
+    }
+    return false;
+  };
+}
+
 /** Directories (relative to home, as path parts) each RULES entry reads from; used by the symlink re-check. */
 const ROOT_DIRS = {
   claude: [['.claude', 'projects'], ['.claude', 'sessions']],
@@ -124,7 +251,7 @@ export function isAllowedPath(adapterId, p, env) {
     const rule = RULES[adapterId];
     if (!rule) return false;
     const abs = path.resolve(p);
-    if (rule(abs, path.resolve(home)) !== true) return false;
+    if (rule(abs, path.resolve(home), env) !== true) return false;
     // Symlink defence: the lexical path is allowed; the real target must be too.
     let real = null;
     try {
@@ -139,8 +266,7 @@ export function isAllowedPath(adapterId, p, env) {
     // lexical root and re-checked by the rule, so a link inside a root that leaves it, or lands on a
     // sibling that the rule does not allow, is still refused.
     const homeAbs = path.resolve(home);
-    for (const rel of ROOT_DIRS[adapterId] || []) {
-      const lexRoot = path.join(homeAbs, ...rel);
+    for (const lexRoot of lexicalRoots(adapterId, homeAbs, env)) {
       let realRoot;
       try {
         realRoot = fs.realpathSync(lexRoot);
@@ -149,7 +275,7 @@ export function isAllowedPath(adapterId, p, env) {
       }
       if (!isInside(realRoot, real)) continue;
       const mapped = path.join(lexRoot, path.relative(realRoot, real));
-      if (!isDeniedPath(mapped) && rule(mapped, homeAbs) === true) return true;
+      if (!isDeniedPath(mapped) && rule(mapped, homeAbs, env) === true) return true;
     }
     return false;
   } catch {
@@ -174,6 +300,18 @@ export function assertReadable(adapterId, p, env) {
 
 const DENIED_TABLE = /auth|cred|token|key|secret/i;
 const ALLOWED_TABLES = new Set(['model_usage', 'usage_history']);
+/**
+ * Extra tables per adapter id (only reachable when the caller names its adapter). Content tables are
+ * listed because the dashboard needs usage/title/parent; credential-bearing tables of the same
+ * databases (opencode: account/control_account/credential/kv; goose: none) are never listed and are also
+ * refused by DENIED_TABLE. Antigravity tables hold protobuf blobs that adapters decode for ints only.
+ */
+export const ADAPTER_TABLES = {
+  opencode: ['session', 'session_v2', 'message', 'part'],
+  kilo: ['session', 'session_v2', 'message', 'part'],
+  goose: ['sessions', 'usage_ledger'],
+  agy: ['gen_metadata', 'steps'],
+};
 // Column refusal is narrower than the table one on purpose: omp's model_usage legitimately has
 // a `model_key` column (a model id, not a secret).
 const DENIED_COLUMN =
@@ -181,8 +319,9 @@ const DENIED_COLUMN =
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Returns the table name unchanged or throws KULIS_DENIED. */
-export function guardTable(name) {
-  if (typeof name !== 'string' || DENIED_TABLE.test(name) || !ALLOWED_TABLES.has(name)) {
+export function guardTable(name, adapterId) {
+  const extra = adapterId && ADAPTER_TABLES[adapterId];
+  if (typeof name !== 'string' || DENIED_TABLE.test(name) || !(ALLOWED_TABLES.has(name) || (extra && extra.includes(name)))) {
     const err = new Error(`kulis: sqlite table denied: ${String(name).slice(0, 40)}`);
     err.code = 'KULIS_DENIED';
     throw err;
@@ -191,8 +330,8 @@ export function guardTable(name) {
 }
 
 /** Column names of a guarded table, minus secret-looking ones. Uses PRAGMA table_info only. */
-export function safeColumns(db, table) {
-  guardTable(table);
+export function safeColumns(db, table, adapterId) {
+  guardTable(table, adapterId);
   return db
     .prepare(`PRAGMA table_info("${table}")`)
     .all()
@@ -205,8 +344,8 @@ export function safeColumns(db, table) {
  * Each returned row carries `_rowid`. Never uses SELECT *.
  * @returns {object[]}
  */
-export function safeSelect(db, table, columns, { afterRowid = 0, limit = 1000 } = {}) {
-  guardTable(table);
+export function safeSelect(db, table, columns, { afterRowid = 0, limit = 1000, adapterId } = {}) {
+  guardTable(table, adapterId);
   if (!Array.isArray(columns) || columns.length === 0) {
     const err = new Error('kulis: safeSelect needs an explicit column list');
     err.code = 'KULIS_DENIED';
@@ -223,6 +362,31 @@ export function safeSelect(db, table, columns, { afterRowid = 0, limit = 1000 } 
   const after = Number(afterRowid) || 0;
   const sql = `SELECT rowid AS _rowid, ${columns.map((c) => `"${c}"`).join(', ')} FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`;
   return db.prepare(sql).all(after, lim);
+}
+
+/**
+ * Rows whose `sinceColumn` is >= `since`, oldest first. For tables that are UPDATED IN PLACE (sessions,
+ * streaming messages) where a rowid cursor would miss changes. `since` is bound as a parameter; the
+ * column names are identifier-checked. Callers rely on idempotent event keys (>= re-delivers the
+ * boundary row on purpose) and must page by advancing `since` to the max seen value.
+ */
+export function safeSelectSince(db, table, columns, sinceColumn, since, { limit = 1000, adapterId } = {}) {
+  guardTable(table, adapterId);
+  for (const c of [...columns, sinceColumn]) {
+    if (typeof c !== 'string' || !IDENT.test(c) || DENIED_COLUMN.test(c)) {
+      const err = new Error(`kulis: sqlite column denied: ${String(c).slice(0, 40)}`);
+      err.code = 'KULIS_DENIED';
+      throw err;
+    }
+  }
+  if (!Array.isArray(columns) || columns.length === 0) {
+    const err = new Error('kulis: safeSelectSince needs an explicit column list');
+    err.code = 'KULIS_DENIED';
+    throw err;
+  }
+  const lim = Math.max(1, Math.min(10000, Number(limit) | 0 || 1000));
+  const sql = `SELECT rowid AS _rowid, ${columns.map((c) => `"${c}"`).join(', ')} FROM "${table}" WHERE "${sinceColumn}" >= ? ORDER BY "${sinceColumn}", rowid LIMIT ?`;
+  return db.prepare(sql).all(since ?? 0, lim);
 }
 
 // ---------------------------------------------------------------- shared helpers

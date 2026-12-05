@@ -14,7 +14,7 @@ import { createRecordsView } from './views/records.js';
 import { createHealthView } from './views/health.js';
 import { initToasts, toast } from './lib/toast.js';
 import { soundEnabled, setSound, chime } from './lib/sound.js';
-import { fmtUsd, fmtTokens, hColor, hLabel, HARNESS_ORDER } from './lib/format.js';
+import { fmtUsd, fmtTokens, hColor, hLabel, HARNESS_ORDER, learnHarnesses } from './lib/format.js';
 import { el } from './lib/charts.js';
 
 const RENDER_MS = 700;
@@ -158,9 +158,9 @@ function connect() {
     switch (m.type) {
       case 'hello':
         state.sessions = new Map((d.snapshot?.sessions ?? []).map((s) => [s.id, s]));
-        state.health = d.snapshot?.health ?? state.health;
+        state.health = d.snapshot?.health ?? state.health; learnHarnesses(state.health?.adapters);
         state.demo = !!d.snapshot?.demo;
-        $('demo-badge').hidden = !state.demo;
+        document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
         stage.setSessions(state.sessions);
         refreshStats(); refreshPricing(); setLive(true);
         break;
@@ -172,7 +172,7 @@ function connect() {
         break;
       }
       case 'stats': state.stats = d; break;
-      case 'health': state.health = d; setLive(state.connected); if (view === 'health') refreshPricing(); break;
+      case 'health': state.health = d; learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') refreshPricing(); break;
       case 'notify': toast(d); chime(); break;
       default: return;
     }
@@ -182,7 +182,7 @@ function connect() {
 
 // ---- sound toggle ---------------------------------------------------------------------------------------
 const soundBtn = $('sound-btn');
-function paintSound() { const on = soundEnabled(); soundBtn.textContent = `Sound: ${on ? 'on' : 'off'}`; soundBtn.setAttribute('aria-pressed', String(on)); }
+function paintSound() { const on = soundEnabled(); soundBtn.title = `Chime when an agent finishes (${on ? 'on' : 'off'})`; soundBtn.setAttribute('aria-pressed', String(on)); }
 soundBtn.addEventListener('click', () => { setSound(!soundEnabled()); paintSound(); });
 paintSound();
 

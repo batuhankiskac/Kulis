@@ -16,6 +16,7 @@ export default {
   label: 'My Agent',
   color: '#ff8800',
   apiVersion: 1,
+  confidence: 'from docs',  // 'verified' | 'from docs' (shown in health; see "Confidence" below)
   roots(env) { return [path.join(env.home, '.myagent')]; },   // directories to watch
   detect(env) { return { state: 'ok' | 'absent' | 'unknown-format', reason: 'why' }; },
   discover(env, { sinceMs, maxDepth, maxFiles }) { return [/* SourceRef */]; },
@@ -23,11 +24,13 @@ export default {
 };
 ```
 
-* `env` is `{home, platform, now}`. Never call `os.homedir()` yourself: tests and demo mode inject a fake home.
+* `env` is `{home, platform, now, vars?}`. Never call `os.homedir()` or read `process.env` yourself: tests and demo
+  mode inject a fake home, and `env.vars` is the app's snapshot of the path-related variables (`XDG_*_HOME`, `APPDATA`,
+  `PI_CODING_AGENT_DIR`, `GEMINI_CLI_HOME`, ...). Without `vars` everything resolves under `env.home`.
 * `detect` must be cheap and never throw. Return `absent` when the directory does not exist and
   `unknown-format` when files exist that you cannot understand.
 * `discover` only lists directories and stats files. It **never reads file contents**. Return
-  `SourceRef = {adapterId, path, kind: 'jsonl' | 'sqlite' | 'mtime', sessionHint?, parentHint?}`.
+  `SourceRef = {adapterId, path, kind: 'jsonl' | 'json' | 'sqlite' | 'mtime', sessionHint?, parentHint?}`.
   Respect `maxDepth` and `maxFiles`, and skip files whose mtime is older than `sinceMs` ago.
 * `parse(ref, records, ctx)` receives already-decoded JSON records `[{obj, offset}]` (the core's
   tailer reads only appended bytes and buffers partial lines). For `kind: 'mtime'` it is called with
@@ -67,10 +70,16 @@ This is what makes rescans, file truncation and streaming duplicates safe. Rules
   `assertReadable(adapterId, path, env)` from `src/adapters/safe.js`. A path outside your adapter's allowlist,
   or matching the global denylist (`*.key`, `auth*`, `*credential*`, `*oauth*`, `*cache.json`,
   `whoami*`, `config*.toml/json`, `.env*`), throws `KULIS_DENIED`.
-* SQLite is opened read-only by the core, and only through `guardTable(name)` plus `safeSelect(db, table, columns)` with
-  an explicit column list (never `SELECT *`). Only the tables allowlisted in `safe.js`
-  (`model_usage`, `usage_history`) are reachable; any table whose name matches
-  `/auth|cred|token|key|secret/i` throws.
+* SQLite is opened read-only by the core, and only through `guardTable(name, adapterId)` plus `safeSelect` /
+  `safeSelectSince(db, table, columns, ...)` with an explicit column list (never `SELECT *`). Only the global tables
+  (`model_usage`, `usage_history`) and the per-adapter `ADAPTER_TABLES` entries in `safe.js` are reachable; any table
+  whose name matches `/auth|cred|token|key|secret/i` throws. Use `safeSelectSince` (a `time_updated >= cursor` read)
+  for tables that are updated in place; a rowid cursor would miss those updates.
+* An adapter that reads sqlite exports `sqlite: {path(env) | paths(env, {cutoff}), read(db, cursor, {path})}`. `paths`
+  may list many databases (Antigravity has one per conversation); each has its own signature, cursor and backoff.
+* New file-based adapters declare their roots and an `accept(relParts)` filter in `ADAPTER_SPECS` (`safe.js`), and
+  build `roots()`/`discover()` from the same table via `kit.js` (`adapterRoots`, `discoverRoots`), so the reader
+  allowlist and discovery cannot drift apart.
 * Adapters never throw from `detect`, `discover` or `parse`. The registry additionally wraps every call: a throwing
   adapter becomes `degraded {reason, since}` and backs off, while the other adapters keep running.
 
@@ -83,14 +92,58 @@ This is what makes rescans, file truncation and streaming duplicates safe. Rules
 | `unknown-format` | Files found but not understood. Sessions can still appear from file mtimes (no tokens). |
 | `degraded` | The adapter threw. The registry records the reason and the time, then retries with backoff. |
 
-## Antigravity (agy) status
+## Confidence: verified vs from docs
 
-The `agy` adapter is mtime-only in v1: it reports sessions and liveness from
-`~/.gemini/antigravity/conversations/*.db` and `brain/<uuid>/` timestamps and marks tokens as
-unavailable (`unknown-format`).
+Each adapter exports `confidence`, the health panel / `/api/health` repeat it, and `detect()` reasons end with it.
 
-TODO: parse the conversation databases read-only through the guarded table allowlist to extract model, tokens and tool
-calls. The schema has not been inspected yet, so contributions that document it are very welcome.
+* **verified**: the format was inspected on real files on a developer machine (structure only: keys, types, schema).
+* **from docs**: written from the project's public source code or documentation (named below) and unit-tested
+  with synthetic fixtures only. Nobody has run it against real data yet. Event names, field names and paths may
+  differ per tool version. If a "from docs" adapter shows `ok` but no sessions, that is the signal to check it.
+
+| Adapter | Confidence | Data it yields | Format source |
+| --- | --- | --- | --- |
+| `claude` | verified | tokens, model, cwd, subagent tree, liveness | real `~/.claude` files |
+| `omp` | verified | tokens, cost, model, nested-file parents (inferred), agent.db models | real `~/.omp` files |
+| `codex` | verified | tokens (per call), model, cwd, tools, turn end, explicit parent (`parent_thread_id`) | real rollout jsonl (Codex Desktop) |
+| `agy` | verified structure; field meaning inferred | tokens (in/out/cache), model, per-step timestamps, inferred parent (`root_cascade_id`) | real `conversations/*.db` protobuf blobs |
+| `gemini` | partly verified | envelope verified on real files (metadata line, `$set.messages`); assistant tokens/model/tool calls from docs | gemini-cli `chatRecordingService.ts` / `chatRecordingTypes.ts` |
+| `vibe` | from docs | titles, cwd, model, parent (short id), tool calls; tokens only when `meta.json` carries `stats` | mistral-vibe `session_loader.py`, `session_index.py`, `types.py` |
+| `pi` | from docs | tokens, cost, model, fork parent | pi-mono `session-format.md` (omp is a fork: shared parser) |
+| `qwen` | from docs | tokens, model, cwd, tools, title, parent | qwen-code `chatRecordingService.ts`, `storage.ts` |
+| `copilot` | from docs | output tokens live, exact tokens at shutdown, model, cwd, tools | GitHub SDK streaming-events docs + community parsers |
+| `droid` | from docs | per-session token totals, latest model, cwd, tools, parent | community parsers (codeburn, tokscale, entireio) |
+| `amp` | from docs | tokens, model, cwd, tools | third-party adapters (sidecar, lore-cli); closed source |
+| `opencode` | from docs | tokens, cost, model, cwd, tools, parent | opencode `session.sql.ts`, `sql.ts`, `session-message.ts` |
+| `kilo` | from docs | as opencode (v7 `kilo.db`); legacy Cline-style tasks | kilocode `packages/core/src/session/sql.ts` |
+| `goose` | from docs | tokens (ledger or aggregates), model, cwd, sub-agent parent | goose `session_manager.rs` |
+| `cline` | from docs | tokens, cost, tools, model (task_metadata), SDK sessions | cline `disk.ts`, `HistoryItem.ts`, SDK store; third-party parser |
+| `roo` | from docs | tokens, cost, tools, cwd, parent task; **no model** | Roo-Code `storage.ts`, `history.ts`, `consolidateTokenUsage.ts` |
+
+Harnesses investigated and deliberately **not** implemented, with the reason:
+
+* **Aider**: `.aider.chat.history.md` lives in each project directory; there is no central location to watch and
+  token counts exist only as free text.
+* **Cursor CLI / cursor-agent**: per-chat `store.db` holds content-addressed protobuf-like blobs without token or
+  model usage; any numbers would be estimates.
+* **Continue**: `sessions/<id>.json` has no timestamps or per-call tokens, and `dev_data/*.jsonl` `tokensGenerated`
+  events carry no session id.
+* **Kiro**: no token data (credits only) and four incompatible storage generations, none verifiable.
+* **Crush**: one sqlite database per project at `<project>/.crush/crush.db`, discoverable only through a registry
+  that points at arbitrary paths outside any allowlisted root (the allowlist model forbids following it).
+* **OpenCode legacy JSON storage** (pre-sqlite `storage/message/**.json`): thousands of tiny files; an install in
+  this state is reported as `unknown-format`.
+
+TODO (needs a real machine): run every "from docs" adapter against real data and flip its confidence;
+Antigravity step types other than 15 (tool calls) and its sub-cascade layout; Codex titles from
+`state_*.sqlite`; Vibe `meta.json` stats on current builds; Copilot `assistant.usage` persistence; Cline/Roo model
+ids for Roo; Goose `toolRequest` shapes. Contributions that document real schemas are very welcome.
+
+Antigravity detail: `agy` keeps one mtime ref per conversation (liveness, `brain/` activity) and decodes
+`steps`/`gen_metadata` through `ADAPTER_TABLES.agy` (never `step_payload`, the content). A model-response step
+(`step_type` 15) carries a usage message; `gen_metadata` row k belongs to the k-th such step. Which protobuf field
+means what is inferred from the values (input = field 2, output = 3, cache write = 4, cache read = 5) because
+Google publishes no schema.
 
 ## Testing an adapter
 
@@ -100,5 +153,9 @@ Build a synthetic home with `makeFakeHome` from `test/fixtures/make.js`, never r
 2. Garbage (random bytes, invalid JSON, wrong shapes): `parse` never throws and the unknown counter grows.
 3. Idempotence: apply the same events to a store twice and the totals stay identical.
 4. Streaming duplicates: two records with the same message id yield one usage key and the last usage wins.
+5. Allowlist: a credential file next to the data (for example `oauth_creds.json`) is refused by `assertReadable`.
+
+`test/adapters-more.test.js` shows the pattern for every harness, including sqlite (synthetic `node:sqlite`
+databases) and protobuf blobs (encoded in the test).
 
 Register the adapter by adding it to the array exported from `src/adapters/index.js`.

@@ -280,7 +280,12 @@ export async function startApp(opts = {}) {
     demoRun = d;
     ingest(d.history());
   } else {
-    const env = { home, platform, get now() { return Date.now(); } };
+    // env.vars: only the path-related variables adapters honour (XDG_*, per-tool home overrides, APPDATA).
+    const vars = {};
+    for (const k of ['XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'APPDATA', 'PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR', 'QWEN_HOME', 'QWEN_RUNTIME_DIR', 'GEMINI_CLI_HOME', 'COPILOT_HOME', 'FACTORY_DIR', 'GOOSE_PATH_ROOT', 'CLINE_DIR', 'CLINE_DATA_DIR']) {
+      if (typeof process.env[k] === 'string' && process.env[k]) vars[k] = process.env[k];
+    }
+    const env = { home, platform, vars, get now() { return Date.now(); } };
     const guard = (p) => {
       for (const a of adapters) { try { assertReadable(a.id, p, env); return; } catch { /* try next adapter */ } }
       const e = new Error('path not readable by any adapter'); e.code = 'KULIS_DENIED'; throw e;

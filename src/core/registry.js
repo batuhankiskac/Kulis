@@ -16,21 +16,25 @@
  * - scan({paths}) narrows processing to hinted paths (full discovery still maps path->ref).
  *   scan({onBatch}) streams events per file via onBatch(events) and then returns [] (keeps memory
  *   flat on huge histories); without onBatch all events are returned.
- * - sqlite (omp agent.db): only through adapter.sqlite.read(db, cursor), opened readOnly and closed
- *   right after. A missing/corrupt db disables sqlite for that adapter (JSONL-only, sticky); busy/locked
+ * - sqlite (omp agent.db, opencode.db, goose sessions.db, agy conversations/*.db): only through
+ *   adapter.sqlite.read(db, cursor, {path}), opened readOnly and closed right after; sqlite.paths() may list
+ *   many dbs, each with its own signature/cursor/state. A missing/corrupt db disables THAT db (sticky); busy/locked
  *   errors are transient and retried with exponential backoff (backoffMs, x2 up to 8x). Never degrades.
  * - `failures` is the consecutive-failed-scan count driving backoff: it is reset to 0 by any scan in which
  *   the adapter ran and did not degrade.
+ * - kind 'json' refs (whole-document JSON files, e.g. Cline ui_messages.json, Amp threads) are read
+ *   through `guard`, capped at 32 MiB and handed to parse() as one record {obj, offset:0}.
  * - liveHints() reads small registry json files via a size-capped reader that honours `guard`.
  * - No network, never writes to agent directories.
  */
-import { stat } from 'node:fs/promises';
+import { stat, readFile } from 'node:fs/promises';
 import { readFileSync, statSync } from 'node:fs';
 import { isBusyError } from '../adapters/safe.js';
 
 const DAY = 86_400_000;
 const YIELD_EVERY = 16;
 const HINT_CACHE_MS = 1000;
+const MAX_JSON_BYTES = 32 << 20; // whole-document JSON refs (kind 'json') above this are skipped
 
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -77,11 +81,7 @@ export function createRegistry(
       badLines: 0,
       lastScanAt: null,
       files: new Map(), // path -> {mtimeMs, size, fileState}
-      sqliteSig: null,
-      sqliteCursor: null,
-      sqliteOff: false,
-      sqliteBusy: 0, // consecutive busy/locked failures
-      sqliteRetryAt: 0,
+      sqlite: new Map(), // db path -> {sig, cursor, off, busy, retryAt}
     });
   }
 
@@ -201,6 +201,21 @@ export function createRegistry(
         return [];
       }
     }
+    if (ref.kind === 'json') {
+      // Whole-document JSON (one object/array per file): read once per (mtime,size) change, size-capped.
+      // Failure to read or parse leaves records empty so the adapter falls back to its mtime-only session.
+      try {
+        if (guard) guard(ref.path);
+        if (st.size > MAX_JSON_BYTES) throw new Error('too large');
+        records = [{ obj: JSON.parse(await readFile(ref.path, 'utf8')), offset: 0 }];
+      } catch (e) {
+        if (e && e.code === 'KULIS_DENIED') {
+          a.files.delete(ref.path);
+          return [];
+        }
+        a.badLines++;
+      }
+    }
     const unknownBefore = entry.fileState.unknown || 0;
     let events;
     try {
@@ -218,45 +233,59 @@ export function createRegistry(
     return events;
   }
 
+  /**
+   * Optional sqlite sources. An adapter exposes `sqlite.path(env)` (one db) or `sqlite.paths(env, {cutoff})`
+   * (many, e.g. one db per conversation). Every db has its own signature/cursor/backoff state, so a
+   * corrupt or busy db never blocks the others. read(db, cursor, {path}) returns {events, cursor}.
+   */
   async function scanSqlite(a) {
     const ad = a.ad;
-    if (!ad.sqlite || a.sqliteOff || a.state === 'absent') return [];
-    if (now() < a.sqliteRetryAt) return [];
-    let db = null;
+    if (!ad.sqlite || a.state === 'absent') return [];
+    let paths = [];
     try {
-      const p = ad.sqlite.path(E());
-      if (!p) return [];
-      if (guard) guard(p);
-      const main = await statOrNull(p);
-      if (!main) return [];
-      const wal = await statOrNull(p + '-wal');
-      const sig = `${main.mtimeMs}:${main.size}:${wal ? wal.mtimeMs + ':' + wal.size : ''}`;
-      if (sig === a.sqliteSig) return [];
-      const open = openSqlite || (await defaultOpenSqlite());
-      db = open(p);
-      const out = ad.sqlite.read(db, a.sqliteCursor) || {};
-      a.sqliteCursor = out.cursor ?? a.sqliteCursor;
-      a.sqliteSig = sig;
-      a.sqliteBusy = 0;
-      const events = Array.isArray(out.events) ? out.events : [];
-      for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
-      return events;
-    } catch (e) {
-      if (isBusyError(e)) {
-        // Transient contention: keep sqlite enabled and try again later (signature not recorded).
-        a.sqliteBusy++;
-        a.sqliteRetryAt = now() + backoffMs * Math.min(8, 2 ** (a.sqliteBusy - 1));
-      } else {
-        a.sqliteOff = true; // missing/corrupt db: JSONL-only from now on
-      }
+      paths = typeof ad.sqlite.paths === 'function' ? ad.sqlite.paths(E(), { cutoff: now() - sinceMs }) : [ad.sqlite.path(E())];
+    } catch {
       return [];
-    } finally {
+    }
+    const out = [];
+    for (const p of (Array.isArray(paths) ? paths : []).filter((x) => typeof x === 'string' && x)) {
+      let ss = a.sqlite.get(p);
+      if (!ss) a.sqlite.set(p, (ss = { sig: null, cursor: null, off: false, busy: 0, retryAt: 0 }));
+      if (ss.off || now() < ss.retryAt) continue;
+      let db = null;
       try {
-        db && db.close();
-      } catch {
-        /* ignore */
+        if (guard) guard(p);
+        const main = await statOrNull(p);
+        if (!main) continue;
+        const wal = await statOrNull(p + '-wal');
+        const sig = `${main.mtimeMs}:${main.size}:${wal ? wal.mtimeMs + ':' + wal.size : ''}`;
+        if (sig === ss.sig) continue;
+        const open = openSqlite || (await defaultOpenSqlite());
+        db = open(p);
+        const res = ad.sqlite.read(db, ss.cursor, { path: p }) || {};
+        ss.cursor = res.cursor ?? ss.cursor;
+        ss.sig = sig;
+        ss.busy = 0;
+        const events = Array.isArray(res.events) ? res.events : [];
+        for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
+        out.push(...events);
+      } catch (e) {
+        if (isBusyError(e)) {
+          // Transient contention: keep sqlite enabled and try again later (signature not recorded).
+          ss.busy++;
+          ss.retryAt = now() + backoffMs * Math.min(8, 2 ** (ss.busy - 1));
+        } else {
+          ss.off = true; // missing/corrupt/denied db: skip it from now on
+        }
+      } finally {
+        try {
+          db && db.close();
+        } catch {
+          /* ignore */
+        }
       }
     }
+    return out;
   }
 
   async function doScan({ paths, onBatch } = {}) {
@@ -314,7 +343,7 @@ export function createRegistry(
       try {
         deliver(await scanSqlite(a));
       } catch {
-        a.sqliteOff = true;
+        /* scanSqlite handles its own failures */
       }
     }
 
@@ -387,6 +416,8 @@ export function createRegistry(
         id: a.ad.id,
         label: a.ad.label,
         color: a.ad.color,
+        // 'verified' (checked against real files) or 'from docs' (written from public source): see docs/ADAPTERS.md
+        ...(a.ad.confidence ? { confidence: a.ad.confidence } : {}),
         state: a.state,
         sessions: a.sessions.size,
         badLines: a.badLines,

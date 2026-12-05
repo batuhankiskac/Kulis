@@ -4,14 +4,12 @@
 orchestra warm up, play and take its bow.
 
 Kulis is a local, read-only dashboard for every AI coding agent running on your machine.
-Claude Code with its subagents, oh-my-pi (omp), Codex, Mistral Vibe and Antigravity all show up
-on one live stage: who is playing right now, what they are doing, how many tokens they burn
+Claude Code with its subagents, Codex, OpenCode, Gemini CLI, Goose, Cline and a dozen more harnesses
+(see [Supported harnesses](#supported-harnesses)) all show up on one live stage: who is playing right now, what they are doing, how many tokens they burn
 and what that would cost at API prices. It is not a control plane. You cannot start, stop or message an agent from it.
 You just watch, which is half the fun.
 
-![The Kulis stage in demo mode](docs/screenshots/stage.jpg)
-
-*The stage in demo mode (`npm run demo`, synthetic data).*
+![The Kulis stage](docs/screenshots/stage.jpg)
 
 ## What you get
 
@@ -57,9 +55,9 @@ Demo mode loads no adapters and never touches your home directory. All demo proj
 | `--demo` | off | Serve a seeded synthetic scenario instead of reading agent directories. |
 | `--show-paths` | off | Show full project paths instead of folder names only. |
 
-What gets read: `~/.claude/projects` (and subagent transcripts, plus the pid registry in
-`~/.claude/sessions`), `~/.omp/agent/sessions` and the usage tables of `~/.omp/agent/agent.db`,
-`~/.codex/sessions`, `~/.vibe/logs/session`, and `~/.gemini/antigravity` (file activity only for now).
+What gets read is listed per harness below. Everything is opened read-only, credential-like files are never touched,
+and paths honour `XDG_DATA_HOME` / `XDG_CONFIG_HOME` and each tool's own home override (for example
+`GEMINI_CLI_HOME`, `COPILOT_HOME`, `PI_CODING_AGENT_DIR`).
 Only files modified in the last 30 days are indexed at startup. Missing directories are fine: that adapter simply reports `absent`.
 
 The sound toggle in the header is stored in your browser (`localStorage`, key `kulis.sound`) and is off by default.
@@ -155,11 +153,42 @@ export default {
 };
 ```
 
-Then add it to `src/adapters/index.js`, add its root to the path allowlist in `src/adapters/safe.js`, and write a test with a synthetic fixture.
+Then add it to `src/adapters/index.js`, add its roots and file filter to `ADAPTER_SPECS` in `src/adapters/safe.js`, and write a test with a synthetic fixture.
+
+## Supported harnesses
+
+Every adapter states how sure we are. **verified** means the format was checked against real files on a real
+machine. **from docs** means it was written from the project's public source or documentation and has not been run
+against real data: it should work, but treat it as unproven and please report mismatches (the health panel and
+`/api/health` show the same label). The full details are in [docs/ADAPTERS.md](docs/ADAPTERS.md).
+
+| Harness | Confidence | Reads | Tokens | Model | Parent tree |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | verified | `~/.claude/projects`, `~/.claude/sessions` | yes | yes | subagents |
+| omp (oh-my-pi) | verified | `~/.omp/agent/sessions`, `agent.db` usage tables | yes | yes | inferred from nesting |
+| Codex | verified | `~/.codex/sessions` | yes | yes | yes (`parent_thread_id`) |
+| Antigravity (agy) | verified structure, inferred field meaning | `~/.gemini/antigravity/conversations/*.db` | yes (inferred) | yes | inferred |
+| Gemini CLI | partly verified | `~/.gemini/tmp/*/chats` | yes (docs) | yes (docs) | subagent files |
+| Mistral Vibe | from docs | `~/.vibe/logs/session` | only if `meta.json` has stats | yes | yes |
+| pi | from docs | `~/.pi/agent/sessions` | yes | yes | forks |
+| Qwen Code | from docs | `~/.qwen/projects/*/chats` | yes | yes | yes |
+| GitHub Copilot CLI | from docs | `~/.copilot/session-state` | output live, full at exit | yes | no |
+| Factory Droid | from docs | `~/.factory/sessions` | per-session totals | latest only | yes |
+| Amp | from docs | `~/.local/share/amp/threads` | yes | yes | no |
+| OpenCode | from docs | `~/.local/share/opencode/opencode.db` | yes | yes | yes |
+| Kilo Code | from docs | `~/.local/share/kilo/kilo.db`, legacy task files | yes | yes (v7) | yes (v7) |
+| Goose | from docs | `~/.local/share/goose/sessions/sessions.db` | yes | yes | sub-agents |
+| Cline | from docs | VS Code `globalStorage/saoudrizwan.claude-dev`, `~/.cline/data/sessions` | yes | partly | SDK only |
+| Roo Code | from docs | VS Code `globalStorage/rooveterinaryinc.roo-cline` | yes | no | yes |
+
+Not supported, because there is nothing honest to read: **Aider** (history lives in each project folder, no central
+location), **Cursor CLI/agent** (opaque per-chat sqlite blobs, no token or model data), **Continue** (sessions carry
+no tokens; `dev_data` events have no session id), **Kiro** (no token data, several incompatible storage generations),
+**Crush** (one database per project at an arbitrary path outside any allowlisted root).
 
 ## Status and non-goals
 
-Kulis v0.1. Antigravity support is file-activity only (no tokens yet; see the TODO in
+Kulis v0.1. Several adapters are "from docs" and wait for a real machine to confirm them (see the table above and the TODO in
 [docs/ADAPTERS.md](docs/ADAPTERS.md)). Out of scope: controlling agents, remote or multi-machine access, authentication,
 persisting its own database, and fetching live prices from the network.
 

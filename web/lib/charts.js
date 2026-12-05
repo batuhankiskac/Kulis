@@ -24,7 +24,8 @@ export function el(tag, cls, text) {
 /** Harness colour chip. */
 export function harnessChip(id) {
   const c = el('span', 'chip chip-h', hLabel(id));
-  c.style.background = hColor(id);
+  // The swatch is drawn by CSS (.chip-h::before) from --hc; the chip itself has no fill.
+  c.style.setProperty('--hc', hColor(id));
   return c;
 }
 

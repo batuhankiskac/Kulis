@@ -11,8 +11,8 @@ const bundledPath = fileURLToPath(new URL('../pricing/pricing.json', import.meta
 const T = (input, output, cacheRead = 0, cacheWrite = 0) => ({ input, output, cacheRead, cacheWrite });
 
 const NIM_CANDIDATES = [
-  'meta/llama-3.3-70b-instruct', 'meta/llama-3.1-70b-instruct', 'nvidia/llama-3.1-nemotron-70b-instruct',
-  'deepseek-ai/deepseek-r1', 'moonshotai/kimi-k2-instruct', 'qwen/qwen3-coder-480b-a35b-instruct',
+  'stepfun-ai/step-5-preview', 'z-ai/glm-5.3-flash', 'deepseek-ai/deepseek-v4-1-flash-1017',
+  'mistralai/mistral-large-4-1t-a52b', 'minimaxai/minimax-m3.1-flash', 'moonshotai/kimi-k3',
 ];
 const PAID_CANDIDATES = [
   ['claude-sonnet-4-5', 'anthropic'], ['claude-opus-4-1', 'anthropic'], ['gpt-5', 'openai'], ['claude-3-5-sonnet-20241022', 'anthropic'],

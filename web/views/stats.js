@@ -83,7 +83,7 @@ export function createStatsView(root) {
     const wrap = el('div', 'row');
     wrap.append(donut(hs.map((e) => ({ label: `${hLabel(e.label)}`, value: metric === 'cost' ? e.api : e.tokens, color: hColor(e.label) }))));
     const leg = el('div');
-    for (const e of hs) { const r = el('div', 'row'); const i = el('i'); i.style.cssText = `width:10px;height:10px;border-radius:50%;background:${hColor(e.label)};display:inline-block`; r.append(i, el('span', '', hLabel(e.label)), el('span', 'sub', metric === 'cost' ? fmtUsd(e.api) : fmtTokens(e.tokens))); leg.append(r); }
+    for (const e of hs) { const r = el('div', 'row'); const i = el('i'); i.style.cssText = `width:8px;height:8px;border-radius:1px;background:${hColor(e.label)};display:inline-block`; r.append(i, el('span', '', hLabel(e.label)), el('span', 'sub', metric === 'cost' ? fmtUsd(e.api) : fmtTokens(e.tokens))); leg.append(r); }
     if (!hs.length) leg.append(el('div', 'empty', 'No usage yet'));
     wrap.append(leg); dn.append(wrap);
     g2.append(hm, dn);

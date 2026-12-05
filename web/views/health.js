@@ -26,7 +26,9 @@ export function createHealthView(root) {
 
       body.append(el('div', 'section-title', 'Adapters'));
       const g = el('div', 'grid g3');
-      for (const a of health.adapters ?? []) {
+      // Harnesses that are not installed here would bury the ones that are: list them in one line below the grid.
+      const absent = (health.adapters ?? []).filter((a) => a.state === 'absent');
+      for (const a of (health.adapters ?? []).filter((x) => x.state !== 'absent')) {
         const c = el('div', 'card hcard');
         c.style.setProperty('--hc', hColor(a.id));
         const h = el('h3', '', a.label ?? a.id); h.append(el('span', `state ${a.state}`, a.state));
@@ -34,6 +36,7 @@ export function createHealthView(root) {
         c.append(el('div', 'big', String(a.sessions ?? 0)), el('div', 'sub', 'sessions seen'));
         c.append(el('div', 'note', a.reason || STATE_HELP[a.state] || ''));
         const meta = [];
+        if (a.confidence) meta.push(`parser: ${a.confidence}`);
         if (a.badLines) meta.push(`${a.badLines} unrecognised lines skipped`);
         if (a.lastScanAt) meta.push(`scanned ${fmtAgo(a.lastScanAt)}`);
         if (a.since) meta.push(`degraded since ${fmtAgo(a.since)}`);
@@ -41,6 +44,7 @@ export function createHealthView(root) {
         g.append(c);
       }
       body.append(g);
+      if (absent.length) body.append(el('div', 'note', `Also supported, not found on this machine: ${absent.map((a) => a.label ?? a.id).join(', ')}.`));
 
       body.append(el('div', 'section-title', 'Needs pricing'));
       const np = el('div', 'card');

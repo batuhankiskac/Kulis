@@ -57,6 +57,7 @@ const adapter = {
   id: ID,
   label: 'Claude Code',
   color: '#d97757',
+  confidence: 'verified',
   apiVersion: 1,
 
   roots(env) {

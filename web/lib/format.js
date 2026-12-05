@@ -62,8 +62,27 @@ export const HARNESS = {
   vibe: { label: 'Mistral Vibe', color: '#ffd166' },
   agy: { label: 'Antigravity', color: '#c58bff' },
 };
+/**
+ * Adopt labels/colours the server sends for adapters this file does not list (new or third-party adapters).
+ * Built-in entries win so the palette above stays the source of truth for the original harnesses.
+ */
+export function learnHarnesses(adapters) {
+  for (const a of adapters ?? []) {
+    if (!a?.id || HARNESS[a.id]) continue;
+    const color = /^#[0-9a-f]{6}$/i.test(a.color ?? '') ? a.color : null; // hex only: stage.js parses hex
+    HARNESS[a.id] = { label: String(a.label ?? a.id), color: color ?? hColor(a.id) };
+  }
+}
 export const HARNESS_ORDER = ['claude', 'omp', 'codex', 'vibe', 'agy'];
-export const hColor = (id) => HARNESS[id]?.color ?? '#9aa3b2';
+// Hex only: stage.js converts these with a hex parser.
+const FALLBACK_COLORS = ['#6fc7e8', '#f283c3', '#b5d96a', '#a99bff', '#ff9f7a', '#5fd9c2', '#e8c46a', '#d59bf0'];
+/** Colour for a harness id. Unknown ids hash to a stable colour so two unlisted harnesses stay distinguishable. */
+export const hColor = (id) => {
+  if (HARNESS[id]) return HARNESS[id].color;
+  if (id === null || id === undefined || id === '') return '#9aa3b2';
+  let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return FALLBACK_COLORS[h % FALLBACK_COLORS.length];
+};
 export const hLabel = (id) => HARNESS[id]?.label ?? String(id ?? 'unknown');
 
 /** 'claude-sonnet-4-5-20250929' -> 'sonnet-4-5'; keeps short names; never throws. */

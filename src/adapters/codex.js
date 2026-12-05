@@ -1,21 +1,28 @@
 /**
- * adapters/codex.js - OpenAI Codex CLI adapter (pure parser, tolerant).
+ * adapters/codex.js - OpenAI Codex CLI / Codex Desktop adapter (pure parser, tolerant).
+ * Confidence: VERIFIED against real rollout files (Codex Desktop, 2026): record types, token events,
+ * subagent/parent fields below were observed structurally (keys and types only) on the development machine.
  *
  * Source layout (read-only): ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl
  * (archived_sessions/ is intentionally ignored: archived means finished/not live).
- * Never touched: anything else under ~/.codex (auth.json, config.toml, sqlite, memories...).
+ * Never touched: anything else under ~/.codex (auth.json, config.toml, sqlite, memories, session_index.jsonl...).
  *
- * Record shapes (observed structurally; unrecognised ones are counted, never thrown):
- *   {type:'session_meta', payload:{id, cwd, timestamp, model_provider, source:{subagent:{...}}}}
- *   {type:'turn_context', payload:{model, cwd}}
- *   {type:'event_msg', payload:{type:'token_count', info:{total_token_usage, last_token_usage}}}
- *   {type:'response_item', payload:{type:'function_call'|'custom_tool_call'|'message', ...}}
+ * Record shapes ({timestamp, ordinal, type, payload}); unrecognised ones are counted, never thrown:
+ *   session_meta  payload {id, cwd, timestamp, model_provider, source, parent_thread_id?, forked_from_id?,
+ *                 agent_nickname?, agent_path?, thread_source}. Subagent threads set payload.parent_thread_id
+ *                 (and source.subagent.thread_spawn.parent_thread_id): that is Codex's own link, so it is EXPLICIT.
+ *   turn_context  payload {model, cwd, effort}; event_msg/thread_settings_applied payload.thread_settings.model
+ *   token_usage_record (newer builds) payload {response_id, usage{...}, thread_token_usage{...}} - per-call usage
+ *   event_msg/token_count payload.info {total_token_usage, last_token_usage} - older builds, and a duplicate of the
+ *                 record above in newer ones (always emitted right after it)
+ *   event_msg/task_complete -> 'end' event (stopReason end_turn: lets the dashboard show "waiting")
+ *   response_item function_call | custom_tool_call | web_search_call | message
  *
  * Invariants:
  *  - Pure; discover lists/stats only; never throws.
- *  - token_count events re-emit identical totals; the usage key embeds the cumulative total_tokens
- *    (`codex:<sid>:tok:<total>`) so duplicates collapse under the store's replace-by-key. Tokens use
- *    last_token_usage (per call). OpenAI `input_tokens` includes cached input, so in = input - cached.
+ *  - No double counting: once a file has produced a token_usage_record, token_count usage is ignored for that
+ *    file (the record always precedes its duplicate). Without records (older builds) token_count is used, keyed by
+ *    the cumulative total (`codex:<sid>:tok:<total>`). OpenAI `input_tokens` includes cached input, so in = input - cached.
  *  - If a file yields nothing recognisable (or kind is 'mtime') we emit an mtime-only session event
  *    `codex:<sid>:mtime` so the session still shows up with liveness.
  * Side effects: readdir/stat in discover only.
@@ -24,7 +31,7 @@ import path from 'node:path';
 import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount } from './safe.js';
 
 const ID = 'codex';
-const KNOWN_TYPES = new Set(['session_meta', 'turn_context', 'event_msg', 'response_item', 'compacted']);
+const KNOWN_TYPES = new Set(['session_meta', 'turn_context', 'event_msg', 'response_item', 'compacted', 'token_usage_record', 'world_state', 'inter_agent_communication_metadata']);
 const UUID_TAIL = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 const homeOf = (env) => (env && typeof env.home === 'string' ? env.home : null);
@@ -60,6 +67,7 @@ const adapter = {
   id: ID,
   label: 'Codex',
   color: '#10a37f',
+  confidence: 'verified',
   apiVersion: 1,
 
   roots(env) {
@@ -71,7 +79,7 @@ const adapter = {
     try {
       const p = sessionsDir(env);
       if (!p || !dirExists(p)) return { state: 'absent', reason: 'no ~/.codex/sessions directory' };
-      return { state: 'ok', reason: 'sessions directory present (tolerant parser)' };
+      return { state: 'ok', reason: 'sessions directory present (record types verified against real rollouts)' };
     } catch (e) {
       return { state: 'absent', reason: String(e && e.message) };
     }
@@ -123,26 +131,50 @@ const adapter = {
         if (o.type === 'session_meta') {
           st.recognized++;
           if (typeof p.model_provider === 'string') st.provider = p.model_provider;
-          const par = findParent(p.source && p.source.subagent);
+          const par = (typeof p.parent_thread_id === 'string' && p.parent_thread_id) || findParent(p.source && p.source.subagent);
           if (par) {
             st.parent = par;
             base.parentSessionId = par;
           }
           if (!st.firstTs) st.firstTs = toMs(p.timestamp) ?? ts;
-          events.push({ ...base, key: `${ID}:${sid}:session`, type: 'session', ts: st.firstTs, ...(typeof p.cwd === 'string' ? { cwd: p.cwd } : {}), ...(st.provider ? { provider: st.provider } : {}), ...(p.source && p.source.subagent ? { agentId: sid } : {}) });
+          events.push({ ...base, key: `${ID}:${sid}:session`, type: 'session', ts: st.firstTs, ...(typeof p.cwd === 'string' ? { cwd: p.cwd } : {}), ...(st.provider ? { provider: st.provider } : {}), ...(p.source && p.source.subagent ? { agentId: sid } : {}), ...(typeof p.agent_nickname === 'string' && p.agent_nickname ? { title: clip(p.agent_nickname + (typeof p.agent_path === 'string' ? ' ' + p.agent_path : ''), 80) } : {}) });
         } else if (o.type === 'turn_context') {
           st.recognized++;
           if (typeof p.model === 'string' && p.model !== st.model) {
             st.model = p.model;
             events.push({ ...base, key: `${ID}:${sid}:model:${seq}`, type: 'model', model: p.model, ...(st.provider ? { provider: st.provider } : {}) });
           }
+        } else if (o.type === 'token_usage_record') {
+          st.recognized++;
+          const u = p.usage && typeof p.usage === 'object' ? p.usage : null;
+          if (u) {
+            st.hasRecords = true;
+            const cached = safeCount(u.cached_input_tokens);
+            events.push({
+              ...base,
+              key: `${ID}:${sid}:resp:${typeof p.response_id === 'string' && p.response_id ? p.response_id : seq}`,
+              type: 'usage',
+              ...(st.model ? { model: st.model } : {}),
+              ...(st.provider ? { provider: st.provider } : {}),
+              tokens: { in: Math.max(0, safeCount(u.input_tokens) - cached), out: safeCount(u.output_tokens), cacheRead: cached, cacheWrite: safeCount(u.cache_write_input_tokens) },
+            });
+          }
         } else if (o.type === 'event_msg') {
-          if (p.type === 'token_count' && p.info && typeof p.info === 'object') {
+          if (p.type === 'thread_settings_applied' && p.thread_settings && typeof p.thread_settings.model === 'string') {
+            st.recognized++;
+            if (p.thread_settings.model !== st.model) {
+              st.model = p.thread_settings.model;
+              events.push({ ...base, key: `${ID}:${sid}:model:${seq}`, type: 'model', model: st.model, ...(st.provider ? { provider: st.provider } : {}) });
+            }
+          } else if (p.type === 'task_complete') {
+            st.recognized++;
+            events.push({ ...base, key: `${ID}:${sid}:end:${typeof p.turn_id === 'string' ? p.turn_id : seq}`, type: 'end', stopReason: 'end_turn' });
+          } else if (p.type === 'token_count' && p.info && typeof p.info === 'object') {
             st.recognized++;
             const last = p.info.last_token_usage;
             const tot = p.info.total_token_usage;
             const u = last && typeof last === 'object' ? last : null;
-            if (u) {
+            if (u && !st.hasRecords) {
               const cached = safeCount(u.cached_input_tokens);
               const key = `${ID}:${sid}:tok:${tot && tot.total_tokens !== undefined ? tot.total_tokens : seq}`;
               events.push({
@@ -164,7 +196,9 @@ const adapter = {
           } else st.unknown++;
         } else if (o.type === 'response_item') {
           st.recognized++;
-          if ((p.type === 'function_call' || p.type === 'custom_tool_call') && typeof p.name === 'string') {
+          if (p.type === 'web_search_call') {
+            events.push({ ...base, key: `${ID}:${sid}:tool:ws${seq}`, type: 'tool', tool: { name: 'web_search', summary: '' } });
+          } else if ((p.type === 'function_call' || p.type === 'custom_tool_call') && typeof p.name === 'string') {
             events.push({ ...base, key: `${ID}:${sid}:tool:${p.call_id || p.id || seq}`, type: 'tool', tool: { name: p.name, summary: callSummary(p.arguments ?? p.input) } });
           } else if (p.type === 'message' && (p.role === 'assistant' || p.role === 'user') && Array.isArray(p.content)) {
             const text = clip(p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' '), 160);
