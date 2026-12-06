@@ -1,0 +1,22 @@
+/* Pipeline progress strip: square lamp segments, no pills, no percentages. */
+.pg { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11px; color: var(--dim); flex-wrap: wrap; }
+.pg-compact { flex-wrap: nowrap; }
+.pg-bar { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.pg-seg { display: block; width: 8px; height: 6px; border: 1px solid var(--line3); border-radius: var(--r-ctl, 3px); background: transparent; }
+.pg-seg.on { background: var(--ok); border-color: var(--ok); }
+.pg-cont { width: 96px; height: 6px; border: 1px solid var(--line3); border-radius: var(--r-ctl, 3px); background: var(--well); overflow: hidden; display: inline-block; }
+.pg-fill { display: block; height: 100%; background: var(--ok); }
+.pg-n { color: var(--text); flex: none; }
+.pg-cur { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 28ch; font-family: var(--display); font-size: 12px; }
+.pg-sub { color: var(--faint); flex: none; white-space: nowrap; }
+.pg-steps { list-style: none; margin: 6px 0 0; padding: 0; width: 100%; display: grid; gap: 2px; }
+.pg-step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 6px; align-items: baseline; font-size: 12px; }
+.pg-mark { color: var(--faint); }
+.pg-step.pg-done .pg-text { color: var(--dim); text-decoration: line-through; text-decoration-color: var(--line3); }
+.pg-step.pg-now { color: var(--text); }
+.pg-step.pg-now .pg-mark { color: var(--accent); }
+.pg-step.pg-now .pg-text { color: var(--text); }
+.sess-tbl .pg { margin-top: 3px; }
+.sess-tbl td:nth-child(4) .pg { max-width: 100%; overflow: hidden; }
+.tooltip .pg { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.card .pg { gap: 10px; }

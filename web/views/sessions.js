@@ -4,6 +4,7 @@
 import { el, harnessChip, costChip, sparkline } from '../lib/charts.js';
 import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTps, fmtMs, fmtPct, ctxLevelClass } from '../lib/format.js';
 import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence, badgesOf } from '../lib/attention.js';
+import { renderProgress } from '../lib/progress.js';
 import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.js';
 
 const ROOT_LIMIT = 150;
@@ -117,7 +118,7 @@ export function createSessionsView(root, { select, getSessions }) {
 
   function paint(tr, { s, depth, kids }, now) {
     const ak = attentionKind(s);
-    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, Math.floor(now / 1000)].join('|');
+    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000)].join('|');
     if (tr._sig === sig) return;
     const fresh = tr._sig !== undefined && tr._lastAct !== s.lastActivityAt;
     tr._sig = sig; tr._lastAct = s.lastActivityAt;
@@ -144,6 +145,8 @@ export function createSessionsView(root, { select, getSessions }) {
       const dur = attentionFor(s, now); if (dur) w.append(el('small', '', dur));
       td[3].replaceChildren(w); td[3].title = attentionSentence(s, now);
     } else { td[3].textContent = (ak === 'tool-quiet' ? `${attentionShort(s)} · ` : '') + (actText(s) || s.project || ''); td[3].title = ak ? attentionSentence(s, now) : ''; }
+    const pg = renderProgress(s.progress, document, { compact: true });
+    if (pg) td[3].appendChild(pg);
     td[4].replaceChildren(perfCell(s));
     td[5].className = 'num'; td[5].textContent = fmtDuration((s.status === 'finished' ? s.lastActivityAt : now) - s.startedAt); td[5].title = td[5].textContent;
     td[6].className = 'num'; td[6].textContent = fmtTokens(totalTok(s.tokens));
@@ -286,6 +289,13 @@ export function createDrawer(root, { getSession, select }) {
     const r2 = el('div', 'row'); r2.append(el('span', 'sub', 'Actually billed'), el('b', 'num', c.billedUsd == null ? 'unknown' : fmtUsd(c.billedUsd)));
     cost.append(r1, r2, el('div', 'note', c.basis === 'notional' ? 'Free or flat-rate provider: nothing was billed. API-equivalent is what these tokens would cost at list prices.' : c.basis === 'unpriced' ? 'This model is missing from pricing.json, so its cost is unknown (not zero).' : 'Billed costs come from paid providers only.'));
     root.append(cost);
+    const pg = renderProgress(s.progress, document, { compact: false });
+    if (pg) {
+      const card = el('div', 'card');
+      card.append(el('h3', '', s.progress.source === 'workflow' ? 'Workflow progress' : s.progress.source === 'tasks' ? 'Task list' : 'Subagents'), pg);
+      if (s.progress.source === 'workflow' && s.progress.steps?.length) card.append(el('div', 'note', 'The bar follows the running workflow; the agent\'s own task list is below.'));
+      root.append(card);
+    }
     appendPerf(root, s, detail && detailId === s.id ? detail : null, now);
     if (s.parentId) {
       const p = el('div', 'section-title', 'Parent'); root.append(p);

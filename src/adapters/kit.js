@@ -204,3 +204,243 @@ export function filesFromToolInput(name, input, cwd) {
     return [];
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Pipeline plans (task lists and saved-workflow phases). Pure, bounded, never throw. Step text is clipped and
+// stripped of control characters here; redaction of secrets happens in the store at ingest.
+// ---------------------------------------------------------------------------------------------------------
+
+export const PLAN_STEPS_MAX = 50;
+export const PLAN_TEXT_MAX = 120;
+const META_BYTES_MAX = 256 * 1024;
+const STEP_STATUS = new Set(['pending', 'in_progress', 'completed']);
+
+/** Control characters out (tabs/newlines become spaces), whitespace collapsed, clipped to `max` characters. */
+export function cleanPlanText(v, max = PLAN_TEXT_MAX) {
+  if (typeof v !== 'string') return '';
+  return v
+    .replace(/[\t\n\r]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+const stepStatus = (s) => (typeof s === 'string' && STEP_STATUS.has(s) ? s : 'pending');
+const idOf = (v) => (typeof v === 'string' && v ? cleanPlanText(v, 40) : Number.isInteger(v) && v >= 0 ? String(v) : undefined);
+
+function indexList(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const n of v) if (Number.isInteger(n) && n >= 1 && n <= 10000 && !out.includes(n)) out.push(n);
+  return out.slice(0, PLAN_STEPS_MAX);
+}
+
+function stepsOf(list, textKeys) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const it of list) {
+    if (out.length >= PLAN_STEPS_MAX) break;
+    if (!isObj(it)) continue;
+    let text = '';
+    for (const k of textKeys) {
+      text = cleanPlanText(it[k]);
+      if (text) break;
+    }
+    if (text) out.push({ ...(idOf(it.id) ? { id: idOf(it.id) } : {}), text, status: stepStatus(it.status) });
+  }
+  return out;
+}
+
+/**
+ * Task-list tool call -> plan event payload, or null when the tool is not a plan tool / the input has no usable shape.
+ *   mcp__ccd_turn__update_plan  {items:[{content,status}]} replace | {advance:true} | {done:[n..], start:n} (1-based)
+ *   mcp__ccd_turn__wrap_up      the turn is over: finish (every step completed)
+ *   TodoWrite                   {todos:[{content,status}]} replace
+ *   TaskCreate / TaskUpdate     upsert by id ({subject|content}, {taskId|id, status}); status 'deleted' removes the step
+ * @returns {{source:'tasks', op:'replace'|'upsert'|'advance'|'finish', steps?:object[], done?:number[], start?:number}|null}
+ */
+export function normalizePlan(toolName, input) {
+  try {
+    if (typeof toolName !== 'string') return null;
+    const name = toolName.toLowerCase();
+    let a = input;
+    if (typeof a === 'string') {
+      try { a = JSON.parse(a); } catch { return null; }
+    }
+    if (name === 'mcp__ccd_turn__wrap_up') return { source: 'tasks', op: 'finish' };
+    if (!isObj(a)) return null;
+    if (name === 'mcp__ccd_turn__update_plan') {
+      if (Array.isArray(a.items)) return { source: 'tasks', op: 'replace', steps: stepsOf(a.items, ['content', 'text', 'step']) };
+      const done = indexList(a.done);
+      const start = Number.isInteger(a.start) && a.start >= 1 && a.start <= 10000 ? a.start : undefined;
+      if (a.advance === true || done.length || start !== undefined) {
+        return { source: 'tasks', op: 'advance', ...(done.length ? { done } : {}), ...(start !== undefined ? { start } : {}) };
+      }
+      return null;
+    }
+    if (name === 'todowrite') {
+      return Array.isArray(a.todos) ? { source: 'tasks', op: 'replace', steps: stepsOf(a.todos, ['content', 'subject', 'activeForm']) } : null;
+    }
+    if (name === 'taskcreate') {
+      const text = cleanPlanText(a.subject) || cleanPlanText(a.content) || cleanPlanText(a.description);
+      if (!text) return null;
+      const id = idOf(a.id ?? a.taskId);
+      return { source: 'tasks', op: 'upsert', steps: [{ ...(id ? { id } : {}), text, status: stepStatus(a.status) }] };
+    }
+    if (name === 'taskupdate') {
+      const id = idOf(a.taskId ?? a.id);
+      if (!id) return null;
+      const text = cleanPlanText(a.subject) || cleanPlanText(a.content);
+      const raw = a.status;
+      if (raw === undefined && !text) return null;
+      const status = raw === 'deleted' ? 'deleted' : raw === undefined ? undefined : stepStatus(raw);
+      return { source: 'tasks', op: 'upsert', steps: [{ id, ...(text ? { text } : {}), ...(status ? { status } : {}), update: true }] };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Walks `s` from `i` (at an opening bracket) and returns the index just past its matching close, skipping strings/comments. */
+function skipBalanced(s, i) {
+  let depth = 0;
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"' || c === "'" || c === '`') {
+      i = skipString(s, i);
+    } else if (c === '/' && s[i + 1] === '/') {
+      const nl = s.indexOf('\n', i);
+      i = nl === -1 ? s.length : nl;
+    } else if (c === '/' && s[i + 1] === '*') {
+      const e = s.indexOf('*/', i + 2);
+      i = e === -1 ? s.length : e + 1;
+    } else if (c === '[' || c === '{' || c === '(') depth++;
+    else if (c === ']' || c === '}' || c === ')') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return s.length;
+}
+
+/** Index of the closing quote of the string starting at s[i]. */
+function skipString(s, i) {
+  const q = s[i];
+  for (let j = i + 1; j < s.length; j++) {
+    if (s[j] === '\\') j++;
+    else if (s[j] === q) return j;
+  }
+  return s.length;
+}
+
+/** Literal string at s[i] (quote char) -> {value, end}; template literals with ${} are rejected (value null). */
+function readString(s, i) {
+  const end = skipString(s, i);
+  const raw = s.slice(i + 1, end);
+  if (s[i] === '`' && raw.includes('${')) return { value: null, end };
+  const value = raw.replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)/gs, (_m, g) => {
+    if (g[0] === 'u' || g[0] === 'x') return String.fromCharCode(parseInt(g.slice(1), 16));
+    return g === 'n' || g === 't' || g === 'r' ? ' ' : g;
+  });
+  return { value, end };
+}
+
+/** Title of one phase element: a string literal, or the string value of the object's top-level `title` key. */
+function phaseTitle(el) {
+  let i = 0;
+  while (i < el.length && /\s/.test(el[i])) i++;
+  if (el[i] === '"' || el[i] === "'" || el[i] === '`') return readString(el, i).value;
+  if (el[i] !== '{') return null;
+  let depth = 0;
+  for (; i < el.length; i++) {
+    const c = el[i];
+    if (c === '"' || c === "'" || c === '`') {
+      const wasKey = depth === 1;
+      const r = readString(el, i);
+      if (wasKey && r.value === 'title') {
+        const m = /^\s*:\s*/.exec(el.slice(r.end + 1));
+        if (m) {
+          const j = r.end + 1 + m[0].length;
+          if (el[j] === '"' || el[j] === "'" || el[j] === '`') return readString(el, j).value;
+        }
+      }
+      i = r.end;
+    } else if (c === '[' || c === '{' || c === '(') depth++;
+    else if (c === ']' || c === '}' || c === ')') depth--;
+    else if (depth === 1 && /[A-Za-z_$]/.test(c) && !/[\w$]/.test(el[i - 1] || ' ')) {
+      const m = /^([A-Za-z_$][\w$]*)\s*:\s*/.exec(el.slice(i));
+      if (m && m[1] === 'title') {
+        const j = i + m[0].length;
+        if (el[j] === '"' || el[j] === "'" || el[j] === '`') return readString(el, j).value;
+        return null;
+      }
+      if (m) i += m[1].length - 1;
+    }
+  }
+  return null;
+}
+
+/**
+ * Ordered phase titles of a saved workflow script: the `title` of every entry of `export const meta = { phases: [...] }`.
+ * The script is only ever READ AS TEXT (bracket/string scanning below); it is never imported, evaluated or executed.
+ * Input is capped at 256 KB; at most 50 titles of at most 120 characters, control characters stripped. null when absent.
+ * @returns {string[]|null}
+ */
+export function parseWorkflowMeta(text) {
+  try {
+    if (typeof text !== 'string' || !text) return null;
+    const src = text.length > META_BYTES_MAX ? text.slice(0, META_BYTES_MAX) : text;
+    const m = /export\s+const\s+meta\s*=\s*\{/.exec(src);
+    if (!m) return null;
+    const objStart = m.index + m[0].length - 1;
+    const objEnd = skipBalanced(src, objStart);
+    const body = src.slice(objStart, objEnd);
+    // The `phases` key at the top level of the meta object (not inside a nested value).
+    let depth = 0;
+    let at = -1;
+    for (let i = 0; i < body.length; i++) {
+      const c = body[i];
+      if (c === '"' || c === "'" || c === '`') i = skipString(body, i);
+      else if (c === '/' && body[i + 1] === '/') i = (body.indexOf('\n', i) + 1 || body.length) - 1;
+      else if (c === '[' || c === '{' || c === '(') depth++;
+      else if (c === ']' || c === '}' || c === ')') depth--;
+      else if (depth === 1 && body.startsWith('phases', i) && !/[\w$]/.test(body[i - 1] || ' ') && /^phases\s*:\s*\[/.test(body.slice(i, i + 40))) {
+        at = body.indexOf('[', i);
+        break;
+      }
+    }
+    if (at < 0) return null;
+    const arr = body.slice(at, skipBalanced(body, at));
+    const titles = [];
+    let start = 1;
+    depth = 0;
+    const push = (end) => {
+      const el = arr.slice(start, end);
+      if (el.trim()) {
+        const t = cleanPlanText(phaseTitle(el) ?? '');
+        if (t) titles.push(t);
+      }
+    };
+    for (let i = 1; i < arr.length && titles.length < PLAN_STEPS_MAX; i++) {
+      const c = arr[i];
+      if (c === '"' || c === "'" || c === '`') i = skipString(arr, i);
+      else if (c === '/' && arr[i + 1] === '/') i = (arr.indexOf('\n', i) + 1 || arr.length) - 1;
+      else if (c === '[' || c === '{' || c === '(') depth++;
+      else if (c === ']' || c === '}' || c === ')') {
+        depth--;
+        if (depth < 0) {
+          push(i);
+          break;
+        }
+      } else if (c === ',' && depth === 0) {
+        push(i);
+        start = i + 1;
+      }
+    }
+    return titles.length ? titles.slice(0, PLAN_STEPS_MAX) : null;
+  } catch {
+    return null;
+  }
+}

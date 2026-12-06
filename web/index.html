@@ -7,6 +7,8 @@
   <title>Kulis - backstage</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314121c'/%3E%3Cpath d='M4 5h24v3c-4 0-4 5-8 5s-4-5-8-5-4 5-8 5z' fill='%23c8344a'/%3E%3Ccircle cx='16' cy='22' r='4' fill='%23f08a5d'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="brain.css">
+  <link rel="stylesheet" href="progress.css">
 </head>
 <body>
   <header class="top">
@@ -18,11 +20,17 @@
       <a href="#stage" data-view="stage">Stage</a>
       <a href="#sessions" data-view="sessions">Sessions</a>
       <a href="#projects" data-view="projects">Projects</a>
-      <a href="#limits" data-view="limits">Limits</a>
-      <a href="#stats" data-view="stats">Stats</a>
-      <a href="#models" data-view="models">Models</a>
-      <a href="#records" data-view="records">Records</a>
-      <a href="#health" data-view="health">Health</a>
+      <a href="#brain" data-view="brain">Brain</a>
+      <div class="tab-menu">
+        <button class="tab-group" id="tab-group" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tab-menu">Insights</button>
+        <div class="tab-menu-list" id="tab-menu" role="menu" aria-label="Insights" hidden>
+          <a href="#limits" data-view="limits" role="menuitem">Limits</a>
+          <a href="#stats" data-view="stats" role="menuitem">Stats</a>
+          <a href="#models" data-view="models" role="menuitem">Models</a>
+          <a href="#records" data-view="records" role="menuitem">Records</a>
+          <a href="#health" data-view="health" role="menuitem">Health</a>
+        </div>
+      </div>
     </nav>
     <div class="top-right">
       <a class="top-limit" id="top-limit" href="#limits" hidden title="Closest usage limit"><i></i><b id="top-limit-pct">-</b><span id="top-limit-text"></span></a>
@@ -56,6 +64,7 @@
     </section>
     <section class="view" id="view-sessions" hidden></section>
     <section class="view" id="view-projects" hidden></section>
+    <section class="view" id="view-brain" hidden></section>
     <section class="view" id="view-limits" hidden></section>
     <section class="view" id="view-stats" hidden></section>
     <section class="view" id="view-models" hidden></section>
@@ -65,6 +74,7 @@
 
   <aside class="drawer" id="drawer" aria-hidden="true"></aside>
   <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script type="module" src="lib/nav.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -68,7 +68,13 @@ import { createProjectResolver } from './core/project.js';
 import { createInsights } from './core/insights.js';
 import { createSearch } from './core/search.js';
 import { createLimitAlerts, medianSessionUsd } from './core/planning.js';
+import { readSetup, demoSetup } from './core/setup-status.js';
+import { readVaultConfig } from './core/config.js';
 import { createDemo } from './demo.js';
+import { createVault } from './core/vault.js';
+import { vaultRoutes } from './core/vault-routes.js';
+import { createVaultWatcher } from './core/vault-watch.js';
+import { demoVaultFs, DEMO_VAULT_ROOT } from './core/vault-demo.js';
 import { createServer, API_VERSION } from './server.js';
 
 const SEARCH_TEXT_MAX = 400; // = search.js CLIP
@@ -113,6 +119,8 @@ export async function startApp(opts = {}) {
     credentialReaders,
     now: clock = Date.now,
     env: envVars = process.env,
+    vaultPath,
+    vaultConfigPath,
   } = opts;
 
   const startedAt = Date.now();
@@ -125,7 +133,7 @@ export async function startApp(opts = {}) {
   const cfg = {};
   if (Number.isFinite(idleMs)) cfg.idleMs = idleMs;
   if (Number.isFinite(finishMs)) cfg.finishMs = finishMs;
-  const store = createStore({ cfg });
+  const store = createStore({ cfg, redact: (t) => redactor.str(t) });
   const stats = createStats({});
   const bus = new EventEmitter();
   bus.setMaxListeners(0);
@@ -320,6 +328,7 @@ export async function startApp(opts = {}) {
       children: s.children ?? [],
       attention: s.attention ?? null,
       cost: costView(s.id),
+      ...(s.progress ? { progress: s.progress } : {}),
     });
   }
   const harnessMeta = (id) => HARNESS_META[id] ?? { label: id, color: '#9aa3b2' };
@@ -345,6 +354,32 @@ export async function startApp(opts = {}) {
   /** Claude login provider for live polling, incl. the opt-out token refresh (null when off / demo / injected reader). */
   let claudeAuth = null;
 
+  // Setup status is read asynchronously (files only); health serves the last result.
+  let setupCache = demo ? demoSetup() : null;
+  async function refreshSetup() {
+    if (demo) return setupCache;
+    try {
+      const vs = readVaultConfig({ home, overridePath: vaultConfigPath, flag: vaultPath });
+      setupCache = await readSetup({ home, pathEnv: envVars.PATH ?? '', nodeVersion: process.versions.node, vaultStatus: { connected: vs.connected === true } });
+    } catch { /* setup status is best effort */ }
+    return setupCache;
+  }
+  if (!demo) refreshSetup();
+
+  // Read-only notes vault: demo uses the invented in-memory vault and ignores vaultPath/vaultConfigPath.
+  let vault = null;
+  let vaultReason = 'none';
+  let vaultRootPath = null;
+  if (demo) {
+    vault = createVault({ root: DEMO_VAULT_ROOT, fs: demoVaultFs() });
+  } else {
+    const vc = readVaultConfig({ home, overridePath: vaultConfigPath, flag: vaultPath });
+    if (vc.connected) { vaultRootPath = vc.root; vault = createVault({ root: vc.root, hidePrivate: vc.hidePrivate }); }
+    else vaultReason = vc.reason;
+  }
+  const rawRoutes = vaultRoutes(vault, { reason: vaultReason });
+  let vaultWatcher = null;
+
   function healthView() {
     const counts = {};
     for (const s of store.list()) counts[s.harness] = (counts[s.harness] ?? 0) + 1;
@@ -369,6 +404,7 @@ export async function startApp(opts = {}) {
       uptimeMs: Date.now() - startedAt,
       showPaths,
       serverTime: Date.now(),
+      ...(setupCache ? { setup: setupCache } : {}),
     });
   }
 
@@ -447,6 +483,8 @@ export async function startApp(opts = {}) {
     },
     context: () => out(ctxTable.describe()),
     health: () => healthView(),
+    rawRoutes,
+    setup: async () => out(await refreshSetup() ?? { rows: [] }),
     /** Per repo and branch API-equivalent cost for 'today' | '7d' | '30d' | 'all' (anything else: 7d). */
     projects: (range) => {
       const r = ['today', '7d', '30d', 'all'].includes(range) ? range : '7d';
@@ -683,6 +721,10 @@ export async function startApp(opts = {}) {
     watcher.start();
   }
 
+  if (vault && !demo) {
+    try { vaultWatcher = createVaultWatcher({ root: vaultRootPath, vault, onRev: (p) => bus.emit('vault', p) }); } catch { /* live update is best effort */ }
+  }
+
   // Initial state is seeded silently, then notifications are armed.
   tickOnce(true);
   // store.tick only declares 'finished' after a grace window observed across ticks; sessions that were
@@ -804,6 +846,7 @@ export async function startApp(opts = {}) {
       for (const t of timers) clearInterval(t);
       demoRun?.stop();
       watcher?.stop();
+      vaultWatcher?.close();
       await scanChain.catch(() => {});
       saveHistory();
       await server.close();

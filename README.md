@@ -82,6 +82,23 @@ You just watch, which is half the fun.
   window), with a bar that turns amber at 80% and red at 95%. Windows come from `pricing/context.json`;
   override or extend them by hand in `~/.config/kulis/context.json` (user entries win, same
   `match`/`provider`/`window` shape as the pricing table). Unknown models show tokens without a percentage.
+* **Brain.** A read-only mini Obsidian for your Markdown notes vault: a collapsible folder tree with a
+  filter, notes rendered safely (headings, lists, task lists, code, emphasis, tables, links; note text is never
+  injected as HTML), `[[wikilinks]]` that navigate inside the view with backlinks, and a force-directed graph of
+  the vault on a canvas (pan, zoom, hover to light up neighbours, click to open, a search box, colours by
+  top-level folder) that stays smooth with thousands of notes. It updates live when files change. The vault is
+  chosen by configuration only (`--vault <path>` or `vault.json`, see Configuration), never from the browser.
+* **Setup status.** The Health tab has a Setup section: whether the skills plugin is installed (and its version),
+  whether the team workflow link resolves, which optional helper CLIs (`agy`, `omp`, `ffmpeg`) are on `PATH`,
+  whether Node meets the `>= 24` requirement and whether a notes vault is connected. Each row is ok, missing or
+  optional-missing, with a hint naming the script to run in a terminal. It only reads files; it never runs anything.
+* **Pipeline progress.** Where a session is in its multi-step work, at a glance: a compact bar of done/total
+  steps with the current step name and `sub N done / M running` for subagents, on the session row, in the drawer
+  and on the stage. It is built only from counted data (a saved workflow's phases, a task list the agent keeps,
+  subagent calls) and is absent when a harness exposes nothing. Kulis never shows a percentage it did not count.
+* **Insights menu.** The top bar keeps Stage, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models,
+  Records and Health into one square "Insights" menu (keyboard: Enter, Space or Down opens it, arrows move, Esc
+  closes). Deep links such as `#stats` keep working.
 
 ## Quickstart
 
@@ -143,6 +160,27 @@ machine has not been tested yet.
 | `--no-notify` | off | Disable native macOS notifications. In-dashboard toasts remain. |
 | `--demo` | off | Serve a seeded synthetic scenario instead of reading agent directories. |
 | `--show-paths` | off | Show full project paths instead of folder names only. |
+| `--vault <path>` | none | Notes vault folder for the Brain view (absolute path or one starting with `~`). Beats `vault.json`; never saved anywhere. Ignored with `--demo`. |
+| `vault.json` | none | `~/.config/kulis/vault.json` with the keys `path` (the vault folder) and `hidePrivate` (default `false`); see Notes vault below. |
+
+### Notes vault (Brain)
+
+The Brain view reads one folder of Markdown notes, chosen by configuration because the server never accepts writes.
+Either pass `--vault <path>` or create `~/.config/kulis/vault.json` (read-only, 64 KB at most, bad JSON is ignored):
+
+```json
+{ "path": "~/Notes", "hidePrivate": false }
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `path` | none | Absolute path of the vault (a leading `~` is expanded). It must be an existing directory. |
+| `hidePrivate` | `false` | When `true`, notes marked private (frontmatter `visibility: private`, `private: true`, `kulis: private`, or the tag `private`) are left out completely: no tree entry, graph node, search hit or backlink, and opening one gives 404. Only a count of hidden notes is reported. By default every note is shown. This is a courtesy filter for screen sharing on a local-only app, not a security boundary. |
+
+Only `.md`/`.markdown` notes and `png`/`jpg`/`jpeg`/`gif`/`webp` images are served (no SVG); dot-files and dot-folders
+such as `.obsidian` and `.git` are never read; symlinks that leave the vault are refused. Notes over 1 MB and images
+over 8 MB are refused, and the index stops at 20,000 files or 12 folder levels (the view says so). With no vault
+configured the Brain view shows these instructions.
 
 What gets read is listed per harness below. Everything is opened read-only, credential-like files are never touched,
 and paths honour `XDG_DATA_HOME` / `XDG_CONFIG_HOME` and each tool's own home override (for example
@@ -212,6 +250,23 @@ which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Ove
   survive harnesses pruning old transcripts. Per day and harness either the history or the live scan
   is used, never both, so nothing is counted twice. Demo mode never reads or writes it; delete the
   file to forget the history.
+* **The notes vault (Brain).** Only when you configure one (`--vault` or `vault.json`; never in `--demo`). Kulis
+  walks that folder read-only and serves Markdown notes and images from it to your own browser on loopback, through
+  four dedicated endpoints. Every path is checked after `realpath` to stay inside the vault; dot-files and
+  dot-folders, SVG and any other extension, links leaving the vault, notes over 1 MB, images over 8 MB, and anything
+  past 20,000 files or 12 levels are never read. Note text goes nowhere else: it is not sent off the machine, not
+  written to `history.json`, not part of notifications, logs, `/api/snapshot` or any event-stream payload (the
+  `vault` event carries only a revision number). The vault is not passed through the redactor on purpose, because
+  that would cut note bodies to 160 characters; responses carry vault-relative paths and the folder name only.
+  `hidePrivate` is a courtesy filter for screen sharing, not a security boundary.
+* **Setup status.** The Health tab reads `~/.claude/plugins/installed_plugins.json` (only the version of the skills
+  plugin is kept, never an install path), checks that the `~/.claude/workflows/team.js` link resolves (its target is
+  not read), and looks for `agy`, `omp` and `ffmpeg` by `stat` on each `PATH` entry and the executable bit. Nothing
+  is executed and the setup scripts are never run by the dashboard.
+* **Pipeline progress.** Step lists come from the transcripts Kulis already reads (task-list tool calls, subagent
+  calls). For a saved workflow Kulis also reads the run's `journal.jsonl` (only the event type, phase, label and
+  agent id; result payloads are dropped) and the workflow script as plain text to take the phase titles from its
+  `meta`; the script is never imported or run. Step and phase text is redacted like all other session text.
 * **Credentials are off limits.** Files such as `*.key`, `auth*`, `*oauth*`, `*credential*`,
   `*cache.json`, `whoami*`, `config*` and `.env*`, and any database table that looks like
   auth, credentials, tokens or keys, are refused by a central denylist, and covered by tests. The only exceptions

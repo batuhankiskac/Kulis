@@ -29,12 +29,18 @@
  *    (absolute paths resolved against the record cwd). A tool_result block with is_error emits a 'tool_error' event
  *    {sig: kit.errorSig(tool name, text)}; the tool name comes from a bounded callId->name map in fileState (lost on
  *    a tailer restart: the name is then ''). The session event carries `branch` from the record's gitBranch.
- * Side effects: readdir/stat in discover and liveHints only.
+ * - Pipeline plans (NormalizedEvent.plan, an optional field): update_plan / wrap_up (mcp__ccd_turn__*), TodoWrite and
+ *    TaskCreate/TaskUpdate tool calls carry a task-list plan on their tool event; a background Agent/Task call marks itself (plan source 'agents'); a
+ *    background Workflow's tool_result names its run directory and the later <task-notification> user record ends the
+ *    call. A saved workflow's journal (<sid>/subagents/workflows/<runId>/journal.jsonl, ONLY that file name) yields
+ *    {type, phase, label, agentId} per line as heartbeat progress events (result payloads are never read onward) and its script
+ *    (<sid>/workflows/scripts/*-<runId>.js) is read as TEXT, size-capped and guard-checked, only to extract the phase titles.
+ * Side effects: readdir/stat in discover and liveHints; readdir + one capped text read of a workflow script in parse().
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { toolSig, errorSig, filesFromToolInput } from './kit.js';
-import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount, spawnedHarnesses } from './safe.js';
+import { toolSig, errorSig, filesFromToolInput, normalizePlan, parseWorkflowMeta, cleanPlanText } from './kit.js';
+import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount, spawnedHarnesses, assertReadable } from './safe.js';
 
 const ID = 'claude';
 const KNOWN_TYPES = new Set([
@@ -57,6 +63,76 @@ function toolSummary(input) {
     if (typeof input[k] === 'string' && input[k]) return clip(input[k], 100);
   }
   return '';
+}
+
+/** <proj>/<sid>/subagents/workflows/<runId>/journal.jsonl (exactly that name; nothing else below workflows/). */
+const isJournalRel = (rel) => rel.length === 6 && rel[2] === 'subagents' && rel[3] === 'workflows' && rel[5] === 'journal.jsonl';
+const JOURNAL_PATH = /[\\/]([^\\/]+)[\\/]subagents[\\/]workflows[\\/]([^\\/]+)[\\/]journal\.jsonl$/;
+const JOURNAL_TYPES = new Set(['launched', 'started', 'result']);
+const SCRIPT_MAX = 256 * 1024;
+const SCRIPT_TRIES = 6;
+const RUN_ID = /^[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * Phase titles of one workflow run from <sid>/workflows/scripts/*-<runId>.js, or null. Reads text only (never loads the
+ * script as code), through the adapter's path guard, at most SCRIPT_MAX bytes. The home dir is the one discover() resolved the projects root from (carried on the ref).
+ */
+function readRunPhases(journalPath, runId, home) {
+  try {
+    if (!RUN_ID.test(runId) || typeof home !== 'string' || !home) return null;
+    const sidDir = path.dirname(path.dirname(path.dirname(path.dirname(journalPath))));
+    const dir = path.join(sidDir, 'workflows', 'scripts');
+    const names = fs.readdirSync(dir).filter((n) => n.endsWith(`-${runId}.js`) || n === `${runId}.js`).sort();
+    for (const n of names) {
+      const p = path.join(dir, n);
+      assertReadable(ID, p, { home });
+      if (fs.statSync(p).size > SCRIPT_MAX) continue;
+      const titles = parseWorkflowMeta(fs.readFileSync(p, 'utf8'));
+      if (titles) return titles;
+    }
+  } catch {
+    /* no script, denied or unreadable: the run just has no phase list */
+  }
+  return null;
+}
+
+/** Journal lines of one workflow run -> plan events. Keeps type/phase/label/agentId only; `result` payloads are dropped here. */
+function parseJournal(ref, records, ctx, st) {
+  const events = [];
+  const m = JOURNAL_PATH.exec(ref.path || '');
+  if (!m) return events;
+  const sid = m[1];
+  const runId = m[2];
+  const fallbackTs = ctx.stat?.mtimeMs ?? ctx.now ?? Date.now();
+  const base = { harness: ID, sessionId: sid, ts: fallbackTs };
+  if (!st.phasesDone && (st.phasesTries || 0) < SCRIPT_TRIES) {
+    st.phasesTries = (st.phasesTries || 0) + 1;
+    const phases = readRunPhases(ref.path, runId, ref.home);
+    if (phases) {
+      st.phasesDone = true;
+      events.push({ ...base, key: `${ID}:${sid}:wf:${runId}:meta`, type: 'progress', heartbeat: true, plan: { source: 'workflow', op: 'phase', runId, phases } });
+    }
+  }
+  for (const rec of Array.isArray(records) ? records : []) {
+    const o = rec && rec.obj;
+    if (!o || typeof o !== 'object' || Array.isArray(o) || !JOURNAL_TYPES.has(o.type)) {
+      st.unknown = (st.unknown || 0) + 1;
+      continue;
+    }
+    const j = { type: o.type };
+    if (typeof o.phase === 'string') j.phase = cleanPlanText(o.phase);
+    if (typeof o.label === 'string') j.label = cleanPlanText(o.label, 60);
+    if (typeof o.agentId === 'string') j.agentId = cleanPlanText(o.agentId, 60);
+    events.push({ ...base, key: `${ID}:${sid}:wf:${runId}:${rec.offset ?? 0}`, type: 'progress', heartbeat: true, plan: { source: 'workflow', op: 'phase', runId, journal: j } });
+  }
+  return events;
+}
+
+/** `<tool-use-id>` of a background-task completion notice (user record or queue entry), else null. */
+function notifiedCall(text) {
+  if (typeof text !== 'string' || !text.startsWith('<task-notification>')) return null;
+  const m = /<tool-use-id>\s*([^<\s]{1,80})\s*<\/tool-use-id>/.exec(text.slice(0, 1200));
+  return m ? m[1] : null;
 }
 
 function textOf(content) {
@@ -127,12 +203,14 @@ const adapter = {
         accept: (rel, name) => {
           if (!name.endsWith('.jsonl')) return false;
           if (rel.length === 2) return true; // <proj>/<sid>.jsonl
+          if (isJournalRel(rel)) return true; // <proj>/<sid>/subagents/workflows/<runId>/journal.jsonl
           return rel.length >= 4 && rel[2] === 'subagents' && name.startsWith('agent-');
         },
       });
       return files.map((f) => {
         const base = path.basename(f.path, '.jsonl');
         if (f.rel.length === 2) return { adapterId: ID, path: f.path, kind: 'jsonl', sessionHint: base };
+        if (isJournalRel(f.rel)) return { adapterId: ID, path: f.path, kind: 'jsonl', sessionHint: f.rel[1], runHint: f.rel[4], home: homeOf(env) };
         return { adapterId: ID, path: f.path, kind: 'jsonl', sessionHint: base, parentHint: f.rel[1] };
       });
     } catch {
@@ -172,6 +250,7 @@ const adapter = {
     const fs_ = ctx.fileState && typeof ctx.fileState === 'object' ? ctx.fileState : {};
     fs_.unknown = fs_.unknown || 0;
     try {
+      if (ref.path && JOURNAL_PATH.test(ref.path) && !ref.parentHint) return parseJournal(ref, records, ctx, fs_);
       const isSub = !!ref.parentHint;
       const hint = ref.sessionHint || (ref.path ? path.basename(ref.path, '.jsonl') : null);
       const fallbackTs = ctx.stat?.mtimeMs ?? ctx.now ?? Date.now();
@@ -273,12 +352,18 @@ const adapter = {
                   names.set(b.id, b.name);
                   if (names.size > 256) names.delete(names.keys().next().value);
                 }
+                // A background Agent/Task is only done when its task-notification arrives (its tool_result is the launch
+                // ack); the store pairs foreground calls with their result by callId on its own.
+                const plan = b.name === 'Agent' || b.name === 'Task'
+                  ? (b.input && b.input.run_in_background === true && typeof b.id === 'string' && b.id ? { source: 'agents', op: 'upsert', callId: b.id, bg: true } : null)
+                  : normalizePlan(b.name, b.input);
                 events.push({
                   ...base,
                   key: `${ID}:${sid}:tool:${tid}`,
                   type: 'tool',
                   ...(typeof b.id === 'string' && b.id ? { callId: b.id } : {}),
                   tool: { name: b.name, summary: toolSummary(b.input), ...(files.length ? { files } : {}), sig: toolSig(b.name, b.input) },
+                  ...(plan ? { plan } : {}),
                 });
                 // An agent CLI started from Bash (omp -p, codex exec, ...) is a separate session on disk:
                 // the spawn event lets the store adopt it as a child of this session.
@@ -292,6 +377,9 @@ const adapter = {
           if (text) {
             events.push({ ...base, key: `${ID}:${sid}:text:${o.uuid || `${mid}:${off}`}`, type: 'message', role: 'assistant', text });
           }
+        } else if (o.type === 'queue-operation') {
+          const cid = notifiedCall(o.content);
+          if (cid) events.push({ ...base, key: `${ID}:${sid}:plan:q:${o.uuid || `o${off}`}`, type: 'progress', heartbeat: true, plan: { source: 'agents', op: 'finish', callId: cid } });
         } else if (o.type === 'progress') {
           // bash/agent progress lines: the tool is running, so it is not waiting for an approval. Hook progress
           // (PreToolUse hooks) runs BEFORE the permission prompt, so it proves life but not that the tool started.
@@ -302,7 +390,10 @@ const adapter = {
           events.push({ ...base, key: `${ID}:${sid}:prog:${o.uuid || `o${off}`}`, type: 'progress', ...(pid ? { callId: pid } : {}), ...(/hook/i.test(dt) ? { heartbeat: true } : { toolStarted: true }) });
         } else if (o.type === 'user') {
           if (o.isMeta) continue;
-          const text = clip(textOf(o.message && o.message.content), 160);
+          const rawText = textOf(o.message && o.message.content);
+          const text = clip(rawText, 160);
+          const ncid = notifiedCall(rawText);
+          if (ncid) events.push({ ...base, key: `${ID}:${sid}:plan:n:${o.uuid || `o${off}`}`, type: 'progress', heartbeat: true, plan: { source: 'agents', op: 'finish', callId: ncid } });
           if (!text || text.startsWith('<')) {
             // tool_result-only / system-injected wrappers: nothing to show, but a tool result proves the
             // pending tool finished and that the session is alive.
@@ -315,6 +406,10 @@ const adapter = {
                 const rk = `${o.uuid || `o${off}`}${i ? `:${i}` : ''}`;
                 const cid = typeof b.tool_use_id === 'string' && b.tool_use_id ? b.tool_use_id : null;
                 events.push({ ...base, key: `${ID}:${sid}:res:${rk}`, type: 'progress', ...(cid ? { callId: cid } : {}) });
+                if (cid && fs_.callNames && fs_.callNames.get(cid) === 'Workflow') {
+                  const rm = /subagents[\\/]workflows[\\/]([A-Za-z0-9_-]{1,80})/.exec((textOf(b.content) || (typeof b.content === 'string' ? b.content : '')).slice(0, 4000));
+                  if (rm) events.push({ ...base, key: `${ID}:${sid}:plan:wf:${rk}`, type: 'progress', heartbeat: true, plan: { source: 'workflow', op: 'phase', runId: rm[1], callId: cid } });
+                }
                 if (b.is_error === true) {
                   const tn = (cid && fs_.callNames && fs_.callNames.get(cid)) || '';
                   events.push({ ...base, key: `${ID}:${sid}:err:${rk}`, type: 'tool_error', ...(cid ? { callId: cid } : {}), sig: errorSig(tn, textOf(b.content) || (typeof b.content === 'string' ? b.content : '')) });

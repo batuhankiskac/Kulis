@@ -32,6 +32,24 @@ function liveCard(live) {
   return c.childElementCount ? c : null;
 }
 
+const SETUP_STATE = { ok: 'ok', missing: 'missing', 'optional-missing': 'optional-missing' };
+
+/** Setup rows ({id,label,state,detail,hint}) from health.setup; plain DOM, a lamp class per state. Null when there are none. */
+function setupCard(setup) {
+  const rows = Array.isArray(setup?.rows) ? setup.rows : [];
+  if (!rows.length) return null;
+  const c = el('div', 'card setup-card');
+  for (const r of rows) {
+    const st = SETUP_STATE[r?.state] ? r.state : 'missing';
+    const line = el('div', `row setup-row setup-${SETUP_STATE[st]}`);
+    line.append(el('i', `lamp lamp-${SETUP_STATE[st]}`), el('b', '', String(r?.label ?? r?.id ?? '')), el('span', 'sub', ` ${String(r?.detail ?? '')}`));
+    if (st !== 'ok' && r?.hint) line.append(el('div', 'note', String(r.hint)));
+    c.append(line);
+  }
+  c.append(el('div', 'note', 'Read from files only: Kulis never runs the setup scripts or the helper tools.'));
+  return c;
+}
+
 export function createHealthView(root) {
   const body = el('div');
   root.append(body);
@@ -74,6 +92,9 @@ export function createHealthView(root) {
       }
       body.append(g);
       if (absent.length) body.append(el('div', 'note', `Also supported, not found on this machine: ${absent.map((a) => a.label ?? a.id).join(', ')}.`));
+
+      const setup = setupCard(health.setup);
+      if (setup) { body.append(el('div', 'section-title', 'Setup')); body.append(setup); }
 
       const live = liveCard(health.live);
       if (live) {

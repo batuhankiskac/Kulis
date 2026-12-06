@@ -1,0 +1,83 @@
+/**
+ * config.js - resolves which notes folder (the "vault") Kulis may show in the Brain view.
+ *
+ * Sources, in order of precedence: the `--vault <path>` CLI flag, then ~/.config/kulis/vault.json
+ * ({ "path": "...", "hidePrivate": false }). The server is GET-only by design, so there is no endpoint
+ * that can choose or change the vault: configuration is a file or a flag, nothing else.
+ *
+ * Invariants: read-only (readFileSync/realpathSync/statSync only); never throws; the file is capped at
+ * 64 KB; the flag is never persisted; a leading `~` expands against the injected home directory.
+ * `hidePrivate` is read from the file even when the flag names the path (it is a display preference).
+ * Side effects: none.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const CONFIG_MAX_BYTES = 64 * 1024;
+
+/** @typedef {{connected: true, root: string, hidePrivate: boolean} | {connected: false, reason: 'none'|'bad_json'|'not_absolute'|'not_found'|'not_dir'|'too_large'}} VaultConfig */
+
+function expandHome(p, home) {
+  if (p === '~') return home || p;
+  if (home && (p.startsWith('~/') || p.startsWith('~\\'))) return path.join(home, p.slice(2));
+  return p;
+}
+
+/** Validates a configured path; returns the realpath of a directory or a failure reason. */
+function resolveRoot(raw, home) {
+  if (typeof raw !== 'string' || !raw.trim()) return { reason: 'none' };
+  const p = expandHome(raw.trim(), home);
+  if (!path.isAbsolute(p)) return { reason: 'not_absolute' };
+  let real;
+  try {
+    real = fs.realpathSync(p);
+  } catch {
+    return { reason: 'not_found' };
+  }
+  try {
+    if (!fs.statSync(real).isDirectory()) return { reason: 'not_dir' };
+  } catch {
+    return { reason: 'not_found' };
+  }
+  return { root: real };
+}
+
+/** Reads and parses the config file. Returns {data} or {reason}; a missing file is {reason: 'none'}. */
+function readFile(file) {
+  let st;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return { reason: 'none' };
+  }
+  if (!st.isFile()) return { reason: 'none' };
+  if (st.size > CONFIG_MAX_BYTES) return { reason: 'too_large' };
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return { reason: 'bad_json' };
+    return { data };
+  } catch {
+    return { reason: 'bad_json' };
+  }
+}
+
+/**
+ * @param {{home?: string, overridePath?: string, flag?: string}} [opts]
+ * @returns {VaultConfig}
+ */
+export function readVaultConfig({ home, overridePath, flag } = {}) {
+  try {
+    const file = overridePath || (home ? path.join(home, '.config', 'kulis', 'vault.json') : null);
+    const f = file ? readFile(file) : { reason: 'none' };
+    const hidePrivate = f.data?.hidePrivate === true;
+    if (typeof flag === 'string' && flag.trim()) {
+      const r = resolveRoot(flag, home);
+      return r.root ? { connected: true, root: r.root, hidePrivate } : { connected: false, reason: r.reason };
+    }
+    if (!f.data) return { connected: false, reason: f.reason };
+    const r = resolveRoot(f.data.path, home);
+    return r.root ? { connected: true, root: r.root, hidePrivate } : { connected: false, reason: r.reason };
+  } catch {
+    return { connected: false, reason: 'bad_json' };
+  }
+}

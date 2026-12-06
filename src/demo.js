@@ -43,6 +43,10 @@
  *    scene adds three quiet sessions that stay in the store: a claude and an omp agent editing the SAME fictional file
  *    (one same-file conflict pair) and a codex agent repeating one command (one stuck loop). step() re-touches them
  *    every ~minute so the conflict (10 min window) and the loop never age out while the demo runs.
+ *  - Pipeline progress (all fictional, NO rng consumption): plan events (NormalizedEvent.plan) give three sessions a
+ *    progress bar: the opening orchestrator runs a saved workflow with named phases (its current phase advances every
+ *    ~25 ticks and its subagents start/finish), the claude agent of the conflict pair keeps a task list (one step
+ *    completes about every minute until all are done), and the stalled claude agent shows subagent counts only.
  *  - providerStatus(at) is a fictional status-page summary with one incident, openrouterPrices() prices ONE fictional
  *    model (cirrus-2-large) that has no bundled price, projectOf(cwd) is the project resolver stand-in (no fs).
  */
@@ -309,6 +313,8 @@ function sessionEmitter(spec) {
       return { ...common('tool', ts), tool: toolFields(spec, name, liveSummary(rng, name)) };
     },
     exit: (ts) => ({ ...common('exit', ts) }),
+    // Own key namespace (does not advance the shared counter, so existing event keys stay as they were).
+    plan: (ts, plan, k) => ({ key: `${spec.harness}:${spec.id}:plan:${k}`, harness: spec.harness, sessionId: spec.id, ...(spec.parentId ? { parentSessionId: spec.parentId } : {}), ts, type: 'plan', plan }),
     progress: (ts, started) => ({ ...common('progress', ts), ...(started ? { toolStarted: true } : {}) }),
     end: (ts) => ({ ...common('end', ts), stopReason: 'end_turn' }),
   };
@@ -495,11 +501,33 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
       if (tick % 50 === 0) evs.push(insightRun.a.call(ts, 'Edit', 'src/routes/orders.ts', [CONFLICT_FILE]), insightRun.b.call(ts + 1, 'edit', 'src/routes/orders.ts', [CONFLICT_FILE]));
       if (tick % 25 === 0) evs.push(insightRun.c.call(ts, 'shell', 'npm test'));
     }
+    // Pipeline scenes: the workflow moves to its next phase every ~25 ticks (the previous phase's agents report back and
+    // two new ones start); the task list completes one step about a minute.
+    if (wf && live.has(wf.id) && tick % 25 === 0 && wf.phase < WF_PHASES.length - 1) {
+      for (let i = 1; i <= 2; i++) evs.push(wfJournal(wf.em, ts + i, { type: 'result', agentId: `demo-a${wf.n - 2 + i}` }));
+      wf.phase++;
+      for (let i = 1; i <= 2; i++) evs.push(wfJournal(wf.em, ts + 2 + i, { type: 'started', phase: WF_PHASES[wf.phase], label: `worker-${wf.n + i}`, agentId: `demo-a${wf.n + i}` }));
+      wf.n += 2;
+    }
+    if (tasks && tick % 50 === 0 && tasks.done < TASKS.length) {
+      evs.push(planEv(tasks.em, ts, { source: 'tasks', op: 'advance' }));
+      tasks.done++;
+    }
     if (evs.length) emit(evs);
   }
 
   /** The three insight sessions (conflict pair + stuck loop); set by insightScene, re-touched by step(). */
   let insightRun = null;
+
+  // Pipeline-progress scenes (see header). No rng: keys come from a counter, content is fixed.
+  const WF_PHASES = ['Review', 'Verify', 'Fix', 'Final'];
+  const WF_RUN = 'wf_demo-0001';
+  const TASKS = ['Read the failing checkout spec', 'Reproduce the flaky retry', 'Patch the retry backoff', 'Add a regression test', 'Run the full suite', 'Write the changelog entry'];
+  let pn = 0;
+  let wf = null; // {em, tickAt, phase, agents:[]}
+  let tasks = null; // {em, done}
+  const planEv = (em, ts, plan) => em.plan(ts, plan, pn++);
+  const wfJournal = (em, ts, journal) => planEv(em, ts, { source: 'workflow', op: 'phase', runId: WF_RUN, journal });
   const CONFLICT_FILE = '/home/demo/acme-api/src/routes/orders.ts';
 
   // The live scene is spawned once per demo instance. start() after stop() only resumes the timer,
@@ -525,6 +553,9 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     const se = sessionEmitter(stall);
     evs.push(se.session(ts - 16 * MIN), se.title(ts - 16 * MIN + 1000), se.usage(ts - 15 * MIN, makeTokens(rng, stall)));
     evs.push(se.say(ts - 12 * MIN, 'Also cover the refund path, please.', 'user'));
+    // Subagent counts only (no task list, no workflow): three background agents, one already reported back.
+    for (const c of ['demo-agent-1', 'demo-agent-2', 'demo-agent-3']) evs.push(planEv(se, ts - 11 * MIN, { source: 'agents', op: 'upsert', callId: c, bg: true }));
+    evs.push(planEv(se, ts - 10 * MIN, { source: 'agents', op: 'finish', callId: 'demo-agent-1' }));
     setHint(stall.id, 'busy');
   }
 
@@ -550,6 +581,26 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     insightRun = { a: a.em, b: b.em, c: c.em };
   }
 
+  /** The opening orchestrator (first live root) runs a saved workflow: phases from its meta, subagents in the journal. */
+  function pipelineWorkflow(evs) {
+    const root = [...live.values()].find((l) => !l.isChild);
+    if (!root) return;
+    const ts = now();
+    wf = { em: root.em, id: root.spec.id, phase: 0, n: 0 };
+    evs.push(planEv(root.em, ts + 3, { source: 'workflow', op: 'phase', runId: WF_RUN, phases: WF_PHASES }));
+    evs.push(wfJournal(root.em, ts + 4, { type: 'launched' }));
+    for (const a of ['a1', 'a2']) evs.push(wfJournal(root.em, ts + 5, { type: 'started', phase: WF_PHASES[0], label: `reviewer-${a}`, agentId: `demo-${a}` }));
+    wf.n = 2;
+  }
+
+  /** The claude agent of the conflict pair keeps a task list; steps complete over time (see step()). */
+  function pipelineTasks(evs) {
+    if (!insightRun) return;
+    const ts = now();
+    tasks = { em: insightRun.a, done: 2 };
+    evs.push(planEv(tasks.em, ts - 80_000, { source: 'tasks', op: 'replace', steps: TASKS.map((text, i) => ({ text, status: i < 2 ? 'completed' : i === 2 ? 'in_progress' : 'pending' })) }));
+  }
+
   function start() {
     if (timer) return;
     if (!spawned) {
@@ -558,9 +609,11 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
       // An orchestrator (the 35%-context opus) with 3 subagents, then solo roots while there is room under
       // DEMO_LIVE_CAP (the plain omp and NIM agents arrive later as replacements when the stage is full).
       spawnTree(evs, 'ctx35', 3);
+      pipelineWorkflow(evs);
       for (const k of ['omp-local', 'omp-flaky', 'ctx82', 'ctx96', 'ctxunk', 'codex', 'vibe', 'omp', 'omp-nim']) if (live.size < DEMO_LIVE_CAP) spawn(k, evs);
       attentionScene(evs);
       insightScene(evs);
+      pipelineTasks(evs);
       emit(evs);
     }
     timer = setInterval(step, intervalMs);

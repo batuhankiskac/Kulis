@@ -1,0 +1,222 @@
+// Graph: pure force layout at scale, spatial-grid hit testing, and the canvas renderer's frame discipline.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createLayout, createGrid, createGraph } from '../web/lib/graph.js';
+
+function lcg(seed) { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
+function randomGraph(n, m, seed = 7) {
+  const r = lcg(seed); const edges = [];
+  for (let i = 0; i < m; i++) edges.push([Math.floor(r() * n), Math.floor(r() * n)]);
+  return edges;
+}
+const allFinite = (a) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };
+
+test('AC10 layout: 3000 nodes / 6000 edges stay finite within a loose per-tick budget', () => {
+  const n = 3000;
+  const edges = randomGraph(n, 6000);
+  edges.push([5, 5], [1, 2], [1, 2], [2, 1]); // self loop and duplicates must not poison the sim
+  const L = createLayout({ n, edges, seed: 1 });
+  assert.ok(L.x instanceof Float32Array && L.y instanceof Float32Array);
+  assert.equal(L.x.length, n);
+  assert.equal(L.y.length, n);
+  let worst = 0;
+  for (let i = 0; i < 25; i++) {
+    const t = performance.now();
+    L.step(8);
+    worst = Math.max(worst, performance.now() - t);
+  }
+  assert.ok(allFinite(L.x) && allFinite(L.y), 'no NaN or Infinity');
+  assert.ok(worst < 1000, `tick took ${worst.toFixed(0)}ms`);
+  assert.ok(Number.isFinite(L.alpha));
+});
+
+test('AC10 layout: edge cases do not throw', () => {
+  for (const [n, edges] of [[0, []], [1, []], [2, []], [3, [[0, 1]]], [4, [[0, 0]]]]) {
+    const L = createLayout({ n, edges, seed: 3 });
+    assert.equal(L.x.length, n);
+    for (let i = 0; i < 20; i++) L.step(4);
+    assert.ok(allFinite(L.x) && allFinite(L.y));
+  }
+});
+
+test('AC10 layout cools down, pulls neighbours together, and reheats', () => {
+  const n = 60; const edges = [];
+  for (let i = 0; i < n; i++) edges.push([i, (i + 1) % n]);
+  const L = createLayout({ n, edges, seed: 11 });
+  const a0 = L.alpha;
+  let hot = true; let guard = 0;
+  while (hot && guard++ < 5000) hot = L.step(50);
+  assert.equal(hot, false, 'sim cools');
+  assert.ok(L.alpha < a0);
+  assert.ok(allFinite(L.x) && allFinite(L.y));
+  const d = (i, j) => Math.hypot(L.x[i] - L.x[j], L.y[i] - L.y[j]);
+  let ed = 0; for (const [i, j] of edges) ed += d(i, j); ed /= edges.length;
+  let rd = 0; let c = 0; for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j += 7) { rd += d(i, j); c++; }
+  rd /= c;
+  assert.ok(ed < rd, `edge length ${ed} < mean pair ${rd}`);
+  assert.equal(new Set(Array.from(L.x, (v) => v.toFixed(3))).size > 1, true, 'nodes are spread out');
+  L.reheat();
+  assert.ok(L.alpha > 0);
+  assert.equal(L.step(0), true, 'hot again after reheat (one iteration; a longer budget may legitimately cool it)');
+});
+
+test('AC10 layout is deterministic for a seed and differs across seeds', () => {
+  const edges = randomGraph(40, 80, 3);
+  const run = (seed) => { const L = createLayout({ n: 40, edges, seed }); for (let i = 0; i < 30; i++) L.step(5); return Array.from(L.x); };
+  assert.deepEqual(run(5), run(5));
+  assert.notDeepEqual(run(5), run(6));
+});
+
+test('AC10 grid: hit returns a node within r or -1, and agrees with brute force', () => {
+  const layout = { x: new Float32Array([0, 100, 103]), y: new Float32Array([0, 100, 100]) };
+  const g = createGrid(layout, 20);
+  assert.equal(g.hit(101, 100, 5), 1);
+  assert.equal(g.hit(50, 50, 5), -1);
+  assert.equal(g.hit(0, 1, 3), 0);
+  assert.equal(g.hit(-500, -500, 5), -1);
+
+  const r = lcg(9); const n = 3000;
+  const big = { x: new Float32Array(n), y: new Float32Array(n) };
+  for (let i = 0; i < n; i++) { big.x[i] = r() * 2000 - 1000; big.y[i] = r() * 2000 - 1000; }
+  const grid = createGrid(big, 30);
+  let t = performance.now();
+  for (let k = 0; k < 400; k++) {
+    const px = r() * 2000 - 1000; const py = r() * 2000 - 1000; const rad = 15;
+    const got = grid.hit(px, py, rad);
+    let any = false;
+    for (let i = 0; i < n; i++) if (Math.hypot(big.x[i] - px, big.y[i] - py) <= rad) { any = true; break; }
+    if (!any) assert.equal(got, -1);
+    else { assert.ok(got >= 0); assert.ok(Math.hypot(big.x[got] - px, big.y[got] - py) <= rad + 1e-3); }
+  }
+  t = performance.now();
+  for (let k = 0; k < 5000; k++) grid.hit(r() * 2000 - 1000, r() * 2000 - 1000, 12);
+  assert.ok(performance.now() - t < 1000, 'hit-testing is not a linear scan per call');
+});
+
+// ---- renderer ----
+function env() {
+  const log = [];
+  const store = {};
+  const ctx = new Proxy(store, {
+    get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 10 }) : () => undefined),
+    set: (t, k, v) => { t[k] = v; log.push([k, v]); return true; },
+  });
+  const ls = {};
+  const canvas = {
+    width: 400, height: 300, clientWidth: 400, clientHeight: 300, style: {}, parentElement: null,
+    getContext: () => ctx,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300, x: 0, y: 0 }),
+    addEventListener: (t, f) => { (ls[t] ||= []).push(f); },
+    removeEventListener: (t, f) => { ls[t] = (ls[t] || []).filter((x) => x !== f); },
+    setPointerCapture() {}, releasePointerCapture() {},
+  };
+  const queue = [];
+  const raf = (cb) => { queue.push(cb); return queue.length; };
+  let now = 1000;
+  const frames = (max = 6000) => { let k = 0; while (queue.length && k < max) { queue.shift()((now += 16)); k++; } return k; };
+  const fire = (types, ev) => { for (const t of types) for (const f of [...(ls[t] || [])]) f({ type: t, preventDefault() {}, stopPropagation() {}, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', ...ev }); };
+  return { canvas, ctx, log, queue, raf, frames, fire, ls };
+}
+const edge = (a, b) => Object.assign([a, b], { from: a, to: b, source: a, target: b });
+function sample(n = 6) {
+  const nodes = []; const edges = [];
+  for (let i = 0; i < n; i++) nodes.push({ id: (i % 2 ? 'alpha/' : 'beta/') + 'n' + i + '.md', path: (i % 2 ? 'alpha/' : 'beta/') + 'n' + i + '.md', title: 'note' + i, label: 'note' + i, group: i % 2 ? 'alpha' : 'beta', degree: 1 });
+  for (let i = 1; i < n; i++) edges.push(edge(nodes[i - 1].id, nodes[i].id));
+  return { nodes, edges, groups: ['alpha', 'beta'] };
+}
+const mount = (e, extra = {}) => {
+  const savedW = globalThis.window; const savedD = globalThis.devicePixelRatio;
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, devicePixelRatio: 1, requestAnimationFrame: e.raf, matchMedia: () => ({ matches: false, addEventListener() {} }) };
+  globalThis.devicePixelRatio = 1;
+  const d = sample();
+  const g = createGraph(e.canvas, { nodes: d.nodes, edges: d.edges, groups: d.groups, onOpen: () => {}, reducedMotion: false, raf: e.raf, ...extra });
+  return { g, d, restore: () => { globalThis.window = savedW; globalThis.devicePixelRatio = savedD; } };
+};
+
+test('AC10 renderer stops requesting frames once cooled and idle', () => {
+  const e = env(); const { g, restore } = mount(e);
+  try {
+    const k = e.frames();
+    assert.ok(k > 0, 'it drew something');
+    assert.equal(e.queue.length, 0, 'no frame pending when cooled and idle');
+    assert.ok(k < 6000, 'settled in bounded frames');
+    g.setHighlight(null); g.setFilter('note'); g.setFilter('');
+    e.frames();
+    assert.equal(e.queue.length, 0, 'filter changes do not keep it spinning');
+  } finally { restore(); }
+});
+
+test('AC10 renderer: prefers-reduced-motion skips animated settling', () => {
+  const e = env(); const { g, restore } = mount(e, { reducedMotion: true });
+  try {
+    const k = e.frames();
+    assert.ok(k <= 4, `reduced motion drew ${k} frames`);
+    assert.equal(e.queue.length, 0);
+    assert.ok(e.log.length >= 0 && g);
+  } finally { restore(); }
+});
+
+test('AC10 renderer: setFilter dims non-matching nodes (draw state differs)', () => {
+  const e = env(); const { g, restore } = mount(e);
+  try {
+    e.frames();
+    const states = (fn) => { e.log.length = 0; fn(); e.frames(); return new Set(e.log.filter(([k]) => /fillStyle|strokeStyle|globalAlpha/.test(k)).map(([k, v]) => k + '=' + v)); };
+    const plain = states(() => g.setFilter(''));
+    const dimmed = states(() => g.setFilter('note3'));
+    assert.notDeepEqual([...dimmed].sort(), [...plain].sort());
+  } finally { restore(); }
+});
+
+test('AC10 renderer: hover highlight, focus, local graph and setData do not throw', () => {
+  const e = env(); const { g, d, restore } = mount(e);
+  try {
+    e.frames();
+    assert.doesNotThrow(() => { g.setHighlight(d.nodes[2].id); g.setHighlight(null); g.focus(d.nodes[1].id); g.focus('missing'); g.local(d.nodes[3].id); g.local(null); });
+    assert.doesNotThrow(() => g.setData({ nodes: d.nodes.slice(0, 3), edges: [edge(d.nodes[0].id, d.nodes[1].id)], groups: d.groups }));
+    e.frames();
+  } finally { restore(); }
+});
+
+test('AC10 renderer: clicking a node opens its note', () => {
+  const e = env(); const opened = [];
+  const { g, d, restore } = mount(e, { onOpen: (id) => opened.push(id) });
+  try {
+    e.frames();
+    for (let y = 4; y < 300 && !opened.length; y += 3) {
+      for (let x = 4; x < 400 && !opened.length; x += 3) {
+        const p = { clientX: x, clientY: y, offsetX: x, offsetY: y, x, y, pageX: x, pageY: y };
+        e.fire(['pointermove', 'mousemove'], p);
+        e.fire(['pointerdown', 'mousedown'], p);
+        e.fire(['pointerup', 'mouseup', 'click'], p);
+      }
+    }
+    assert.ok(opened.length >= 1, 'some node is clickable');
+    assert.ok(d.nodes.some((n) => n.id === opened[0]), 'onOpen receives a node id');
+  } finally { restore(); }
+});
+
+test('AC10 renderer supports wheel zoom and drag pan, then settles again', () => {
+  const e = env(); const { g, restore } = mount(e);
+  try {
+    e.frames();
+    assert.doesNotThrow(() => {
+      e.fire(['wheel'], { clientX: 200, clientY: 150, offsetX: 200, offsetY: 150, deltaY: -120, deltaMode: 0 });
+      e.fire(['pointerdown', 'mousedown'], { clientX: 10, clientY: 10, offsetX: 10, offsetY: 10 });
+      e.fire(['pointermove', 'mousemove'], { clientX: 60, clientY: 40, offsetX: 60, offsetY: 40 });
+      e.fire(['pointerup', 'mouseup'], { clientX: 60, clientY: 40, offsetX: 60, offsetY: 40 });
+    });
+    e.frames();
+    assert.equal(e.queue.length, 0, 'idle again after interaction');
+    assert.ok(Object.keys(e.ls).some((t) => /wheel/.test(t)), 'wheel listener registered');
+  } finally { restore(); }
+});
+
+test('AC10 destroy stops frames and is safe to repeat', () => {
+  const e = env(); const { g, restore } = mount(e);
+  try {
+    g.destroy();
+    e.frames(50);
+    assert.equal(e.queue.length, 0, 'nothing rescheduled after destroy');
+    assert.doesNotThrow(() => g.destroy());
+  } finally { restore(); }
+});

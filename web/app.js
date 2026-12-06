@@ -15,6 +15,8 @@ import { createModelsView } from './views/models.js';
 import { createHealthView } from './views/health.js';
 import { createLimitsView } from './views/limits.js';
 import { createProjectsView } from './views/projects.js';
+import { createBrainView } from './views/brain.js';
+import { parseHash, initNav } from './lib/nav.js';
 import { countNeedingUser } from './lib/attention.js';
 import { mostUrgent, fmtReset, fullestWindow, topIndicator } from './lib/limits.js';
 import { highlight, debounce, KIND_LABEL } from './lib/search.js';
@@ -48,7 +50,9 @@ const views = {
   models: createModelsView($('view-models'), { fetchJson: getJson, fetchStatus: () => getJson('/api/provider-status') }),
   records: createRecordsView($('view-records')),
   health: createHealthView($('view-health')),
+  brain: createBrainView($('view-brain'), { fetchJson: getJson, navigate: (h) => { location.hash = h; } }),
 };
+const nav = initNav($('tabs'));
 
 // ---- burn rate (client-side: per-session deltas, summed over the last 30 s) -----------------------
 // Invariant: only growth of a session that was already known one second ago counts. A session seen for the
@@ -187,15 +191,16 @@ function renderNow() {
 }
 
 function route() {
-  const v = (location.hash || '#stage').slice(1);
-  view = ['stage', 'sessions', 'projects', 'limits', 'stats', 'models', 'records', 'health'].includes(v) ? v : 'stage';
-  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.view === view);
+  const parsed = parseHash(location.hash || '#stage');
+  view = parsed.view;
+  nav.setActive(view);
   for (const s of document.querySelectorAll('.view')) s.hidden = s.id !== `view-${view}`;
   if (view === 'stage') { stage.resize(); stage.start(); } else stage.stop();
   if (view === 'health') refreshProviders();
   if (view === 'stats') refreshModels30();
   if (view === 'models') views.models.show(); else views.models.hide();
   if (view === 'projects') views.projects.show(); else views.projects.hide();
+  if (view === 'brain') views.brain.show(parsed.arg); else views.brain.hide();
   dirtyViews = true; renderNow();
 }
 window.addEventListener('hashchange', route);
@@ -225,6 +230,7 @@ function connect() {
   const es = new EventSource('/api/events');
   es.onopen = () => setLive(true);
   es.onerror = () => setLive(false); // EventSource retries by itself; next 'hello' resyncs everything.
+  es.addEventListener('vault', (ev) => { try { views.brain.onVaultEvent(JSON.parse(ev.data)); } catch { /* ignore malformed */ } });
   es.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (!m || m.v !== 1) return;

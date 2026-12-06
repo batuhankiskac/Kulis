@@ -42,6 +42,7 @@
 //    effects) leaks across; 'Live' swaps the real map back.
 import { hColor, hLabel, HARNESS_ORDER, shortModel, clip, fmtUsd, fmtAgo, fmtDuration, isLiveMeasured } from './lib/format.js';
 import { attentionKind, attentionShort, attentionFor } from './lib/attention.js';
+import { renderProgress, SEG_MAX } from './lib/progress.js';
 import { NOTE_CATS, parseActivity, shortAction, storyEvents, createTicker, cardFor, shortTitle } from './lib/story.js';
 
 const MAX_NODES = 48;
@@ -943,6 +944,14 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     const act = fit(info.action, inner - tw, mono);
     ctx.font = mono; ctx.fillStyle = cue ? cue.col : '#ece8f5'; ctx.fillText(act, x + 7, ly);
     if (tps) { ctx.fillStyle = '#9a93b0'; ctx.textAlign = 'right'; ctx.fillText(tps, x + c.w - 5, ly); }
+    // Counted pipeline progress as a 2 px strip on the card's bottom edge: one square per step (one bar above
+    // SEG_MAX). Drawn only when the session has a counted total; nothing is guessed.
+    const pg = e.s.progress;
+    if (pg && Number.isFinite(pg.total) && pg.total > 0 && Number.isFinite(pg.done)) {
+      const n = Math.min(pg.total, SEG_MAX), inner2 = c.w - 8, gap = 1, sw = Math.max(1, (inner2 - gap * (n - 1)) / n);
+      const doneN = pg.total > SEG_MAX ? Math.round((pg.done / pg.total) * n) : Math.min(pg.done, n);
+      for (let i = 0; i < n; i++) { ctx.fillStyle = i < doneN ? '#4fe3b0' : '#3a3150'; ctx.fillRect(x + 4 + i * (sw + gap), y + c.h - 3, sw, 2); }
+    }
     ctx.restore();
   }
   // Full label of the hovered agent on an opaque pill, drawn above everything else, so a hidden or
@@ -1176,7 +1185,7 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     const r0 = canvas.getBoundingClientRect();
     const place = () => { tip.style.left = Math.max(8, Math.min(r0.width - 340, mouse.x + 16)) + 'px'; tip.style.top = Math.max(8, Math.min(r0.height - tip.offsetHeight - 8, mouse.y - 20)) + 'px'; };
     // Rebuild only when what it shows changed (this runs every frame while the pointer is on an agent).
-    const sig = `${s.id}|${s.status}|${s.lastActivityAt}|${s.attention?.kind ?? ''}|${Math.floor(Date.now() / 5000)}`;
+    const sig = `${s.id}|${s.status}|${s.lastActivityAt}|${s.attention?.kind ?? ''}|${s.progress ? `${s.progress.done}/${s.progress.total}/${s.progress.current}/${s.progress.subagents?.running}/${s.progress.subagents?.finished}` : ''}|${Math.floor(Date.now() / 5000)}`;
     if (sig === tipSig && !tip.hidden) { place(); return; }
     tipSig = sig;
     tip.replaceChildren();
@@ -1186,6 +1195,8 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     const l2 = document.createElement('div'); l2.className = 'sub';
     l2.textContent = c.basis === 'billed' ? `billed ${fmtUsd(c.billedUsd)}` : c.basis === 'notional' ? `API-equiv. ${fmtUsd(c.apiEquivalentUsd)} (not billed)` : c.basis === 'unpriced' ? 'unpriced model' : 'no usage yet';
     tip.append(b, l1, l2);
+    const pgEl = renderProgress(s.progress, document, { compact: true });
+    if (pgEl) tip.append(pgEl);
     const why = attentionShort(s);
     if (why && attentionKind(s) !== 'tool-quiet') { const w = document.createElement('div'); w.className = `tip-attn attn-${attentionKind(s)}`; const f = attentionFor(s); w.textContent = f ? `${why} for ${f}` : why; tip.append(w); }
     // Last ~5 things it did, newest first, in the same short forms as the stands (never full patches).

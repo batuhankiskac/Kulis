@@ -83,3 +83,74 @@ test('AC18 package.json wires start, demo and test', { skip: !existsSync(join(re
   assert.match(p.engines?.node ?? '', /24/);
   assert.ok(existsSync(join(repo, 'bin/kulis.js')));
 });
+
+test('docs cover Brain, Setup status, Pipeline progress and the Insights menu', () => {
+  const t = read('README.md');
+  for (const w of ['**Brain.**', '**Setup status.**', '**Pipeline progress.**', '**Insights menu.**']) assert.ok(t.includes(w), `README feature ${w}`);
+  // Configuration: the --vault flag and the vault.json keys.
+  const cfg = t.slice(t.search(/^##\s+Configuration/m), t.search(/^##\s+Pricing/m));
+  for (const w of ['--vault <path>', 'vault.json', '"path"', 'hidePrivate']) assert.ok(cfg.includes(w), `config mentions ${w}`);
+  // Privacy: every new read, the courtesy filter and the caps.
+  const priv = t.slice(t.search(/^##\s+Privacy/m), t.search(/^##\s+Architecture/m));
+  for (const w of ['notes vault', 'installed_plugins.json', 'team.js', 'PATH', 'journal.jsonl', 'phase titles', 'courtesy filter', 'not a security boundary', '1 MB', '8 MB', '20,000', 'never imported or run']) assert.ok(priv.toLowerCase().includes(w.toLowerCase()), `privacy mentions ${w}`);
+});
+
+test('PROTOCOL.md documents the setup and vault endpoints, the vault SSE event, progress and the out() exception', () => {
+  const t = read('docs/PROTOCOL.md');
+  for (const w of ['/api/setup', '/api/vault', '/api/vault/index', '/api/vault/note', '/api/vault/file', '`vault`', '{rev}', 'progress', 'subagents', 'No `out()` redaction', 'no-store', 'default-src \'none\'', '413']) assert.ok(t.includes(w), `PROTOCOL.md mentions ${w}`);
+  assert.match(t, /no percentage/i);
+});
+
+test('ADAPTERS.md documents the plan sources', () => {
+  const t = read('docs/ADAPTERS.md');
+  for (const w of ['mcp__ccd_turn__update_plan', 'mcp__ccd_turn__wrap_up', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'journal.jsonl', 'meta.phases', 'never imported', 'Codex and oh-my-pi emit no plans']) assert.ok(t.includes(w), `ADAPTERS.md mentions ${w}`);
+});
+
+// ---- AC21 (spec-derived checks, phrasing-tolerant) -------------------------------------------------------
+test('AC21 README features cover Brain, Setup status, Pipeline progress and the Insights menu', () => {
+  const t = read('README.md');
+  for (const w of [/\bBrain\b/, /setup status/i, /pipeline progress/i, /\bInsights\b/]) assert.match(t, w, String(w));
+});
+
+test('AC21 README configuration table covers vault.json (path, hidePrivate) and --vault', () => {
+  const t = read('README.md');
+  const rows = t.split('\n').filter((l) => /^\s*\|/.test(l));
+  assert.ok(rows.some((l) => l.includes('vault.json')), 'a table row for vault.json');
+  assert.ok(rows.some((l) => l.includes('--vault')), 'a table row for --vault');
+  const vrow = rows.filter((l) => /vault/.test(l)).join('\n');
+  assert.match(vrow, /hidePrivate/);
+  assert.match(vrow, /\bpath\b/);
+});
+
+test('AC21 README privacy section covers the vault, plugin list, team link, PATH stat, journal and script meta', () => {
+  const t = read('README.md');
+  const priv = t.slice(t.search(/^#{1,4}\s+.*privacy/im));
+  for (const w of ['installed_plugins.json', 'team.js', 'PATH', 'hidePrivate']) assert.ok(priv.includes(w), `privacy mentions ${w}`);
+  assert.match(priv, /vault/i);
+  assert.match(priv, /journal/i);
+  assert.match(priv, /phase titles?/i);
+  assert.match(priv, /courtesy/i);
+  assert.match(priv, /not a security boundary|no security boundary|isn't a security boundary/i);
+  assert.match(priv, /\bstat\b/i, 'the PATH lookup is a stat, not an execution');
+  assert.match(priv, /1 ?MB/i);
+  assert.match(priv, /8 ?MB/i);
+  assert.match(priv, /20,?000/);
+});
+
+test('AC21 PROTOCOL.md documents the five endpoints, the vault SSE event, progress and the out() exception', () => {
+  const t = read('docs/PROTOCOL.md');
+  for (const w of ['/api/setup', '/api/vault', '/api/vault/index', '/api/vault/note', '/api/vault/file']) assert.ok(t.includes(w), w);
+  assert.match(t, /SSE[^\n]*vault|vault[^\n]*SSE|event[^\n]*vault/i);
+  assert.match(t, /\{\s*rev\s*\}/);
+  assert.match(t, /\bprogress\b/);
+  assert.match(t, /out\(\)/);
+  assert.match(t, /no-?store/i);
+});
+
+test('AC21 ADAPTERS.md documents every plan source and that Codex and omp emit no plan', () => {
+  const t = read('docs/ADAPTERS.md');
+  for (const w of ['update_plan', 'wrap_up', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'journal.jsonl']) assert.ok(t.includes(w), w);
+  assert.match(t, /\bmeta\b/i);
+  assert.match(t, /codex[\s\S]{0,300}(no plan|emit no|not emit|never emit)/i);
+  assert.match(t, /omp|oh-my-pi/i);
+});

@@ -91,9 +91,13 @@ export async function createServer(opts = {}) {
   function writeFrame(c, type, data) {
     if (closed || c.res.destroyed) return;
     c.seq += 1;
-    const ok = c.res.write('data: ' + JSON.stringify({ v: API_VERSION, type, seq: c.seq, data }) + '\n\n');
-    // Slow-client policy: never let one stalled consumer buffer unbounded memory.
-    if (!ok || c.res.writableLength > maxClientBuffer) { if (c.res.writableLength > maxClientBuffer) dropClient(c); }
+    const frame = 'data: ' + JSON.stringify({ v: API_VERSION, type, seq: c.seq, data }) + '\n\n';
+    // The initial frames (hello, limits) may exceed the cap by their own size: a big snapshot is not a slow client.
+    if (c.initial) c.allow += Buffer.byteLength(frame);
+    c.res.write(frame);
+    // Slow-client policy: never let one stalled consumer buffer unbounded memory. Backlog beyond the cap
+    // plus the initial allowance (released once the socket drains) is dropped.
+    if (c.res.writableLength > maxClientBuffer + c.allow) dropClient(c);
   }
   function dropClient(c) {
     clearInterval(c.hb);
@@ -137,6 +141,9 @@ export async function createServer(opts = {}) {
   bus.on('health', onHealth);
   bus.on('notify', onNotify);
   bus.on('limits', onLimits);
+  // Vault live-update hint: the payload is {rev} only (built by the vault watcher), never note names or text.
+  const onVault = (p) => broadcast('vault', { rev: p?.rev });
+  bus.on('vault', onVault);
 
   async function openStream(req, res) {
     res.writeHead(200, securityHeaders({
@@ -147,12 +154,12 @@ export async function createServer(opts = {}) {
     }));
     if (req.method === 'HEAD') return res.end();
     const snapshot = await api.snapshot();
-    const c = { res, seq: 0, hb: null };
+    const c = { res, seq: 0, hb: null, initial: true, allow: 0 };
     clients.add(c);
     c.hb = setInterval(() => {
       if (res.destroyed) return dropClient(c);
       res.write(': heartbeat\n\n');
-      if (res.writableLength > maxClientBuffer) dropClient(c);
+      if (res.writableLength > maxClientBuffer + c.allow) dropClient(c);
     }, heartbeatMs);
     c.hb.unref?.();
     req.on('close', () => { clearInterval(c.hb); clients.delete(c); });
@@ -161,6 +168,9 @@ export async function createServer(opts = {}) {
     if (typeof api.limits === 'function') {
       try { const l = await api.limits(); if (l) writeFrame(c, 'limits', l); } catch { /* optional */ }
     }
+    c.initial = false;
+    // Once everything written so far has been flushed, the allowance no longer applies.
+    if (!res.destroyed) res.write('', () => { c.allow = 0; });
   }
 
   // ---- static -------------------------------------------------------------
@@ -198,6 +208,7 @@ export async function createServer(opts = {}) {
     '/api/snapshot': () => api.snapshot(),
     '/api/stats': () => api.stats(),
     '/api/health': () => api.health(),
+    ...(api.setup ? { '/api/setup': () => api.setup() } : {}),
     '/api/pricing': () => api.pricing(),
     ...(api.models ? { '/api/models': (url) => api.models(url.searchParams.get('window')) } : {}),
     ...(api.context ? { '/api/context': () => api.context() } : {}),
@@ -248,6 +259,18 @@ export async function createServer(opts = {}) {
 
     if (pathname === '/api/events') return openStream(req, res);
     if (pathname.startsWith('/api/')) {
+      // Vault routes are raw on purpose: they return {status, headers, body} and bypass the JSON route table.
+      const raw = api.rawRoutes?.[pathname];
+      if (raw) {
+        try {
+          const r = await raw(url);
+          res.writeHead(r.status, securityHeaders({ ...r.headers, 'Content-Length': r.body.length }));
+          res.end(req.method === 'HEAD' ? undefined : r.body);
+        } catch {
+          sendText(res, 500, 'internal error', { 'Cache-Control': 'no-store' });
+        }
+        return;
+      }
       const fn = routes[pathname];
       if (!fn) return sendText(res, 404, 'not found', { 'Cache-Control': 'no-store' });
       try {
@@ -281,7 +304,7 @@ export async function createServer(opts = {}) {
     async close() {
       if (closed) return;
       closed = true;
-      bus.off('patch', onPatch); bus.off('stats', onStats); bus.off('health', onHealth); bus.off('notify', onNotify); bus.off('limits', onLimits);
+      bus.off('patch', onPatch); bus.off('stats', onStats); bus.off('health', onHealth); bus.off('notify', onNotify); bus.off('limits', onLimits); bus.off('vault', onVault);
       if (pendingTimer) clearTimeout(pendingTimer);
       for (const c of [...clients]) { clearInterval(c.hb); try { c.res.end(); } catch { /* ignore */ } c.res.destroy(); }
       clients.clear();

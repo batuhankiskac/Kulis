@@ -113,6 +113,27 @@ All of these are optional; emit one only when the format really records it, neve
   characters). A failed omp call with `stopReason: 'error'` still emits a usage event, with zero tokens if the record
   has no usage object, so it counts as a call.
 
+### Plan fields (optional): pipeline progress
+
+An event may carry `plan: {source: 'workflow'|'tasks', op: 'replace'|'upsert'|'advance'|'finish'|'phase', steps?, done?, start?, phases?, runId?, journal?}`.
+The store turns plan events, plus `Agent`/`Task` tool calls paired with their results by `callId`, into the optional
+`progress` field of a session (see PROTOCOL.md). Only the Claude adapter emits plans today, from these sources:
+
+* `mcp__ccd_turn__update_plan` (Claude desktop app): `{items: [{content, status}]}` replaces the whole list
+  (`replace`); `{advance: true}` completes the step in progress and starts the next pending one (`advance`);
+  `{done: [n, ...], start: n}` uses 1-based indexes. `mcp__ccd_turn__wrap_up` marks the turn finished (`finish`:
+  every step done).
+* `TodoWrite` (`input.todos[].{content, status}`, replaces the list) and `TaskCreate`/`TaskUpdate` (by id, `upsert`).
+* Workflow runs: `<session>/subagents/workflows/<runId>/journal.jsonl` lines `{type: launched|started|result, agentId,
+  label, phase}` (only those four fields are kept; `result` payloads never are) and the run's script
+  `<session>/workflows/scripts/*-<runId>.js`, read as text only (256 KB cap, regex over `meta.phases[].title`, never imported
+  or evaluated). `current` is the phase of the latest `started` line, `done` its index in the declared order, `total` the
+  declared phase count; without parseable phases only the current phase and the subagent counts are kept.
+
+Step and phase text is clamped (50 steps, 120 characters, control characters removed) and redacted at ingest.
+**Codex and oh-my-pi emit no plans**: their transcripts were not verified to carry a task-list shape, and a guessed
+bar is worse than none. A new adapter should emit `plan` only when its format records counted steps.
+
 ### The key invariant
 
 The store applies events **idempotently by key**: a repeated `usage` key *replaces* the old value.

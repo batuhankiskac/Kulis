@@ -50,6 +50,14 @@
  *   {ring (<=24 valid speed samples, oldest first), liveTps, errors{count, recent<=5 oldest first}, lastPrompt}
  *   from it and is memoised per session (meta.pv bumps on every change), so replaying a key is a no-op and
  *   replacing a key rebuilds the derived state from the records, never by incremental +/-.
+ * - Pipeline progress (session.progress, optional): derived from 'plan' events (NormalizedEvent.plan) and from Agent/Task
+ *   tool calls paired with their results by call id. Sources: 'workflow' (a running saved workflow: current phase,
+ *   phases done / phase count from the script's meta), 'tasks' (the agent's task list: completed / total steps) and
+ *   'agents' (subagent counts only, no bar). A running workflow wins over a task list for the bar; the task list's steps
+ *   stay in `steps` for the drawer. Only COUNTED values are exposed ({done,total} are null when nothing was counted);
+ *   there is no percentage field. Step/phase text goes through the injected redact(str) at ingest. Per-session plan
+ *   state is capped (PLAN_CAP entries per collection). Plan events are applied once per key per stream (replays are
+ *   no-ops), and a finished session never shows running subagents or a running workflow.
  * - Returned sessions are the live objects: callers must treat them as read-only.
  */
 import { computeStatus, DEFAULT_CFG, isTerminalStop } from './liveness.js';
@@ -84,6 +92,12 @@ const LONG_TOOLS = new Set(['task', 'agent', 'wait', 'workflow', 'subagent', 'sl
 /** Internal marker session id used by the omp sqlite reader; never a real session. */
 export const PSEUDO_SESSION = '@omp-db';
 
+/** Entries kept per plan collection (task steps, workflow runs, subagent calls, agents per run, remembered event keys). */
+const PLAN_CAP = 200;
+const PLAN_KEYS_MAX = 2000;
+const PROGRESS_STEPS_MAX = 50;
+const PLAN_STATUS = new Set(['pending', 'in_progress', 'completed']);
+
 const finPos = (v) => (Number.isFinite(v) && v > 0 ? v : null);
 const zeroTokens = () => ({ in: 0, out: 0, cacheRead: 0, cacheWrite: 0 });
 const MICRO = 1e6;
@@ -98,7 +112,7 @@ function baseName(p) {
   return parts.length ? parts[parts.length - 1] : null;
 }
 
-export function createStore({ now = Date.now, cfg = {} } = {}) {
+export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}) {
   const conf = { ...DEFAULT_CFG, ...cfg };
   /** @type {Map<string, any>} */
   const sessions = new Map();
@@ -396,6 +410,173 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
     changed.add(s.id);
   }
 
+
+  // ---------------------------------------------------------------- pipeline progress
+
+  const red = (v, max = 120) => {
+    try {
+      const r = redact(String(v ?? ''));
+      return typeof r === 'string' ? r.slice(0, max) : '';
+    } catch {
+      return '';
+    }
+  };
+
+  function planOf(m) {
+    if (!m.plan) m.plan = { steps: [], nextNo: 1, runs: new Map(), agents: new Map(), callRun: new Map(), keys: new Map(), sig: '' };
+    return m.plan;
+  }
+
+  /** True when the key was already applied on this stream (and records it); bounded FIFO. */
+  function seenKey(pl, stream, key) {
+    if (typeof key !== 'string' || !key) return false;
+    let set = pl.keys.get(stream);
+    if (!set) pl.keys.set(stream, (set = new Set()));
+    if (set.has(key)) return true;
+    set.add(key);
+    if (set.size > PLAN_KEYS_MAX) set.delete(set.values().next().value);
+    if (pl.keys.size > PLAN_CAP) pl.keys.delete(pl.keys.keys().next().value);
+    return false;
+  }
+
+  const capMap = (map) => {
+    while (map.size > PLAN_CAP) map.delete(map.keys().next().value);
+  };
+
+  function applyTasks(pl, p) {
+    const steps = pl.steps;
+    const find = (id) => steps.find((x) => x.id !== undefined && x.id === id);
+    if (p.op === 'replace') {
+      pl.steps = (Array.isArray(p.steps) ? p.steps : []).slice(0, PLAN_CAP).map((x) => ({ ...(x.id ? { id: String(x.id).slice(0, 40) } : {}), text: red(x.text), status: PLAN_STATUS.has(x.status) ? x.status : 'pending' })).filter((x) => x.text);
+    } else if (p.op === 'upsert') {
+      for (const x of Array.isArray(p.steps) ? p.steps : []) {
+        const id = x.id ? String(x.id).slice(0, 40) : undefined;
+        const cur = id !== undefined ? find(id) : undefined;
+        if (x.status === 'deleted') {
+          if (cur) steps.splice(steps.indexOf(cur), 1);
+        } else if (cur) {
+          if (x.text) cur.text = red(x.text);
+          if (PLAN_STATUS.has(x.status)) cur.status = x.status;
+        } else if (x.text && !x.update && steps.length < PLAN_CAP) {
+          steps.push({ id: id ?? String(pl.nextNo), text: red(x.text), status: PLAN_STATUS.has(x.status) ? x.status : 'pending' });
+        }
+        if (!x.update) pl.nextNo++;
+      }
+    } else if (p.op === 'advance') {
+      const done = Array.isArray(p.done) ? p.done : [];
+      if (!done.length && !Number.isInteger(p.start)) {
+        const cur = steps.find((x) => x.status === 'in_progress');
+        if (cur) cur.status = 'completed';
+        const next = steps.find((x) => x.status === 'pending');
+        if (next) next.status = 'in_progress';
+      } else {
+        for (const n of done) if (steps[n - 1]) steps[n - 1].status = 'completed';
+        if (Number.isInteger(p.start) && steps[p.start - 1]) steps[p.start - 1].status = 'in_progress';
+      }
+    } else if (p.op === 'finish') {
+      for (const x of steps) x.status = 'completed';
+    }
+  }
+
+  function applyWorkflow(pl, p) {
+    const runId = typeof p.runId === 'string' ? p.runId.slice(0, 80) : '';
+    if (!runId) return;
+    let run = pl.runs.get(runId);
+    if (!run) {
+      run = { phases: null, current: null, started: new Set(), results: new Set(), done: false, callId: null };
+      pl.runs.set(runId, run);
+      capMap(pl.runs);
+    }
+    if (typeof p.callId === 'string' && p.callId) {
+      run.callId = p.callId;
+      pl.callRun.set(p.callId, runId);
+      capMap(pl.callRun);
+    }
+    if (Array.isArray(p.phases)) run.phases = p.phases.slice(0, PROGRESS_STEPS_MAX).map((t) => red(t)).filter(Boolean);
+    if (p.op === 'finish') run.done = true;
+    const j = p.journal;
+    if (j && typeof j === 'object') {
+      const aid = typeof j.agentId === 'string' ? j.agentId : '';
+      if (j.type === 'started') {
+        if (aid && run.started.size < PLAN_CAP) run.started.add(aid);
+        if (typeof j.phase === 'string' && j.phase) run.current = red(j.phase);
+      } else if (j.type === 'result') {
+        if (aid && run.results.size < PLAN_CAP) run.results.add(aid);
+      }
+    }
+  }
+
+  function applyAgents(pl, p) {
+    const cid = typeof p.callId === 'string' ? p.callId : '';
+    if (!cid) return;
+    if (p.op === 'upsert') {
+      if (!pl.agents.has(cid)) {
+        pl.agents.set(cid, { bg: !!p.bg, done: false });
+        capMap(pl.agents);
+      }
+    } else if (p.op === 'finish') {
+      const a = pl.agents.get(cid);
+      if (a) a.done = true;
+      const runId = pl.callRun.get(cid);
+      if (runId && pl.runs.get(runId)) pl.runs.get(runId).done = true;
+    }
+  }
+
+  /** Apply one plan event; returns true when it was new (the caller then recomputes the progress summary). */
+  function applyPlan(m, ev) {
+    const p = ev.plan;
+    if (!p || typeof p !== 'object') return false;
+    const pl = planOf(m);
+    const stream = p.source === 'workflow' ? `run:${String(p.runId || '')}` : p.source === 'tasks' ? 'tasks' : p.source === 'agents' ? 'agents' : null;
+    if (!stream || seenKey(pl, stream, ev.key || `${ev.ts}:${stream}:${p.op}`)) return false;
+    if (p.source === 'tasks') applyTasks(pl, p);
+    else if (p.source === 'workflow') applyWorkflow(pl, p);
+    else applyAgents(pl, p);
+    return true;
+  }
+
+  /** Re-derive s.progress from the plan state; true when it changed. */
+  function recompute(s, m) {
+    const pl = m.plan;
+    if (!pl) return false;
+    const ended = s.status === 'finished';
+    let running = 0;
+    let finished = 0;
+    for (const a of pl.agents.values()) {
+      if (a.done) finished++;
+      else if (!ended) running++;
+    }
+    let active = null;
+    for (const run of pl.runs.values()) {
+      for (const id of run.started) if (!run.results.has(id) && !run.done && !ended) running++;
+      finished += run.results.size;
+      if (!run.done && !ended && (run.phases || run.current || run.started.size)) active = run;
+    }
+    const total = pl.steps.length;
+    const doneSteps = pl.steps.reduce((n, x) => n + (x.status === 'completed' ? 1 : 0), 0);
+    let prog = null;
+    if (active) {
+      const idx = active.phases && active.current ? active.phases.indexOf(active.current) : -1;
+      const counted = active.phases && (idx >= 0 || !active.current);
+      prog = { done: counted ? Math.max(0, idx) : null, total: counted ? active.phases.length : null, current: active.current, source: 'workflow' };
+    } else if (total > 0) {
+      const cur = pl.steps.find((x) => x.status === 'in_progress');
+      prog = { done: doneSteps, total, current: cur ? cur.text : null, source: 'tasks' };
+    } else if (running + finished > 0) {
+      prog = { done: null, total: null, current: null, source: 'agents' };
+    }
+    if (prog) {
+      prog.subagents = { running, finished };
+      if (total > 0) prog.steps = pl.steps.slice(0, PROGRESS_STEPS_MAX).map((x) => ({ text: x.text, status: x.status }));
+    }
+    const sig = prog ? JSON.stringify(prog) : '';
+    if (sig === pl.sig) return false;
+    pl.sig = sig;
+    if (prog) s.progress = prog;
+    else delete s.progress;
+    return true;
+  }
+
   function applyOne(ev, changed) {
     if (!ev || typeof ev.sessionId !== 'string' || !ev.sessionId) return;
     if (ev.sessionId === PSEUDO_SESSION) return; // omp agent.db marker, not a real session
@@ -482,6 +663,28 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
       const a = m.pend.get(ANON);
       if (a && ts > a.ts) resolve(ANON);
     }
+
+    // Pipeline progress: any event may carry a `plan`; Agent/Task tool calls and their results are paired by call id
+    // (claude only: the other harnesses expose no counted data).
+    let planned = false;
+    if (ev.plan) planned = applyPlan(m, ev);
+    if (s.harness === 'claude' && callKey !== ANON) {
+      if (ev.type === 'tool' && /^(agent|task)$/i.test(String(ev.tool?.name || ''))) {
+        const pl = planOf(m);
+        if (!pl.agents.has(callKey) && !m.doneCalls.has(callKey)) {
+          pl.agents.set(callKey, { bg: false, done: false });
+          capMap(pl.agents);
+          planned = true;
+        }
+      } else if (ev.type === 'progress' && !ev.heartbeat && !ev.toolStarted && m.plan) {
+        const a = m.plan.agents.get(callKey);
+        if (a && !a.bg && !a.done) {
+          a.done = true;
+          planned = true;
+        }
+      }
+    }
+    if (planned && recompute(s, m)) changed.add(s.id);
 
     switch (ev.type) {
       case 'usage':
@@ -634,6 +837,7 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
       if (s.status !== next) {
         s.status = next;
         changed.add(s.id);
+        if (m.plan) recompute(s, m); // a finished session shows no running subagents / workflow
       }
 
       // ---- attention: does this session need the human? ----

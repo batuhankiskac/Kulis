@@ -36,6 +36,11 @@ characters and projects are shown by folder name unless the server runs with `--
 | `GET /api/search?q=<text>&limit=<n>` | `{results: SearchResult[], truncated}`: full-text search over indexed transcript text (see Search). `q` must be 2..200 characters, otherwise **400**; `limit` is clamped to 1..50 |
 | `GET /api/replay?from=<ms>&to=<ms>&step=<ms>` | `{from, to, step, frames: ReplayFrame[]}`: reconstructed agent activity (see Replay). The span is clamped to 24 h, `step` to at least 5000 ms (and raised so a request never exceeds 720 frames); garbage parameters fall back to the last 24 h at 60 s |
 | `GET /api/provider-status` | `{anthropic?, openai?}`: public status-page summaries, see Provider status. `{}` until a provider error spike triggered a fetch |
+| `GET /api/setup` | `{rows: [{id: "skills"\|"team"\|"agy"\|"omp"\|"ffmpeg"\|"node"\|"vault", label, state: "ok"\|"missing"\|"optional-missing", detail, hint}]}`: read-only setup status (see Setup status). Computed per request; goes through the redactor |
+| `GET /api/vault` | `{connected: true, rootName, counts: {notes, images, folders, edges}, hidden, truncated, rev}`, or `{connected: false, reason}` when no vault is configured (see Vault) |
+| `GET /api/vault/index` | `{tree, nodes: [{id, t, g, d}], groups, edges: [[i, j]], truncated, rev}`: folder tree and link graph of the vault; **404** without a vault |
+| `GET /api/vault/note?path=<rel>` | `{path, title, frontmatter, body, links, backlinks}` for one note; **400** for a bad path, **404** unknown or filtered, **413** over 1 MB |
+| `GET /api/vault/file?path=<rel>` | Raw bytes of one vault image with a fixed image content type; same status codes |
 | `GET /api/events` | Server-Sent Events stream, described below |
 
 ### Session
@@ -269,6 +274,49 @@ and `window` the window id from `LimitsPayload`; each entry may also carry `sour
 would cost at API list prices, and `billedUsd` is `0`. `unpriced` means the model is missing from
 `pricing.json`: the cost is unknown, never zero.
 
+### Setup status (`/api/setup`)
+
+`GET /api/health` also carries the same object as an additive `setup` field. Rows are built by reading files only:
+the skills plugin entry in the plugin list (the newest version is reported, never an install path), whether the
+team workflow link resolves (`detail: "broken link"` when it dangles), whether `agy`, `omp` and `ffmpeg` exist as
+executable files on a `PATH` entry (found by `stat`, never executed), whether Node is at least 24 and whether a
+vault is connected. `hint` names the installer script (`install.sh` or `doctor.sh`) to run in a terminal; the
+server never runs it. Demo mode returns fixed synthetic rows.
+
+### Vault (`/api/vault*`)
+
+Read-only access to one configured Markdown notes vault (`--vault` or `vault.json`; see the README). Rules:
+
+* **No `out()` redaction, on purpose.** The redactor shortens every string to 160 characters, which would cut note
+  bodies, so vault responses skip it. Instead they carry only vault-relative paths and the folder's base name, errors are
+  bare codes (`{"error": "bad_path"|"not_found"|"too_large"}` with status 400, 404 or 413) and nothing from a vault ever
+  reaches history, notifications, logs, `/api/snapshot` or the event stream.
+* Every response has `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; image responses add
+  `Content-Security-Policy: default-src 'none'` and a content type from a fixed list (png, jpeg, gif, webp; no SVG).
+* `path` is a vault-relative path sent as one `encodeURIComponent` value. It is refused (400) when it contains NUL, a backslash,
+  `..`, an empty or dot-leading segment, is absolute, has another extension, or resolves (after `realpath`) outside the vault.
+  Notes allow `.md`/`.markdown`, images `png`, `jpg`, `jpeg`, `gif`, `webp`.
+* `/api/vault/index`: `nodes[i].id` is the relative path, `t` the title, `g` an index into `groups` (top-level folder
+  names), `d` the link degree; `edges` are index pairs from wikilinks and relative Markdown links (deduplicated);
+  `tree` is `{name, path, dirs, notes, images}`. `truncated` is true when the 20,000-file or 12-level cap was hit.
+* `/api/vault/note`: `frontmatter` holds clipped scalar values only; `body` is the whole note text; `links` and
+  `backlinks` are relative paths. With `"hidePrivate": true`, private notes are absent everywhere and answer 404;
+  `hidden` in `/api/vault` is only a count.
+* `rev` increases whenever the vault changed; the SSE `vault` event announces it.
+
+### Pipeline progress (`progress`, additive and optional on `Session`)
+
+```json
+"progress": {"done": 2, "total": 5, "current": "Review", "source": "workflow|tasks|agents",
+             "subagents": {"running": 1, "finished": 3}, "steps": [{"text": "Plan", "status": "completed"}]}
+```
+
+Present only when something was counted, otherwise absent. `source: "workflow"` is a saved multi-agent workflow
+(`current` is its phase, `done`/`total` count its declared phases); `"tasks"` is the task list the agent maintains;
+`"agents"` means only subagent calls were counted (`done` and `total` are `null`). When a session has a running
+workflow and a task list, the workflow wins and the task list stays in `steps`. `steps` has at most 50 entries,
+their text redacted and clipped. There is no percentage field and clients must not invent one.
+
 ## /api/events (Server-Sent Events)
 
 `GET /api/events` returns `text/event-stream`. Every message is a single `data:` line holding an
@@ -295,6 +343,7 @@ data: {"v":1,"type":"patch","seq":7,"data":{"sessions":[...]}}
 | `notify` | `{id, kind, title, body, level: "info"|"success"|"warn", native}` with `kind` = `finished`, `input`, `permission`, `stalled`, `batch` or `alert` (limit thresholds, same-file conflicts, stuck loops) | When a root agent finishes or needs you (see `attention`). Subagent finishes are merged into one toast per burst (at most one per 5 s) and never go native; subagent attention is not notified. Over 3 native notifications per 10 s are folded into one `batch` item ("N agents finished" or "N agents need you"). A finish whose last stop reason was not a turn end is a `warn` "stopped mid-turn". Never sent before the first full scan completes. |
 | `health` | `AdapterHealth` payload as in `/api/health` | When adapter state or indexing progress changes. |
 | `limits` | `LimitsPayload` as in `/api/limits` | Right after `hello`, then when the payload changes (checked every 5 s). |
+| `vault` | `{rev}` only (a number; never a name or text) | Only when a vault is configured and its files changed (debounced about 500 ms). Clients refetch `/api/vault/index` and the open note. Never sent in demo mode. |
 
 ### Heartbeat and reconnects
 

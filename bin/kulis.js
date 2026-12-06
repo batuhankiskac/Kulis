@@ -6,7 +6,7 @@
  * uninstall-app = manage ~/Applications/Kulis.app (macOS).
  *
  * Invariants: read-only dashboard; binds 127.0.0.1 only; no network. Exits non-zero on bad flags.
- * Flags: --port N, --idle-ms N, --finish-ms N, --no-notify, --demo, --show-paths, --help.
+ * Flags: --port N, --idle-ms N, --finish-ms N, --no-notify, --demo, --show-paths, --vault <path>, --help.
  */
 import { startApp } from '../src/app.js';
 
@@ -27,6 +27,7 @@ Options:
   --no-notify       disable native macOS notifications
   --demo            serve synthetic data, touch no agent directories
   --show-paths      show full project paths instead of folder names
+  --vault <path>    show this notes folder (Markdown, read-only) in the Brain view
   -h, --help        show this help
 `;
 
@@ -52,6 +53,12 @@ function parse(argv) {
       case '--no-notify': o.notify = false; break;
       case '--demo': o.demo = true; break;
       case '--show-paths': o.showPaths = true; break;
+      case '--vault': {
+        const v = argv[i].startsWith('--vault=') ? argv[i].slice('--vault='.length) : val();
+        if (!v || v.startsWith('--')) { console.error('kulis: --vault needs a folder path'); process.exit(2); }
+        o.vaultPath = v;
+        break;
+      }
       case '-h': case '--help': console.log(HELP); process.exit(0); break;
       default: console.error(`kulis: unknown option ${argv[i]}\n\n${HELP}`); process.exit(2);
     }

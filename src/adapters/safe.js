@@ -122,7 +122,12 @@ const RULES = {
   claude(p, home) {
     const projects = path.join(home, '.claude', 'projects');
     const sessions = path.join(home, '.claude', 'sessions');
-    if (isInside(projects, p)) return ext(p) === '.jsonl';
+    if (isInside(projects, p)) {
+      if (ext(p) === '.jsonl') return true;
+      // Workflow script meta, read as text only: <proj>/<sid>/workflows/scripts/<name>.js
+      const rel = path.relative(projects, p).split(path.sep);
+      return rel.length === 5 && rel[2] === 'workflows' && rel[3] === 'scripts' && ext(p) === '.js';
+    }
     // Liveness registry: ONLY ^\d+\.json$ directly inside sessions/ (never *.key).
     if (path.dirname(p) === sessions) return /^\d+\.json$/.test(path.basename(p));
     return false;

@@ -127,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         let port = (cfg["port"] as? Int) ?? 4317
         let extra = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn") && !$0.hasPrefix("-NS") && !$0.hasPrefix("-Apple") }
-        let wantsOwn = extra.contains("--demo") || extra.contains("--port") // explicit flags always get their own server
+        let wantsOwn = extra.contains("--demo") || extra.contains("--port") || extra.contains(where: { $0 == "--vault" || $0.hasPrefix("--vault=") }) // explicit flags always get their own server
         probe(port: port) { alive in
             if alive && !wantsOwn { self.show(port: port); return }
             guard FileManager.default.isExecutableFile(atPath: node), FileManager.default.fileExists(atPath: script) else {

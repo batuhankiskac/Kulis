@@ -1,0 +1,689 @@
+/**
+ * vault.js - read-only index of a Markdown notes folder (an Obsidian-style vault) for the Brain view.
+ *
+ * Invariants:
+ *  - Read-only: only readFile, readdir, stat, lstat and realpath of an injected fs subset. No process
+ *    spawn, no network, no writes. The real vault and the invented demo vault go through the same code.
+ *  - ONE path guard, safeResolve(rel), is used by every read: NFC normalisation; no NUL, backslash,
+ *    absolute path, `..`, empty segment or dot segment (.obsidian, .git, .trash); an extension allowlist
+ *    (.md/.markdown notes; png/jpg/jpeg/gif/webp images; never SVG); realpath containment inside
+ *    realpath(root) with a separator-bounded prefix; a regular file; size caps (notes 1 MB, images 8 MB).
+ *  - The walk skips dot entries, never follows directory symlinks and stops at 20,000 files or depth 12
+ *    (then `truncated` is true).
+ *  - Notes are parsed once and cached by mtime+size. Unparseable frontmatter means no metadata.
+ *  - Default: every note is visible. With hidePrivate (a courtesy filter for screen sharing, not a
+ *    security boundary) notes marked private in frontmatter are excluded everywhere and read as not_found.
+ *  - Note text is never logged and never leaves this module except through the vault routes.
+ * Link resolution (Obsidian-style): exact root-relative path (with or without .md); else a case-insensitive
+ * NFC basename match (ties: shortest path, then alphabetical); else a frontmatter alias; else unresolved
+ * and dropped. Graph edges are directed (source -> target) and de-duplicated per direction; forward links and backlinks stay directed.
+ */
+import { readFile, readdir, stat, lstat, realpath } from 'node:fs/promises';
+import path from 'node:path';
+
+export const realFsSubset = { readFile, readdir, stat, lstat, realpath };
+
+const NOTE_EXT = new Set(['.md', '.markdown']);
+const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+export const MAX_NOTE_BYTES = 1024 * 1024;
+export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const WALK_CONCURRENCY = 8;
+const PARSE_CONCURRENCY = 16;
+const ROOT_GROUP = '(root)';
+
+export class VaultError extends Error {
+  /** @param {'bad_path'|'not_found'|'too_large'} code */
+  constructor(code) {
+    super(code);
+    this.name = 'VaultError';
+    this.code = code;
+  }
+}
+
+const nfc = (s) => String(s).normalize('NFC');
+const extOf = (name) => {
+  const i = name.lastIndexOf('.');
+  return i <= 0 ? '' : name.slice(i).toLowerCase();
+};
+const stripNoteExt = (name) => (NOTE_EXT.has(extOf(name)) ? name.slice(0, name.lastIndexOf('.')) : name);
+const baseOf = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
+
+// ------------------------------------------------------------------ frontmatter
+
+function unquote(v) {
+  if (v.length >= 2 && v[0] === '"' && v[v.length - 1] === '"') {
+    try {
+      return JSON.parse(v);
+    } catch {
+      return v.slice(1, -1);
+    }
+  }
+  if (v.length >= 2 && v[0] === "'" && v[v.length - 1] === "'") return v.slice(1, -1).replace(/''/g, "'");
+  return v;
+}
+
+function scalar(raw) {
+  const v = raw.trim();
+  if (v[0] === '"' || v[0] === "'") return unquote(v);
+  const bare = v.replace(/\s+#.*$/, '');
+  if (bare === 'true') return true;
+  if (bare === 'false') return false;
+  if (bare === 'null' || bare === '~' || bare === '') return null;
+  return bare;
+}
+
+function splitInline(inner) {
+  const out = [];
+  let cur = '';
+  let q = '';
+  for (const ch of inner) {
+    if (q) {
+      cur += ch;
+      if (ch === q) q = '';
+    } else if (ch === '"' || ch === "'") {
+      q = ch;
+      cur += ch;
+    } else if (ch === ',') {
+      out.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out.map((s) => scalar(s)).filter((s) => s !== null && s !== '');
+}
+
+// Linear-time key/value line matcher (a single backtracking regex was quadratic on long whitespace runs).
+function matchKeyLine(line) {
+  const q = line.match(/^("[^"]*"|'[^']*')[ \t]*:(?:\s+(.*))?$/);
+  if (q) return q;
+  if (/^[\s:#]/.test(line)) return null;
+  const c = line.indexOf(':');
+  if (c < 1) return null;
+  const after = line.slice(c + 1);
+  if (after !== '' && !/^\s/.test(after)) return null;
+  return [line, line.slice(0, c).trimEnd(), after.trim() === '' ? undefined : after.trim()];
+}
+
+function parseYamlSubset(block) {
+  const lines = block.split(/\r?\n/);
+  const data = {};
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim() || /^\s*#/.test(line) || /^\s/.test(line)) continue;
+    const m = matchKeyLine(line);
+    if (!m) continue;
+    const key = unquote(m[1].trim());
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    const rest = (m[2] ?? '').trim();
+    if (rest === '' || rest === '|' || rest === '>' || /^[|>][+-]?$/.test(rest)) {
+      const folded = rest !== '';
+      const items = [];
+      const text = [];
+      let j = i + 1;
+      for (; j < lines.length; j++) {
+        const l = lines[j];
+        if (l.trim() && !/^\s/.test(l) && !/^-\s/.test(l) && l.trim() !== '-') break;
+        const li = l.match(/^\s*-\s+(.*)$/);
+        if (li && !folded) items.push(scalar(li[1]));
+        else if (folded && l.trim()) text.push(l.trim());
+      }
+      i = j - 1;
+      data[key] = folded ? text.join(' ') : items.length ? items : null;
+    } else if (rest[0] === '[' && rest[rest.length - 1] === ']') {
+      data[key] = splitInline(rest.slice(1, -1));
+    } else if (rest[0] === '{') {
+      data[key] = rest;
+    } else {
+      data[key] = scalar(rest);
+    }
+  }
+  return data;
+}
+
+/** Finds the end index (exclusive) of a balanced JSON object starting at text[0] === '{', or -1. */
+function jsonObjectEnd(text) {
+  let depth = 0;
+  let inStr = false;
+  for (let i = 0; i < text.length && i < 200_000; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inStr = false;
+    } else if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** Splits leading frontmatter from the body. Returns {data, rest}; data is null when none/unparseable. */
+function splitFrontmatter(input) {
+  const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
+  try {
+    const open = text.match(/^---[ \t]*\r?\n/);
+    if (open) {
+      const afterOpen = text.slice(open[0].length);
+      const close = afterOpen.match(/(^|\n)(---|\.\.\.)[ \t]*(\r?\n|$)/);
+      if (!close) return { data: null, rest: text, bad: true };
+      const block = afterOpen.slice(0, close.index);
+      const rest = afterOpen.slice(close.index + close[0].length);
+      if (block.trim().startsWith('{')) {
+        const obj = JSON.parse(block);
+        return obj && typeof obj === 'object' && !Array.isArray(obj) ? { data: obj, rest } : { data: null, rest: text };
+      }
+      return { data: parseYamlSubset(block), rest };
+    }
+    if (text.startsWith('{')) {
+      const end = jsonObjectEnd(text);
+      if (end > 0) {
+        const obj = JSON.parse(text.slice(0, end));
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) return { data: obj, rest: text.slice(end).replace(/^\r?\n/, '') };
+      }
+    }
+  } catch {
+    /* unparseable: no metadata */
+    return { data: null, rest: text, bad: true };
+  }
+  return { data: null, rest: text };
+}
+
+/** @param {string} text @returns {object|null} */
+export function parseFrontmatter(text) {
+  try {
+    return splitFrontmatter(String(text)).data;
+  } catch {
+    return null;
+  }
+}
+
+const asList = (v) => {
+  if (Array.isArray(v)) return v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
+  if (typeof v === 'string' && v.trim()) return v.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  return [];
+};
+
+function isPrivate(fm) {
+  if (!fm) return false;
+  const low = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : v);
+  if (low(fm.visibility) === 'private') return true;
+  if (fm.private === true || low(fm.private) === 'true') return true;
+  if (low(fm.kulis) === 'private') return true;
+  const tags = [...asList(fm.tags), ...asList(fm.tag)].map((t) => t.replace(/^#/, '').toLowerCase());
+  return tags.includes('private');
+}
+
+// ------------------------------------------------------------------ links
+
+function stripCode(body) {
+  const kept = [];
+  let fence = '';
+  for (const line of body.split(/\r?\n/)) {
+    const m = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = '';
+      continue;
+    }
+    if (m) {
+      fence = m[1];
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept.join('\n').replace(/`+[^`\n]*`+/g, ' ');
+}
+
+/** @param {string} body @returns {{target: string, kind: 'wiki'|'embed'|'md'}[]} */
+export function extractLinks(body) {
+  const text = stripCode(String(body));
+  const out = [];
+  for (const m of text.matchAll(/(!?)\[\[([^[\]\n]+?)\]\]/g)) {
+    let t = m[2].split('|')[0].split('#')[0].split('^')[0].replace(/\\$/, '').trim();
+    if (t) out.push({ target: nfc(t), kind: m[1] ? 'embed' : 'wiki' });
+  }
+  for (const m of text.matchAll(/!?\[[^[\]\n]{0,1000}\]\((<[^>\n]{1,2000}>|[^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\)/g)) {
+    let href = m[1];
+    if (href[0] === '<') href = href.slice(1, -1);
+    if (!href || href[0] === '#' || href.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
+    href = href.split('#')[0].split('?')[0];
+    try {
+      href = decodeURIComponent(href);
+    } catch {
+      /* keep raw */
+    }
+    if (!NOTE_EXT.has(extOf(href))) continue;
+    out.push({ target: nfc(href), kind: 'md' });
+  }
+  return out;
+}
+
+const cmpPath = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Builds a lookup structure. Accepts an iterable of rel paths, an iterable of {rel|path|id, aliases}, or an
+ * object {paths|notes, aliases}. A structure returned by this function is passed through unchanged.
+ */
+export function buildCatalog(input) {
+  if (input && input.__catalog) return input;
+  let items = input;
+  let extraAliases = null;
+  if (input && !Array.isArray(input) && !(input instanceof Set) && typeof input === 'object' && !(Symbol.iterator in input)) {
+    items = input.paths ?? input.notes ?? input.files ?? [];
+    extraAliases = input.aliases ?? null;
+  }
+  const paths = new Set();
+  const byKey = new Map();
+  const aliases = new Map();
+  const addAlias = (alias, rel) => {
+    const k = nfc(alias).toLowerCase();
+    const cur = aliases.get(k);
+    if (!cur || cmpPath(rel, cur) < 0) aliases.set(k, rel);
+  };
+  for (const it of items || []) {
+    const rel = nfc(typeof it === 'string' ? it : it.rel ?? it.path ?? it.id ?? '');
+    if (!rel) continue;
+    paths.add(rel);
+    const key = nfc(stripNoteExt(baseOf(rel))).toLowerCase();
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(rel);
+    if (typeof it === 'object') for (const a of asList(it.aliases)) addAlias(a, rel);
+  }
+  for (const list of byKey.values()) list.sort(cmpPath);
+  if (extraAliases) {
+    const entries = extraAliases instanceof Map ? [...extraAliases] : Object.entries(extraAliases);
+    for (const [a, rel] of entries) if (typeof rel === 'string') addAlias(a, nfc(rel));
+  }
+  return { __catalog: true, paths, byKey, aliases };
+}
+
+/**
+ * Resolves a link target to a vault-relative path, or null.
+ * @param {string} target @param {string} fromRel @param {*} catalog
+ * @param {'wiki'|'embed'|'md'} [kind]
+ */
+export function resolveLink(target, fromRel, catalog, kind = 'wiki') {
+  const cat = buildCatalog(catalog);
+  let t = nfc(String(target ?? '')).trim().replace(/^\/+/, '');
+  if (!t) return null;
+  const hasPath = (p) => (cat.paths.has(p) ? p : cat.paths.has(p + '.md') ? p + '.md' : cat.paths.has(p + '.markdown') ? p + '.markdown' : null);
+  if (kind === 'md' || t.startsWith('./') || t.startsWith('../')) {
+    const dir = path.posix.dirname(nfc(fromRel || ''));
+    const joined = path.posix.normalize(path.posix.join(dir === '.' ? '' : dir, t));
+    if (!joined.startsWith('..')) {
+      const hit = hasPath(joined);
+      if (hit) return hit;
+    }
+    if (kind === 'md') return hasPath(path.posix.normalize(t)) ?? null;
+  }
+  const exact = hasPath(t);
+  if (exact) return exact;
+  const key = nfc(stripNoteExt(baseOf(t))).toLowerCase();
+  const cands = cat.byKey.get(key);
+  if (cands && cands.length) {
+    if (!t.includes('/')) return cands[0];
+    const tail = '/' + nfc(stripNoteExt(t)).toLowerCase();
+    const hit = cands.find((c) => ('/' + stripNoteExt(c).toLowerCase()).endsWith(tail));
+    if (hit) return hit;
+  }
+  return cat.aliases.get(t.toLowerCase()) ?? null;
+}
+
+// ------------------------------------------------------------------ vault
+
+function titleFrom(fm, rest, rel) {
+  if (fm && typeof fm.title === 'string' && fm.title.trim()) return fm.title.trim().slice(0, 200);
+  let fence = '';
+  for (const line of rest.split(/\r?\n/)) {
+    const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      if (f && f[1][0] === fence[0]) fence = '';
+      continue;
+    }
+    if (f) {
+      fence = f[1];
+      continue;
+    }
+    const h = line.match(/^#\s+(.+?)\s*#*\s*$/);
+    if (h) return h[1].slice(0, 200);
+  }
+  return stripNoteExt(baseOf(rel));
+}
+
+async function pool(items, limit, fn) {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]);
+  });
+  await Promise.all(workers);
+}
+
+const clip = (s, n) => (s.length > n ? s.slice(0, n) : s);
+
+export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxFiles = 20000, maxDepth = 12 } = {}) {
+  let rev = 0;
+  let rootReal = null;
+  /** Parsed note cache: rel -> {abs, size, mtimeMs, title, links, aliases, private} */
+  const parsed = new Map();
+  /** Last walk: rel -> {abs, kind, size, mtimeMs}. */
+  let files = new Map();
+  let snapshot = null;
+  let building = null;
+  let dirty = true;
+  let truncated = false;
+
+  async function realRoot() {
+    if (rootReal === null) rootReal = await fs.realpath(root);
+    return rootReal;
+  }
+
+  async function safeResolve(rel) {
+    if (typeof rel !== 'string' || !rel || rel.length > 1024) throw new VaultError('bad_path');
+    const n = nfc(rel);
+    const checkSegments = (s) => {
+      if (s.includes('\0') || s.includes('\\') || s.startsWith('/') || /^[a-zA-Z]:/.test(s)) return false;
+      return s.split('/').every((seg) => seg !== '' && !seg.startsWith('.'));
+    };
+    if (!checkSegments(n)) throw new VaultError('bad_path');
+    let decoded = n;
+    try {
+      decoded = decodeURIComponent(n);
+    } catch {
+      /* not encoded */
+    }
+    if (decoded !== n && !checkSegments(decoded)) throw new VaultError('bad_path');
+    const ext = extOf(n);
+    const kind = NOTE_EXT.has(ext) ? 'note' : IMAGE_TYPES[ext] ? 'image' : null;
+    if (!kind) throw new VaultError('bad_path');
+    const base = await realRoot().catch(() => null);
+    if (!base) throw new VaultError('not_found');
+    const known = files.get(n);
+    // Without an index walk the on-disk name may be NFD (macOS) while the request is NFC: try both forms.
+    const cands = known ? [known.abs] : [...new Set([n, n.normalize('NFD'), rel])].map((x) => path.join(root, ...x.split('/')));
+    let real = null;
+    for (const abs of cands) {
+      try {
+        real = await fs.realpath(abs);
+        break;
+      } catch {
+        /* try the next form */
+      }
+    }
+    if (real === null) throw new VaultError('not_found');
+    if (real !== base && !real.startsWith(base.endsWith(path.sep) ? base : base + path.sep)) throw new VaultError('bad_path');
+    const inside = path.relative(base, real).split(path.sep);
+    if (inside.some((seg) => seg.startsWith('.'))) throw new VaultError('bad_path');
+    let st;
+    try {
+      st = await fs.lstat(real);
+    } catch {
+      throw new VaultError('not_found');
+    }
+    if (!st.isFile()) throw new VaultError('bad_path');
+    if (st.size > (kind === 'note' ? MAX_NOTE_BYTES : MAX_IMAGE_BYTES)) throw new VaultError('too_large');
+    return { abs: real, rel: n, kind, size: st.size, mtimeMs: st.mtimeMs };
+  }
+
+  async function walk() {
+    const found = new Map();
+    let trunc = false;
+    let queue = [{ abs: root, rel: '', depth: 0 }];
+    let count = 0;
+    while (queue.length) {
+      const batch = queue.splice(0, WALK_CONCURRENCY);
+      const nextDirs = [];
+      await Promise.all(batch.map(async (dir) => {
+        let entries;
+        try {
+          entries = await fs.readdir(dir.abs, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const e of entries) {
+          const name = e.name;
+          if (name.startsWith('.')) continue;
+          const rel = dir.rel ? `${dir.rel}/${nfc(name)}` : nfc(name);
+          const abs = path.join(dir.abs, name);
+          if (e.isSymbolicLink()) {
+            const ext = extOf(name);
+            if (!NOTE_EXT.has(ext) && !IMAGE_TYPES[ext]) continue;
+            let st;
+            try {
+              st = await fs.stat(abs);
+            } catch {
+              continue;
+            }
+            if (!st.isFile()) continue; // directory symlinks are never followed
+            // A file symlink whose real target leaves the vault is not listed (reading it is blocked anyway).
+            try {
+              const base = await realRoot();
+              const real = await fs.realpath(abs);
+              if (real !== base && !real.startsWith(base.endsWith(path.sep) ? base : base + path.sep)) continue;
+            } catch {
+              continue;
+            }
+          } else if (e.isDirectory()) {
+            if (dir.depth + 1 > maxDepth) trunc = true;
+            else nextDirs.push({ abs, rel, depth: dir.depth + 1 });
+            continue;
+          } else if (!e.isFile()) continue;
+          const ext = extOf(name);
+          const kind = NOTE_EXT.has(ext) ? 'note' : IMAGE_TYPES[ext] ? 'image' : null;
+          if (!kind) continue;
+          if (count >= maxFiles) {
+            trunc = true;
+            continue;
+          }
+          count++;
+          found.set(rel, { abs, kind });
+        }
+      }));
+      queue = nextDirs.concat(queue);
+    }
+    return { found, trunc };
+  }
+
+  async function parseNote(rel, f) {
+    let st;
+    try {
+      st = await fs.stat(f.abs);
+    } catch {
+      return null;
+    }
+    const cached = parsed.get(rel);
+    if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.abs === f.abs) return cached;
+    const entry = { abs: f.abs, size: st.size, mtimeMs: st.mtimeMs, title: stripNoteExt(baseOf(rel)), links: [], aliases: [], private: true }; // fail closed until privacy is determined
+    if (st.size <= MAX_NOTE_BYTES) {
+      try {
+        const info = await safeResolve(rel);
+        const text = (await fs.readFile(info.abs)).toString('utf8');
+        const { data, rest, bad } = splitFrontmatter(text);
+        entry.title = titleFrom(data, rest, rel);
+        entry.aliases = data ? [...asList(data.aliases), ...asList(data.alias)].slice(0, 20) : [];
+        entry.private = bad === true || isPrivate(data);
+        entry.links = extractLinks(rest);
+      } catch {
+        /* unreadable or escaping note: keep a bare entry */
+      }
+    }
+    parsed.set(rel, entry);
+    return entry;
+  }
+
+  async function build() {
+    const { found, trunc } = await walk();
+    files = new Map([...found].map(([rel, f]) => [rel, { ...f }]));
+    const noteRels = [...found].filter(([, f]) => f.kind === 'note').map(([rel]) => rel).sort(cmpPath);
+    for (const rel of [...parsed.keys()]) if (!found.has(rel)) parsed.delete(rel);
+    await pool(noteRels, PARSE_CONCURRENCY, async (rel) => {
+      await parseNote(rel, found.get(rel));
+    });
+    let hidden = 0;
+    const visible = [];
+    for (const rel of noteRels) {
+      const e = parsed.get(rel);
+      if (!e) continue;
+      if (hidePrivate && e.private) hidden++;
+      else visible.push(rel);
+    }
+    const images = [...found].filter(([, f]) => f.kind === 'image').map(([rel]) => rel).sort(cmpPath);
+    const catalog = buildCatalog([...visible.map((rel) => ({ rel, aliases: parsed.get(rel).aliases })), ...images]);
+    const sorted = [...visible].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const idx = new Map(sorted.map((rel, i) => [rel, i]));
+    const fwd = new Map();
+    const back = new Map();
+    const pairs = new Set();
+    const edges = [];
+    for (const rel of sorted) {
+      const targets = new Set();
+      for (const l of parsed.get(rel).links) {
+        const hit = resolveLink(l.target, rel, catalog, l.kind);
+        if (hit && idx.has(hit) && hit !== rel) targets.add(hit);
+      }
+      fwd.set(rel, [...targets].sort());
+      for (const t of targets) {
+        if (!back.has(t)) back.set(t, []);
+        back.get(t).push(rel);
+        const i = idx.get(rel);
+        const j = idx.get(t);
+        const key = `${i}:${j}`;
+        if (!pairs.has(key)) {
+          pairs.add(key);
+          edges.push([i, j]);
+        }
+      }
+    }
+    const degree = new Array(sorted.length).fill(0);
+    for (const [i, j] of edges) {
+      degree[i]++;
+      degree[j]++;
+    }
+    const groups = [];
+    const groupOf = new Map();
+    const nodes = sorted.map((rel, i) => {
+      const top = rel.includes('/') ? rel.slice(0, rel.indexOf('/')) : ROOT_GROUP;
+      if (!groupOf.has(top)) {
+        groupOf.set(top, groups.length);
+        groups.push(top);
+      }
+      const node = { id: rel, t: parsed.get(rel).title, g: groupOf.get(top), d: degree[i] };
+      // Aliases let the client resolve [[alias]] links exactly like the server does.
+      const al = parsed.get(rel).aliases.filter((x) => typeof x === 'string' && x).slice(0, 20);
+      if (al.length) node.a = al;
+      return node;
+    });
+    // Folder tree: only folders that hold a visible note or image.
+    const treeRoot = { name: path.basename(root), path: '', dirs: [], notes: [], images: [] };
+    const dirMap = new Map([['', treeRoot]]);
+    const dirFor = (dirRel) => {
+      if (dirMap.has(dirRel)) return dirMap.get(dirRel);
+      const parent = dirFor(dirRel.includes('/') ? dirRel.slice(0, dirRel.lastIndexOf('/')) : '');
+      const d = { name: baseOf(dirRel), path: dirRel, dirs: [], notes: [], images: [] };
+      parent.dirs.push(d);
+      dirMap.set(dirRel, d);
+      return d;
+    };
+    for (const rel of sorted) dirFor(rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '').notes.push(rel);
+    for (const rel of images) dirFor(rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '').images.push(rel);
+    for (const d of dirMap.values()) d.dirs.sort((a, b) => a.name.localeCompare(b.name));
+    truncated = trunc;
+    return {
+      tree: treeRoot, nodes, groups, edges, fwd, back, hidden, images: images.length,
+      folders: dirMap.size - 1, truncated: trunc,
+    };
+  }
+
+  async function ensure() {
+    for (;;) {
+      if (snapshot && !dirty) return snapshot;
+      if (!building) {
+        dirty = false;
+        building = build().then((s) => { snapshot = s; return s; }).finally(() => { building = null; });
+      }
+      const s = await building;
+      if (!dirty) return s;
+    }
+  }
+
+  function invalidate(what) {
+    if (what === 'rescan' || what == null) {
+      // Entries stay cached; a changed mtime+size triggers a re-parse on the next build.
+    } else {
+      for (const p of what) {
+        for (const [rel, e] of parsed) {
+          if (e.abs === p || e.abs.startsWith(p + path.sep)) parsed.delete(rel);
+        }
+      }
+    }
+    dirty = true;
+    return ++rev;
+  }
+
+  const FM_MAX_KEYS = 30;
+  function scalarsOf(fm) {
+    const out = {};
+    if (!fm) return out;
+    let n = 0;
+    for (const [k, v] of Object.entries(fm)) {
+      if (n >= FM_MAX_KEYS) break;
+      let val = v;
+      if (Array.isArray(v)) val = v.filter((x) => ['string', 'number', 'boolean'].includes(typeof x)).join(', ');
+      if (typeof val === 'string') val = clip(val, 200);
+      else if (typeof val !== 'number' && typeof val !== 'boolean') continue;
+      out[clip(k, 60)] = val;
+      n++;
+    }
+    return out;
+  }
+
+  return {
+    get rev() { return rev; },
+    safeResolve,
+    invalidate,
+    async status() {
+      const s = await ensure();
+      return {
+        connected: true,
+        rootName: path.basename(root),
+        counts: { notes: s.nodes.length, images: s.images, folders: s.folders, edges: s.edges.length },
+        hidden: s.hidden,
+        truncated: s.truncated,
+        rev,
+      };
+    },
+    async index() {
+      const s = await ensure();
+      return { tree: s.tree, nodes: s.nodes, groups: s.groups, edges: s.edges, truncated: s.truncated, rev };
+    },
+    async note(rel) {
+      const info = await safeResolve(rel);
+      if (info.kind !== 'note') throw new VaultError('bad_path');
+      let text;
+      try {
+        text = (await fs.readFile(info.abs)).toString('utf8');
+      } catch {
+        throw new VaultError('not_found');
+      }
+      const { data, rest, bad } = splitFrontmatter(text);
+      if (hidePrivate && (bad || isPrivate(data))) throw new VaultError('not_found');
+      const s = await ensure();
+      return {
+        path: info.rel,
+        title: titleFrom(data, rest, info.rel),
+        frontmatter: scalarsOf(data),
+        body: rest,
+        links: s.fwd.get(info.rel) ?? [],
+        backlinks: s.back.get(info.rel) ?? [],
+      };
+    },
+    async file(rel) {
+      const info = await safeResolve(rel);
+      if (info.kind !== 'image') throw new VaultError('bad_path');
+      let bytes;
+      try {
+        bytes = await fs.readFile(info.abs);
+      } catch {
+        throw new VaultError('not_found');
+      }
+      return { bytes, type: IMAGE_TYPES[extOf(info.rel)] };
+    },
+  };
+}
