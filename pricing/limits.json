@@ -1,6 +1,7 @@
 {
   "updated": "2026-12-05",
-  "_note": "Editable. Plan prices (USD per month, list price) and request caps used by the Limits view. A user copy at ~/.config/kulis/limits.json is merged on top (same keys win). 'usage' says which local usage counts toward a provider's plan windows: an entry matches when every field it names equals the usage event's harness/provider (case-insensitive). A plan id missing here is shown by its raw id with no price (add it to get the plan value). Kulis never fetches these numbers: they are local estimates and list prices only.",
+  "_note": "Editable. Plan prices (USD per month, list price) and request caps used by the Limits view. A user copy at ~/.config/kulis/limits.json is merged on top (same keys win). 'usage' says which local usage counts toward a provider's plan windows: an entry matches when every field it names equals the usage event's harness/provider (case-insensitive). A plan id missing here is shown by its raw id with no price (add it to get the plan value). The plan prices and caps in this file are never fetched: they are local estimates and list prices only. Optional network switches (all default true): \"network\": {\"live\": live plan-usage readings with your own login, \"prices\": public OpenRouter prices for models without a bundled price, \"status\": public provider status pages on error spikes}; top-level \"live\": false is shorthand for network.live. The env vars KULIS_LIVE_LIMITS=0 and KULIS_NET=0 override these.",
+  "network": { "live": true, "prices": true, "status": true },
   "providers": {
     "claude": {
       "label": "Claude",

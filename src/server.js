@@ -8,7 +8,9 @@
  *  - Only GET and HEAD are served; anything else -> 405. The server is read-only by design.
  *  - Static files are resolved inside `webRoot` with a resolve-and-prefix check; traversal -> 403.
  *  - This module never redacts: callers (src/app.js) pass already-redacted api/bus payloads.
- *  - No outbound network use of any kind. Only node:http, node:fs, node:path.
+ *  - This module makes no outbound requests (the only fetch caller in src is core/net.js). Only node:http, node:fs, node:path.
+ *  - Optional api members map to routes only when present: /api/projects, /api/search (api returns {error:'bad_query'}
+ *    -> 400), /api/replay, /api/provider-status.
  * Side effects: opens one listening socket, per-client timers (heartbeat) and one patch
  *  coalescing timer; close() releases all of them and ends every SSE response.
  * Wire format: docs/PROTOCOL.md. Frame = 'data: ' + JSON({v:1,type,seq,data}) + '\n\n'.
@@ -18,6 +20,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve, sep, extname, join } from 'node:path';
 
 export const API_VERSION = 1;
+const RANGES = ['today', '7d', '30d', 'all'];
+const DAY_MS = 86_400_000;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -200,6 +204,31 @@ export async function createServer(opts = {}) {
     ...(api.limits ? { '/api/limits': () => api.limits() } : {}),
     ...(api.summary ? { '/api/summary': () => api.summary() } : {}),
     ...(api.session ? { '/api/session': (url) => api.session(url.searchParams.get('id')) } : {}),
+    // Parameters are validated/clamped HERE (the api clamps again defensively): range is one of RANGES (default 7d);
+    // q must be 2..200 chars (else 400); limit is an integer 1..50; replay span <= 24 h, step >= 5 s.
+    ...(api.projects ? { '/api/projects': (url) => api.projects(RANGES.includes(url.searchParams.get('range')) ? url.searchParams.get('range') : '7d') } : {}),
+    ...(api.search ? {
+      '/api/search': (url) => {
+        const q = (url.searchParams.get('q') ?? '').trim();
+        if (q.length < 2 || q.length > 200) return { error: 'bad_query' };
+        // Number(null) is 0 (finite), so a missing param must be checked before conversion or it would clamp to 1.
+        const rawText = url.searchParams.get('limit');
+        const raw = rawText === null || rawText.trim() === '' ? NaN : Number(rawText);
+        const limit = Number.isFinite(raw) ? Math.min(50, Math.max(1, Math.floor(raw))) : 50;
+        return api.search(q, limit);
+      },
+    } : {}),
+    ...(api.replay ? {
+      '/api/replay': (url) => {
+        const t = Date.now();
+        const n = (k) => { const v = url.searchParams.get(k); return v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v); };
+        const to = Math.min(n('to') ?? t, t);
+        const from = Math.max(n('from') ?? to - DAY_MS, to - DAY_MS);
+        const step = Math.max(5000, Math.floor(n('step') ?? 60_000));
+        return api.replay(Math.min(from, to), to, step);
+      },
+    } : {}),
+    ...(api.providerStatus ? { '/api/provider-status': () => api.providerStatus() } : {}),
   };
 
   async function handle(req, res) {
@@ -224,6 +253,7 @@ export async function createServer(opts = {}) {
       try {
         const result = await fn(url);
         if (result === null || result === undefined) return sendText(res, 404, 'not found', { 'Cache-Control': 'no-store' });
+        if (result.error === 'bad_query') return sendText(res, 400, 'bad request', { 'Cache-Control': 'no-store' });
         const buf = Buffer.from(JSON.stringify(result));
         res.writeHead(200, securityHeaders({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': buf.length, 'Cache-Control': 'no-store' }));
         res.end(req.method === 'HEAD' ? undefined : buf);

@@ -14,6 +14,11 @@
  *    absent in older v:1 files, which load unchanged) holds per-day model cells: provider/model names, counters,
  *    sparse log-bucket histograms and a redacted error snippet of at most 120 chars (never raw bodies). Numbers
  *    and names only; at most 64 cells per day keeps even 400 days far below the size cap.
+ *  - Optional top-level keys (absent in older v:1 files, which load unchanged with null): `net` (the OpenRouter
+ *    price cache: {openrouter:{fetchedAt, prices}} limited to models seen locally as unpriced, at most 200;
+ *    prices and timestamps only) and `alerts` (limit alert tracker state, planning.js: ids, levels, timestamps).
+ *    They are written only when non-null, so a run without network extras produces the same file as before.
+ *    stats.projects (per-day project/branch cells) lives inside `stats`. Replay and search are never persisted.
  *  - Double counting is impossible by construction: stats.loadArchive() uses an archive cell only INSTEAD of
  *    the live cell (per local day and harness, richer source wins), never in addition to it.
  *  - Writes: assertKulisWritable() first, directory 0700, file written to a temp name in the same directory
@@ -35,11 +40,13 @@ import { assertKulisWritable, kulisStateDir } from '../adapters/safe.js';
 const FILE = 'history.json';
 const MAX_BYTES = 32 * 1024 * 1024;
 
+const plainObj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+
 export const historyPath = (home) => path.join(kulisStateDir(home), FILE);
 
 /**
  * @param {{home:string, now?:()=>number}} o
- * @returns {{load:()=>{stats:object|null, limits:object|null, savedAt:number|null}, save:(data:{stats:object, limits:object})=>boolean, status:()=>object, path:string}}
+ * @returns {{load:()=>{stats:object|null, limits:object|null, net:object|null, alerts:object|null, savedAt:number|null}, save:(data:{stats:object, limits:object, net?:object|null, alerts?:object|null})=>boolean, status:()=>object, path:string}}
  */
 export function createHistory({ home, now = Date.now }) {
   const file = historyPath(home);
@@ -50,7 +57,7 @@ export function createHistory({ home, now = Date.now }) {
   let saveDisabled = false;
 
   function load() {
-    const empty = { stats: null, limits: null, savedAt: null };
+    const empty = { stats: null, limits: null, net: null, alerts: null, savedAt: null };
     issue = null;
     try {
       const st = fs.lstatSync(file);
@@ -61,6 +68,8 @@ export function createHistory({ home, now = Date.now }) {
       return {
         stats: j.stats && typeof j.stats === 'object' ? j.stats : null,
         limits: j.limits && typeof j.limits === 'object' ? j.limits : null,
+        net: plainObj(j.net),
+        alerts: plainObj(j.alerts),
         savedAt: Number.isFinite(j.savedAt) ? j.savedAt : null,
       };
     } catch (e) {
@@ -72,7 +81,10 @@ export function createHistory({ home, now = Date.now }) {
   function save(data) {
     if (saveDisabled) return false;
     try {
-      const body = JSON.stringify({ stats: data?.stats ?? null, limits: data?.limits ?? null });
+      const extra = {};
+      if (plainObj(data?.net)) extra.net = data.net;
+      if (plainObj(data?.alerts)) extra.alerts = data.alerts;
+      const body = JSON.stringify({ stats: data?.stats ?? null, limits: data?.limits ?? null, ...extra });
       if (body === lastWritten) return false;
       const dir = kulisStateDir(home);
       assertKulisWritable(file, home);
@@ -95,7 +107,7 @@ export function createHistory({ home, now = Date.now }) {
           }
         }
       }
-      const out = JSON.stringify({ v: 1, savedAt: now(), stats: data?.stats ?? null, limits: data?.limits ?? null });
+      const out = JSON.stringify({ v: 1, savedAt: now(), stats: data?.stats ?? null, limits: data?.limits ?? null, ...extra });
       fs.writeFileSync(tmp, out, { mode: 0o600, flag: 'w' });
       fs.renameSync(tmp, file);
       fs.chmodSync(file, 0o600);

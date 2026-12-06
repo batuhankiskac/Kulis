@@ -62,3 +62,49 @@ export function countNeedingUser(sessions) {
   for (const s of sessions.values ? sessions.values() : sessions) if (needsUser(s)) n++;
   return n;
 }
+
+// ---- insight badges: same-file conflicts and stuck loops -----------------------------------------------
+// These are server-computed hints on the session ({conflicts:[{peer,path,lastTs}], stuck:{reason,since}}), both optional.
+// They never change needsUser()/countNeedingUser(): a stuck or conflicting agent may be running fine from the
+// dashboard's point of view; the badge says "have a look", not "it is blocked on you".
+export const INSIGHT_KINDS = ['conflict', 'stuck'];
+
+const STUCK_TEXT = {
+  repeat: 'repeating the same tool call',
+  error: 'hitting the same error again and again',
+  burn: 'burning tokens with no edits and nothing new',
+};
+const STUCK_SHORT = { repeat: 'looping', error: 'same error', burn: 'no progress' };
+const lastSeg = (p) => { const parts = String(p ?? '').split(/[\\/]+/).filter(Boolean); return parts.length ? parts[parts.length - 1] : ''; };
+
+/** Why a session looks stuck, in words ('' when it does not). */
+export function stuckText(s) {
+  const st = s?.stuck;
+  if (!st || typeof st !== 'object') return '';
+  return STUCK_TEXT[st.reason] ?? 'looks stuck';
+}
+
+/**
+ * Badges for a session row: [{kind:'conflict'|'stuck', text, short, title}]. Finished sessions get none (the episode is over).
+ * `title` is the longer sentence for a tooltip; paths are the already-shortened ones from the server.
+ */
+export function badgesOf(s, now = Date.now()) {
+  const out = [];
+  if (!s || s.status === 'finished') return out;
+  const st = stuckText(s);
+  if (st) {
+    const dur = Number.isFinite(s.stuck.since) ? fmtDuration(Math.max(0, now - s.stuck.since)) : '';
+    out.push({ kind: 'stuck', text: `Stuck: ${st}`, short: `Stuck · ${STUCK_SHORT[s.stuck.reason] ?? 'check it'}`, title: `This session looks stuck: ${st}${dur ? ` (for ${dur})` : ''}. It may need a nudge.` });
+  }
+  const cs = Array.isArray(s.conflicts) ? s.conflicts.filter((c) => c && typeof c === 'object') : [];
+  if (cs.length) {
+    const first = lastSeg(cs[0].path);
+    out.push({
+      kind: 'conflict',
+      short: cs.length === 1 ? `Conflict${first ? ` · ${first}` : ''}` : `${cs.length} conflicts`,
+      text: cs.length === 1 ? `Conflict${first ? ` · ${first}` : ''}` : `${cs.length} conflicts`,
+      title: `Another session edited the same file recently: ${cs.slice(0, 3).map((c) => c.path ?? '?').join(', ')}${cs.length > 3 ? ` and ${cs.length - 3} more` : ''}.`,
+    });
+  }
+  return out;
+}

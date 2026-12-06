@@ -1,8 +1,9 @@
 // views/health.js - adapter health, indexing progress, 'Needs pricing' panel.
 // Invariant: shows adapter state only (never file paths); text via textContent; read-only.
 import { el } from '../lib/charts.js';
-import { providerTable } from './models.js';
+import { providerTable, incidentList } from './models.js';
 import { fmtAgo, fmtTokens, fmtDuration, hColor } from '../lib/format.js';
+import { claudeAuthText } from '../lib/limits.js';
 
 const STATE_HELP = {
   ok: 'Reading normally.',
@@ -11,11 +12,31 @@ const STATE_HELP = {
   degraded: 'The adapter failed and is backing off. Other adapters are unaffected.',
 };
 
+const LIVE_STATE = {
+  ok: 'reading live', off: 'off', idle: 'waiting for the first poll', 'no-credentials': 'no usable login (cached/estimated numbers are used)', backoff: 'backing off after an error',
+};
+
+/** Live-limit poller status per provider ({state,lastOkAt,failures,kind?}); never contains credentials. Null when the server sends none. */
+function liveCard(live) {
+  if (!live || typeof live !== 'object') return null;
+  const c = el('div', 'card');
+  for (const id of Object.keys(live)) {
+    const x = live[id] ?? {};
+    const r = el('div', 'row');
+    const bits = [LIVE_STATE[x.state] ?? String(x.state ?? 'unknown')];
+    if (Number.isFinite(x.lastOkAt)) bits.push(`last ok ${fmtAgo(x.lastOkAt)}`);
+    if (x.failures > 0) bits.push(`${x.failures} failure${x.failures === 1 ? '' : 's'}${x.kind ? ` (${x.kind})` : ''}`);
+    r.append(el('b', '', id), el('span', `sub live-${x.state ?? 'unknown'}`, ` ${bits.join(' · ')}`));
+    c.append(r);
+  }
+  return c.childElementCount ? c : null;
+}
+
 export function createHealthView(root) {
   const body = el('div');
   root.append(body);
   return {
-    update({ health, pricing, providers }) {
+    update({ health, pricing, providers, status }) {
       body.replaceChildren();
       if (!health) return;
       const top = el('div', 'card');
@@ -54,9 +75,20 @@ export function createHealthView(root) {
       body.append(g);
       if (absent.length) body.append(el('div', 'note', `Also supported, not found on this machine: ${absent.map((a) => a.label ?? a.id).join(', ')}.`));
 
+      const live = liveCard(health.live);
+      if (live) {
+        body.append(el('div', 'section-title', 'Live limit readings'));
+        // Claude login note (renewed / could not be saved / expired); health.claudeAuth never carries a token.
+        const auth = claudeAuthText(health.claudeAuth);
+        if (auth) live.append(el('div', `note${health.claudeAuth?.warning ? ' warn' : ''}`, auth));
+        body.append(live);
+      }
+
       body.append(el('div', 'section-title', 'Provider errors (last 7 days)'));
       const pe = el('div', 'card');
-      pe.append(providerTable(providers ?? health.providerHealth));
+      pe.append(providerTable(providers ?? health.providerHealth, Date.now(), status));
+      const inc = incidentList(status); if (inc) pe.append(inc);
+      if (health.network) pe.append(el('div', 'sub', `Network: live limits ${health.network.live ? 'on' : 'off'} · price auto-fill ${health.network.prices ? 'on' : 'off'} · status pages ${health.network.status ? 'on' : 'off'}. Status pages are only asked during an error spike.`));
       pe.append(el('div', 'note', 'Failed calls per provider. Error text is shortened and redacted; raw response bodies are never shown.'));
       body.append(pe);
 

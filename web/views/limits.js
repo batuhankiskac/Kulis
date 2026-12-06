@@ -5,7 +5,7 @@
 // the same way dashed cost chips mean "notional": the border style is information.
 import { el } from '../lib/charts.js';
 import { hColor, fmtUsd, fmtDuration } from '../lib/format.js';
-import { clampPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple } from '../lib/limits.js';
+import { clampPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple, windowSourceText, planningRows, claudeAuthText } from '../lib/limits.js';
 
 function gauge(pct, { level, estimated, elapsed }) {
   const g = el('div', `gauge lv-${level}${estimated ? ' est' : ''}`);
@@ -30,11 +30,25 @@ function windowRow(w, now) {
   row.append(head, gauge(pct, { level, estimated: !!w.estimated, elapsed: elapsedFrac(w, now) }));
   const meta = el('div', 'lim-meta');
   meta.append(el('span', '', fmtReset(w.resetsAt, now)));
-  if (w.estimated) meta.append(el('span', 'tag-est', 'estimate'));
+  // Per-window provenance: live (fetched from the provider just now), cached (older reading) or estimated (computed locally).
+  const srcText = windowSourceText(w, now);
+  if (srcText) { const t = el('span', `src-tag src-${w.source}`, srcText); t.title = w.source === 'live' ? 'Read from the provider with your existing login.' : w.source === 'cached' ? 'An older official reading (local cache or session log).' : 'Computed from local usage, not read from the provider.'; meta.append(t); }
+  else if (w.estimated) meta.append(el('span', 'tag-est', 'estimate'));
   if (Number.isFinite(w.localUsd)) meta.append(el('span', '', `${fmtUsd(w.localUsd)} API-equiv. spent here`));
   row.append(meta);
   const pace = el('div', `lim-pace lv-${level}`, paceText(w, now));
   row.append(pace);
+  const plan = planningRows(w.planning, now);
+  if (plan.length) {
+    // Planning panel: what is left in this window, in the units that matter for deciding what to start.
+    const box = el('div', 'lim-plan');
+    box.append(el('div', 'lim-plan-title', 'Planning'));
+    const dl = el('dl', 'kv');
+    for (const r of plan) dl.append(el('dt', '', r.label), el('dd', '', r.text));
+    box.append(dl);
+    if (plan.some((r) => r.key === 'usd' || r.key === 'sessions')) box.append(el('div', 'sub', 'Budget uses the calibrated API-equivalent value of 1% of this window; typical session = median of recent sessions.'));
+    row.append(box);
+  }
   return row;
 }
 
@@ -67,7 +81,7 @@ function valueBlock(v) {
   return box;
 }
 
-function providerCard(p, now) {
+function providerCard(p, now, authNote = null) {
   const c = el('div', 'card lim-card');
   c.style.setProperty('--hc', hColor(p.id));
   const h = el('h3', 'lim-title');
@@ -78,6 +92,7 @@ function providerCard(p, now) {
   if (!hasLimitData(p)) {
     c.append(el('div', 'lim-none', 'No limit data on this machine.'));
     c.append(el('div', 'note', p.note || 'This provider does not write usage limits to local files, so Kulis cannot show how full it is. Token totals for it are still on the Stats tab.'));
+    if (authNote) c.append(el('div', `note${authNote.warn ? ' warn' : ''}`, authNote.text));
     return c;
   }
   c.append(el('div', `lim-src src-${p.source}`, sourceText(p, now)));
@@ -86,15 +101,17 @@ function providerCard(p, now) {
   if (p.windows?.some((w) => elapsedFrac(w, now) !== null)) c.append(el('div', 'sub lim-key', 'The tick on each meter marks how far through the window we are. Fill behind the tick is under pace.'));
   if (p.value) c.append(valueBlock(p.value));
   if (p.note) c.append(el('div', 'note', p.note));
+  if (authNote) c.append(el('div', `note${authNote.warn ? ' warn' : ''}`, authNote.text));
   return c;
 }
 
 export function createLimitsView(root) {
   const body = el('div');
-  root.append(el('div', 'note', 'How full each provider\'s usage limits are. Official readings come from the provider; estimates are computed from local logs and may drift. Nothing leaves this machine.'), body);
+  root.append(el('div', 'note', 'How full each provider\'s usage limits are. Live readings are fetched from the provider with your existing login (switch off in limits.json or with KULIS_LIVE_LIMITS=0); cached ones are older official readings; estimates are computed from local logs and may drift.'), body);
   return {
-    /** limits: payload, or null when the endpoint is missing. loaded: whether a fetch has finished. */
-    update({ limits, loaded }) {
+    /** limits: payload, or null when the endpoint is missing. loaded: whether a fetch has finished.
+     *  health (optional): /api/health payload; only health.claudeAuth is read, for one sentence on the Claude card. */
+    update({ limits, loaded, health }) {
       body.replaceChildren();
       const now = Date.now();
       if (!limits) {
@@ -106,12 +123,14 @@ export function createLimitsView(root) {
       // Providers with data first (most urgent leading), the ones with nothing to show last and quieter.
       const withData = ps.filter(hasLimitData), without = ps.filter((p) => !hasLimitData(p));
       const g = el('div', 'grid g2');
-      for (const p of withData) g.append(providerCard(p, now));
+      const authText = claudeAuthText(health?.claudeAuth, now);
+      const noteFor = (p) => (p.id === 'claude' && authText ? { text: authText, warn: !!health?.claudeAuth?.warning } : null);
+      for (const p of withData) g.append(providerCard(p, now, noteFor(p)));
       body.append(g);
       if (without.length) {
         body.append(el('div', 'section-title', 'No local limit data'));
         const g2 = el('div', 'grid g3');
-        for (const p of without) g2.append(providerCard(p, now));
+        for (const p of without) g2.append(providerCard(p, now, noteFor(p)));
         body.append(g2);
       }
       if (Number.isFinite(limits.generatedAt)) body.append(el('div', 'sub lim-foot', `Computed ${fmtDuration(Math.max(0, now - limits.generatedAt))} ago.`));

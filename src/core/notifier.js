@@ -18,6 +18,11 @@
  *    shares the finish key (sessionId, lastActivityAt), so a session never pings for both.
  *  - Rate-limit decisions are made even when native delivery is disabled (notify:false / non-darwin),
  *    so dashboard toasts are batched the same way; item.native then stays false.
+ *  - alert(key, title, body) is the generic channel for non-session alerts (limits, conflicts, stuck loops):
+ *    null before markReady() and for a key already in the `seen` LRU (keys are remembered only once ready, so
+ *    an initial scan never consumes them), otherwise the note {key,title,body,kind:'alert'}. It shares the
+ *    native rate cap with observe(); over the cap (or with native delivery off) the note is still returned for
+ *    the toast, only osascript is skipped. Never throws.
  *  - The only child process in the whole project is execFile('osascript') here, fire-and-forget, errors
  *    swallowed. All text is sanitised via escapeAppleScript before being placed in the script.
  */
@@ -85,6 +90,22 @@ export function createNotifier({
   return {
     markReady() {
       ready = true;
+    },
+    alert(key, title, body) {
+      try {
+        if (!ready || typeof key !== 'string' || !key || seen.has(key)) return null;
+        seen.set(key, true);
+        while (seen.size > maxSeen) seen.delete(seen.keys().next().value);
+        const t = now();
+        nativeTimes = nativeTimes.filter((x) => t - x < windowMs);
+        if (nativeTimes.length < maxNative) {
+          nativeTimes.push(t);
+          deliver(title, body);
+        }
+        return { key, title, body, kind: 'alert' };
+      } catch {
+        return null;
+      }
     },
     observe(transitions) {
       const out = [];

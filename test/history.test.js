@@ -92,7 +92,7 @@ test('history file: atomic 0600 write inside ~/.config/kulis, unchanged content 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-hist-'));
   try {
     const h = createHistory({ home, now: () => NOW });
-    assert.deepEqual(h.load(), { stats: null, limits: null, savedAt: null });
+    assert.deepEqual(h.load(), { stats: null, limits: null, net: null, alerts: null, savedAt: null });
     assert.equal(h.save({ stats: { days: {} }, limits: { claude: {} } }), true);
     assert.equal(h.path, path.join(home, '.config', 'kulis', 'history.json'));
     assert.equal(fs.statSync(h.path).mode & 0o777, 0o600);
@@ -100,7 +100,7 @@ test('history file: atomic 0600 write inside ~/.config/kulis, unchanged content 
     assert.deepEqual(fs.readdirSync(kulisStateDir(home)), ['history.json'], 'no temp file left behind');
     assert.equal(h.save({ stats: { days: {} }, limits: { claude: {} } }), false, 'unchanged: skipped');
     const back = createHistory({ home }).load();
-    assert.deepEqual(back, { stats: { days: {} }, limits: { claude: {} }, savedAt: NOW });
+    assert.deepEqual(back, { stats: { days: {} }, limits: { claude: {} }, net: null, alerts: null, savedAt: NOW });
     fs.writeFileSync(h.path, '{"v":2}');
     assert.equal(createHistory({ home }).load().stats, null, 'unknown version ignored');
     fs.writeFileSync(h.path, 'garbage');

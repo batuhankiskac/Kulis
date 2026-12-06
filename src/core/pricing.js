@@ -8,6 +8,10 @@
  *  - Unknown models are 'unpriced' with apiEquivalentUsd === null. NEVER price unknown as 0.
  *  - First matching model entry wins; user override entries are placed before bundled ones.
  *  - Token semantics: tokens.in EXCLUDES cache read/write tokens (Claude/omp convention).
+ *  - createPricer may take an optional `fallback(model, provider)` (OpenRouter public prices, see core/extras.js).
+ *    It is consulted ONLY after matchModel (override + bundled) found nothing, its result is stamped
+ *    source:'openrouter', and priceUsage itself never sees it. A fallback that returns null/garbage leaves the
+ *    usage unpriced (apiEquivalentUsd null, never 0). Fallback-priced models are NOT in unpricedModels().
  *  - Pure module apart from reading the two JSON files in loadPricing. No network, never throws on bad
  *    user input: problems become table.warnings.
  */
@@ -150,7 +154,23 @@ export function priceUsage(table, { model, provider, tokens, reportedCost } = {}
  * Stateful wrapper that remembers which models could not be priced.
  * If rec.key is given, token totals are tracked per key with replace semantics (idempotent re-pricing).
  */
-export function createPricer(table) {
+export function createPricer(table, { fallback } = {}) {
+  const fb = typeof fallback === 'function' ? fallback : null;
+  const okRate = (v) => Number.isFinite(v) && v >= 0;
+  /** Fallback entry in matchModel's shape, or null when absent/invalid. Never throws. */
+  const fallbackEntry = (model, provider) => {
+    if (!fb || typeof model !== 'string' || !model) return null;
+    try {
+      const r = fb(model, provider);
+      if (!r || !okRate(r.in) || !okRate(r.out)) return null;
+      const e = { inputPerM: r.in, outputPerM: r.out };
+      if (okRate(r.cacheRead)) e.cacheReadPerM = r.cacheRead;
+      if (okRate(r.cacheWrite)) e.cacheWritePerM = r.cacheWrite;
+      return e;
+    } catch {
+      return null;
+    }
+  };
   // `${model}\u0000${provider}` -> {model, provider, perKey:Map<key,tokens>, anon:number (keyless sum)}
   const unpriced = new Map();
   const keyOwner = new Map(); // record key -> unpriced id currently holding it (so a re-price can move/remove it)
@@ -165,7 +185,14 @@ export function createPricer(table) {
   };
   return {
     price(rec) {
-      const res = priceUsage(table, rec || {});
+      let res = priceUsage(table, rec || {});
+      if (res.basis === 'unpriced' && !matchModel(table, rec?.model, rec?.provider)) {
+        const fe = fallbackEntry(rec?.model, rec?.provider);
+        if (fe) {
+          // Wrap the fallback entry in a one-model table so the arithmetic and billing rules stay in priceUsage.
+          res = { ...priceUsage({ providers: table.providers, models: [{ _re: /^/, _providers: null, ...fe }] }, rec), source: 'openrouter' };
+        }
+      }
       const key = rec?.key;
       if (key !== undefined && key !== null) forgetKey(key); // replace semantics: drop any earlier verdict for this key
       if (res.basis === 'unpriced') {
@@ -190,7 +217,7 @@ export function createPricer(table) {
      * 'notional': these are list prices, billed amounts only come from harness-reported costs.
      */
     rates(model, provider) {
-      const e = matchModel(table, model, provider);
+      const e = matchModel(table, model, provider) || fallbackEntry(model, provider);
       if (!e) return null;
       const f = (v) => (Number.isFinite(v) ? v : null);
       return { inputPerM: f(e.inputPerM), cacheReadPerM: f(e.cacheReadPerM), basis: 'notional' };

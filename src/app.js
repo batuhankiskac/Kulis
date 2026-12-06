@@ -3,8 +3,9 @@
  *
  * Invariants (for the AI maintainer):
  *  - READ-ONLY toward agent dirs: all transcript reads go through core/tailer (guarded by
- *    adapters/safe.assertReadable); sqlite is opened readOnly. The ONLY write is core/history.js
- *    (~/.config/kulis/history.json, atomic, 0600), never in demo mode.
+ *    adapters/safe.assertReadable); sqlite is opened readOnly. Kulis' own only write is core/history.js
+ *    (~/.config/kulis/history.json, atomic, 0600), never in demo mode. The single agent-side write is the opt-out
+ *    Claude login write-back of a renewed token (core/claude-auth.js -> core/credentials.js), see Network below.
  *  - EVERY outbound payload (snapshot, patch, stats, health, pricing, notify, limits, summary, session
  *    detail) passes through the redactor (`out()` below). Never hand raw store objects to the server.
  *  - Usage events feed three consumers with the same key (store tokens, stats buckets, limits ledger); all
@@ -19,7 +20,22 @@
  *  - Token speed, errors, cache savings and context fill are DERIVED views (store.perfOf, stats.compare,
  *    the cache bookkeeping below); they ride the existing patch/stats/health frames as optional additive fields.
  *    ~/.config/kulis/context.json (context windows) is only READ, hand-edited by the user; never written.
- *  - No network, no telemetry. Only child process is osascript, owned by core/notifier.
+ *  - Network (see README "Privacy"): the ONLY outbound calls are made by core/live-limits.js (plan-usage endpoints,
+ *    with the user's own Claude/Codex login token, header only, never stored/logged), core/claude-auth.js (renews an
+ *    EXPIRED Claude Code login with its stored refresh token at platform.claude.com and writes it back to the
+ *    Keychain / ~/.claude/.credentials.json like the CLI does; Codex logins are never refreshed) and core/extras.js
+ *    (anonymous: OpenRouter public prices once a day, status pages on provider error spikes). All of them go through
+ *    core/net.js (https + host allowlist). Nothing is constructed in demo mode and each part has an off switch
+ *    (limits.json live/network/network.claudeTokenRefresh, KULIS_LIVE_LIMITS=0, KULIS_CLAUDE_TOKEN_REFRESH=0,
+ *    KULIS_NET=0). No telemetry. Child processes: osascript (core/notifier) and fixed /usr/bin/security calls
+ *    (core/credentials: Keychain read of the Claude login, and `security -i` for the refresh write-back).
+ *  - Insights (core/insights.js: same-file conflicts, stuck loops, 24 h replay ring) and the search index
+ *    (core/search.js) are fed from ingest() for EVERY event right after store.apply, in memory only. Project/branch
+ *    attribution (core/project.js) rides the same usage path into stats; absolute project roots stay in this
+ *    closure and never reach a payload. Conflict / stuck / limit alerts go through notifier.alert (never before
+ *    markReady) and the 'notify' bus.
+ *  - OpenRouter prices are a pricing FALLBACK only (pricer option); usage that was unpriced when it arrived is
+ *    re-priced (replace-by-key) when a refresh later makes its model priceable.
  * Side effects: starts an HTTP server on 127.0.0.1, fs watchers + timers (all released by close()).
  */
 import { EventEmitter } from 'node:events';
@@ -28,7 +44,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import adapters from './adapters/index.js';
+import defaultAdapters from './adapters/index.js';
 import { assertReadable } from './adapters/safe.js';
 import { createRegistry } from './core/registry.js';
 import { createWatcher } from './core/watcher.js';
@@ -41,10 +57,21 @@ import { createStats } from './core/stats.js';
 import { loadContext, createContextTable } from './core/context.js';
 import { cacheRatio, cacheSavingsUsd, contextFill } from './core/perf.js';
 import { createRedactor } from './core/redact.js';
-import { createLimits, loadLimitsConfig, createClaudeAccountReader, summarizeLimits } from './core/limits.js';
+import { createLimits, loadLimitsConfig, createClaudeAccountReader, summarizeLimits, resolveNetworkSwitches, resolveClaudeTokenRefresh, limitsChangeKey } from './core/limits.js';
 import { createHistory } from './core/history.js';
+import { fetchJson as netFetchJson } from './core/net.js';
+import { readCodexToken, createClaudeCredentialStore } from './core/credentials.js';
+import { createClaudeAuth } from './core/claude-auth.js';
+import { createLiveLimits } from './core/live-limits.js';
+import { createOpenRouterPrices, createProviderStatus } from './core/extras.js';
+import { createProjectResolver } from './core/project.js';
+import { createInsights } from './core/insights.js';
+import { createSearch } from './core/search.js';
+import { createLimitAlerts, medianSessionUsd } from './core/planning.js';
 import { createDemo } from './demo.js';
 import { createServer, API_VERSION } from './server.js';
+
+const SEARCH_TEXT_MAX = 400; // = search.js CLIP
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO = join(here, '..');
@@ -59,6 +86,8 @@ const HARNESS_META = {
 };
 
 const num = (v) => (Number.isFinite(v) ? v : 0);
+const DAY_MS = 86_400_000;
+const SPIKE_WINDOW_MS = 600_000;
 
 export async function startApp(opts = {}) {
   const {
@@ -74,7 +103,16 @@ export async function startApp(opts = {}) {
     contextOverridePath,
     history: historyEnabled = true,
     seed,
+    adapters = defaultAdapters, // test seam: replace the adapter list (e.g. to feed events the built-in adapters would clip)
     onListening,
+    // Test seams: network and credential access are injectable so tests never touch the real network or logins.
+    fetchImpl,
+    execFileImpl,
+    spawnImpl, // `security -i` for the Claude token write-back (Keychain)
+    claudeCredentialStore, // replaces the Keychain/file store of the Claude login ({read, write, fitsWrite?})
+    credentialReaders,
+    now: clock = Date.now,
+    env: envVars = process.env,
   } = opts;
 
   const startedAt = Date.now();
@@ -96,7 +134,9 @@ export async function startApp(opts = {}) {
     bundledPath: join(REPO, 'pricing', 'pricing.json'),
     overridePath: pricingOverridePath ?? join(home, '.config', 'kulis', 'pricing.json'),
   });
-  const pricer = createPricer(table);
+  /** OpenRouter (or demo) fallback price lookup; assigned below once the switches are known. */
+  let priceFallback = null;
+  const pricer = createPricer(table, { fallback: (m, p) => (priceFallback ? priceFallback(m, p) : null) });
   const ctxTable = createContextTable(loadContext({
     bundledPath: join(REPO, 'pricing', 'context.json'),
     overridePath: contextOverridePath ?? join(home, '.config', 'kulis', 'context.json'),
@@ -106,20 +146,68 @@ export async function startApp(opts = {}) {
   // ---- persistent history + limits -------------------------------------------
   // Loaded BEFORE the first scan so the archive and the calibration state are in place when usage arrives.
   const history = !demo && historyEnabled ? createHistory({ home }) : null;
-  const saved = history ? history.load() : { stats: null, limits: null };
+  const saved = history ? history.load() : { stats: null, limits: null, net: null, alerts: null };
   if (saved.stats) stats.loadArchive(saved.stats);
   const limitsCfg = loadLimitsConfig({
     bundledPath: join(REPO, 'pricing', 'limits.json'),
     overridePath: limitsOverridePath ?? join(home, '.config', 'kulis', 'limits.json'),
   });
+  // Which network features are on. Demo forces everything off by construction: nothing below is even constructed.
+  const swCfg = resolveNetworkSwitches({ config: limitsCfg, env: envVars, demo });
+  // Under `node --test` (NODE_TEST_CONTEXT is set by the runner) the real network, the real Keychain and the user's
+  // real logins must never be touched by a test that merely starts the app: network features then need an injected
+  // fetchImpl (and, for live limits, injected credential readers or execFileImpl).
+  const underTest = !!process.env.NODE_TEST_CONTEXT;
+  const sw = underTest
+    ? { live: swCfg.live && !!fetchImpl && !!(credentialReaders || execFileImpl || claudeCredentialStore), prices: swCfg.prices && !!fetchImpl, status: swCfg.status && !!fetchImpl }
+    : swCfg;
+  // Claude token refresh writes to the user's real login store, so under test it also needs injected write I/O:
+  // an injected claudeCredentialStore, or execFileImpl + spawnImpl (Keychain read + `security -i` write).
+  const tokenRefresh = sw.live && resolveClaudeTokenRefresh({ config: limitsCfg, env: envVars, demo })
+    && (!underTest || !!claudeCredentialStore || (!!execFileImpl && !!spawnImpl));
+  const netEnv = { home, platform };
+  const fetchJson = (url, o = {}) => netFetchJson(url, { ...o, fetchImpl, now: clock });
   const limits = demo ? null : createLimits({
     config: limitsCfg,
     state: saved.limits,
     readClaudeAccount: createClaudeAccountReader({ home, env: { home, platform } }),
   });
+  // Models seen without a bundled price (or priced only by the fallback): the only ones persisted in history `net`.
+  const seenUnpriced = new Map();
+  /** Models currently priced only by the OpenRouter/demo fallback (shown as stats.fallbackPriced, source 'openrouter'). */
+  const fallbackPriced = new Map();
+  /** Raw usage events that were unpriced on arrival; re-priced when a fallback refresh makes their model priceable. */
+  const unpricedEvents = [];
+  const UNPRICED_EVENTS_MAX = 2000;
+  const openrouter = sw.prices ? createOpenRouterPrices({ fetchJson, now: clock, cached: saved.net?.openrouter ?? null }) : null;
+  if (openrouter) priceFallback = (m, p) => openrouter.lookup(m, p);
+  // status text is already clipped to 200 chars by extras.js; the redactor's 160 default would cut it again.
+  const providerStatus = sw.status ? createProviderStatus({ fetchJson, now: clock, redact: (t) => redactor.str(t, 200) }) : null;
+
+  // ---- insights, search, project attribution (in-memory, fed from ingest) --------------------------------
+  // alert(): conflict / stuck / limit notices. notifier.alert is null before markReady and for repeated keys.
+  function alertNote(key, title, body) {
+    const n = notifier.alert?.(key, redactor.str(String(title)), redactor.str(String(body)));
+    // The notify frame shape (id, level, native) is the one the toast UI expects for every kind.
+    if (n) { try { bus.emit('notify', out({ id: n.key, level: 'warn', native: false, ...n })); } catch { /* listeners are best effort */ } }
+    return n ?? null;
+  }
+  const insights = createInsights({ now: clock, alert: alertNote, shorten: (p) => redactor.path(p), label: (id) => label(id) });
+  // search.js clips to 400 itself; the redactor's default 160-char snippet clip would silently drop everything after char 160 from the index.
+  const search = createSearch({ redact: (t) => redactor.str(t, SEARCH_TEXT_MAX), now: clock });
+  const limitAlerts = createLimitAlerts({ alert: alertNote, now: clock, state: saved.alerts });
+  const resolver = createProjectResolver({ env: netEnv, now: clock, fsAccess: !demo });
+
   function saveHistory() {
     if (!history || !ready) return false;
-    try { return history.save({ stats: stats.exportArchive(Date.now()), limits: limits.exportState() }); } catch { return false; }
+    try {
+      let net = null;
+      if (openrouter) {
+        const c = openrouter.exportCache([...seenUnpriced.values()]);
+        if (c && Number.isFinite(c.fetchedAt) && Object.keys(c.prices ?? {}).length) net = { openrouter: c };
+      }
+      return history.save({ stats: stats.exportArchive(Date.now()), limits: limits.exportState(), net, alerts: limitAlerts.exportState() });
+    } catch { return false; }
   }
 
   // ---- cost bookkeeping (replace-by-key so it is idempotent) ---------------
@@ -200,9 +288,21 @@ export async function startApp(opts = {}) {
   }
 
   // ---- views ---------------------------------------------------------------
+  /** Optional insight fields: omitted when there is nothing to say. */
+  function insightFields(id) {
+    const f = {};
+    try {
+      const c = insights.bySession(id);
+      if (c && c.length) f.conflicts = c;
+      const st = insights.stuck(id);
+      if (st) f.stuck = { reason: st.reason, since: st.since };
+    } catch { /* insights are best effort */ }
+    return f;
+  }
   function sessionView(s) {
     return out({
       ...perfFields(s),
+      ...insightFields(s.id),
       id: s.id,
       harness: s.harness,
       parentId: s.parentId ?? null,
@@ -239,6 +339,11 @@ export async function startApp(opts = {}) {
   let registry = null;
   let watcher = null;
   let ready = false;
+  const OFF_LIVE = { state: 'off', lastOkAt: null, failures: 0 };
+  /** Live plan-usage polling (null when off / demo). Credentials are read only inside its due polls. */
+  let liveLimits = null;
+  /** Claude login provider for live polling, incl. the opt-out token refresh (null when off / demo / injected reader). */
+  let claudeAuth = null;
 
   function healthView() {
     const counts = {};
@@ -256,6 +361,10 @@ export async function startApp(opts = {}) {
       demo,
       version: VERSION,
       history: history ? history.status() : { state: 'off' },
+      live: liveLimits ? liveLimits.status() : { claude: { ...OFF_LIVE }, codex: { ...OFF_LIVE } },
+      network: { live: sw.live, prices: sw.prices, status: sw.status },
+      // Claude login state (enums, timestamps, one fixed warning sentence; never a token).
+      claudeAuth: claudeAuth ? claudeAuth.status() : { enabled: false, source: null, tokenState: null, lastRefreshAt: null },
       providerHealth: stats.providerHealth('d7', Date.now()),
       uptimeMs: Date.now() - startedAt,
       showPaths,
@@ -274,7 +383,26 @@ export async function startApp(opts = {}) {
     if (!registry) return false;
     try { return registry.health().some((h) => h.id === harness && h.state !== 'absent'); } catch { return false; }
   };
-  const limitsNow = () => (demo ? demoRun.limits(Date.now()) : limits.compute(Date.now(), { present }));
+  /** Typical (median) API-equivalent cost of the last 20 priced sessions per limit provider; null = unknown, never 0. */
+  let medianMemo = { at: -Infinity, value: { claude: null, codex: null } };
+  function medianSessions() {
+    const t = Date.now();
+    if (t - medianMemo.at < 30_000) return medianMemo.value;
+    const value = {};
+    for (const hid of ['claude', 'codex']) {
+      const costs = store.list()
+        .filter((s) => s.harness === hid)
+        .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
+        .map((s) => costBySession.get(s.id))
+        .filter((c) => c && c.n.billed + c.n.notional > 0 && Number.isFinite(c.api))
+        .slice(0, 20)
+        .map((c) => Math.max(0, c.api));
+      value[hid] = medianSessionUsd(costs);
+    }
+    medianMemo = { at: t, value };
+    return value;
+  }
+  const limitsNow = () => (demo ? demoRun.limits(Date.now()) : limits.compute(Date.now(), { present, medianSessionUsd: medianSessions() }));
 
   const api = {
     snapshot: () => ({
@@ -282,10 +410,11 @@ export async function startApp(opts = {}) {
       demo,
       ready,
       sessions: store.list().map(sessionView),
+      conflicts: out(insights.conflicts(clock())),
       totals: out(totals()),
       health: healthView(),
     }),
-    stats: () => out({ ...statsNow(), generatedAt: Date.now() }),
+    stats: () => out({ ...statsNow(), fallbackPriced: [...fallbackPriced.values()], generatedAt: Date.now() }),
     limits: () => out(limitsNow()),
     summary: () => {
       const t = totals();
@@ -318,11 +447,38 @@ export async function startApp(opts = {}) {
     },
     context: () => out(ctxTable.describe()),
     health: () => healthView(),
+    /** Per repo and branch API-equivalent cost for 'today' | '7d' | '30d' | 'all' (anything else: 7d). */
+    projects: (range) => {
+      const r = ['today', '7d', '30d', 'all'].includes(range) ? range : '7d';
+      return out({ range: r, projects: stats.projects(r, Date.now()) });
+    },
+    /** Full-text search over indexed transcript text. Bad queries (length outside 2..200) -> {error:'bad_query'} (400). */
+    search: (q, limit) => {
+      const text = typeof q === 'string' ? q.trim() : '';
+      if (text.length < 2 || text.length > 200) return { error: 'bad_query' };
+      const lim = Number.isFinite(Number(limit)) ? Math.min(50, Math.max(1, Math.floor(Number(limit)))) : 50;
+      return out(search.query(text, { limit: lim, budgetMs: 150 }));
+    },
+    /** Reconstructed agent activity for [from,to] sampled every `step` ms; span <= 24 h, step >= 5 s, <= 720 frames. */
+    replay: (from, to, step) => {
+      const t = Date.now();
+      let b = Number.isFinite(Number(to)) && to !== null && to !== '' ? Number(to) : t;
+      b = Math.min(b, t);
+      let a = Number.isFinite(Number(from)) && from !== null && from !== '' ? Number(from) : b - DAY_MS;
+      a = Math.max(a, b - DAY_MS);
+      if (a > b) a = b;
+      let st = Number.isFinite(Number(step)) && step !== null && step !== '' ? Math.floor(Number(step)) : 60_000;
+      st = Math.max(5000, st, Math.ceil((b - a) / 720));
+      return out({ from: a, to: b, step: st, frames: insights.replay(a, b, st) });
+    },
+    /** Status-page summaries ({anthropic?, openai?}); empty until a provider error spike triggered a fetch. */
+    providerStatus: () => out(demo ? demoRun.providerStatus(Date.now()) : providerStatus ? providerStatus.get() : {}),
     pricing: () => out({
       updated: table.updated ?? null,
       providers: table.providers ?? {},
       models: table.models ?? [],
       unpriced: pricer.unpricedModels(),
+      fallback: openrouter || demo ? { source: 'openrouter', ...(openrouter ? openrouter.status() : { state: 'demo', fetchedAt: null }) } : null,
       warnings: table.warnings ?? [],
       overridePath: demo ? null : '~/.config/kulis/pricing.json',
     }),
@@ -332,30 +488,101 @@ export async function startApp(opts = {}) {
   const dirty = new Set();
   store.onChange?.((ids) => { try { for (const id of ids ?? []) dirty.add(id); } catch { /* ignore */ } });
 
+  /** sid -> latest branch hint seen on any event (claude gitBranch, codex git.branch). Memory only. */
+  const branchHints = new Map();
+  /** sid -> {cwd, proj:{key,name,root}|null}; re-resolved when the session's cwd changes. */
+  const projectBySid = new Map();
+  function projectOf(sid, s) {
+    const cwd = s?.cwd;
+    if (!cwd) return null;
+    const c = projectBySid.get(sid);
+    if (c && c.cwd === cwd) return c.proj;
+    let proj = null;
+    try { proj = demo ? demoRun.projectOf(cwd) : resolver.resolveProject(cwd); } catch { proj = null; }
+    projectBySid.set(sid, { cwd, proj });
+    return proj;
+  }
+  function branchOf(sid, proj) {
+    const hint = branchHints.get(sid) ?? null;
+    if (demo || !proj?.root) return hint;
+    try { return resolver.resolveBranch(proj.root, hint) ?? hint; } catch { return hint; }
+  }
+
+  /** Recent provider-error timestamps per provider id (10 min), for the status-page spike trigger. */
+  const recentErrors = new Map();
+  function noteError(provider, ts) {
+    if (!provider || !Number.isFinite(ts)) return;
+    let a = recentErrors.get(provider);
+    if (!a) recentErrors.set(provider, (a = []));
+    a.push(ts);
+    const cut = Date.now() - SPIKE_WINDOW_MS;
+    while (a.length && a[0] < cut) a.shift();
+    if (a.length > 200) a.splice(0, a.length - 200);
+  }
+  const errorCount = (provider) => {
+    const a = recentErrors.get(provider);
+    if (!a) return 0;
+    const cut = Date.now() - SPIKE_WINDOW_MS;
+    return a.filter((t) => t >= cut).length;
+  };
+
+  /** Price one usage event and feed cost, cache, stats (with project/branch) and the limits ledger. Replace-by-key. */
+  function applyUsageEvent(ev) {
+    const s = store.get(ev.sessionId);
+    const model = ev.model ?? s?.model ?? null;
+    const provider = ev.provider ?? s?.provider ?? null;
+    const p = pricer.price({ key: ev.key, model, provider, tokens: ev.tokens, reportedCost: ev.reportedCost });
+    if (model && (p.basis === 'unpriced' || p.source === 'openrouter') && seenUnpriced.size < 200) seenUnpriced.set(`${model}\u0000${provider ?? ''}`, { model, provider });
+    if (model && p.source === 'openrouter' && fallbackPriced.size < 200) fallbackPriced.set(`${model}\u0000${provider ?? ''}`, { model, provider, source: 'openrouter' });
+    if (p.basis === 'unpriced' && openrouter && unpricedEvents.length < UNPRICED_EVENTS_MAX) unpricedEvents.push(ev);
+    applyCost(ev.key, ev.sessionId, p);
+    const cacheSavedUsd = cacheSavingsUsd(ev.tokens, pricer.rates(model, provider));
+    applyCache(ev.key, ev.sessionId, cacheSavedUsd);
+    const proj = projectOf(ev.sessionId, s);
+    stats.addUsage({
+      key: ev.key, ts: ev.ts, harness: ev.harness, provider, model, project: s?.project ?? '',
+      tokens: ev.tokens, apiEquivalentUsd: p.apiEquivalentUsd, billedUsd: p.billedUsd,
+      durationMs: ev.durationMs, ttftMs: ev.ttftMs, speedBasis: ev.speedBasis, stopReason: ev.stopReason,
+      errorStatus: ev.errorStatus, errorText: ev.errorText, cacheSavedUsd,
+      ...(proj ? { projectKey: proj.key, projectName: proj.name, branch: branchOf(ev.sessionId, proj) ?? undefined, sessionId: ev.sessionId } : {}),
+    });
+    limits?.addUsage({ key: ev.key, ts: ev.ts, harness: ev.harness, provider, apiEquivalentUsd: p.apiEquivalentUsd });
+    if (ev.errorStatus || ev.stopReason === 'error') noteError(provider, ev.ts);
+    dirty.add(ev.sessionId);
+  }
+
+  /** insights + search + branch hints for one event; never throws. `touched` collects sessions whose flags may change. */
+  function observeEvent(ev, touched) {
+    try {
+      if (typeof ev.branch === 'string' && ev.branch) {
+        if (branchHints.size > 5000 && !branchHints.has(ev.sessionId)) branchHints.delete(branchHints.keys().next().value);
+        branchHints.set(ev.sessionId, ev.branch);
+      }
+      const s = store.get(ev.sessionId);
+      insights.observe(ev, s ? { harness: s.harness, parentId: s.parentId ?? null } : undefined);
+      search.index(ev, { harness: ev.harness, project: s?.project ?? '' });
+      if (ev.type === 'tool' || ev.type === 'tool_error' || ev.type === 'exit' || ev.type === 'end') {
+        touched.add(ev.sessionId);
+        if (ev.tool?.files?.length) for (const c of insights.bySession(ev.sessionId)) touched.add(c.peer);
+      }
+    } catch { /* insights and search are best effort */ }
+  }
+
   function ingest(events) {
     if (!events || !events.length) return;
     events = events.filter((ev) => !ev || ev.sessionId !== PSEUDO_SESSION);
     if (!events.length) return;
     const changed = store.apply(events);
     for (const id of changed) dirty.add(id);
+    const touched = new Set();
+    for (const ev of events) {
+      if (ev && ev.type !== 'limits') observeEvent(ev, touched);
+    }
+    for (const id of touched) dirty.add(id);
     for (const ev of events) {
       if (ev.type === 'limits') { limits?.observe(ev); continue; }
       if (ev.type !== 'usage' || !ev.tokens) continue;
-      const s = store.get(ev.sessionId);
-      const model = ev.model ?? s?.model ?? null;
-      const provider = ev.provider ?? s?.provider ?? null;
-      const p = pricer.price({ key: ev.key, model, provider, tokens: ev.tokens, reportedCost: ev.reportedCost });
-      applyCost(ev.key, ev.sessionId, p);
-      const cacheSavedUsd = cacheSavingsUsd(ev.tokens, pricer.rates(model, provider));
-      applyCache(ev.key, ev.sessionId, cacheSavedUsd);
-      stats.addUsage({
-        key: ev.key, ts: ev.ts, harness: ev.harness, provider, model, project: s?.project ?? '',
-        tokens: ev.tokens, apiEquivalentUsd: p.apiEquivalentUsd, billedUsd: p.billedUsd,
-        durationMs: ev.durationMs, ttftMs: ev.ttftMs, speedBasis: ev.speedBasis, stopReason: ev.stopReason,
-        errorStatus: ev.errorStatus, errorText: ev.errorText, cacheSavedUsd,
-      });
-      limits?.addUsage({ key: ev.key, ts: ev.ts, harness: ev.harness, provider, apiEquivalentUsd: p.apiEquivalentUsd });
-      dirty.add(ev.sessionId);
+      applyUsageEvent(ev);
     }
     for (const id of changed) {
       const s = store.get(id);
@@ -414,6 +641,8 @@ export async function startApp(opts = {}) {
   if (demo) {
     const d = createDemo({ seed: seed ?? 42, now: Date.now, emit: (evs) => ingest(evs), liveHints: demoHints });
     demoRun = d;
+    const demoPrices = d.openrouterPrices();
+    priceFallback = (m) => demoPrices[m] ?? null; // synthetic public-catalog price; demo never constructs a network client
     ingest(d.history());
   } else {
     // env.vars: only the path-related variables adapters honour (XDG_*, per-tool home overrides, APPDATA).
@@ -463,6 +692,60 @@ export async function startApp(opts = {}) {
   notifier.markReady();
   limits?.markReady(); // calibration needs the full initial scan in the ledger
   saveHistory();
+  // Network features start only now (after the first full scan), never in demo. Each poll is throttled and
+  // backed off inside live-limits / extras; the 60 s timer below only asks whether one is due.
+  const reader = (kind) => {
+    const injected = credentialReaders?.[kind];
+    if (typeof injected === 'function') return injected;
+    if (kind === 'codex') return () => readCodexToken({ env: netEnv, home, now: clock });
+    // Claude: the login goes through claude-auth (renews an expired token when tokenRefresh is on). Under test
+    // without an injected store or execFileImpl there is no reader at all, so the real Keychain is never asked.
+    const store = claudeCredentialStore ?? (underTest && !execFileImpl ? null : createClaudeCredentialStore({ platform, execFileImpl, spawnImpl, env: netEnv, home }));
+    if (!store) return async () => null;
+    claudeAuth = createClaudeAuth({ now: clock, store, fetchJson, refresh: tokenRefresh });
+    return claudeAuth.getToken;
+  };
+  if (!demo && sw.live) {
+    liveLimits = createLiveLimits({
+      now: clock,
+      fetchJson,
+      readClaudeToken: reader('claude'),
+      readCodexToken: reader('codex'),
+      enabled: { claude: true, codex: true },
+      onReading: (provider, reading, at) => {
+        if (limits.ingestLive(provider, reading, at)) {
+          try { bus.emit('limits', api.limits()); } catch { /* limits are best-effort */ }
+        }
+      },
+    });
+  }
+  /** Re-price usage that arrived unpriced once a fallback refresh may have made its model priceable. */
+  function repriceUnpriced() {
+    if (!openrouter || !unpricedEvents.length) return;
+    const list = unpricedEvents.splice(0);
+    for (const ev of list) {
+      const s = store.get(ev.sessionId);
+      const m = ev.model ?? s?.model ?? null;
+      const pr = ev.provider ?? s?.provider ?? null;
+      if (m && openrouter.lookup(m, pr)) applyUsageEvent(ev); else unpricedEvents.push(ev);
+    }
+    statsMemo = { at: -Infinity, value: null };
+    flushDirty();
+  }
+  async function extrasTick() {
+    try {
+      if (openrouter && (pricer.unpricedModels().length || unpricedEvents.length)) {
+        const before = openrouter.status().fetchedAt;
+        await openrouter.refresh();
+        if (!closed && openrouter.status().fetchedAt !== before) repriceUnpriced();
+      }
+      if (providerStatus && !closed) {
+        for (const prov of ['anthropic', 'openai']) await providerStatus.maybeFetch(prov, errorCount(prov));
+      }
+    } catch { /* extras are best effort */ }
+  }
+  const networkTick = () => (closed ? Promise.resolve() : Promise.all([liveLimits ? liveLimits.pollAll() : null, extrasTick()]).then(() => {}, () => {}));
+  const firstNetworkPoll = !demo ? networkTick() : Promise.resolve();
   if (demoRun) {
     demoRun.start();
     tickOnce(false); // the opening scene's attention states are visible at once, not after the first timer tick
@@ -484,10 +767,28 @@ export async function startApp(opts = {}) {
     if (h !== lastHealth) { lastHealth = h; bus.emit('health', healthView()); }
     try {
       const l = api.limits();
-      const k = JSON.stringify({ ...l, generatedAt: 0 });
+      const k = limitsChangeKey(l);
       if (k !== lastLimits) { lastLimits = k; bus.emit('limits', l); }
+      limitAlerts.observe(l);
     } catch { /* limits are best-effort */ }
+    refreshInsightFlags();
   }, 5000));
+  // Network: one unref'd 60 s timer asks live-limits / extras whether a poll is due (they enforce 5 min / 24 h themselves).
+  if (!demo) timers.push(setInterval(() => { void networkTick(); }, 60_000));
+  // Conflicts expire and loops clear without any event: re-emit the sessions whose insight flags changed.
+  const flagMemo = new Map();
+  function refreshInsightFlags() {
+    try {
+      for (const s of store.list()) {
+        const f = insightFields(s.id);
+        const sig = Object.keys(f).length ? JSON.stringify(f) : '';
+        if ((flagMemo.get(s.id) ?? '') === sig) continue;
+        if (sig) flagMemo.set(s.id, sig); else flagMemo.delete(s.id);
+        dirty.add(s.id);
+      }
+      flushDirty();
+    } catch { /* best effort */ }
+  }
   // History: persisted every 10 minutes (skipped when unchanged) and once more on close.
   if (history) timers.push(setInterval(() => { if (!closed) saveHistory(); }, 600_000));
   for (const t of timers) t.unref?.();
@@ -495,6 +796,8 @@ export async function startApp(opts = {}) {
   return {
     port: server.port,
     demo,
+    /** Resolves when the first network poll round finished (tests; never rejects). */
+    livePoll: firstNetworkPoll,
     async close() {
       if (closed) return;
       closed = true;

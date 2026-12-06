@@ -23,15 +23,19 @@ characters and projects are shown by folder name unless the server runs with `--
 
 | Endpoint | Returns |
 | --- | --- |
-| `GET /api/snapshot` | `{generatedAt, demo, ready, sessions: Session[], totals, health}` |
-| `GET /api/stats` | `StatsPayload` (windows today/d7/d30, breakdowns, heatmap, streak, records, history) plus `generatedAt` |
+| `GET /api/snapshot` | `{generatedAt, demo, ready, sessions: Session[], conflicts: Conflict[], totals, health}` |
+| `GET /api/stats` | `StatsPayload` (windows today/d7/d30, breakdowns, heatmap, streak, records, history) plus `generatedAt` and `fallbackPriced: [{model, provider, source: "openrouter"}]` (models priced only by the OpenRouter fallback, never ones with a bundled price) |
 | `GET /api/limits` | `LimitsPayload`, below |
 | `GET /api/summary` | Small digest for menu-bar clients, below |
 | `GET /api/session?id=<id>` | `SessionDetail` for one session; **404** for an unknown or missing id |
-| `GET /api/health` | `{adapters: AdapterHealth[], progress, ready, demo, version, history, uptimeMs, showPaths, serverTime}`; `providerHealth` (7 days, `ProviderHealth[]`) is an additive field; `history` is `{state: "ok"|"off"}` or `{state: "unusable", reason, movedTo?, savingDisabled?}` when `~/.config/kulis/history.json` could not be read (it is moved aside to `history.json.bad-<ms>` before the first save, never overwritten) |
+| `GET /api/health` | `{adapters: AdapterHealth[], progress, ready, demo, version, history, uptimeMs, showPaths, serverTime}`; `providerHealth` (7 days, `ProviderHealth[]`) is an additive field; `live` is `{claude, codex}` with `{state: "ok"\|"off"\|"idle"\|"no-credentials"\|"backoff", lastOkAt: number\|null, failures: number, kind?: string}` per provider (the live plan-usage poll; never contains a token) and `network` is `{live, prices, status}` booleans, the resolved network switches (all `false` in demo); `claudeAuth` is `{enabled: boolean, source: "keychain"\|"file"\|null, tokenState: "valid"\|"expired"\|"refreshed"\|"refresh_failed"\|"write_failed"\|null, lastRefreshAt: number\|null, reason?: "disabled"\|"no_refresh_token"\|"refresh_token_expired"\|"invalid_grant"\|"backoff"\|"too_large"\|"write_retry", warning?: string}`, the state of the Claude Code login used for live limits and of its renewal (`enabled` is the resolved `network.claudeTokenRefresh` / `KULIS_CLAUDE_TOKEN_REFRESH` switch; `warning` is a fixed sentence present only while a renewed login could not be saved back; never contains a token; `{enabled: false, source: null, tokenState: null, lastRefreshAt: null}` in demo or when live limits are off); `history` is `{state: "ok"|"off"}` or `{state: "unusable", reason, movedTo?, savingDisabled?}` when `~/.config/kulis/history.json` could not be read (it is moved aside to `history.json.bad-<ms>` before the first save, never overwritten) |
 | `GET /api/models?window=today\|7d\|30d` | `{window, rows: ModelRow[], providers: ProviderHealth[]}`; an unknown or missing window means `7d`, and `window` echoes the one used (see Token speed, models and errors) |
 | `GET /api/context` | `{entries: [{match, provider?, window, source: "bundled"\|"user"}], warnings: string[]}`: the context-window table, user entries (`~/.config/kulis/context.json`, hand-edited, read-only) first |
-| `GET /api/pricing` | `{updated, providers, models, unpriced: [{model, provider, tokens}], warnings, overridePath}` |
+| `GET /api/pricing` | `{updated, providers, models, unpriced: [{model, provider, tokens}], fallback: {source: "openrouter", state, fetchedAt}\|null, warnings, overridePath}`; `fallback` describes the OpenRouter public-price fallback (`null` when switched off) |
+| `GET /api/projects?range=today\|7d\|30d\|all` | `{range, projects: ProjectRow[]}`: cost per git repository and branch (see Projects); an unknown or missing range means `7d` |
+| `GET /api/search?q=<text>&limit=<n>` | `{results: SearchResult[], truncated}`: full-text search over indexed transcript text (see Search). `q` must be 2..200 characters, otherwise **400**; `limit` is clamped to 1..50 |
+| `GET /api/replay?from=<ms>&to=<ms>&step=<ms>` | `{from, to, step, frames: ReplayFrame[]}`: reconstructed agent activity (see Replay). The span is clamped to 24 h, `step` to at least 5000 ms (and raised so a request never exceeds 720 frames); garbage parameters fall back to the last 24 h at 60 s |
+| `GET /api/provider-status` | `{anthropic?, openai?}`: public status-page summaries, see Provider status. `{}` until a provider error spike triggered a fetch |
 | `GET /api/events` | Server-Sent Events stream, described below |
 
 ### Session
@@ -65,6 +69,27 @@ the non-`input` kinds. Long-running tools (`Task`, `Agent`, `wait`, `sleep`, ...
 or `tool-quiet`. `inferredParent: true` also covers a session started from another agent's shell
 tool (`omp -p ...`): it is linked to the agent that ran the command. A parent with a running child is
 reported as `running`.
+
+### Conflicts and stuck loops (additive, optional)
+
+`Session` may also carry, only while true:
+
+```json
+{
+  "conflicts": [{"peer": "session id", "path": "~/proj/src/a.js", "lastTs": 0}],
+  "stuck": {"reason": "repeat|error|burn", "since": 0}
+}
+```
+
+* `conflicts`: another session edited the same absolute file within 10 minutes (Edit/Write/MultiEdit/apply_patch
+  style tool calls of the claude, codex and omp adapters, `tool.files`). A session never conflicts with itself;
+  subagents and parallel lanes count as different sessions. `path` is shortened like every path (`~`, or the folder
+  name unless `--show-paths`). Both sessions carry the entry. One notification (`kind: "alert"`) is sent per pair, file and 10 minute bucket.
+* `stuck`: `repeat` = the same tool call (name + normalised arguments) 4 or more times in a row; `error` = the same
+  error 3 or more times in a row; `burn` = at least 20 minutes of token-burning activity with no file edit, no new
+  kind of tool call and at least 15 calls. It clears when the behaviour changes (a different call, an edit, a new kind of
+  call) or the session ends. One notification per episode.
+* `Conflict` (snapshot field `conflicts`): `{a, b, path, lastTs}` with `a` and `b` session ids, the pairs still inside the 10 minute window.
 
 ### SessionDetail (`/api/session?id=`)
 
@@ -134,7 +159,9 @@ number of distinct days with data, including days kept only in the local history
       "id": "five_hour|seven_day|primary|secondary", "label": "5-hour",
       "usedPct": 0, "estimated": true, "resetsAt": 0, "windowMs": 18000000,
       "projection": {"pctPerHour": 0, "fullAt": 0},
-      "localUsd": 0
+      "localUsd": 0,
+      "source": "live|cached|estimated", "ageMs": 0,
+      "planning": {"remainingPct": 0, "projectedFullAt": 0, "resetsAt": 0, "exhaustsBeforeReset": false, "remainingUsd": 0, "typicalSessions": 0}
     }],
     "rates": [{"id": "rpm", "label": "Requests / min", "used": 0, "cap": 40, "windowMs": 60000}],
     "value": {"apiEquivalentUsd30d": 0, "planUsd": 100}
@@ -154,6 +181,73 @@ number of distinct days with data, including days kept only in the local history
 * `projection.fullAt` is when 100% would be reached at the pace of the last hour, `null` when not
   before the reset; `projection` itself is `null` without a calibration or pace.
 * `localUsd` is the API-equivalent USD of local usage counted toward this window.
+* `source` (per window): `live` = an official reading fetched with your own login less than 15 minutes ago; `cached` = an
+  official reading read from `~/.claude.json`, a Codex rollout, or a live reading older than 15 minutes; `estimated` =
+  calibrated from local usage (`estimated: true`). `ageMs` is the age of the reading the window is based on (`null` when
+  there is none). Both are additive: `usedPct`, `estimated` and the other fields keep their meaning. A window whose reading
+  is `live` still has `estimated: false`.
+* `planning` (per window, all values may be `null`): `remainingPct` = 100 - `usedPct`; `projectedFullAt` = when 100% would
+  be reached at the pace of the readings inside the current window instance (`null` with fewer than 2 points or a pace
+  that is not positive); `resetsAt` as above; `exhaustsBeforeReset` = whether `projectedFullAt` falls before the reset;
+  `remainingUsd` = `remainingPct` times the calibrated API-equivalent USD per percent (`null` while uncalibrated, never 0);
+  `typicalSessions` = `floor(remainingUsd / median cost of the last 20 priced sessions of that provider)`.
+* Limit notifications (`notify` frame, `kind: "alert"`): once per window instance at 80% and at 95%, and once when a window
+  that reached 80% or more resets. Estimated windows alert only when calibrated and say "estimated".
+
+### Projects (`/api/projects`)
+
+```json
+{
+  "range": "7d",
+  "projects": [{
+    "key": "acme-api#a1b2c3", "name": "acme-api", "usd": 12.34, "partial": false, "tokens": 0, "sessions": 0, "activeMs": 0, "lastTs": 0,
+    "branches": [{"branch": "main", "usd": 12.34, "partial": false, "tokens": 0, "sessions": 0, "activeMs": 0, "lastTs": 0}]
+  }]
+}
+```
+
+A project is the git top-level found by walking up from the session's working directory (a `.git` directory or a worktree
+`gitdir:` file), else the working directory itself; `key` is the folder name plus a short hash of the root path so two
+repositories with the same folder name stay apart (the absolute root is never sent). The branch comes from the transcript
+(Claude `gitBranch`, Codex session git info), else from the repository's `HEAD` (a detached HEAD shows as `@` plus 7 characters
+of the commit). `usd` is API-equivalent USD and `null` when no call in the row was priced (never 0); `partial: true` means some
+calls were priced and some not. `activeMs` sums gaps of at most 5 minutes between consecutive usage events of one session.
+Sorted by `usd` descending (`null` last). Persisted under the optional `stats.projects` of `history.json` (at most 64 cells per day).
+
+### Search (`/api/search`)
+
+`{results: [{sid, harness, project, ts, kind: "user"|"assistant"|"tool"|"file", snippet, ranges: [[start, end]]}], truncated}`.
+A case-insensitive AND of the whitespace-separated words in `q`, newest first, over redacted text of at most 400 characters per
+entry (user prompts, assistant text, tool names and summaries, edited file paths). `ranges` are character offsets of the matches inside
+`snippet`. The index lives in memory only (500 entries per session, 50 000 in total, oldest evicted first) and is rebuilt by the
+initial scan; a scan stops after a 150 ms budget and then reports `truncated: true`. Results link to a session by `sid`.
+
+### Replay (`/api/replay`)
+
+`frames` has one snapshot per `step` from `from` to `to`:
+
+```json
+{"t": 0, "agents": [{"sid": "session id", "harness": "claude", "active": true, "cat": "read|edit|shell|web|agent|other|think|user|idle|null"}],
+ "edges": [{"from": "session id", "to": "session id", "kind": "spawn|handoff"}],
+ "conflicts": [{"a": "session id", "b": "session id", "path": "~/proj/src/a.js"}]}
+```
+
+`active` is true while the agent was working at `t` (`cat` is the tool category of its latest activity, or `think`/`user`/`idle`). `edges` are spawn or handoff links seen around `t`; `conflicts` are same-file conflicts live at `t` (paths shortened).
+Reconstructed from a bounded in-memory ring (the last 24 h, at most 20 000 compact frames, rebuilt by the initial scan on every
+start and fed live afterwards; it is never persisted). Every response is built fresh, and reading it never changes live state.
+
+### Provider status (`/api/provider-status`)
+
+`{anthropic?: Status, openai?: Status}` with `Status = {indicator: "none"|"minor"|"major"|"critical", description, incidents: [{name, status, impact, updatedAt}], fetchedAt}`:
+the public statuspage.io summary of `status.anthropic.com` / `status.openai.com`, fetched only while that provider has 3 or more
+failed calls in the last 10 minutes (at most every 5 minutes, cached 15 minutes, hidden once older than an hour). Text is clipped to 200 characters and redacted.
+
+### history.json additions (optional, v stays 1)
+
+Older files load unchanged and an absent key loads as `null`. `net`: `{openrouter: {fetchedAt, prices: {modelId: {inPerM, outPerM, cacheReadPerM?}}}}`,
+only for models seen locally without a bundled price (at most 200; prices and timestamps only). `alerts`: the limit alert tracker (`{instances, current}`:
+window instance ids, the levels already notified, timestamps; at most 50 instances). `stats.projects`: the per-day project/branch cells above. Replay and search are
+never written.
 
 ### Summary (`/api/summary`)
 
@@ -168,7 +262,7 @@ number of distinct days with data, including days kept only in the local history
 
 `waiting` counts sessions whose attention kind is not `tool-quiet`. `attention` is ordered by
 `since`, oldest first. `limits` has one entry per window that has a `usedPct`; `id` is the provider id
-and `window` the window id from `LimitsPayload`.
+and `window` the window id from `LimitsPayload`; each entry may also carry `source` (`live|cached|estimated`).
 
 `cost.basis` is the honesty field. `billed` means a paid provider reported real spend.
 `notional` means the provider is free or flat-rate: `apiEquivalentUsd` is what the same tokens
@@ -198,7 +292,7 @@ data: {"v":1,"type":"patch","seq":7,"data":{"sessions":[...]}}
 | `hello` | `{apiVersion: 1, snapshot}` where `snapshot` has the same shape as `/api/snapshot` | Always first, immediately after connecting. |
 | `patch` | `{sessions: Session[]}` : full replacement objects for changed sessions, keyed by `id` | Whenever sessions change. Bursts are coalesced (about 250 ms) and de-duplicated per session id. |
 | `stats` | `StatsPayload` | About every 5 s, only when the numbers changed. |
-| `notify` | `{id, kind, title, body, level: "info"|"success"|"warn", native}` with `kind` = `finished`, `input`, `permission`, `stalled` or `batch` | When a root agent finishes or needs you (see `attention`). Subagent finishes are merged into one toast per burst (at most one per 5 s) and never go native; subagent attention is not notified. Over 3 native notifications per 10 s are folded into one `batch` item ("N agents finished" or "N agents need you"). A finish whose last stop reason was not a turn end is a `warn` "stopped mid-turn". Never sent before the first full scan completes. |
+| `notify` | `{id, kind, title, body, level: "info"|"success"|"warn", native}` with `kind` = `finished`, `input`, `permission`, `stalled`, `batch` or `alert` (limit thresholds, same-file conflicts, stuck loops) | When a root agent finishes or needs you (see `attention`). Subagent finishes are merged into one toast per burst (at most one per 5 s) and never go native; subagent attention is not notified. Over 3 native notifications per 10 s are folded into one `batch` item ("N agents finished" or "N agents need you"). A finish whose last stop reason was not a turn end is a `warn` "stopped mid-turn". Never sent before the first full scan completes. |
 | `health` | `AdapterHealth` payload as in `/api/health` | When adapter state or indexing progress changes. |
 | `limits` | `LimitsPayload` as in `/api/limits` | Right after `hello`, then when the payload changes (checked every 5 s). |
 

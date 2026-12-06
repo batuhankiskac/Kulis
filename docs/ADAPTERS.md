@@ -47,11 +47,12 @@ export default {
   agentId?,
   ts,                  // epoch milliseconds
   type,                // 'session'|'usage'|'tool'|'message'|'title'|'model'|'end'
-                       // |'progress'|'exit'|'spawn'|'limits' (optional, see below)
+                       // |'progress'|'exit'|'spawn'|'limits'|'tool_error' (optional, see below)
   cwd?, model?, provider?, title?,
   tokens?: {in, out, cacheRead, cacheWrite},
   reportedCost?,       // USD the harness itself recorded (counts as billed for paid providers only)
-  stopReason?, tool?: {name, summary}, text?,  // text is at most 160 chars
+  stopReason?, tool?: {name, summary, files?, sig?}, text?,  // text is at most 160 chars; see "Insight fields"
+  sig?, branch?,       // tool_error: fingerprint of the failed call's error; session events: git branch hint
   durationMs?, ttftMs?, speedBasis?,   // usage only: call timing, see "Speed and error fields"
   reasoningTokens?, errorStatus?, errorText?,  // usage only
   role?,               // 'user'|'assistant' on message events
@@ -74,6 +75,23 @@ Optional event types that sharpen the live view (emit them only when the format 
   spawner's cwd) as an inferred child. Only run-style invocations count (`omp -p`, `codex exec`, a prompt
   argument); lookups, quoted text and heredoc bodies do not.
 * `limits`: an official plan-usage reading (Codex `rate_limits`), consumed by `core/limits.js`.
+
+### Insight fields (optional): `tool.files`, `tool.sig`, `tool_error`, `branch`
+
+They feed same-file conflict detection, stuck-loop detection, the replay ring, search and the Projects view. Implemented for
+`claude`, `codex` and `omp` (via the helpers in `adapters/kit.js`); other adapters simply omit them. All are optional and a malformed
+input yields nothing (never throws); the store and stats ignore what they do not know.
+
+* `tool.files: string[]`: absolute paths a file-editing tool call touches, resolved against the session cwd. Claude `Edit`, `Write`,
+  `MultiEdit`, `NotebookEdit`; Codex `apply_patch` (from the `*** Update|Add|Delete File:` lines); omp `edit`, `write`, `str_replace*`.
+  Only edits belong here, not reads.
+* `tool.sig: string`: an 8-hex fingerprint of the tool name plus its normalised arguments (sorted keys, collapsed whitespace, ids and
+  timestamps stripped, input clipped to 2 KB), so the same call has the same `sig` whatever the key order. `kit.toolSig(name, args)`.
+* `tool_error` event: `{type: 'tool_error', sig}` (top-level `sig`) for a tool result that reports an error (Claude `tool_result` with
+  `is_error`, a failing Codex `function_call_output`, an omp `toolResult` with `isError`); `sig` is `kit.errorSig(name, errText)` (a hash of
+  the tool name and the first 200 characters of the normalised error). It changes no session status.
+* `branch: string` on `session` events: the git branch hint the transcript carries (Claude `gitBranch`, Codex `session_meta` git info).
+  Without it the Projects view reads the repository's `HEAD`.
 
 ### Speed and error fields (optional, `usage` events only)
 

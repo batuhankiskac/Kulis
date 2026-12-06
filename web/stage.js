@@ -32,7 +32,15 @@
 //    snapping positions when prefers-reduced-motion is set.
 //  - Layout targets are recomputed only when the session set changes (layoutDirty); per-frame
 //    work is easing + drawing only.
-import { hColor, hLabel, HARNESS_ORDER, shortModel, clip, fmtUsd, fmtAgo, isLiveMeasured } from './lib/format.js';
+//  - CONFLICTS: two sessions that edited the same file recently (session.conflicts[{peer,path,lastTs}], computed by
+//    the server) are joined by a red dashed line between their figures (conflictEdges(), drawn over the parent
+//    edges). The line is derived from the sessions each frame, so it disappears when the server clears the flag.
+//  - REPLAY: a scrubber over the last 24 h (frames from GET /api/replay, kept in createReplayState()). While replaying,
+//    the stage draws synthetic sessions built from the frame (replaySessions()), NOT the live map: `live` keeps
+//    receiving SSE updates untouched and `sessions` (what is drawn) is swapped, so replay never mutates live state.
+//    Entities and particles are reset on every live<->replay switch so no live bookkeeping (token baselines, queued
+//    effects) leaks across; 'Live' swaps the real map back.
+import { hColor, hLabel, HARNESS_ORDER, shortModel, clip, fmtUsd, fmtAgo, fmtDuration, isLiveMeasured } from './lib/format.js';
 import { attentionKind, attentionShort, attentionFor } from './lib/attention.js';
 import { NOTE_CATS, parseActivity, shortAction, storyEvents, createTicker, cardFor, shortTitle } from './lib/story.js';
 
@@ -359,14 +367,104 @@ export function groupText(label, w, font, measure) {
   return ellipsize(up, w, font, measure);
 }
 
-export function createStage({ canvas, tip, ticker: tickerEl, onSelect }) {
+// ---- conflicts and replay (pure; unit-tested in test/web-stage-replay.test.js) -------------------------------
+/** Normalise conflicts from the snapshot / replay frames ({a,b,...} objects or [a,b] pairs) into [{a,b,path?}]. */
+export function normConflicts(list) {
+  const out = [];
+  for (const c of Array.isArray(list) ? list : []) {
+    const a = Array.isArray(c) ? c[0] : c?.a, b = Array.isArray(c) ? c[1] : c?.b;
+    if (typeof a !== 'string' || typeof b !== 'string' || !a || !b || a === b) continue;
+    out.push({ a, b, path: typeof c?.path === 'string' ? c.path : undefined });
+  }
+  return out;
+}
+
+/**
+ * Pairs to join with a conflict line: [{a, b}], each unordered pair once, only when both ends exist in `nodesById`
+ * (a Map or a plain object keyed by session id). A session never conflicts with itself. Pure; never throws.
+ */
+export function conflictEdges(conflicts, nodesById) {
+  const has = nodesById instanceof Map ? (id) => nodesById.has(id) : (id) => !!nodesById && Object.prototype.hasOwnProperty.call(nodesById, id);
+  const seen = new Set();
+  const out = [];
+  for (const c of normConflicts(conflicts)) {
+    if (!has(c.a) || !has(c.b)) continue;
+    const key = c.a < c.b ? `${c.a}\u0000${c.b}` : `${c.b}\u0000${c.a}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ a: c.a, b: c.b });
+  }
+  return out;
+}
+
+/** Conflict pairs implied by live sessions' own `conflicts` lists ([{peer,...}]). */
+export function sessionConflicts(sessions) {
+  const out = [];
+  for (const s of sessions.values()) {
+    if (s.status === 'finished' || !Array.isArray(s.conflicts)) continue;
+    for (const c of s.conflicts) if (c && typeof c.peer === 'string') out.push({ a: s.id, b: c.peer, path: c.path });
+  }
+  return out;
+}
+
+/**
+ * Replay data holder. frames: server snapshots [{t, agents:[{sid,harness,active,cat}], edges:[{from,to,kind}], conflicts}] sorted by t.
+ * set(frames) stores a sorted deep COPY (callers keep their frames); at(t) returns the newest frame with frame.t <= t (or null before the
+ * first one), remembers t and flips `active` on; live() flips it off. Nothing here touches live session state.
+ */
+export function createReplayState() {
+  const r = {
+    active: false, t: null, frames: [],
+    set(frames) { r.frames = (Array.isArray(frames) ? frames : []).filter((f) => f && Number.isFinite(f.t)).map((f) => structuredClone(f)).sort((a, b) => a.t - b.t); return r; },
+    at(t) {
+      r.t = Number.isFinite(t) ? t : null; r.active = r.t !== null;
+      if (r.t === null) return null;
+      let lo = 0, hi = r.frames.length - 1, best = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (r.frames[mid].t <= r.t) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+      return best < 0 ? null : r.frames[best];
+    },
+    live() { r.active = false; r.t = null; return r; },
+  };
+  return r;
+}
+
+const CAT_TOOL = { read: 'Read', edit: 'Edit', shell: 'Bash', web: 'WebFetch', spawn: 'Task' };
+/**
+ * Synthetic session map for one replay frame, shaped like the live snapshot so the normal layout and figures draw it.
+ * `known` (the live map) only lends titles, models and start times so seats stay stable; nothing is written to it.
+ * Active agents are 'running', the rest 'idle' (finished agents are simply absent from the frame).
+ */
+export function replaySessions(frame, known = new Map()) {
+  const out = new Map();
+  const agents = Array.isArray(frame?.agents) ? frame.agents.filter((a) => a && typeof a.sid === 'string') : [];
+  const ids = new Set(agents.map((a) => a.sid));
+  const parent = new Map();
+  for (const e of Array.isArray(frame?.edges) ? frame.edges : []) if (e?.kind === 'spawn' && ids.has(e.from) && ids.has(e.to) && e.from !== e.to) parent.set(e.to, e.from);
+  for (const a of agents) {
+    const k = known.get(a.sid);
+    const pid = parent.get(a.sid) ?? (k?.parentId && ids.has(k.parentId) ? k.parentId : null);
+    const tool = CAT_TOOL[a.cat];
+    out.set(a.sid, {
+      id: a.sid, harness: a.harness ?? k?.harness ?? 'other', status: a.active ? 'running' : 'idle', parentId: pid,
+      title: k?.title ?? '', project: k?.project ?? '', model: k?.model, startedAt: k?.startedAt ?? 0, lastActivityAt: frame.t,
+      activity: a.active && tool ? [{ ts: frame.t, type: 'tool', text: tool }] : [], replayed: true,
+    });
+  }
+  return out;
+}
+
+export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = null, fetchJson = null, onSelect }) {
   const ctx = canvas.getContext('2d');
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let reduced = motion.matches;
   motion.addEventListener?.('change', (e) => { reduced = e.matches; });
 
   let W = 0, H = 0, dpr = 1, bg = null;
-  let sessions = new Map();
+  let sessions = new Map(); // what is DRAWN: the live map, or the synthetic map of the replay frame
+  let live = new Map(); // the real session map from SSE; never written to by replay
+  const replay = createReplayState();
+  let currentFrameConflicts = []; // conflicts of the frame being replayed
+  let replayNotes = []; // active agents of the current replay frame: one note each once the layout exists
   const ents = new Map();
   const particles = [];
   let groups = [];
@@ -575,14 +673,15 @@ export function createStage({ canvas, tip, ticker: tickerEl, onSelect }) {
    * stage is known, so a reconnect never replays a burst of hand-offs into the ticker.
    */
   function setSessions(map, { reset = false } = {}) {
-    sessions = map; layoutDirty = true;
+    live = map;
+    if (!replay.active) { sessions = map; layoutDirty = true; } // while replaying the live map is only remembered
     if (reset) {
       seen.clear();
       for (const s of map.values()) seen.set(s.id, storyEvents(undefined, s, { now: Infinity }).next);
     }
   }
 
-  const parentOf = (id) => sessions.get(id) ?? null;
+  const parentOf = (id) => live.get(id) ?? null;
 
   /** Call with sessions that just changed (patch) to turn activity into notes, glow and story events. */
   function noteChanged(list) {
@@ -590,6 +689,7 @@ export function createStage({ canvas, tip, ticker: tickerEl, onSelect }) {
     for (const s of list) {
       const { events, next } = storyEvents(seen.get(s.id), s, { now, parentOf });
       seen.set(s.id, next);
+      if (replay.active) continue; // keep the story baseline current, but draw nothing from live events while replaying
       for (const ev of events) {
         if (ticker.push(ev, now)) tickerDirty = true;
         if (ev.kind === 'spawn' || (ev.kind === 'finish' && ev.parent)) fxQueue.push({ ...ev, at: now });
@@ -645,6 +745,7 @@ export function createStage({ canvas, tip, ticker: tickerEl, onSelect }) {
   // ---- frame ----------------------------------------------------------------------------------
   function step(dt, now) {
     if (layoutDirty) computeLayout(now);
+    if (replayNotes.length) { for (const n of replayNotes) { const e = ents.get(n.sid); if (e) emitNote(e, n.cat); } replayNotes = []; }
     if (fxQueue.length) drainFx(now);
     if (tickerDirty) renderTicker();
     const snap = reduced;
@@ -808,7 +909,7 @@ export function createStage({ canvas, tip, ticker: tickerEl, onSelect }) {
   // why in their cue colour. Content comes from cardFor() each frame; no card for idle/finished agents.
   function stand(e) {
     const c = e.card;
-    if (!c || e.state !== 'active' || e.alpha < 0.1) return;
+    if (!c || e.state !== 'active' || e.alpha < 0.1 || replay.active) return; // replayed agents have no live action text
     const info = cardFor(e.s, Date.now());
     if (!info) return;
     const x = Math.round(e.x + c.dx), y = Math.round(e.y + c.dy);
@@ -921,6 +1022,32 @@ export function createStage({ canvas, tip, ticker: tickerEl, onSelect }) {
     tickerEl.replaceChildren(...rows);
   }
 
+  function drawConflicts(list, now) {
+    const pairs = conflictEdges(replay.active ? currentFrameConflicts : sessionConflicts(sessions), ents);
+    if (!pairs.length) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const { a, b } of pairs) {
+      const ea = ents.get(a), eb = ents.get(b);
+      if (!ea || !eb || ea.state !== 'active' || eb.state !== 'active') continue;
+      const al = Math.min(ea.alpha, eb.alpha);
+      if (al < 0.1) continue;
+      const x0 = ea.x, y0 = ea.y - 26 * ea.sc, x1 = eb.x, y1 = eb.y - 26 * eb.sc;
+      const cx = (x0 + x1) / 2, cy = Math.min(y0, y1) - 28 - Math.abs(x1 - x0) * 0.08;
+      ctx.strokeStyle = rgba('#ff6b7d', 0.85 * al); ctx.lineWidth = 2; ctx.shadowColor = '#ff6b7d'; ctx.shadowBlur = 8;
+      ctx.setLineDash([7, 5]); ctx.lineDashOffset = reduced ? 0 : -now / 40;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(cx, cy, x1, y1); ctx.stroke();
+      // tag at the middle of the curve (t = 0.5 on a quadratic: a quarter of each end plus half the control point)
+      const mx = x0 / 4 + cx / 2 + x1 / 4, my = y0 / 4 + cy / 2 + y1 / 4;
+      ctx.setLineDash([]); ctx.shadowBlur = 0;
+      ctx.font = `700 10px ${STAGE_FONT}`; const tw = ctx.measureText('SAME FILE').width + 12;
+      ctx.fillStyle = 'rgba(40,10,18,.92)'; ctx.fillRect(mx - tw / 2, my - 8, tw, 16);
+      ctx.strokeStyle = rgba('#ff6b7d', 0.8 * al); ctx.lineWidth = 1; ctx.strokeRect(mx - tw / 2 + 0.5, my - 7.5, tw - 1, 15);
+      ctx.fillStyle = '#ff9aa8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('SAME FILE', mx, my + 0.5);
+    }
+    ctx.restore();
+  }
+
   function draw(now) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
@@ -962,6 +1089,8 @@ export function createStage({ canvas, tip, ticker: tickerEl, onSelect }) {
       }
       ctx.restore();
     }
+    // conflict lines: two agents editing the same file. Red dashed, drawn over the (dim) parent edges so it reads at a glance.
+    drawConflicts(list, now);
     // group labels: text, run extents and band y come from layoutStage (a band reserved under each
     // tier, so they never collide with agents); text is pre-fitted to its run or empty (bar only).
     ctx.save(); ctx.textAlign = 'center'; ctx.font = `700 10.5px ${STAGE_FONT}`; ctx.globalAlpha = 0.85;
@@ -1081,11 +1210,86 @@ export function createStage({ canvas, tip, ticker: tickerEl, onSelect }) {
   canvas.addEventListener('mouseleave', () => { mouse = null; hover = null; tip.hidden = true; });
   canvas.addEventListener('click', () => { if (hover) onSelect?.(hover); });
 
+  // ---- replay scrubber -----------------------------------------------------------------------------
+  // A range input over [now-24h, now]; the right end is "Live". Frames (GET /api/replay, 2 min steps) are fetched once per
+  // scrub session and kept in `replay`; moving the slider only picks the newest frame at or before the chosen time.
+  const SPAN_MS = 24 * 3600 * 1000, REPLAY_STEP_MS = 120000, REPLAY_TTL_MS = 120000, SLIDER_MAX = 1000;
+  let replayLoadedAt = 0, replayGen = 0;
+  const ui = { range: null, label: null, live: null };
+
+  function resetEntities() { ents.clear(); particles.length = 0; fxQueue.length = 0; replayNotes = []; layoutDirty = true; }
+
+  function paintReplayUi(text) {
+    canvas.parentElement?.classList.toggle('replaying', replay.active);
+    if (ui.live) ui.live.classList.toggle('on', !replay.active);
+    if (ui.label) ui.label.textContent = text ?? (replay.active ? 'replay' : 'live');
+    if (!replay.active && ui.range) ui.range.value = String(SLIDER_MAX);
+    if (!running) draw(performance.now());
+  }
+
+  /** Back to real time: swap the live map in again; nothing from the replay survives. */
+  function goLive() {
+    replayGen++;
+    const was = replay.active;
+    replay.live(); currentFrameConflicts = [];
+    if (was) { sessions = live; resetEntities(); }
+    paintReplayUi('live');
+  }
+
+  function showFrame(t) {
+    const entering = !replay.active;
+    const f = replay.at(t);
+    if (entering) resetEntities();
+    currentFrameConflicts = f ? normConflicts(f.conflicts) : [];
+    sessions = f ? replaySessions(f, live) : new Map();
+    layoutDirty = true;
+    replayNotes = f ? (f.agents ?? []).filter((a) => a?.active && a.cat).map((a) => ({ sid: a.sid, cat: a.cat })) : [];
+    const ago = Math.max(0, Date.now() - t);
+    const clock = new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    paintReplayUi(`${fmtDuration(ago)} ago · ${clock}${f ? '' : ' · no data'}`);
+  }
+
+  async function ensureFrames() {
+    if (replay.frames.length && Date.now() - replayLoadedAt < REPLAY_TTL_MS) return true;
+    if (!fetchJson) return false;
+    const to = Date.now();
+    let d = null;
+    try { d = await fetchJson(`/api/replay?from=${to - SPAN_MS}&to=${to}&step=${REPLAY_STEP_MS}`); } catch { d = null; }
+    if (!d || !Array.isArray(d.frames)) return false;
+    replay.set(d.frames); replayLoadedAt = Date.now();
+    return true;
+  }
+
+  async function scrub(v) {
+    if (v >= SLIDER_MAX) { goLive(); return; }
+    const my = ++replayGen;
+    const t = Date.now() - (1 - v / SLIDER_MAX) * SPAN_MS;
+    if (ui.label && !replay.active) ui.label.textContent = 'loading…';
+    const ok = await ensureFrames();
+    if (my !== replayGen) return; // a newer scrub (or Live) superseded this one
+    if (!ok) { goLive(); if (ui.label) ui.label.textContent = 'replay unavailable'; return; }
+    showFrame(t);
+  }
+
+  if (replayEl) {
+    replayEl.replaceChildren();
+    const mk = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
+    ui.range = mk('input', 'replay-range'); ui.range.type = 'range'; ui.range.min = '0'; ui.range.max = String(SLIDER_MAX); ui.range.step = '1'; ui.range.value = String(SLIDER_MAX);
+    ui.range.setAttribute('aria-label', 'Replay the last 24 hours of agent activity');
+    ui.label = mk('span', 'replay-label', 'live');
+    ui.live = mk('button', 'icon-btn replay-live on', 'Live'); ui.live.type = 'button'; ui.live.title = 'Back to real time';
+    ui.range.addEventListener('input', () => scrub(Number(ui.range.value)));
+    ui.live.addEventListener('click', goLive);
+    replayEl.append(mk('span', 'replay-title', 'Replay · 24 h'), ui.range, ui.label, ui.live);
+  }
+
   new ResizeObserver(resize).observe(canvas.parentElement);
   resize();
 
   return {
     setSessions, noteChanged, start, stop, resize,
+    /** Replay controls (read-only for callers): whether the stage shows a past moment, and a way back to real time. */
+    replaying: () => replay.active, goLive,
     /** Last layoutStage() result (read-only; for debugging and visual checks). */
     layout: () => lastLayout,
     counts: () => ({ shown: [...ents.values()].filter((e) => e.state === 'active').length, hidden: hiddenCount }),

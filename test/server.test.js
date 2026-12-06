@@ -228,3 +228,9 @@ test('AC15 close() resolves and ends SSE clients', async () => {
   });
   assert.equal(got, 'closed');
 });
+
+test('A22 the base server (no optional api members) 404s the four feature routes', async () => {
+  for (const p of ['/api/projects?range=all', '/api/search?q=hello', '/api/replay?from=1&to=2&step=5000', '/api/provider-status']) {
+    assert.equal((await req(p)).status, 404, p);
+  }
+});

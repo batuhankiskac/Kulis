@@ -1,6 +1,6 @@
 // limits.js - pure helpers for the Limits view and the "closest limit" KPI (no DOM, tested from Node).
 // Invariant: every input field may be null or missing; functions return strings/objects, never throw.
-import { fmtDuration, fmtAgo } from './format.js';
+import { fmtDuration, fmtAgo, fmtUsd } from './format.js';
 
 const ok = (n) => typeof n === 'number' && Number.isFinite(n);
 export const clampPct = (p) => (ok(p) ? Math.max(0, Math.min(100, p)) : null);
@@ -90,4 +90,94 @@ export function mostUrgent(limits, now = Date.now()) {
     }
   }
   return best;
+}
+
+// ---- live / cached / estimated labelling, planning and the top-bar indicator ------------------------
+
+const SOURCE_WORD = { live: 'Live', cached: 'Cached', estimated: 'Estimated' };
+
+/** Where a window's percentage came from, with its age: 'Live · 2m ago', 'Cached · 3h ago', 'Estimated'. '' when unknown. */
+export function windowSourceText(w, now = Date.now()) {
+  const word = SOURCE_WORD[w?.source];
+  if (!word) return '';
+  if (!ok(w?.ageMs) || w.ageMs < 0) return word;
+  return `${word} · ${fmtAgo(now - w.ageMs, now)}`;
+}
+
+/** Plan fragments for the planning panel: [{key, label, text}] in display order; empty when there is nothing to say. */
+export function planningRows(planning, now = Date.now()) {
+  if (!planning || typeof planning !== 'object') return [];
+  const rows = [];
+  if (ok(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${Math.round(clampPct(planning.remainingPct))}% left` });
+  if (ok(planning.projectedFullAt)) {
+    const toFull = fmtDuration(Math.max(0, planning.projectedFullAt - now));
+    const text = planning.exhaustsBeforeReset === true ? `Full in ${toFull} at this pace, before the reset`
+      : planning.exhaustsBeforeReset === false ? `Full in ${toFull} at this pace, after the reset (safe)` : `Full in ${toFull} at this pace`;
+    rows.push({ key: 'pace', label: 'Pace', text });
+  } else if (ok(planning.remainingPct)) {
+    rows.push({ key: 'pace', label: 'Pace', text: planning.exhaustsBeforeReset === false ? 'Will not fill before it resets' : 'No pace yet' });
+  }
+  if (ok(planning.resetsAt)) rows.push({ key: 'reset', label: 'Reset', text: fmtReset(planning.resetsAt, now).replace(/^resets/, 'Resets').replace(/^reset time/, 'Reset time') });
+  if (ok(planning.remainingUsd)) rows.push({ key: 'usd', label: 'Budget left', text: `about ${fmtUsd(planning.remainingUsd)} API-equiv.` });
+  if (ok(planning.typicalSessions)) rows.push({ key: 'sessions', label: 'Typical sessions', text: `about ${Math.max(0, Math.floor(planning.typicalSessions))} typical session${Math.floor(planning.typicalSessions) === 1 ? '' : 's'}` });
+  return rows;
+}
+
+/** One-line form of planningRows (for tooltips and tests). '' when planning is missing. */
+export const planningText = (planning, now = Date.now()) => planningRows(planning, now).map((r) => r.text).join(' · ');
+
+function indicatorItems(summary) {
+  let items = Array.isArray(summary) ? summary : Array.isArray(summary?.limits) ? summary.limits : null;
+  if (!items && Array.isArray(summary?.providers)) items = summary.providers.flatMap((p) => (p.windows ?? []).map((w) => ({ ...w, label: `${p.label ?? p.id} · ${w.label ?? w.id}` })));
+  return items ?? [];
+}
+
+/** The fullest window of a limits summary: {pct, item} or null. Accepts the /api/summary list, {limits:[...]} or a /api/limits payload. */
+export function fullestWindow(summary) {
+  let best = null;
+  for (const it of indicatorItems(summary)) {
+    const pct = clampPct(it?.usedPct);
+    if (pct !== null && (!best || pct > best.pct)) best = { pct, item: it };
+  }
+  return best;
+}
+
+/**
+ * Compact top-bar indicator: the highest used percent and its level. ok (<80), warn (>=80, amber), crit (>=95, red).
+ * pct is 0 when nothing has a reading (callers hide the indicator via fullestWindow() === null).
+ */
+export function topIndicator(summary) {
+  const b = fullestWindow(summary);
+  const pct = b ? b.pct : 0;
+  return { pct, level: pct >= 95 ? 'crit' : pct >= 80 ? 'warn' : 'ok' };
+}
+
+/**
+ * One sentence about the Claude Code login Kulis uses for live Claude limits, from health.claudeAuth
+ * ({enabled, source, tokenState, lastRefreshAt, reason?, warning?}; never a token). Null when there is nothing
+ * worth saying (no login found, or a plainly valid one that Kulis never had to renew).
+ */
+export function claudeAuthText(a, now = Date.now()) {
+  if (!a || typeof a !== 'object') return null;
+  const where = a.source === 'keychain' ? 'the macOS Keychain' : a.source === 'file' ? '~/.claude/.credentials.json' : 'the Claude Code login';
+  const when = ok(a.lastRefreshAt) ? ` ${fmtAgo(a.lastRefreshAt, now)}` : '';
+  switch (a.tokenState) {
+    case 'refreshed':
+      return `Kulis renewed the expired Claude Code login${when} and saved it back to ${where}, the way the claude CLI does.`;
+    case 'write_failed':
+      return typeof a.warning === 'string' && a.warning
+        ? `Kulis renewed the Claude Code login${when} but could not save it to ${where}; it is used from memory for now. ${a.warning}.`
+        : `Kulis renewed the Claude Code login${when} but could not save it to ${where}; it is used from memory for now.`;
+    case 'refresh_failed':
+      return a.reason === 'invalid_grant'
+        ? 'The stored Claude Code login has expired and could not be renewed (the login was refused). Run /login in the claude CLI to sign in again.'
+        : 'The stored Claude Code login has expired; renewing it failed and Kulis will retry later.';
+    case 'expired':
+      if (!a.enabled) return 'The stored Claude Code login has expired and automatic renewal is off (network.claudeTokenRefresh / KULIS_CLAUDE_TOKEN_REFRESH), so live Claude limits pause until the claude CLI renews it.';
+      if (a.reason === 'refresh_token_expired' || a.reason === 'no_refresh_token') return 'The stored Claude Code login has expired and cannot be renewed. Run /login in the claude CLI to sign in again.';
+      if (a.reason === 'too_large') return 'The stored Claude Code login has expired; it is unusually large (over 256 KiB), so Kulis does not renew it. Running the claude CLI once renews it.';
+      return 'The stored Claude Code login has expired.';
+    default:
+      return null;
+  }
 }

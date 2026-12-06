@@ -17,6 +17,7 @@
     <nav class="tabs" id="tabs" aria-label="Views">
       <a href="#stage" data-view="stage">Stage</a>
       <a href="#sessions" data-view="sessions">Sessions</a>
+      <a href="#projects" data-view="projects">Projects</a>
       <a href="#limits" data-view="limits">Limits</a>
       <a href="#stats" data-view="stats">Stats</a>
       <a href="#models" data-view="models">Models</a>
@@ -24,7 +25,12 @@
       <a href="#health" data-view="health">Health</a>
     </nav>
     <div class="top-right">
-      <button class="icon-btn" id="sound-btn" type="button" title="Chime when an agent finishes (off by default)" aria-pressed="false">Finish chime</button>
+      <a class="top-limit" id="top-limit" href="#limits" hidden title="Closest usage limit"><i></i><b id="top-limit-pct">-</b><span id="top-limit-text"></span></a>
+      <div class="search" id="search-box">
+        <input type="search" id="search" placeholder="Search sessions..." autocomplete="off" spellcheck="false" aria-label="Search session transcripts" aria-controls="search-results" maxlength="200">
+        <div class="search-results" id="search-results" role="listbox" hidden></div>
+      </div>
+      <button class="icon-btn" id="sound-btn" type="button" title="Chime when an agent finishes (off by default)" aria-pressed="false" aria-label="Finish chime"><span class="lbl">Finish chime</span></button>
       <span class="live" id="live"><i></i><b id="live-text">connecting</b></span>
     </div>
   </header>
@@ -37,6 +43,7 @@
         <canvas id="stage" aria-label="Live orchestra of running agents"></canvas>
         <div class="hud hud-tl" id="hud-legend"></div>
         <div class="hud hud-strip" id="hud-strip">
+          <div class="replay" id="stage-replay"></div>
           <div class="ticker" id="stage-ticker" aria-label="Latest stage events"></div>
           <div class="burn" id="hud-burn"></div>
         </div>
@@ -48,6 +55,7 @@
       </div>
     </section>
     <section class="view" id="view-sessions" hidden></section>
+    <section class="view" id="view-projects" hidden></section>
     <section class="view" id="view-limits" hidden></section>
     <section class="view" id="view-stats" hidden></section>
     <section class="view" id="view-models" hidden></section>

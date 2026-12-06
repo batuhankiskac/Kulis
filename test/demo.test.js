@@ -117,3 +117,13 @@ test('AC14 live emissions are deterministic for a seed under a fixed clock', asy
   assert.ok(m >= 1);
   assert.deepEqual(a.slice(0, m), b.slice(0, m));
 });
+
+test('A24 existing demo history keeps working with the added tool fields (still serialisable, still 3-6 sidechains, no real paths)', () => {
+  const h = mk().history();
+  assert.doesNotThrow(() => JSON.stringify(h));
+  for (const [k, v] of walk(h)) if (k === 'files' && Array.isArray(v)) for (const f of v) assert.ok(typeof f === 'string' && f.startsWith('/') && !f.includes('/Use' + 'rs/'));
+  assert.equal(typeof mk().limits, 'function');
+  assert.equal(typeof mk().providerStatus, 'function');
+  assert.equal(typeof mk().openrouterPrices, 'function');
+  assert.equal(typeof mk().projectOf, 'function');
+});

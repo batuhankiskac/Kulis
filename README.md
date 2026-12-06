@@ -40,11 +40,27 @@ You just watch, which is half the fun.
 * **Notifications.** A native macOS notification plus an in-dashboard toast (and an optional
   chime) when an agent finishes or needs you. No startup flood, no duplicates, bursts are batched
   and subagent finishes are merged into one toast.
-* **Plan limits.** Claude 5-hour and weekly usage, estimated locally and calibrated against the
-  official reading Claude Code caches in `~/.claude.json` (marked as an estimate with the age of
-  that reading, plus a projection of when the window would fill at the recent pace); Codex plan
-  windows as of its last call; requests per minute for capped free providers such as NVIDIA NIM;
-  and what 30 days of subscription use would have cost at API prices against the plan price.
+* **Plan limits.** Claude 5-hour and weekly usage and the Codex plan windows, read **live** with your own
+  existing login (see Privacy for exactly what is fetched), or, when the live reading is unavailable or switched
+  off, from the cache Claude Code keeps in `~/.claude.json` / the rollout reading Codex wrote, or estimated locally
+  and calibrated against the last official reading. Every window is labelled **live**, **cached** or **estimated**
+  with the age of its reading. A planning panel shows the remaining percentage, when the window would fill at the
+  recent pace against its reset, what is left in API-equivalent USD and about how many typical sessions that is. A
+  compact indicator in the top bar turns amber at 80% and red at 95%, and a notification fires once per window when it
+  crosses 80% and 95% and when a window that was at 80% or more resets. Requests per minute for capped free providers
+  such as NVIDIA NIM, and what 30 days of subscription use would have cost at API prices against the plan price.
+* **Same-file conflicts.** When two different sessions (including subagents and parallel lanes) edit the same file
+  within 10 minutes, the sessions get a badge, a red dashed line joins the two agents on the stage and one
+  notification is sent per pair, file and window.
+* **Stuck loops.** A session that repeats the same tool call 4 times in a row, hits the same error 3 times in a row,
+  or burns tokens for 20 minutes without any edit or new kind of tool call is flagged with the reason and notified
+  once. Long runs of many different reads are not flagged.
+* **Projects.** The Projects tab breaks cost, tokens, sessions and active time down per git repository and per
+  branch for today, 7 days, 30 days or all history. Unpriced usage stays `unpriced`, never $0. Kept in the local
+  history file.
+* **Search and replay.** The search box in the header does full-text search over the prompts, replies, tool names and
+  file paths of the sessions Kulis has read (redacted, in memory only). A scrubber under the stage replays the last
+  24 hours of agent activity; the Live button returns to real time.
 * **Stats and records.** Today, 7 and 30 day totals, breakdowns by model, provider, project and
   harness, a weekday-by-hour heatmap, streaks and a trophy cabinet of fun records. Kept beyond the
   harnesses' own retention in a small local history file.
@@ -133,37 +149,88 @@ nothing are listed under **Needs pricing** on the Health page.
 
 ### Plan limits and plan prices
 
+Network features are configured in the same `limits.json` (bundled file, overridden key by key by
+`~/.config/kulis/limits.json`): `"live": false` or
+`"network": {"live": true, "prices": true, "status": true, "claudeTokenRefresh": true}`. All default to on; see Privacy
+for what each fetches and for the environment switches.
+
 `pricing/limits.json` holds plan prices (USD per month) keyed by the plan id the harness records
 (`default_claude_max_5x`, Codex `plus`, ...), request caps (`"perMinute": 40` for NVIDIA NIM) and
 which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Override or extend it in
 `~/.config/kulis/limits.json`. How the numbers are made:
 
-* **Claude** has no live local counter. Claude Code caches one official reading in `~/.claude.json`
-  and refreshes it rarely. Kulis reads only that reading and the plan tier from the file. Each new
-  reading calibrates "API-equivalent USD per 1%" from the local usage inside its window; the current
-  5-hour and weekly windows are then estimated from local usage and labelled as estimates with the
+* **Claude** has no live local counter. By default Kulis asks the plan-usage endpoint Claude Code's `/usage` uses
+  (with your own Claude Code login, see Privacy), at most every 5 minutes. When that is off or fails, it falls back
+  to the one official reading Claude Code caches in `~/.claude.json` (refreshed rarely; only that reading and the plan
+  tier are kept). Each new reading calibrates "API-equivalent USD per 1%" from the local usage inside its window; the
+  windows are then estimated from local usage between readings and labelled `live`, `cached` or `estimated` with the
   age of the reading. A reading whose window holds usage that is not on this disk (another machine,
   cloud sessions, deleted transcripts) is rejected instead of producing a wild number; the view
   then shows local USD only until a reading that this machine's transcripts cover arrives.
-* **Codex** writes the official plan windows into every rollout; they are shown as of the last call.
+* **Codex** writes the official plan windows into every rollout, and Kulis can also ask the usage endpoint the Codex
+  CLI uses for `/status`; the newest reading wins.
 * **Antigravity** keeps no local quota data, so it is listed as "no local limit data".
 
 ## Privacy and guarantees
 
-* **Read-only.** Kulis never writes to, locks or modifies anything inside an agent directory.
+* **Read-only, with one deliberate exception.** Kulis never writes to, locks or modifies anything inside an agent
+  directory, except that it may renew an expired Claude Code login and save it back where the CLI keeps it (see
+  "Claude login renewal" below; switch it off with `"network": {"claudeTokenRefresh": false}`).
   SQLite databases are opened read-only and only the usage tables are queried, through an explicit allowlist.
   From `~/.claude.json` only the cached plan-usage reading and the plan tier are kept; the rest of
   the file is discarded on read.
-* **One file of its own.** The only file Kulis writes is `~/.config/kulis/history.json` (mode
+* **One file of its own.** The only file of its own Kulis writes is `~/.config/kulis/history.json` (mode
   0600, atomic rename): daily usage aggregates, record summaries and the limits calibration, so stats
   survive harnesses pruning old transcripts. Per day and harness either the history or the live scan
   is used, never both, so nothing is counted twice. Demo mode never reads or writes it; delete the
   file to forget the history.
 * **Credentials are off limits.** Files such as `*.key`, `auth*`, `*oauth*`, `*credential*`,
   `*cache.json`, `whoami*`, `config*` and `.env*`, and any database table that looks like
-  auth, credentials, tokens or keys, are refused by a central denylist, and covered by tests.
-* **No outbound network and no telemetry.** The server makes no network calls, ever, and a test greps the sources to keep it that way.
-  The only child process is `osascript` for macOS notifications.
+  auth, credentials, tokens or keys, are refused by a central denylist, and covered by tests. The only exceptions
+  are two exact files, read only for live plan limits and only by name: `~/.claude/.credentials.json` (non-macOS) and
+  `~/.codex/auth.json`, plus one fixed macOS Keychain lookup (`security find-generic-password -s "Claude Code-credentials" -w`).
+  The Claude login (Keychain item or that one file) is also the only thing Kulis may write back, see below.
+* **No telemetry, and exactly these outbound requests.** Kulis never sends usage data, identifiers or anything about
+  your sessions anywhere. Every request is a plain HTTPS `GET` (the Claude token renewal is a `POST`) through one module
+  (`src/core/net.js`) that allows only the hosts below, refuses redirects, times out (10 s, 30 s for the renewal) and
+  caps the response size:
+
+  | Host | Credential | When | Why |
+  | --- | --- | --- | --- |
+  | `api.anthropic.com` | your Claude Code OAuth token (Keychain item `Claude Code-credentials` on macOS, otherwise `~/.claude/.credentials.json`) | at most every 5 minutes, with exponential backoff on errors | live 5-hour and weekly plan usage |
+  | `platform.claude.com` | the refresh token of that same Claude Code login, in the `POST` body | only when the stored access token has expired (or expires within 5 minutes); after a failure at most every 30 minutes doubling to 6 hours, and never again with a refresh token that was refused | renew the expired Claude Code login, exactly like the `claude` CLI does |
+  | `chatgpt.com` | your Codex login token and account id from `~/.codex/auth.json` | at most every 5 minutes, with exponential backoff | live Codex plan windows |
+  | `openrouter.ai` | none | at most once a day, and only when a model has no bundled price | public model prices, used only as a fallback and marked `openrouter` |
+  | `status.anthropic.com`, `status.openai.com` | none | only while that provider shows a spike of errors, at most every 5 minutes | public status page summary shown next to the errors |
+
+  The tokens are put only into the request header (or, for the renewal, the request body) of the calls above. They
+  are never stored by Kulis, never logged and never part of any API payload, notification, error message or
+  `history.json`. The Codex login is never refreshed: an expired Codex token is skipped and Kulis falls back to the
+  cached or estimated reading. Nothing is sent to OpenRouter or the status pages but the request itself. The
+  OpenRouter prices that matched models you actually use are cached in `history.json` (prices only).
+* **Claude login renewal.** If you use Claude in the desktop app, the `claude` CLI's own login (the one Kulis reads)
+  expires and nobody renews it. With your approval as the default, Kulis does what the CLI would do: when that access
+  token has expired (or expires within 5 minutes) and the stored refresh token is still valid, it asks
+  `platform.claude.com` for a new token and writes the result back to the same place, the Keychain item
+  `Claude Code-credentials` on macOS (through `security -i`, the secret on its standard input) or
+  `~/.claude/.credentials.json` elsewhere (atomic rewrite, mode 0600). Exactly like the Claude Code CLI, a Keychain
+  payload whose `security -i` line would exceed 4032 characters (that command's line buffer; logins often reach this
+  because of the stored MCP sign-ins) is instead passed hex-encoded as a command-line argument of
+  `security add-generic-password`, so for the short life of that process it is visible to local process listings. Every other field of the
+  stored login is kept as it was. Before the request and again before the write it re-reads the store; if the CLI
+  renewed the login meanwhile, Kulis uses that and writes nothing. A refused refresh token is not tried again until
+  the stored one changes. If the renewal worked but saving it did not, Kulis keeps the new login in memory for live
+  limits, retries the save, and the Health tab says so: the `claude` CLI may then report that you are logged out,
+  and `/login` fixes it. Off with `"network": {"claudeTokenRefresh": false}` or `KULIS_CLAUDE_TOKEN_REFRESH=0`; it is
+  also off whenever live limits are off and in `--demo`.
+* **Off switches.** Everything above is on by default and can be turned off: `"live": false` in
+  `~/.config/kulis/limits.json` (live plan limits only); `"network": {"live": false, "prices": false, "status": false}`
+  in the same file for each feature separately (the user file wins over the bundled one), plus
+  `"network": {"claudeTokenRefresh": false}` for the Claude login renewal; the environment variables
+  `KULIS_LIVE_LIMITS=0` (live plan limits, and with them the renewal), `KULIS_CLAUDE_TOKEN_REFRESH=0` (the renewal
+  only); `KULIS_NET=0` (master switch: no outbound request and no credential read or write at all); and `--demo`,
+  which makes no network calls, reads no credentials and no home directory. The Health tab shows which features are
+  on, whether the last live poll worked and the state of the Claude login (never the token itself).
 * **Loopback only.** The server binds `127.0.0.1`, rejects foreign `Host` and `Origin` headers
   (DNS-rebinding protection), allows only `GET` and `HEAD`, and sends a strict CSP.
 * **Redaction at the boundary.** Every string leaving the server has your home directory
@@ -262,8 +329,9 @@ no tokens; `dev_data` events have no session id), **Kiro** (no token data, sever
 
 Kulis v0.1. Several adapters are "from docs" and wait for a real machine to confirm them (see the table above and the TODO in
 [docs/ADAPTERS.md](docs/ADAPTERS.md)). Out of scope: controlling agents, remote or multi-machine access, authentication,
-a database of its own (the history file holds daily aggregates only), and fetching live prices or
-plan usage from the network.
+a database of its own (the history file holds daily aggregates only), storing login tokens of its own, refreshing any
+login other than the expired Claude Code one described under Privacy, and any network use beyond the hosts listed
+there.
 
 ## License
 

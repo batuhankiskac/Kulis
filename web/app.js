@@ -14,11 +14,13 @@ import { createRecordsView } from './views/records.js';
 import { createModelsView } from './views/models.js';
 import { createHealthView } from './views/health.js';
 import { createLimitsView } from './views/limits.js';
+import { createProjectsView } from './views/projects.js';
 import { countNeedingUser } from './lib/attention.js';
-import { mostUrgent, fmtReset } from './lib/limits.js';
+import { mostUrgent, fmtReset, fullestWindow, topIndicator } from './lib/limits.js';
+import { highlight, debounce, KIND_LABEL } from './lib/search.js';
 import { initToasts, toast } from './lib/toast.js';
 import { soundEnabled, setSound, chime } from './lib/sound.js';
-import { fmtUsd, fmtTokens, hColor, hLabel, HARNESS_ORDER, learnHarnesses, liveDecodeTps } from './lib/format.js';
+import { fmtUsd, fmtTokens, fmtAgo, hColor, hLabel, HARNESS_ORDER, learnHarnesses, liveDecodeTps } from './lib/format.js';
 import { el } from './lib/charts.js';
 import { NOTE_CATS, NOTE_ORDER } from './lib/story.js';
 
@@ -28,21 +30,22 @@ const $ = (id) => document.getElementById(id);
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 void reducedMotion; // stage.js reads the media query itself ('prefers-reduced-motion')
 
-const state = { sessions: new Map(), stats: null, health: null, providers: null, models30: null, pricing: null, limits: null, limitsLoaded: false, demo: false, connected: false };
+const state = { sessions: new Map(), stats: null, health: null, providers: null, models30: null, pricing: null, providerStatus: null, limits: null, limitsLoaded: false, demo: false, connected: false };
 let view = 'stage';
 
 // ---- views ------------------------------------------------------------------------------------
 initToasts($('toasts'));
 const drawer = createDrawer($('drawer'), { getSession: (id) => state.sessions.get(id), select: (id) => drawer.open(id) });
 const select = (id) => drawer.open(id);
-const stage = createStage({ canvas: $('stage'), tip: $('stage-tip'), ticker: $('stage-ticker'), onSelect: select });
+const stage = createStage({ canvas: $('stage'), tip: $('stage-tip'), ticker: $('stage-ticker'), replay: $('stage-replay'), fetchJson: getJson, onSelect: select });
 // ?debug exposes the stage (read-only layout boxes) for visual checks from the devtools console.
 if (new URLSearchParams(location.search).has('debug')) window.kulisStage = stage;
 const views = {
   sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions }),
+  projects: createProjectsView($('view-projects'), { fetchJson: getJson }),
   limits: createLimitsView($('view-limits')),
   stats: createStatsView($('view-stats')),
-  models: createModelsView($('view-models'), { fetchJson: getJson }),
+  models: createModelsView($('view-models'), { fetchJson: getJson, fetchStatus: () => getJson('/api/provider-status') }),
   records: createRecordsView($('view-records')),
   health: createHealthView($('view-health')),
 };
@@ -95,7 +98,7 @@ function renderKpis() {
   const today = state.stats?.windows?.today;
   kpiEls.run.b.textContent = String(running); kpiEls.run.s.textContent = `${total} sessions known`; kpiEls.run.d.classList.toggle('live-k', running > 0);
   kpiEls.wait.b.textContent = String(waiting); kpiEls.wait.s.textContent = waiting ? 'need a reply or approval' : 'nothing is waiting'; kpiEls.wait.d.classList.toggle('needs-k', waiting > 0);
-  renderLimitKpi();
+  renderLimitKpi(); renderTopLimit();
   kpiEls.burn.b.textContent = fmtUsd(b.api); kpiEls.burn.s.textContent = `API-equiv. · billed ${fmtUsd(b.billed)}/min`;
   kpiEls.tps.b.textContent = fmtTokens(Math.round(decode ?? b.tps)); kpiEls.tps.s.textContent = decode !== null ? 'decode tok/s, measured' : 'in + out, last 30 s';
   kpiEls.tok.b.textContent = today ? fmtTokens(tokensOf(today)) : '-'; kpiEls.tok.s.textContent = 'all harnesses';
@@ -112,6 +115,21 @@ function renderLimitKpi() {
   k.b.textContent = `${u.window.estimated ? '~' : ''}${Math.round(u.pct)}%`;
   k.s.textContent = `${u.provider.label ?? u.provider.id} ${u.window.label ?? ''} · ${fmtReset(u.window.resetsAt, now)}`;
   k.d.className = `kpi lim-k lv-${u.level}`;
+}
+
+// Compact limit gauge in the top bar, on every view: the fullest window, amber from 80%, red from 95%.
+// Hidden when no provider reports a reading. Same data as the KPI above, just always in sight.
+function renderTopLimit() {
+  const a = $('top-limit');
+  const best = fullestWindow(state.limits);
+  a.hidden = !best;
+  if (!best) return;
+  const ind = topIndicator(state.limits);
+  const w = best.item;
+  $('top-limit-pct').textContent = `${w.estimated ? '~' : ''}${Math.round(ind.pct)}%`;
+  $('top-limit-text').textContent = String(w.label ?? '').replace(/\s*·\s*/, ' ');
+  a.className = `top-limit lvl-${ind.level}`;
+  a.title = `Closest limit: ${w.label ?? ''} at ${Math.round(ind.pct)}%${w.estimated ? ' (estimated)' : ''} · ${fmtReset(w.resetsAt, Date.now())}`;
 }
 
 let hudSig = '';
@@ -141,7 +159,7 @@ function renderHud() {
     hb.querySelector('.chip-notional-text')?.style.setProperty('color', 'var(--warn)');
     hb.children[1]?.querySelector('b')?.style.setProperty('color', 'var(--ok)');
   }
-  $('hud-empty').hidden = live > 0;
+  $('hud-empty').hidden = live > 0 || stage.replaying(); // a replayed past moment is not 'quiet'
 }
 
 // ---- rendering ----------------------------------------------------------------------------------------
@@ -159,23 +177,25 @@ function renderNow() {
   renderKpis();
   if (view === 'stage') renderHud();
   else if (view === 'sessions') views.sessions.update();
-  else if (view === 'limits') views.limits.update({ limits: state.limits, loaded: state.limitsLoaded });
+  else if (view === 'projects') views.projects.update();
+  else if (view === 'limits') views.limits.update({ limits: state.limits, loaded: state.limitsLoaded, health: state.health });
   else if (view === 'stats') views.stats.update(state.stats, state.models30);
   else if (view === 'models') views.models.update();
   else if (view === 'records') views.records.update(state.stats);
-  else if (view === 'health') views.health.update({ health: state.health, pricing: state.pricing, providers: state.providers });
+  else if (view === 'health') views.health.update({ health: state.health, pricing: state.pricing, providers: state.providers, status: state.providerStatus });
   drawer.update();
 }
 
 function route() {
   const v = (location.hash || '#stage').slice(1);
-  view = ['stage', 'sessions', 'limits', 'stats', 'models', 'records', 'health'].includes(v) ? v : 'stage';
+  view = ['stage', 'sessions', 'projects', 'limits', 'stats', 'models', 'records', 'health'].includes(v) ? v : 'stage';
   for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.view === view);
   for (const s of document.querySelectorAll('.view')) s.hidden = s.id !== `view-${view}`;
   if (view === 'stage') { stage.resize(); stage.start(); } else stage.stop();
   if (view === 'health') refreshProviders();
   if (view === 'stats') refreshModels30();
   if (view === 'models') views.models.show(); else views.models.hide();
+  if (view === 'projects') views.projects.show(); else views.projects.hide();
   dirtyViews = true; renderNow();
 }
 window.addEventListener('hashchange', route);
@@ -187,7 +207,10 @@ async function getJson(path) {
 async function refreshStats() { const s = await getJson('/api/stats'); if (s) { state.stats = s; scheduleRender(); } }
 // One-shot (route entry / SSE connect), never on a timer: feeds the cache-savings line of the stats view.
 async function refreshModels30() { const m = await getJson('/api/models?window=30d'); if (m) { state.models30 = m; scheduleRender(); } }
-async function refreshProviders() { const h = await getJson('/api/health'); if (h && Array.isArray(h.providerHealth)) { state.providers = h.providerHealth; scheduleRender(); } }
+async function refreshProviders() {
+  const h = await getJson('/api/health'); if (h && Array.isArray(h.providerHealth)) { state.providers = h.providerHealth; scheduleRender(); }
+  const st = await getJson('/api/provider-status'); if (st && typeof st === 'object') { state.providerStatus = st; scheduleRender(); } // best-effort: absent on older servers
+}
 async function refreshLimits() { const l = await getJson('/api/limits'); state.limitsLoaded = true; if (l && Array.isArray(l.providers)) state.limits = l; scheduleRender(); }
 async function refreshPricing() { const p = await getJson('/api/pricing'); if (p) { state.pricing = p; scheduleRender(); } }
 
@@ -231,6 +254,46 @@ function connect() {
     scheduleRender();
   };
 }
+
+// ---- session search (top bar) -----------------------------------------------------------------------------
+// Server-side full-text search over the transcripts the adapters already read (GET /api/search?q=, redacted there).
+// Snippets reach the DOM only through highlight(), which escapes everything; a click opens the session drawer.
+const searchEl = $('search'), resultsEl = $('search-results');
+let searchGen = 0;
+const closeResults = () => { resultsEl.hidden = true; resultsEl.replaceChildren(); };
+function paintResults(d, q) {
+  resultsEl.replaceChildren();
+  if (!d || !Array.isArray(d.results)) { resultsEl.append(el('div', 'search-none', 'Search is not available on this server.')); resultsEl.hidden = false; return; }
+  if (!d.results.length) { resultsEl.append(el('div', 'search-none', `No matches for “${q}”.`)); resultsEl.hidden = false; return; }
+  const now = Date.now();
+  for (const r of d.results.slice(0, 50)) {
+    const b = el('button', 'search-hit'); b.type = 'button'; b.setAttribute('role', 'option');
+    const meta = el('span', 'search-meta');
+    meta.append(el('b', '', hLabel(r.harness)), el('span', '', KIND_LABEL[r.kind] ?? String(r.kind ?? '')), el('span', '', r.project ?? ''), el('small', '', Number.isFinite(r.ts) ? fmtAgo(r.ts, now) : ''));
+    const snip = el('span', 'search-snip'); snip.innerHTML = highlight(r.snippet, r.ranges); // escaped by highlight()
+    b.append(meta, snip);
+    b.addEventListener('click', () => { closeResults(); select(r.sid); });
+    resultsEl.append(b);
+  }
+  if (d.truncated) resultsEl.append(el('div', 'search-none', 'More matches exist: refine the query.'));
+  resultsEl.hidden = false;
+}
+const runSearch = debounce(async () => {
+  const q = searchEl.value.trim();
+  const my = ++searchGen;
+  if (q.length < 2) { closeResults(); return; }
+  const d = await getJson(`/api/search?q=${encodeURIComponent(q.slice(0, 200))}`);
+  if (my === searchGen) paintResults(d, q);
+}, 250);
+searchEl.addEventListener('input', runSearch);
+searchEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') { searchEl.value = ''; searchGen++; closeResults(); searchEl.blur(); } if (e.key === 'ArrowDown') resultsEl.querySelector('.search-hit')?.focus(); });
+resultsEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeResults(); searchEl.focus(); }
+  const hits = [...resultsEl.querySelectorAll('.search-hit')], i = hits.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' && i >= 0) { e.preventDefault(); hits[Math.min(hits.length - 1, i + 1)]?.focus(); }
+  if (e.key === 'ArrowUp' && i >= 0) { e.preventDefault(); (i === 0 ? searchEl : hits[i - 1]).focus(); }
+});
+document.addEventListener('click', (e) => { if (!$('search-box').contains(e.target)) closeResults(); });
 
 // ---- sound toggle ---------------------------------------------------------------------------------------
 const soundBtn = $('sound-btn');

@@ -117,3 +117,33 @@ test('demo: limits, summary with every attention kind, session detail and stats 
     await app.close();
   }
 });
+
+test('A22/A24 demo limits carry source, ageMs and planning; health carries live and network without tokens', { timeout: 30_000 }, async () => {
+  const home = path.join(os.tmpdir(), `kulis-api-demo-feat-${process.pid}`);
+  const app = await startApp({ home, port: 0, demo: true, notify: false });
+  try {
+    const lim = JSON.parse((await get(app.port, '/api/limits')).body);
+    const wins = lim.providers.flatMap((p) => p.windows ?? []);
+    assert.ok(wins.length >= 3);
+    for (const w of wins) {
+      assert.ok(['live', 'cached', 'estimated'].includes(w.source), `source ${w.source}`);
+      assert.ok(w.ageMs === null || typeof w.ageMs === 'number');
+      assert.equal(typeof w.planning, 'object');
+      assert.ok('remainingPct' in w.planning && 'projectedFullAt' in w.planning && 'exhaustsBeforeReset' in w.planning);
+      assert.ok('usedPct' in w && 'resetsAt' in w, 'existing window fields keep their names');
+      if (w.estimated) assert.equal(w.source, 'estimated');
+    }
+    const sum = JSON.parse((await get(app.port, '/api/summary')).body);
+    assert.deepEqual(Object.keys(sum).sort(), ['attention', 'limits', 'running', 'today', 'waiting'], 'summary keeps its top-level fields');
+    for (const l of sum.limits) assert.ok(!('source' in l) || typeof l.source === 'string');
+    const h = JSON.parse((await get(app.port, '/api/health')).body);
+    assert.deepEqual(h.network, { live: false, prices: false, status: false });
+    assert.ok(h.live && typeof h.live === 'object');
+    for (const p of ['claude', 'codex']) {
+      assert.ok(h.live[p] && typeof h.live[p].state === 'string', `live.${p}.state`);
+      assert.ok(!/token|bearer|authorization/i.test(JSON.stringify(h.live[p])));
+    }
+  } finally {
+    await app.close();
+  }
+});

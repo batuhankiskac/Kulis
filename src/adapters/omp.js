@@ -32,9 +32,13 @@
  *    safe.guardTable/safeColumns/safeSelect and touches model_usage ONLY. auth_* tables are never
  *    queried. Its events use the pseudo-session id '@omp-db' (harness omp) with type 'model'; the
  *    core/store may treat that id as an internal marker. A missing/corrupt db leaves the adapter JSONL-only.
+ * - Tool fingerprints: toolCall blocks carry tool.sig (kit.toolSig) and, for edit/write/str_replace*, tool.files
+ *    (absolute, resolved against the session header cwd). A toolResult message with isError emits 'tool_error'
+ *    {sig} (tool name from toolName or a bounded toolCallId->name map in fileState).
  * Side effects: readdir/stat in discover only.
  */
 import path from 'node:path';
+import { toolSig, errorSig, filesFromToolInput } from './kit.js';
 import { sanitizeError } from '../core/perf.js';
 import { clip, toMs, cutoffMs, walkFiles, dirExists, guardTable, safeColumns, safeSelect, safeCount, safeCost, isBusyError, spawnedHarnesses } from './safe.js';
 
@@ -192,6 +196,7 @@ const adapter = {
         switch (o.type) {
           case 'session': {
             if (!st.firstTs) st.firstTs = ts;
+            if (typeof o.cwd === 'string' && o.cwd) st.cwd = o.cwd;
             events.push({ ...base, key: `${ID}:${sid}:session`, type: 'session', ts: st.firstTs, ...(typeof o.cwd === 'string' ? { cwd: o.cwd } : {}) });
             break;
           }
@@ -253,7 +258,14 @@ const adapter = {
                 if (!b || typeof b !== 'object') continue;
                 if ((b.type === 'toolCall' || b.type === 'tool_use' || b.type === 'tool_call') && typeof b.name === 'string') {
                   const tid = b.id || `${idk}:${b.name}`;
-                  events.push({ ...base, key: `${ID}:${sid}:tool:${tid}`, type: 'tool', ...(typeof b.id === 'string' && b.id ? { callId: b.id } : {}), tool: { name: b.name, summary: argSummary(b.arguments ?? b.input) } });
+                  const targs = b.arguments ?? b.input;
+                  const files = filesFromToolInput(b.name, targs, st.cwd);
+                  if (typeof b.id === 'string' && b.id) {
+                    const names = (st.callNames = st.callNames || new Map());
+                    names.set(b.id, b.name);
+                    if (names.size > 256) names.delete(names.keys().next().value);
+                  }
+                  events.push({ ...base, key: `${ID}:${sid}:tool:${tid}`, type: 'tool', ...(typeof b.id === 'string' && b.id ? { callId: b.id } : {}), tool: { name: b.name, summary: argSummary(targs), ...(files.length ? { files } : {}), sig: toolSig(b.name, targs) } });
                   // `omp -p ...` started from the shell tool becomes an unrelated top-level session on disk:
                   // a spawn event lets the store adopt it as this session's child.
                   const args = b.arguments ?? b.input;
@@ -273,6 +285,12 @@ const adapter = {
             else if (m.role === 'toolResult') {
               // No visible activity, but it proves the tool ran: clears the pending-tool state and counts as life.
               events.push({ ...base, key: `${ID}:${sid}:res:${idk}`, type: 'progress', ...(typeof m.toolCallId === 'string' && m.toolCallId ? { callId: m.toolCallId } : {}) });
+              if (m.isError === true) {
+                const tn = (typeof m.toolName === 'string' && m.toolName) || (typeof m.toolCallId === 'string' && st.callNames && st.callNames.get(m.toolCallId)) || '';
+                const c = m.content;
+                const et = typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (x && typeof x.text === 'string' ? x.text : '')).join(' ') : '';
+                events.push({ ...base, key: `${ID}:${sid}:err:${idk}`, type: 'tool_error', ...(typeof m.toolCallId === 'string' && m.toolCallId ? { callId: m.toolCallId } : {}), sig: errorSig(tn, et) });
+              }
             }
             break;
           }

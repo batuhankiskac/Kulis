@@ -45,6 +45,19 @@
  *    Archive: exportArchive() adds optional `models` {'YYYY-MM-DD': {'harness|provider|model': compact cell}},
  *    <= 64 cells per day, lastErrorText re-sanitised, numbers and model names only; loadArchive() tolerates a
  *    missing or corrupt `models` (then those days simply have no model rows). The prefill histogram is not persisted.
+ *  - PROJECT CELLS (cost per repo and branch; feed projects()): one cell per (day, harness, projectKey, branch),
+ *    maintained by addUsage ONLY when u.projectKey is given, with the same replace-by-key reversal as buckets, and
+ *    the same archive-vs-live decision per (day, harness) as model cells (never added together).
+ *    A cell counts pricedCalls/unpricedCalls separately: usd is null when no call was priced (unpriced is null,
+ *    never $0) and `partial` is true when both kinds exist. `sessions` is a live Set (archived as a count; counts from
+ *    archive cells and live sets are summed, so a session spanning archived days is counted per day). activeMs sums gaps
+ *    <= 5 min between one session's consecutive usage events, counted once per new key (a re-ingested key or an
+ *    out-of-order event adds nothing: activeMs is a best-effort lower bound, not subtractable).
+ *    projects(range, at) -> [{key,name,usd|null,partial,tokens,sessions,activeMs,lastTs,branches:[{branch,usd,partial,
+ *    tokens,sessions,activeMs,lastTs}]}], range today|7d|30d|all, sorted by usd desc (null last) then tokens.
+ *    Archive: exportArchive() adds optional `projects` {'YYYY-MM-DD': {'harness|projectKey|branch': {pk,br,nm,t,u,pc,uc,s,a,lt}}},
+ *    <= 64 cells per day (overflow folded into per-harness 'other' cells); loadArchive() tolerates a missing or corrupt
+ *    `projects`. Only keys, names and numbers are stored; absolute project roots never reach this module.
  *  - Pure in-memory; no I/O.
  */
 
@@ -71,6 +84,10 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   const mcells = new Map();
   const calls = new Map();
   const sessions = new Map();
+  /** @type {Map<string, object>} live project cells, key day|harness|projectKey|branch */
+  const pcells = new Map();
+  /** Per session: last usage ts seen (for activeMs gaps). Bounded by trimming oldest when large. */
+  const lastUsageTs = new Map();
   /** @type {Map<string, {day:number, harness:string, calls:number, tokens:number, roots:number, agents:number, buckets:object[]}>} */
   let archive = new Map();
   let archiveRecords = {};
@@ -157,6 +174,46 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
   }
 
+  const PROJECT_IDLE_GAP = 5 * MIN;
+  const MAX_LAST_USAGE = 20000;
+  const pcKey = (r) => `${r.day}|${r.harness}|${r.projectKey}|${r.branch}`;
+
+  function projectAdd(rec, sign) {
+    if (!rec.projectKey) return;
+    const ck = pcKey(rec);
+    let c = pcells.get(ck);
+    if (!c) {
+      c = { day: rec.day, harness: rec.harness, pk: rec.projectKey, name: rec.projectName, branch: rec.branch, tokens: 0, api: 0, priced: 0, unpriced: 0, calls: 0, activeMs: 0, lastTs: 0, sess: new Set() };
+      pcells.set(ck, c);
+    }
+    c.calls += sign;
+    c.tokens += sign * (rec.in + rec.out + rec.cacheRead + rec.cacheWrite);
+    c.api += sign * rec.api;
+    if (rec.apiEquivalentUsd !== null) c.priced += sign;
+    else c.unpriced += sign;
+    if (sign > 0) {
+      if (rec.ts > c.lastTs) c.lastTs = rec.ts;
+      if (rec.sessionId) c.sess.add(rec.sessionId);
+    }
+    if (c.calls <= 0) pcells.delete(ck);
+  }
+
+  /** activeMs: credit the gap since the session's previous usage event (once per new key). */
+  function projectActive(rec) {
+    if (!rec.projectKey || !rec.sessionId) return;
+    const prev = lastUsageTs.get(rec.sessionId);
+    if (prev === undefined || rec.ts > prev) {
+      lastUsageTs.delete(rec.sessionId);
+      lastUsageTs.set(rec.sessionId, rec.ts);
+      if (lastUsageTs.size > MAX_LAST_USAGE) lastUsageTs.delete(lastUsageTs.keys().next().value);
+    }
+    if (prev === undefined || rec.ts <= prev) return;
+    const gap = rec.ts - prev;
+    if (gap > PROJECT_IDLE_GAP) return;
+    const c = pcells.get(pcKey(rec));
+    if (c) c.activeMs += gap;
+  }
+
   function addUsage(u) {
     if (!u || !Number.isFinite(u.ts)) return;
     const key = u.key ?? `anon:${anon++}`;
@@ -178,7 +235,12 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       billed: Number.isFinite(u.billedUsd) ? u.billedUsd : 0,
       apiEquivalentUsd: Number.isFinite(u.apiEquivalentUsd) ? u.apiEquivalentUsd : null,
       cacheSaved: Number.isFinite(u.cacheSavedUsd) ? u.cacheSavedUsd : null,
+      projectKey: typeof u.projectKey === 'string' && u.projectKey ? u.projectKey.slice(0, 200) : null,
+      projectName: typeof u.projectName === 'string' && u.projectName ? u.projectName.slice(0, 200) : null,
+      branch: typeof u.branch === 'string' && u.branch ? u.branch.slice(0, 200) : '(unknown)',
+      sessionId: typeof u.sessionId === 'string' && u.sessionId ? u.sessionId : null,
     };
+    if (rec.projectKey && !rec.projectName) rec.projectName = rec.projectKey;
     const sp = callSpeed({ tokens: t, durationMs: u.durationMs, ttftMs: u.ttftMs, speedBasis: u.speedBasis, stopReason: u.stopReason, errorStatus: u.errorStatus });
     rec.basis = sp ? sp.basis : null;
     rec.tpsBin = sp ? binOf('tps', sp.tps) : null;
@@ -191,6 +253,10 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     calls.set(key, rec);
     bucketAdd(rec, 1);
     cellAdd(rec, 1);
+    // Add before removing the old record so a same-cell re-add keeps its activeMs and session set.
+    projectAdd(rec, 1);
+    if (old) projectAdd(old, -1);
+    if (!old) projectActive(rec);
     if (old && old.err) recomputeLastError(cellKey(old));
     version++;
   }
@@ -267,7 +333,10 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     const effModels = [];
     for (const c of mcells.values()) if (!fromArchive.has(`${c.day}|${c.harness}`)) effModels.push(c);
     for (const k of fromArchive) for (const c of archive.get(k).models) effModels.push(c);
-    effCache = { version, buckets: effBuckets, counts, undated, fromArchive, models: effModels };
+    const effProjects = [];
+    for (const c of pcells.values()) if (!fromArchive.has(`${c.day}|${c.harness}`)) effProjects.push(c);
+    for (const k of fromArchive) for (const c of archive.get(k).projects) effProjects.push(c);
+    effCache = { version, buckets: effBuckets, counts, undated, fromArchive, models: effModels, projects: effProjects };
     return effCache;
   }
 
@@ -621,6 +690,97 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
   }
 
+  const PROJECT_CELLS_PER_DAY = 64;
+  const rangeDays = { today: 1, '7d': 7, '30d': 30 };
+
+  /** Untrusted input: malformed cells are skipped; a corrupt `projects` means "no project archive". */
+  function loadProjectCells(projects, target) {
+    try {
+      if (!projects || typeof projects !== 'object' || Array.isArray(projects)) return;
+      const fin = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+      const txt = (v, d) => (typeof v === 'string' && v && v.length <= 200 ? v : d);
+      for (const [label, cells] of Object.entries(projects)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(label) || !cells || typeof cells !== 'object') continue;
+        const day = labelDay(label);
+        if (!Number.isFinite(day)) continue;
+        let n = 0;
+        for (const [key, c] of Object.entries(cells)) {
+          if (!c || typeof c !== 'object' || ++n > PROJECT_CELLS_PER_DAY) continue;
+          const harness = key.split('|')[0];
+          const holder = target.get(`${day}|${harness}`);
+          const pk = txt(c.pk, null);
+          if (!holder || !pk || harness.length > 64) continue;
+          holder.projects.push({
+            day, harness, pk, name: txt(c.nm, pk), branch: txt(c.br, '(unknown)'),
+            tokens: fin(c.t), api: fin(c.u), priced: fin(c.pc), unpriced: fin(c.uc), calls: fin(c.pc) + fin(c.uc),
+            activeMs: fin(c.a), lastTs: fin(c.lt), sess: null, sessN: Math.floor(fin(c.s)),
+          });
+        }
+      }
+    } catch {
+      /* corrupt projects: no project archive */
+    }
+  }
+
+  function packProject(c) {
+    const o = { pk: c.pk, br: c.branch, nm: c.name, t: c.tokens, u: r9(c.api), pc: c.priced, uc: c.unpriced, s: c.sess ? c.sess.size : c.sessN, a: Math.round(c.activeMs), lt: c.lastTs };
+    return o;
+  }
+
+  /** Per-day project cells for the archive: top cells kept, the rest folded into per-harness 'other' cells. */
+  function packProjectDay(list) {
+    list.sort((x, y) => y.tokens - x.tokens || (pcKey(x) < pcKey(y) ? -1 : 1));
+    let keep = Math.min(list.length, PROJECT_CELLS_PER_DAY);
+    const others = (k) => new Set(list.slice(k).map((c) => c.harness)).size;
+    while (keep > 0 && keep + others(keep) > PROJECT_CELLS_PER_DAY) keep--;
+    const out = {};
+    for (const c of list.slice(0, keep)) out[`${c.harness}|${c.pk}|${c.branch}`] = packProject(c);
+    const fold = new Map();
+    for (const c of list.slice(keep)) {
+      let o = fold.get(c.harness);
+      if (!o) fold.set(c.harness, (o = { pk: 'other', br: 'other', nm: 'other', t: 0, u: 0, pc: 0, uc: 0, s: 0, a: 0, lt: 0 }));
+      const p = packProject(c);
+      o.t += p.t; o.u = r9(o.u + p.u); o.pc += p.pc; o.uc += p.uc; o.s += p.s; o.a += p.a; o.lt = Math.max(o.lt, p.lt);
+    }
+    for (const [h, o] of fold) out[`${h}|other|other`] = o;
+    return out;
+  }
+
+  /**
+   * Per repo and branch usage for a range ('today' | '7d' | '30d' | 'all'), using the archive-merged cells.
+   * Same upper day bound as windows.* (future-dated usage is ignored).
+   */
+  function projects(range = '30d', at = now()) {
+    const eff = effective();
+    const today = dayOf(at);
+    const span = rangeDays[range];
+    const minDay = span ? today - span + 1 : -Infinity;
+    const repos = new Map();
+    const fin = (a) => ({ usd: a.priced > 0 ? r9(a.api) : null, partial: a.priced > 0 && a.unpriced > 0 });
+    for (const c of eff.projects) {
+      if (c.day < minDay || c.day > today) continue;
+      let r = repos.get(c.pk);
+      if (!r) repos.set(c.pk, (r = { key: c.pk, name: c.name, tokens: 0, api: 0, priced: 0, unpriced: 0, sessN: 0, sess: new Set(), activeMs: 0, lastTs: 0, nameTs: -1, br: new Map() }));
+      let b = r.br.get(c.branch);
+      if (!b) r.br.set(c.branch, (b = { branch: c.branch, tokens: 0, api: 0, priced: 0, unpriced: 0, sessN: 0, sess: new Set(), activeMs: 0, lastTs: 0 }));
+      for (const a of [r, b]) {
+        a.tokens += c.tokens; a.api += c.api; a.priced += c.priced; a.unpriced += c.unpriced; a.activeMs += c.activeMs;
+        if (c.lastTs > a.lastTs) a.lastTs = c.lastTs;
+        if (c.sess) for (const id of c.sess) a.sess.add(id);
+        else a.sessN += c.sessN;
+      }
+      if (c.lastTs > r.nameTs && c.name) { r.name = c.name; r.nameTs = c.lastTs; }
+    }
+    const cmp = (x, y) => (y.usd ?? -1) - (x.usd ?? -1) || y.tokens - x.tokens || (x.name ?? x.branch) .localeCompare(y.name ?? y.branch);
+    const row = (a) => ({ ...fin(a), tokens: a.tokens, sessions: a.sess.size + a.sessN, activeMs: Math.round(a.activeMs), lastTs: a.lastTs || null });
+    return [...repos.values()]
+      .map((r) => ({
+        key: r.key, name: r.name, ...row(r),
+        branches: [...r.br.values()].map((b) => ({ branch: b.branch, ...row(b) })).sort(cmp),
+      }))
+      .sort(cmp);
+  }
+
   /**
    * Replace the archive (persisted history). `data` = {days:{'YYYY-MM-DD':{<harness>:{calls,tokens,roots,agents,
    * buckets:[[hour,provider,model,project,in,out,cacheRead,cacheWrite,api,billed,calls],...]}}}, records:{...}}.
@@ -645,10 +805,11 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
             if (hour === null) continue;
             bs.push({ day, hour, harness, provider: str(row[1]), model: str(row[2]), project: str(row[3]), in: fin(row[4]), out: fin(row[5]), cacheRead: fin(row[6]), cacheWrite: fin(row[7]), api: fin(row[8]), billed: fin(row[9]), calls: fin(row[10]) });
           }
-          next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs, models: [] });
+          next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs, models: [], projects: [] });
         }
       }
       loadModelCells(data && data.models, next);
+      loadProjectCells(data && data.projects, next);
       const recs = data && data.records && typeof data.records === 'object' ? data.records : {};
       archiveRecords = {};
       for (const k of RECORD_KEYS) if (recs[k] && typeof recs[k] === 'object' && !Array.isArray(recs[k])) archiveRecords[k] = recs[k];
@@ -690,12 +851,19 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       const o = (models[dayLabel(day)] = {});
       for (const c of list.slice(0, MODEL_CELLS_PER_DAY)) o[`${c.harness}|${c.provider}|${c.model}`] = packCell(c);
     }
+    const projectsOut = {};
+    const pDay = new Map();
+    for (const c of eff.projects) {
+      if (c.day > today || c.day <= today - maxDays) continue;
+      (pDay.get(c.day) ?? pDay.set(c.day, []).get(c.day)).push(c);
+    }
+    for (const [day, list] of pDay) projectsOut[dayLabel(day)] = packProjectDay(list);
     const r = compute(at);
     const records = {};
     for (const k of RECORD_KEYS) if (r.records[k]) records[k] = r.records[k];
     records.streakBest = r.streak.best;
-    return { days, records, models };
+    return { days, records, models, projects: projectsOut };
   }
 
-  return { addUsage, upsertSession, compute, compare, providerHealth, loadArchive, exportArchive };
+  return { addUsage, upsertSession, compute, compare, providerHealth, loadArchive, exportArchive, projects };
 }

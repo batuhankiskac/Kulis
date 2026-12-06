@@ -147,3 +147,14 @@ test('liveDecodeTps: stale or non-live measured speed falls back (null)', () => 
   m.set('c', { status: 'running', speed: { tps: 80, basis: 'measured', ts: now - 1000, live: false } });
   assert.equal(fmt.liveDecodeTps(m, now), 70);
 });
+
+test('top bar: search shrinks, chip/chime labels hide on narrow widths, dropdown is viewport-bound', () => {
+  const css = readFileSync(join(import.meta.dirname, '..', 'web', 'styles.css'), 'utf8');
+  const html = readFileSync(join(import.meta.dirname, '..', 'web', 'index.html'), 'utf8');
+  assert.match(css, /\.search \{[^}]*flex: 1 1 190px;[^}]*min-width: 140px;/);
+  assert.match(css, /\.search input\[type=search\] \{ width: 100%;/);
+  assert.match(css, /\.search-results \{[^}]*width: min\(520px, 100vw - 24px\);[^}]*max-width: calc\(100vw - 24px\)/);
+  assert.match(css, /@media \(max-width: 1180px\) \{ \.top-limit span, #sound-btn \.lbl \{ display: none; \}/);
+  assert.match(css, /@media \(max-width: 1100px\) \{ \.top \{ flex-wrap: wrap;/);
+  assert.match(html, /id="sound-btn"[^>]*aria-label="Finish chime"><span class="lbl">Finish chime<\/span>/);
+});

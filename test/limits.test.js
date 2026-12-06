@@ -252,14 +252,14 @@ test('payload shape: every provider has the documented keys and types', () => {
   for (const x of p.providers) {
     assert.deepEqual(Object.keys(x).sort(), ['asOf', 'id', 'label', 'note', 'plan', 'rates', 'source', 'value', 'windows']);
     assert.ok(['official', 'estimate', 'transcript', 'local', 'none'].includes(x.source));
-    for (const w of x.windows) assert.deepEqual(Object.keys(w).sort(), ['estimated', 'id', 'label', 'localUsd', 'projection', 'resetsAt', 'usedPct', 'windowMs']);
+    for (const w of x.windows) assert.deepEqual(Object.keys(w).sort(), ['ageMs', 'estimated', 'id', 'label', 'localUsd', 'planning', 'projection', 'resetsAt', 'source', 'usedPct', 'windowMs']);
   }
   const codex = p.providers.find((x) => x.id === 'codex');
   assert.equal(codex.plan, null, 'unknown plan id: no invented price');
   assert.match(codex.note, /mystery/);
   const flat = summarizeLimits(p);
   assert.ok(flat.length >= 3);
-  for (const f of flat) assert.deepEqual(Object.keys(f).sort(), ['estimated', 'id', 'label', 'resetsAt', 'usedPct', 'window']);
+  for (const f of flat) assert.deepEqual(Object.keys(f).filter((k) => k !== 'source').sort(), ['estimated', 'id', 'label', 'resetsAt', 'usedPct', 'window']);
   assert.ok(flat.some((f) => f.id === 'claude' && f.window === 'five_hour' && f.label === 'Claude · 5-hour'));
 });
 

@@ -2,7 +2,13 @@
  * limits.js - plan limits from LOCAL data only: official readings where a harness stores one, calibrated
  * estimates where it does not, request-rate counters for capped free providers, and plan value.
  *
- * Sources (no network, no credentials, nothing is ever fetched):
+ * Sources (this module itself never fetches and never reads credentials; live readings are fetched by
+ * core/live-limits.js and handed in through ingestLive()):
+ *  - Live: ingestLive('claude'|'codex', reading, atMs) takes an official reading fetched with the user's own
+ *    login. A Claude live reading replaces the current one only when atMs is newer than its fetchedAtMs and
+ *    then goes through the same calibration as a cached one; a Codex live reading is observed like a rollout
+ *    reading (newest ts wins, equal ts is a duplicate). Percentages outside 0..100 or non-finite are dropped
+ *    before they can reach the usdPerPct calibration.
  *  - Claude: ~/.claude.json `cachedUsageUtilization` (Claude Code's own cached copy of the plan-usage
  *    reading) and `oauthAccount.organizationRateLimitTier`. readClaudeAccount() opens that one file through
  *    safe.assertReadable('claude-account', ...), keeps ONLY those two keys reduced to numbers / a tier id, and
@@ -29,16 +35,26 @@
  *    marked estimated:true and the provider note states the age of the last official reading.
  *  - Calibration samples and the last readings persist via core/history.js (exportState / state option).
  *
+ * Every window carries `source` ('live' = live reading younger than LIVE_FRESH_MS, 'estimated' = estimated:true,
+ * else 'cached': ~/.claude.json, a rollout, or an older live reading), `ageMs` (age of the reading the window
+ * is based on, null when there is none) and `planning` (planning.js planWindow: remaining %, projected time
+ * to 100%, remaining API-equivalent USD, typical sessions left).
+ *
  * Payload shape: docs/PROTOCOL.md (`/api/limits`). Pure apart from readClaudeAccount() and loadLimitsConfig().
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertReadable } from '../adapters/safe.js';
+import { planWindow } from './planning.js';
 
 const MIN = 60_000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const FRESH_MS = 5 * MIN;
+/** A live reading younger than this is labelled source:'live'; older ones count as cached. */
+export const LIVE_FRESH_MS = 15 * MIN;
+const PLAN_WINDOW_MS = 2 * HOUR; // pace for planning looks at the last 2 h of samples
+const INSTANCE_TOL_MS = 2 * MIN; // resets_at of the same window instance never differs by more than this
 const MIN_CAL_PCT = 3;
 const MAX_SAMPLES = 12;
 const KEEP_USAGE_MS = 35 * DAY;
@@ -72,7 +88,49 @@ export function loadLimitsConfig({ bundledPath, overridePath } = {}) {
   for (const r of [...(Array.isArray(b.rates) ? b.rates : []), ...(Array.isArray(o.rates) ? o.rates : [])]) {
     if (r && typeof r.id === 'string' && Number.isFinite(r.perMinute) && r.perMinute > 0) rates.set(r.id, r);
   }
-  return { providers, rates: [...rates.values()], warnings };
+  // Network switches: per file network:{live,prices,status,claudeTokenRefresh} plus the shorthand top-level live; the override
+  // file wins key by key. Only booleans count.
+  const netOf = (f) => {
+    const n = f && typeof f.network === 'object' && f.network ? f.network : {};
+    const out = {};
+    for (const k of ['live', 'prices', 'status', 'claudeTokenRefresh']) if (typeof n[k] === 'boolean') out[k] = n[k];
+    if (out.live === undefined && typeof f.live === 'boolean') out.live = f.live;
+    return out;
+  };
+  const network = { ...netOf(b), ...netOf(o) };
+  return { providers, rates: [...rates.values()], warnings, live: network.live, network };
+}
+
+const envOff = (v) => typeof v === 'string' && /^(0|false|off|no)$/i.test(v.trim());
+
+/**
+ * Which network features are on: {live, prices, status}, all true by default. Master switches: demo and
+ * KULIS_NET=0 turn all three off; KULIS_LIVE_LIMITS=0 turns live limits off; config `network:{...}` / `live`
+ * set each one (already merged with the user override by loadLimitsConfig). Pure.
+ */
+export function resolveNetworkSwitches({ config, env = {}, demo = false } = {}) {
+  if (demo || envOff(env?.KULIS_NET)) return { live: false, prices: false, status: false };
+  const n = config?.network && typeof config.network === 'object' ? config.network : {};
+  const pick = (k, shorthand) => (typeof n[k] === 'boolean' ? n[k] : typeof shorthand === 'boolean' ? shorthand : true);
+  return {
+    live: pick('live', config?.live) && !envOff(env?.KULIS_LIVE_LIMITS),
+    prices: pick('prices'),
+    status: pick('status'),
+  };
+}
+
+/**
+ * Whether Kulis may renew an expired Claude Code login with its stored refresh token and write it back
+ * (core/claude-auth.js). On by default, but never without live limits: it is off when resolveNetworkSwitches()
+ * turns live off (demo, KULIS_NET=0, KULIS_LIVE_LIMITS=0, live:false), with config
+ * network.claudeTokenRefresh:false, or with env KULIS_CLAUDE_TOKEN_REFRESH=0. app.js additionally keeps it off
+ * under `node --test` unless the test injects the credential I/O. Pure.
+ */
+export function resolveClaudeTokenRefresh({ config, env = {}, demo = false } = {}) {
+  if (!resolveNetworkSwitches({ config, env, demo }).live) return false;
+  const n = config?.network && typeof config.network === 'object' ? config.network : {};
+  if (n.claudeTokenRefresh === false) return false;
+  return !envOff(env?.KULIS_CLAUDE_TOKEN_REFRESH);
 }
 
 // ---------------------------------------------------------------- ~/.claude.json reader
@@ -159,6 +217,33 @@ const ageText = (ms) => {
   return `${Math.round(ms / DAY)} d`;
 };
 
+const VOLATILE_DROP = new Set(['ageMs', 'generatedAt']);
+const VOLATILE_COARSE = new Set(['projectedFullAt', 'fullAt']);
+const COARSE_MS = 15 * MIN;
+
+/**
+ * Stable string key of a limits payload for "emit only when changed" checks. Drops fields that advance with the clock
+ * on every compute() (ageMs, generatedAt) and buckets extrapolated timestamps (projectedFullAt, projection.fullAt:
+ * they slide 1:1 with `now` while the pace stays constant), so an idle state yields an identical key. A new reading,
+ * a usedPct change or a source flip (live -> cached -> estimated, the age buckets) still changes the key.
+ */
+export function limitsChangeKey(payload) {
+  return JSON.stringify(payload, (k, v) => {
+    if (VOLATILE_DROP.has(k)) return undefined;
+    if (VOLATILE_COARSE.has(k) && typeof v === 'number') return Math.round(v / COARSE_MS);
+    return v;
+  });
+}
+
+/** source label of a window, see the header. */
+function sourceOf(estimated, live, ageMs, rolled = false) {
+  // A stale live reading is 'cached' unless its window instance already rolled over (then nothing official is left).
+  // Invariant: estimated:true never carries source 'live'.
+  if (live && !estimated && ageMs !== null && ageMs < LIVE_FRESH_MS) return 'live';
+  if (live && !rolled) return 'cached';
+  return estimated ? 'estimated' : 'cached';
+}
+
 function windowLabel(minutes) {
   if (minutes === 300) return '5-hour';
   if (minutes === 10080) return 'Weekly';
@@ -182,6 +267,8 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   let version = 0;
   let sortedCache = { version: -1 };
   let ready = false;
+  /** In-memory log of Claude official readings (cached + live) for planning pace; never persisted. */
+  const claudeLog = [];
 
   // ---- persisted state (validated: it is our own file but still untrusted input) ----
   const st = { claude: { samples: { five_hour: [], seven_day: [] }, reading: null, tier: null, calibrated: [], rejected: null }, codex: { reading: null, recent: [] } };
@@ -227,15 +314,69 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   function observe(ev) {
     const l = ev?.limits;
     if (!l || l.provider !== 'codex' || !Number.isFinite(ev.ts)) return;
-    const w = (x) => (x && num(x.usedPct) !== null && num(x.windowMinutes) ? { usedPct: x.usedPct, windowMinutes: x.windowMinutes, resetsAt: num(x.resetsAt) } : null);
-    const reading = { ts: ev.ts, planType: typeof l.planType === 'string' ? l.planType : null, primary: w(l.primary), secondary: w(l.secondary) };
+    observeCodex(l, ev.ts, null);
+  }
+
+  /** Shared by rollout events and live readings. strict: reject usedPct outside 0..100 (live input). */
+  function observeCodex(l, ts, origin, strict = false) {
+    const w = (x) => {
+      if (!x || num(x.usedPct) === null || !num(x.windowMinutes) || x.windowMinutes <= 0) return null;
+      if (strict && (x.usedPct < 0 || x.usedPct > 100)) return null;
+      return { usedPct: x.usedPct, windowMinutes: x.windowMinutes, resetsAt: num(x.resetsAt) };
+    };
+    const reading = { ts, planType: typeof l.planType === 'string' ? l.planType : null, primary: w(l.primary), secondary: w(l.secondary) };
+    if (origin) reading.origin = origin;
+    if (strict && !reading.primary && !reading.secondary) return false;
     const rec = st.codex.recent;
     if (!rec.some((r) => r.ts === reading.ts)) {
       rec.push(reading);
       rec.sort((a, b) => a.ts - b.ts);
       if (rec.length > 200) rec.splice(0, rec.length - 200);
     }
-    if (!st.codex.reading || reading.ts >= st.codex.reading.ts) st.codex.reading = reading;
+    // Newest wins; an equal ts is the same moment seen twice (rollout re-read, live vs rollout): keep the first.
+    if (!st.codex.reading || reading.ts > st.codex.reading.ts) {
+      st.codex.reading = reading;
+      return true;
+    }
+    return false;
+  }
+
+  function logClaude(reading) {
+    if (!reading || !num(reading.fetchedAtMs) || claudeLog.some((x) => x.ts === reading.fetchedAtMs)) return;
+    claudeLog.push({ ts: reading.fetchedAtMs, windows: reading.windows });
+    claudeLog.sort((a, b) => a.ts - b.ts);
+    if (claudeLog.length > 200) claudeLog.splice(0, claudeLog.length - 200);
+  }
+
+  /**
+   * Take a live official reading (core/live-limits.js). Returns true when it became the current reading.
+   * claude: {windows:{five_hour?:{pct,resetsAt}, seven_day?:{...}}}; codex: {planType, primary, secondary}
+   * (the NormalizedEvent limits shape). Invalid percentages are dropped; nothing here throws.
+   */
+  function ingestLive(provider, reading, atMs) {
+    try {
+      if (!reading || typeof reading !== 'object' || !num(atMs)) return false;
+      if (provider === 'codex') return observeCodex(reading, atMs, 'live', true);
+      if (provider !== 'claude') return false;
+      const windows = {};
+      for (const wid of ['five_hour', 'seven_day']) {
+        const x = reading.windows?.[wid];
+        if (!x || num(x.pct) === null || x.pct < 0 || x.pct > 100) continue;
+        windows[wid] = { pct: x.pct, resetsAt: num(x.resetsAt) };
+        if (num(x.startedAt) !== null) windows[wid].startedAt = x.startedAt;
+      }
+      if (!Object.keys(windows).length) return false;
+      syncClaudeAccount();
+      const cur = st.claude.reading;
+      if (cur && atMs <= cur.fetchedAtMs) return false;
+      // The live endpoint has no per-surface breakdown: keep the last known Claude Code share of the weekly limit.
+      const localShare = num(cur?.localShare) ?? 1;
+      st.claude.reading = { fetchedAtMs: atMs, windows, localShare, origin: 'live' };
+      logClaude(st.claude.reading);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function markReady() {
@@ -361,10 +502,18 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     return null;
   }
 
-  function claudeProvider(at) {
+  /** Merge the ~/.claude.json account reading into state (newest wins). Shared by compute and ingestLive. */
+  function syncClaudeAccount() {
     const acct = (() => { try { return readClaudeAccount(); } catch { return null; } })();
     if (acct?.tier) st.claude.tier = acct.tier;
     if (acct?.reading && (!st.claude.reading || acct.reading.fetchedAtMs >= st.claude.reading.fetchedAtMs)) st.claude.reading = acct.reading;
+    return acct;
+  }
+
+  function claudeProvider(at, medianUsd = null) {
+    const acct = syncClaudeAccount();
+    logClaude(acct?.reading);
+    if (st.claude.reading) logClaude(st.claude.reading);
     const tier = st.claude.tier;
     const reading = st.claude.reading;
     calibrate(reading, tier);
@@ -400,7 +549,11 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
       if (!win) {
         usedPct = 0; // no 5-hour window running: nothing counted since the last one ended
       } else if (sameWindow) {
-        const fresh = at - reading.fetchedAtMs <= FRESH_MS;
+        // A live fetch is re-polled every few minutes, so it stays "fresh" (and source 'live') for LIVE_FRESH_MS; a file
+        // reading (~/.claude.json) only for FRESH_MS. Keeps estimated:true => source !== 'live' and stops the label
+        // flipping between polls.
+        const age = at - reading.fetchedAtMs;
+        const fresh = reading.origin === 'live' ? age < LIVE_FRESH_MS : age <= FRESH_MS;
         const delta = usd('claude', reading.fetchedAtMs, at);
         usedPct = off.pct + (rate && !fresh ? delta / rate : 0);
         estimated = !fresh;
@@ -431,7 +584,22 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
         }
         projection = { pctPerHour: r2(pctPerHour), fullAt };
       }
-      windows.push({ id: wid, label: cfgW[wid].label, usedPct, estimated, resetsAt: win ? win.reset : null, windowMs: W, projection, localUsd: r4(localUsd) });
+      const w = { id: wid, label: cfgW[wid].label, usedPct, estimated, resetsAt: win ? win.reset : null, windowMs: W, projection, localUsd: r4(localUsd) };
+      const ageMs = reading ? Math.max(0, at - reading.fetchedAtMs) : null;
+      w.source = sourceOf(estimated, reading?.origin === 'live', ageMs, !sameWindow);
+      w.ageMs = ageMs;
+      // Pace samples: official readings of THIS window instance, then the current value; with only one point
+      // the last hour of local usage (projection.pctPerHour) stands in for a second one.
+      let samples = [];
+      if (win && win.reset !== null) {
+        samples = claudeLog
+          .filter((x) => x.ts >= at - PLAN_WINDOW_MS && x.windows?.[wid] && num(x.windows[wid].resetsAt) !== null && Math.abs(x.windows[wid].resetsAt - win.reset) < INSTANCE_TOL_MS)
+          .map((x) => ({ ts: x.ts, usedPct: x.windows[wid].pct }));
+        if (usedPct !== null && !samples.some((x) => x.ts >= at)) samples.push({ ts: at, usedPct });
+        if (samples.length < 2 && projection && projection.pctPerHour > 0 && usedPct !== null) samples = [{ ts: at - HOUR, usedPct: usedPct - projection.pctPerHour }, { ts: at, usedPct }];
+      }
+      w.planning = planWindow(w, { samples, usdPerPct: rateUsable ? rate : null, medianSessionUsd: medianUsd, now: at });
+      windows.push(w);
     }
     let source;
     let note = null;
@@ -465,7 +633,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   }
 
   // ---- codex ----
-  function codexProvider(at, present) {
+  function codexProvider(at, present, medianUsd = null) {
     const r = st.codex.reading;
     const cfg = providersCfg.codex ?? {};
     const hasLocal = firstTs('codex') !== null;
@@ -500,7 +668,15 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
           projection = { pctPerHour: r2(pctPerHour), fullAt };
         }
       }
-      windows.push({ id, label: windowLabel(w.windowMinutes), usedPct: r1(usedPct), estimated, resetsAt: reset, windowMs: W, projection, localUsd: r4(usd('codex', reset !== null ? reset - W : at - W, at)) });
+      const win = { id, label: windowLabel(w.windowMinutes), usedPct: r1(usedPct), estimated, resetsAt: reset, windowMs: W, projection, localUsd: r4(usd('codex', reset !== null ? reset - W : at - W, at)) };
+      const ageMs = Math.max(0, at - r.ts);
+      win.source = sourceOf(estimated, r.origin === 'live', ageMs, estimated);
+      win.ageMs = ageMs;
+      const samples = estimated || w.resetsAt === null
+        ? []
+        : st.codex.recent.filter((x) => x.ts >= at - PLAN_WINDOW_MS && x[id] && x[id].resetsAt !== null && Math.abs(x[id].resetsAt - w.resetsAt) < INSTANCE_TOL_MS).map((x) => ({ ts: x.ts, usedPct: x[id].usedPct }));
+      win.planning = planWindow(win, { samples, usdPerPct: null, medianSessionUsd: medianUsd, now: at });
+      windows.push(win);
     }
     return {
       id: 'codex',
@@ -544,16 +720,18 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
 
   /**
    * @param {number} [at]
-   * @param {{present?:(harness:string)=>boolean}} [o] present: the harness is installed (adapter not absent)
+   * @param {{present?:(harness:string)=>boolean, medianSessionUsd?:{claude?:number|null, codex?:number|null}}} [o]
+   *   present: the harness is installed (adapter not absent); medianSessionUsd: typical priced session cost per
+   *   provider for the planning panel (null = unknown, never 0).
    */
-  function compute(at = now(), { present = () => false } = {}) {
+  function compute(at = now(), { present = () => false, medianSessionUsd: med = null } = {}) {
     const providers = [];
     try {
-      const c = claudeProvider(at);
+      const c = claudeProvider(at, num(med?.claude));
       if (c) providers.push(c);
     } catch { /* a broken reading must not take the payload down */ }
     try {
-      const x = codexProvider(at, present);
+      const x = codexProvider(at, present, num(med?.codex));
       if (x) providers.push(x);
     } catch { /* idem */ }
     for (const [id, p] of Object.entries(providersCfg)) {
@@ -572,7 +750,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     };
   }
 
-  return { addUsage, observe, markReady, compute, exportState };
+  return { addUsage, observe, ingestLive, markReady, compute, exportState };
 }
 
 /** Flatten a limits payload for /api/summary: one entry per window with a percentage. */
@@ -581,7 +759,9 @@ export function summarizeLimits(payload) {
   for (const p of payload?.providers ?? []) {
     for (const w of p.windows ?? []) {
       if (w.usedPct === null || w.usedPct === undefined) continue;
-      out.push({ id: p.id, label: `${p.label} · ${w.label}`, window: w.id, usedPct: w.usedPct, resetsAt: w.resetsAt, estimated: !!w.estimated });
+      const item = { id: p.id, label: `${p.label} · ${w.label}`, window: w.id, usedPct: w.usedPct, resetsAt: w.resetsAt, estimated: !!w.estimated };
+      if (typeof w.source === 'string') item.source = w.source;
+      out.push(item);
     }
   }
   return out;

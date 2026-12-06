@@ -188,7 +188,7 @@ test('history: an unusable file is moved aside, never overwritten, and reported'
     for (const [bad, reason] of [['{not json', 'parse error'], [JSON.stringify({ v: 2, stats: {} }), 'unknown version']]) {
       fs.writeFileSync(historyPath(home), bad);
       const h = createHistory({ home, now: () => 4242 });
-      assert.deepEqual(h.load(), { stats: null, limits: null, savedAt: null });
+      assert.deepEqual(h.load(), { stats: null, limits: null, net: null, alerts: null, savedAt: null });
       assert.equal(h.status().state, 'unusable');
       assert.equal(h.status().reason, reason);
       assert.equal(h.save({ stats: { days: {} }, limits: {} }), true);

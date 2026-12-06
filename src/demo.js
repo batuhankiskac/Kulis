@@ -35,10 +35,20 @@
  *    last-prompt size (35% / ~82% / 96% of their window, plus one unknown-window model) and are respawned as the
  *    same kind when they finish so the fills stay visible.
  *  - limits(at) returns a synthetic /api/limits payload (fictional plans and percentages that drift slowly
- *    with the clock) so the limits UI can be built and screenshotted without real accounts.
+ *    with the clock) so the limits UI can be built and screenshotted without real accounts. Every window carries
+ *    source ('live' | 'cached' | 'estimated'), ageMs and planning (core/planning.js planWindow, pure).
+ *  - Insight data (all fictional, NO rng consumption so the existing scene streams stay byte-identical): every tool
+ *    event carries tool.sig (8 hex) and, for edit-like tools, tool.files (absolute paths inside a per-session
+ *    `.worktrees/<tag>/` dir so parallel lanes never collide by accident); session events carry `branch`. The opening
+ *    scene adds three quiet sessions that stay in the store: a claude and an omp agent editing the SAME fictional file
+ *    (one same-file conflict pair) and a codex agent repeating one command (one stuck loop). step() re-touches them
+ *    every ~minute so the conflict (10 min window) and the loop never age out while the demo runs.
+ *  - providerStatus(at) is a fictional status-page summary with one incident, openrouterPrices() prices ONE fictional
+ *    model (cirrus-2-large) that has no bundled price, projectOf(cwd) is the project resolver stand-in (no fs).
  */
 
 import { sanitizeError } from './core/perf.js';
+import { planWindow } from './core/planning.js';
 
 const MIN = 60000;
 const HOUR = 3600000;
@@ -152,6 +162,28 @@ function h01(str, salt = 0) {
 }
 const lerp = ([lo, hi], u) => lo + (hi - lo) * u;
 
+// ---- insight fields (sig / files / branch): pure hashing, never the rng ------------------------------
+const EDIT_TOOL = /^(edit|multiedit|write|write_file|notebookedit|apply_patch|str_replace\w*)$/i;
+const FEATURE_BRANCHES = ['feature/csv-export', 'fix/flaky-checkout', 'chore/build-tooling', 'feature/dark-mode'];
+const sigOf = (name, summary) => Math.floor(h01(`${name}\u0000${summary}`, 99) * 0xffffffff).toString(16).padStart(8, '0');
+/** Branch for a session; subagents hash their parent's id so a tree shares one branch. */
+const branchFor = (spec) => spec.branch ?? (h01(spec.parentId ?? spec.id, 3) < 0.35 ? 'main' : FEATURE_BRANCHES[Math.floor(h01(spec.project, 5) * FEATURE_BRANCHES.length)]);
+const patchTarget = (summary) => {
+  const m = /(?:Update|Add|Delete) File:\s*(.+?)(?:\s+@@.*)?$/.exec(summary);
+  return m ? m[1] : summary;
+};
+/** tool payload with sig always and files for edit-like tools; `files` overrides the derived path. */
+function toolFields(spec, name, summary, files) {
+  const t = { name, summary, sig: sigOf(name, summary) };
+  if (files) t.files = files;
+  else if (EDIT_TOOL.test(name)) {
+    const f = patchTarget(String(summary));
+    if (/^[\w./-]+\.[a-z]+$/i.test(f)) t.files = [`${spec.cwd}/.worktrees/${spec.id.slice(-4)}/${f}`];
+  }
+  return t;
+}
+const projectKeyOf = (cwd) => `${String(cwd).split('/').filter(Boolean).pop() || 'project'}#${Math.floor(h01(String(cwd), 7) * 0xffffff).toString(16).padStart(6, '0')}`;
+
 /** Perf fields for one fictional call; {tokens?} override means the call failed (zero tokens). */
 function perfFor(spec, key, tokens) {
   const prof = SPEED[spec.harness === 'omp' ? `omp:${spec.provider}` : spec.harness];
@@ -253,7 +285,7 @@ function sessionEmitter(spec) {
     type,
   });
   return {
-    session: (ts) => ({ ...common('session', ts), cwd: spec.cwd, model: spec.model, provider: spec.provider, title: spec.title }),
+    session: (ts) => ({ ...common('session', ts), cwd: spec.cwd, model: spec.model, provider: spec.provider, title: spec.title, branch: branchFor(spec) }),
     title: (ts) => ({ ...common('title', ts), title: spec.title }),
     usage: (ts, tokens) => {
       const e = { ...common('usage', ts), model: spec.model, provider: spec.provider, tokens };
@@ -267,14 +299,14 @@ function sessionEmitter(spec) {
     tool: (ts, rng) => {
       const name = rng.pick(TOOLS[spec.harness]);
       const summary = name.toLowerCase().includes('bash') || name === 'shell' ? rng.pick(CMDS) : rng.pick(FILES);
-      return { ...common('tool', ts), tool: { name, summary } };
+      return { ...common('tool', ts), tool: toolFields(spec, name, summary) };
     },
     message: (ts, rng) => ({ ...common('message', ts), text: rng.pick(SNIPPETS) }),
     say: (ts, text, role = 'assistant') => ({ ...common('message', ts), role, text }),
-    call: (ts, name, summary) => ({ ...common('tool', ts), tool: { name, summary } }),
+    call: (ts, name, summary, files) => ({ ...common('tool', ts), tool: toolFields(spec, name, summary, files) }),
     liveTool: (ts, rng) => {
       const name = rng.pick(LIVE_TOOLS[spec.harness]);
-      return { ...common('tool', ts), tool: { name, summary: liveSummary(rng, name) } };
+      return { ...common('tool', ts), tool: toolFields(spec, name, liveSummary(rng, name)) };
     },
     exit: (ts) => ({ ...common('exit', ts) }),
     progress: (ts, started) => ({ ...common('progress', ts), ...(started ? { toolStarted: true } : {}) }),
@@ -457,8 +489,18 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
         if (rng.chance(0.12)) evs.push(s.em.message(ts + 2, rng));
       }
     }
+    // Keep the insight scene alive without any rng: the pair re-edits the shared file about once a minute (inside the
+    // conflict window), the looping agent repeats its command about every 30 s.
+    if (insightRun) {
+      if (tick % 50 === 0) evs.push(insightRun.a.call(ts, 'Edit', 'src/routes/orders.ts', [CONFLICT_FILE]), insightRun.b.call(ts + 1, 'edit', 'src/routes/orders.ts', [CONFLICT_FILE]));
+      if (tick % 25 === 0) evs.push(insightRun.c.call(ts, 'shell', 'npm test'));
+    }
     if (evs.length) emit(evs);
   }
+
+  /** The three insight sessions (conflict pair + stuck loop); set by insightScene, re-touched by step(). */
+  let insightRun = null;
+  const CONFLICT_FILE = '/home/demo/acme-api/src/routes/orders.ts';
 
   // The live scene is spawned once per demo instance. start() after stop() only resumes the timer,
   // so a restart never stacks a second scene on top of the sessions the first start() created.
@@ -486,6 +528,28 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     setHint(stall.id, 'busy');
   }
 
+  /**
+   * One same-file conflict pair and one stuck loop, all fixed (no rng): claude + omp edit the same fictional file a
+   * minute apart; a codex agent runs `npm test` six times in a row. Sessions stay in the store (hints = busy).
+   */
+  function insightScene(evs) {
+    const ts = now();
+    const tok = { in: 1200, out: 600, cacheRead: 30000, cacheWrite: 0 };
+    const mk = (harness, id, project, model, provider, title, branch) => {
+      const spec = { harness, id, project, cwd: `/home/demo/${project}`, title, parentId: null, model, provider, branch };
+      return { spec, em: sessionEmitter(spec) };
+    };
+    const a = mk('claude', 'demo-claude-merge-a', 'acme-api', 'claude-sonnet-4-5', 'anthropic', 'Add pagination to orders endpoint', 'feature/csv-export');
+    const b = mk('omp', 'demo-omp-merge-b', 'acme-api', 'claude-sonnet-4-5', 'anthropic', 'Fix flaky checkout test', 'feature/csv-export');
+    const c = mk('codex', 'demo-codex-loop-c', 'lantern-sandbox', 'gpt-5-codex', 'openai', 'Investigate memory leak in worker', 'main'); // own project: only an unpriced model, so its usd is null
+    evs.push(a.em.session(ts - 7 * MIN), a.em.title(ts - 7 * MIN + 1000), a.em.usage(ts - 6 * MIN, tok), a.em.call(ts - 90_000, 'Edit', 'src/routes/orders.ts', [CONFLICT_FILE]));
+    evs.push(b.em.session(ts - 6 * MIN), b.em.title(ts - 6 * MIN + 1000), b.em.usage(ts - 5 * MIN, tok), b.em.call(ts - 40_000, 'edit', 'src/routes/orders.ts', [CONFLICT_FILE]));
+    evs.push(c.em.session(ts - 6 * MIN), c.em.title(ts - 6 * MIN + 1000), c.em.usage(ts - 5 * MIN, tok));
+    for (let i = 6; i >= 1; i--) evs.push(c.em.call(ts - i * 30_000, 'shell', 'npm test'));
+    for (const x of [a, b, c]) setHint(x.spec.id, 'busy');
+    insightRun = { a: a.em, b: b.em, c: c.em };
+  }
+
   function start() {
     if (timer) return;
     if (!spawned) {
@@ -496,6 +560,7 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
       spawnTree(evs, 'ctx35', 3);
       for (const k of ['omp-local', 'omp-flaky', 'ctx82', 'ctx96', 'ctxunk', 'codex', 'vibe', 'omp', 'omp-nim']) if (live.size < DEMO_LIVE_CAP) spawn(k, evs);
       attentionScene(evs);
+      insightScene(evs);
       emit(evs);
     }
     timer = setInterval(step, intervalMs);
@@ -521,23 +586,37 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
       const fullAt = Math.round(at + ((100 - pct) / perHour) * HOUR);
       return { pctPerHour: perHour, fullAt: fullAt < reset ? fullAt : null };
     };
+    // One source of each kind: claude 5-hour is a live reading (2 min old), claude weekly is estimated from the local
+    // ledger, codex windows come from rollout readings (cached). planning mirrors core/limits.js (planWindow).
+    const median = { claude: 1.8, codex: 0.6 };
+    const win = (w, { source, ageMs, perHour, usdPerPct, medianUsd }) => ({
+      ...w,
+      source,
+      ageMs,
+      planning: planWindow(w, {
+        samples: [{ ts: at - HOUR, usedPct: Math.max(0, w.usedPct - perHour) }, { ts: at, usedPct: w.usedPct }],
+        usdPerPct,
+        medianSessionUsd: medianUsd,
+        now: at,
+      }),
+    });
     return {
       generatedAt: at,
       providers: [
         {
-          id: 'claude', label: 'Claude', plan: { name: 'Max 5x', monthlyUsd: 100 }, source: 'estimate', asOf: t0 - 2 * DAY - 3 * HOUR,
-          note: 'Estimated from local Claude Code usage; last official reading 2 d ago',
+          id: 'claude', label: 'Claude', plan: { name: 'Max 5x', monthlyUsd: 100 }, source: 'estimate', asOf: at - 2 * MIN,
+          note: 'Estimated from local Claude Code usage; last official reading 2 min ago',
           windows: [
-            { id: 'five_hour', label: '5-hour', usedPct: fivePct, estimated: true, resetsAt: fiveReset, windowMs: 5 * HOUR, projection: proj(fivePct, 9, fiveReset), localUsd: Math.round((fivePct * 0.42) * 100) / 100 },
-            { id: 'seven_day', label: 'Weekly', usedPct: weekPct, estimated: true, resetsAt: weekReset, windowMs: 7 * DAY, projection: proj(weekPct, 1.2, weekReset), localUsd: Math.round((weekPct * 3.9) * 100) / 100 },
+            win({ id: 'five_hour', label: '5-hour', usedPct: fivePct, estimated: false, resetsAt: fiveReset, windowMs: 5 * HOUR, projection: proj(fivePct, 9, fiveReset), localUsd: Math.round((fivePct * 0.42) * 100) / 100 }, { source: 'live', ageMs: 2 * MIN, perHour: 9, usdPerPct: 0.42, medianUsd: median.claude }),
+            win({ id: 'seven_day', label: 'Weekly', usedPct: weekPct, estimated: true, resetsAt: weekReset, windowMs: 7 * DAY, projection: proj(weekPct, 1.2, weekReset), localUsd: Math.round((weekPct * 3.9) * 100) / 100 }, { source: 'estimated', ageMs: 2 * DAY + 3 * HOUR, perHour: 1.2, usdPerPct: 3.9, medianUsd: median.claude }),
           ],
           rates: [], value: { apiEquivalentUsd30d: 1184.37, planUsd: 100 },
         },
         {
           id: 'codex', label: 'Codex', plan: { name: 'Plus', monthlyUsd: 20 }, source: 'transcript', asOf: at - 7 * MIN, note: null,
           windows: [
-            { id: 'primary', label: '5-hour', usedPct: 22, estimated: false, resetsAt: t0 + 3 * HOUR, windowMs: 5 * HOUR, projection: { pctPerHour: 4.5, fullAt: null }, localUsd: 3.81 },
-            { id: 'secondary', label: 'Weekly', usedPct: 41, estimated: false, resetsAt: t0 + 4 * DAY, windowMs: 7 * DAY, projection: null, localUsd: 27.4 },
+            win({ id: 'primary', label: '5-hour', usedPct: 22, estimated: false, resetsAt: t0 + 3 * HOUR, windowMs: 5 * HOUR, projection: { pctPerHour: 4.5, fullAt: null }, localUsd: 3.81 }, { source: 'cached', ageMs: 7 * MIN, perHour: 4.5, usdPerPct: null, medianUsd: median.codex }),
+            win({ id: 'secondary', label: 'Weekly', usedPct: 41, estimated: false, resetsAt: t0 + 4 * DAY, windowMs: 7 * DAY, projection: null, localUsd: 27.4 }, { source: 'cached', ageMs: 7 * MIN, perHour: 0.3, usdPerPct: null, medianUsd: median.codex }),
           ],
           rates: [], value: { apiEquivalentUsd30d: 86.2, planUsd: 20 },
         },
@@ -550,8 +629,30 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     };
   }
 
+  /** Fictional status-page summaries (one incident on the Anthropic page), shaped like core/extras.js get(). */
+  function providerStatus(at = now()) {
+    return {
+      anthropic: {
+        indicator: 'minor',
+        description: 'Minor Service Outage',
+        incidents: [{ name: 'Elevated error rates on the messages API', status: 'monitoring', impact: 'minor', updatedAt: at - 12 * MIN }],
+        fetchedAt: at - 2 * MIN,
+      },
+      openai: { indicator: 'none', description: 'All Systems Operational', incidents: [], fetchedAt: at - 2 * MIN },
+    };
+  }
+
+  /** Public-catalog prices (USD per 1M tokens) for ONE fictional model that has no bundled price. */
+  const openrouterPrices = () => ({ 'cirrus-2-large': { in: 0.9, out: 3.6 } });
+
+  /** Stand-in for core/project.js resolveProject in demo mode (no fs): absolute roots never leave this module. */
+  const projectOf = (cwd) => {
+    const name = String(cwd ?? '').split('/').filter(Boolean).pop() || 'project';
+    return { key: projectKeyOf(cwd), name, root: null };
+  };
+
   /** Live sessions the demo currently drives (roots + subagents; not the backdated attention scene). */
   const liveCount = () => live.size;
 
-  return { history, start, stop, limits, step, liveCount };
+  return { history, start, stop, limits, providerStatus, openrouterPrices, projectOf, step, liveCount };
 }

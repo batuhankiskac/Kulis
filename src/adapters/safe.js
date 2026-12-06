@@ -2,7 +2,8 @@
  * adapters/safe.js - central read-safety policy for every kulis adapter and for the core reader.
  *
  * Maintainer notes (invariants):
- *  - kulis is READ-ONLY with respect to agent data dirs (~/.claude, ~/.omp, ~/.gemini, ~/.codex, ~/.vibe).
+ *  - kulis is READ-ONLY with respect to agent data dirs (~/.claude, ~/.omp, ~/.gemini, ~/.codex, ~/.vibe), with ONE
+ *    user-approved exception: the Claude login write-back (assertClaudeCredentialsWritable, below).
  *    Nothing in this file writes, locks or opens anything; it only decides what MAY be read, plus the one
  *    place Kulis may write (assertKulisWritable: files directly inside ~/.config/kulis).
  *  - The core's tailer/reader must call assertReadable(adapterId, path, env) before every open().
@@ -17,6 +18,14 @@
  *    optional {NAME: value} snapshot of process.env injected by the app) feeds XDG_* and per-tool
  *    overrides; without it everything resolves relative to env.home, so tests with a fake home are
  *    hermetic regardless of the developer's real environment.
+ *  - Three ids are explicit exceptions to the secret denylist (EXACT_ID_ALLOWED / project-git below):
+ *    'claude-credentials' (<home>/.claude/.credentials.json) and 'codex-auth' (<home>/.codex/auth.json) are
+ *    exact-path allowances used ONLY by core/credentials.js to read an access token for the live limit poll;
+ *    they never allow a symlink. assertClaudeCredentialsWritable() is the matching WRITE allowance for the Claude
+ *    file alone (token refresh write-back on non-macOS, see core/claude-auth.js): the exact file plus its own
+ *    temp sibling, no symlink anywhere on the path, never any other file in ~/.claude. 'project-git' allows only <dir>/.git, <dir>/.git/HEAD and
+ *    <dir>/.git/worktrees/<name>/HEAD (size-capped) so core/project.js can find a repo root and branch.
+ *    Every other id still goes through isDeniedPath() first, so these files stay unreachable for adapters.
  *  - No network, no child processes, no timers here.
  *  - Also hosts two small filesystem helpers shared by adapters (walkFiles, clip) so adapters stay
  *    pure parsers with one consistent, bounded, symlink-free directory walk.
@@ -61,6 +70,43 @@ export function isDeniedPath(p) {
 }
 
 // ---------------------------------------------------------------- allowlist
+
+/** Ids whose exact path is allowed even though isDeniedPath() would refuse it (credential files). */
+const EXACT_ID_ALLOWED = new Set(['claude-credentials', 'codex-auth']);
+/** Size caps for project-git reads: a `.git` pointer file / a HEAD file are tiny. */
+const GIT_FILE_MAX = 4096;
+const WORKTREE_NAME = /^[A-Za-z0-9._-]{1,128}$/;
+
+/** True for <dir>/.git, <dir>/.git/HEAD and <dir>/.git/worktrees/<name>/HEAD (absolute, lexical). */
+function isProjectGitPath(p) {
+  if (typeof p !== 'string' || !path.isAbsolute(p)) return false;
+  const base = path.basename(p);
+  if (base === '.git') return true;
+  if (base !== 'HEAD') return false;
+  const dir = path.dirname(p);
+  if (path.basename(dir) === '.git') return true;
+  const wt = path.dirname(dir);
+  return path.basename(wt) === 'worktrees' && path.basename(path.dirname(wt)) === '.git' && WORKTREE_NAME.test(path.basename(dir));
+}
+
+/** project-git: shape check on the lexical path, the real target and a size cap; symlinked leaf refused. */
+function isAllowedProjectGit(abs) {
+  if (isDeniedPath(abs) || !isProjectGitPath(abs)) return false;
+  let lst;
+  try {
+    lst = fs.lstatSync(abs);
+  } catch {
+    return true; // nonexistent: nothing to read
+  }
+  if (lst.isSymbolicLink()) return false;
+  if (lst.isFile() && lst.size > GIT_FILE_MAX) return false;
+  try {
+    const real = fs.realpathSync(abs); // parents may legitimately be links (/tmp, /var); the shape must survive
+    return !isDeniedPath(real) && isProjectGitPath(real);
+  } catch {
+    return false;
+  }
+}
 
 const isInside = (root, p) => {
   const rel = path.relative(root, p);
@@ -108,6 +154,17 @@ const RULES = {
   // symlinked ~/.claude.json that points anywhere but itself is refused.
   'claude-account'(p, home) {
     return p === path.join(home, '.claude.json');
+  },
+  // Credential files for the live limit poll (core/credentials.js). Exact paths only; see header notes.
+  'claude-credentials'(p, home) {
+    return p === path.join(home, '.claude', '.credentials.json');
+  },
+  'codex-auth'(p, home) {
+    return p === path.join(home, '.codex', 'auth.json');
+  },
+  // Git metadata for project/branch attribution (core/project.js): the repo marker and HEAD files only.
+  'project-git'(p) {
+    return isProjectGitPath(p);
   },
   agy(p, home) {
     // v1 is mtime-only: this allows stat() of presence markers. No adapter opens these files.
@@ -256,7 +313,9 @@ const ROOT_DIRS = {
  */
 export function isAllowedPath(adapterId, p, env) {
   try {
-    if (typeof p !== 'string' || isDeniedPath(p)) return false;
+    if (adapterId === 'project-git') return typeof p === 'string' && path.isAbsolute(p) && !p.includes('\0') && isAllowedProjectGit(path.resolve(p));
+    const exact = EXACT_ID_ALLOWED.has(adapterId);
+    if (typeof p !== 'string' || (!exact && isDeniedPath(p)) || (exact && (p.includes('\0') || !p))) return false;
     const home = env && env.home;
     if (typeof home !== 'string' || !home) return false;
     const rule = RULES[adapterId];
@@ -271,6 +330,7 @@ export function isAllowedPath(adapterId, p, env) {
       return true; // nonexistent: nothing to follow
     }
     if (real === abs) return true;
+    if (exact) return false; // credential files are never read through a link
     if (isDeniedPath(real)) return false;
     // The real target must live under the REAL location of one of the adapter's allowed roots (the
     // roots themselves may be symlinks, e.g. ~/.claude -> dotfiles). It is then mapped back to the
@@ -345,6 +405,44 @@ export function assertKulisWritable(p, home) {
   } catch (e) {
     if (e && e.code === 'KULIS_DENIED') throw e;
     /* missing dir: the caller creates it, then calls again */
+  }
+  try {
+    if (fs.lstatSync(abs).isSymbolicLink()) deny('symlink');
+  } catch (e) {
+    if (e && e.code === 'KULIS_DENIED') throw e;
+  }
+}
+
+// ---------------------------------------------------------------- Claude credentials write-back (the ONLY agent-dir write)
+
+/** Temp sibling name used for the atomic rewrite of ~/.claude/.credentials.json. */
+const CLAUDE_CRED_TMP = /^\.credentials\.json\.kulis-\d{1,10}\.tmp$/;
+
+/**
+ * Throws Error{code:'KULIS_DENIED'} unless `p` is exactly <home>/.claude/.credentials.json or its Kulis temp
+ * sibling (.credentials.json.kulis-<pid>.tmp), ~/.claude is a plain directory reached without any symlink, and
+ * `p` itself is not a symlink. Used ONLY by core/credentials.js to write back a refreshed Claude login on
+ * platforms without the macOS Keychain. Pure check plus lstat/realpath; never creates anything.
+ */
+export function assertClaudeCredentialsWritable(p, home) {
+  const deny = (why) => {
+    const err = new Error(`kulis: write denied (${why}): ${typeof p === 'string' ? path.basename(p) : String(p)}`);
+    err.code = 'KULIS_DENIED';
+    throw err;
+  };
+  if (typeof p !== 'string' || !p || p.includes('\0') || typeof home !== 'string' || !home) deny('bad path');
+  const dir = path.join(path.resolve(home), '.claude');
+  const abs = path.resolve(p);
+  if (path.dirname(abs) !== dir) deny('outside ~/.claude');
+  const base = path.basename(abs);
+  if (base !== '.credentials.json' && !CLAUDE_CRED_TMP.test(base)) deny('not the credentials file');
+  try {
+    const st = fs.lstatSync(dir);
+    if (st.isSymbolicLink() || !st.isDirectory()) deny('~/.claude is not a plain directory');
+    if (fs.realpathSync(dir) !== dir) deny('symlink on the path');
+  } catch (e) {
+    if (e && e.code === 'KULIS_DENIED') throw e;
+    deny('~/.claude missing');
   }
   try {
     if (fs.lstatSync(abs).isSymbolicLink()) deny('symlink');

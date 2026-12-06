@@ -213,3 +213,25 @@ export async function makeFakeHome(opts = {}) {
   }
   return { home, ids: IDS, paths, cleanup: () => fs.rm(root, { recursive: true, force: true }) };
 }
+
+// ---- tool-field fixtures (adapter-toolfields tests); all values invented ----
+const isoAt = (ms) => new Date(ms).toISOString();
+/** Claude assistant record carrying one tool_use block. gitBranch optional. */
+export function claudeToolUse({ sid, toolId = 'toolu_x1', name = 'Edit', input = { file_path: '/home/demo/proj/src/a.js' }, ts = T0, cwd = '/home/demo/proj', gitBranch, id = 'msg_tu' } = {}) {
+  const rec = { type: 'assistant', uuid: `tu_${toolId}`, sessionId: sid, cwd, timestamp: isoAt(ts),
+    message: { id, model: 'claude-sonnet-4-5', role: 'assistant', stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: toolId, name, input }], usage: { input_tokens: 1, output_tokens: 1 } } };
+  if (gitBranch) rec.gitBranch = gitBranch;
+  return rec;
+}
+/** Claude user record carrying one tool_result block (isError sets is_error:true). */
+export function claudeToolResult({ sid, toolId = 'toolu_x1', ts = T0 + 100, isError = false, text = 'ok', cwd = '/home/demo/proj' } = {}) {
+  const block = { type: 'tool_result', tool_use_id: toolId, content: text };
+  if (isError) block.is_error = true;
+  return { type: 'user', uuid: `tr_${toolId}_${ts}`, sessionId: sid, cwd, timestamp: isoAt(ts), message: { role: 'user', content: [block] } };
+}
+/** Codex rollout line (timestamp + type + payload). */
+export function codexLine(type, payload, ts = T0, ordinal = 0) { return { timestamp: isoAt(ts), ordinal, type, payload }; }
+/** apply_patch text touching a/b/c relative paths. */
+export const PATCH_TEXT = '*** Begin Patch\n*** Update File: src/a.js\n@@\n-x\n+y\n*** Add File: lib/b.js\n+hello\n*** End Patch\n';
+

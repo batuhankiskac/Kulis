@@ -68,19 +68,78 @@ test('AC16 src has files to check', () => {
   assert.ok(src.length > 0, 'src/ should not be empty');
 });
 
-test('AC16 src has no outbound network primitives', () => {
+const rel = (f) => relative(repo, f).split('\\').join('/');
+
+test('AC16 src has no outbound network primitives beyond the net.js boundary', () => {
   const bad = [];
   for (const f of src) {
     const c = code(f);
-    if (/\bfetch\s*\(/.test(c)) bad.push(`${relative(repo, f)}: fetch(`);
-    if (/\bhttp\.request\b|\bhttp\.get\b/.test(c)) bad.push(`${relative(repo, f)}: http.request/get`);
-    if (/(from\s+|import\s*\(\s*|require\s*\(\s*)['"](node:)?https['"]/.test(c)) bad.push(`${relative(repo, f)}: https import`);
-    if (/\bnet\.connect\b|\bnet\.createConnection\b|\bnew\s+WebSocket\b|\bXMLHttpRequest\b|node:dgram|node:tls['"]/.test(c)) bad.push(`${relative(repo, f)}: socket`);
+    const r = rel(f);
+    if (/\bfetch\s*\(/.test(c) && r !== 'src/core/net.js') bad.push(`${r}: fetch(`);
+    if (/\bhttp\.request\b|\bhttp\.get\b/.test(c)) bad.push(`${r}: http.request/get`);
+    // src/server.js legitimately imports node:http to SERVE the local UI/API (inbound only); outbound http stays banned elsewhere.
+    const banned = r === 'src/server.js' ? 'https|http2|net|tls|dgram' : 'http|https|http2|net|tls|dgram';
+    if (new RegExp(`(from\\s+|import\\s*\\(\\s*|require\\s*\\(\\s*)['"](node:)?(${banned})['"]`).test(c)) bad.push(`${r}: network module import`);
+    if (/\bnet\.connect\b|\bnet\.createConnection\b|\bnew\s+WebSocket\b|\bXMLHttpRequest\b|node:dgram|node:tls['"]/.test(c)) bad.push(`${r}: socket`);
   }
   assert.deepEqual(bad, []);
 });
 
-test('AC16 child_process is used only as execFile: osascript in the notifier, the window toolchain in desktop.js', () => {
+test('A25 net.js is the only fetch caller and every host literal in it is in HOSTS', async () => {
+  const f = join(repo, 'src/core/net.js');
+  assert.ok(existsSync(f), 'src/core/net.js must exist');
+  assert.match(code(f), /\bfetch\s*\(|fetchImpl/);
+  const { HOSTS } = await import('../src/core/net.js');
+  // platform.claude.com: Claude OAuth token refresh (core/claude-auth.js), added deliberately with user approval.
+  assert.deepEqual([...HOSTS].sort(), ['api.anthropic.com', 'chatgpt.com', 'openrouter.ai', 'platform.claude.com', 'status.anthropic.com', 'status.openai.com']);
+  const c = code(f);
+  const literals = new Set();
+  for (const m of c.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) literals.add(m[1].toLowerCase());
+  for (const m of c.matchAll(/['"`]([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|ai|io|net|org|dev))['"`]/gi)) literals.add(m[1].toLowerCase());
+  for (const h of literals) assert.ok(HOSTS.includes(h), `host literal not in HOSTS: ${h}`);
+});
+
+test('A28 the token-refresh host appears only in the net.js allowlist and the claude-auth.js endpoint', () => {
+  const bad = [];
+  for (const f of src) {
+    const r = rel(f);
+    if (r === 'src/core/net.js' || r === 'src/core/claude-auth.js') continue;
+    if (/platform\.claude\.com/.test(code(f))) bad.push(r); // comments may mention it; code may not
+  }
+  assert.deepEqual(bad, []);
+  assert.match(code(join(repo, 'src/core/claude-auth.js')), /'https:\/\/platform\.claude\.com\/v1\/oauth\/token'/);
+});
+
+test('A28 /usr/bin/security (incl. `security -i`) is used only by credentials.js', () => {
+  const bad = [];
+  for (const f of src) if (rel(f) !== 'src/core/credentials.js' && /\/usr\/bin\/security|['"]-i['"]/.test(code(f))) bad.push(rel(f));
+  assert.deepEqual(bad, []);
+});
+
+const CRED_MODULES = ['src/core/credentials.js', 'src/core/net.js', 'src/core/live-limits.js', 'src/core/claude-auth.js'];
+
+test('A25 credentials.js, net.js, live-limits.js and claude-auth.js never print', () => {
+  for (const r of CRED_MODULES) {
+    const f = join(repo, r);
+    assert.ok(existsSync(f), `${r} must exist`);
+    assert.doesNotMatch(code(f), /console\.|process\.std(out|err)/, r);
+  }
+});
+
+test('A25 the Authorization and Bearer literals appear only in live-limits.js', () => {
+  const bad = [];
+  for (const f of src) {
+    if (rel(f) === 'src/core/live-limits.js') continue;
+    const c = code(f);
+    for (const m of c.matchAll(/(['"`])((?:(?!\1)[^\n\\]|\\.)*)\1/g)) if (/\b(authorization|bearer)\b/i.test(m[2])) bad.push(`${rel(f)}: ${m[0].slice(0, 40)}`);
+  }
+  assert.deepEqual(bad, []);
+  const ll = join(repo, 'src/core/live-limits.js');
+  assert.ok(existsSync(ll));
+  assert.match(code(ll), /Authorization/);
+});
+
+test('AC16 child_process is used only as execFile: osascript in the notifier, the window toolchain in desktop.js; security (read + `security -i` write) in credentials.js', () => {
   const bad = [];
   for (const f of src) {
     const c = code(f);
@@ -91,6 +150,29 @@ test('AC16 child_process is used only as execFile: osascript in the notifier, th
       if (/\b(spawn|spawnSync|fork|execSync|execFileSync)\s*\(/.test(c) || /\bexec\s*\(/.test(c)) bad.push(`${relative(repo, f)}: non-execFile process API`);
       const progs = [...c.matchAll(/\bexecFile(?:Cb)?\s*\(\s*([^,)]+)/g)].map((m) => m[1].trim());
       for (const a of progs) if (!["'swiftc'", "'iconutil'", "'open'", 'bin', 'chromium'].includes(a)) bad.push(`${relative(repo, f)}: execFile(${a})`);
+      continue;
+    }
+    if (rel(f) === 'src/core/credentials.js') {
+      // Exactly two process calls, both /usr/bin/security (the SECURITY constant) with fixed argv and no shell:
+      //  - one execFile Keychain read: find-generic-password -s 'Claude Code-credentials' -w
+      //  - one spawn for the token-refresh write-back, in one of the Claude Code CLI's two shapes only:
+      //    `security -i` with one `add-generic-password -U -a ... -s ... -X <hex>` stdin line, or (payload line over
+      //    4032 chars, the CLI's own fallback) the fixed argv add-generic-password -U -a <acct> -s <svc> -X <hex>.
+      const rest = c.replace(/\bexecFile(?:Impl)?\s*\(/g, '').replace(/\(typeof spawnImpl === 'function' \? spawnImpl : spawn\)\(/g, '');
+      if (/\b(spawn|spawnSync|fork|execSync|execFileSync|exec)\s*\(/.test(rest)) bad.push(`${rel(f)}: unexpected process API`);
+      const calls = [...c.matchAll(/\bexecFile(?:Impl)?\s*\(/g)];
+      if (calls.length !== 1) bad.push(`${rel(f)}: expected exactly one execFile call, found ${calls.length}`);
+      const spawns = [...c.matchAll(/\(typeof spawnImpl === 'function' \? spawnImpl : spawn\)\(\s*SECURITY\s*,\s*argv\s*,\s*\{\s*stdio:\s*\[\s*viaStdin \? 'pipe' : 'ignore'\s*,\s*'ignore'\s*,\s*'ignore'\s*\]\s*\}\s*\)/g)];
+      if (spawns.length !== 1) bad.push(`${rel(f)}: expected exactly one fixed security spawn, found ${spawns.length}`);
+      // argv is one of exactly two literal shapes; the argv form carries the hex only as the final -X value.
+      if (!/const argv = viaStdin \? \['-i'\] : securityWriteArgv\(text, user\);/.test(c)) bad.push(`${rel(f)}: spawn argv is not ['-i'] / securityWriteArgv`);
+      if (!/return \['add-generic-password', '-U', '-a', keychainAccount\(user\), '-s', 'Claude Code-credentials', '-X', hexOf\(text\)\];/.test(c)) bad.push(`${rel(f)}: argv write form is not the fixed CLI shape`);
+      if ((c.match(/\bargv\b/g) || []).length !== 2) bad.push(`${rel(f)}: argv must be built once and used once`);
+      if (!/export const MAX_SECURITY_LINE = 4032;/.test(c)) bad.push(`${rel(f)}: stdin limit is not the CLI's 4032`);
+      if (/\bshell\s*:/.test(c)) bad.push(`${rel(f)}: shell option`);
+      if ((c.match(/\/usr\/bin\/security/g) || []).length !== 1 || !/const SECURITY = '\/usr\/bin\/security';/.test(c)) bad.push(`${rel(f)}: security path must appear exactly once, as SECURITY`);
+      if (!/execFileImpl\(SECURITY, \[\s*['"]find-generic-password['"]\s*,\s*['"]-s['"]\s*,\s*['"]Claude Code-credentials['"]\s*,\s*['"]-w['"]\s*\]/.test(c)) bad.push(`${rel(f)}: argv is not the fixed literal`);
+      if (!/`add-generic-password -U -a "\$\{keychainAccount\(user\)\}" -s "\$\{CLAUDE_KEYCHAIN_SERVICE\}" -X "\$\{hex\}"\\n`/.test(c)) bad.push(`${rel(f)}: security -i stdin line is not the fixed hex form`);
       continue;
     }
     if (basename(f) !== 'notifier.js') { bad.push(`${relative(repo, f)}: child_process outside notifier`); continue; }
@@ -108,7 +190,7 @@ test('AC16 server binds loopback only', () => {
   assert.doesNotMatch(c, /['"]0\.0\.0\.0['"]|['"]::['"]/);
 });
 
-test('AC16 the only filesystem writes in src are core/history.js (guarded) and the desktop installer', () => {
+test('AC16 the only filesystem writes in src are core/history.js (guarded), the Claude credentials write-back and the desktop installer', () => {
   const WRITE = /\b(writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream|renameSync|rename|mkdirSync|mkdir|rmSync|rm|unlinkSync|unlink|chmodSync|chmod|copyFileSync|copyFile|symlinkSync|truncateSync|openSync)\s*\(/;
   const bad = [];
   for (const f of src) {
@@ -116,6 +198,15 @@ test('AC16 the only filesystem writes in src are core/history.js (guarded) and t
     if (!WRITE.test(c)) continue;
     const rel = relative(repo, f).split('\\').join('/');
     if (rel === 'src/desktop.js') continue; // owned by the macOS lane: writes its own app bundle only
+    if (rel === 'src/core/credentials.js') {
+      // Token-refresh write-back to ~/.claude/.credentials.json (non-Keychain platforms): guarded, exclusive temp
+      // sibling at 0600, atomic rename over the existing file, chmod 0600; nothing else is written.
+      assert.match(c, /assertClaudeCredentialsWritable\(file, home\)[\s\S]*assertClaudeCredentialsWritable\(tmp, home\)[\s\S]*writeFileSync\(tmp, text, \{ mode: 0o600, flag: 'wx' \}\)[\s\S]*renameSync\(tmp, file\)[\s\S]*chmodSync\(file, 0o600\)/);
+      const writes = [...c.matchAll(new RegExp(WRITE.source, 'g'))].map((m) => m[1]);
+      assert.deepEqual(writes.sort(), ['chmodSync', 'renameSync', 'unlinkSync', 'writeFileSync'], 'credentials.js write calls');
+      assert.match(c, /function writeCredentialsFile\(text, home\) \{[\s\S]*?path\.join\(path\.resolve\(home\), '\.claude', '\.credentials\.json'\)/, 'the only write target is ~/.claude/.credentials.json');
+      continue;
+    }
     if (rel !== 'src/core/history.js') { bad.push(`${rel}: ${c.match(WRITE)[1]}`); continue; }
     // history.js: every write is preceded by the state-dir guard, and only Kulis' own directory is used.
     assert.match(c, /assertKulisWritable\(file, home\)[\s\S]*mkdirSync[\s\S]*writeFileSync\(tmp[\s\S]*renameSync\(tmp, file\)/);

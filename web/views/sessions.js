@@ -3,7 +3,7 @@
 // position, hover and expanded state survive SSE patches); all text via textContent; read-only.
 import { el, harnessChip, costChip, sparkline } from '../lib/charts.js';
 import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTps, fmtMs, fmtPct, ctxLevelClass } from '../lib/format.js';
-import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence } from '../lib/attention.js';
+import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence, badgesOf } from '../lib/attention.js';
 import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.js';
 
 const ROOT_LIMIT = 150;
@@ -117,7 +117,7 @@ export function createSessionsView(root, { select, getSessions }) {
 
   function paint(tr, { s, depth, kids }, now) {
     const ak = attentionKind(s);
-    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, collapsed.has(s.id), Math.floor(now / 1000)].join('|');
+    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, Math.floor(now / 1000)].join('|');
     if (tr._sig === sig) return;
     const fresh = tr._sig !== undefined && tr._lastAct !== s.lastActivityAt;
     tr._sig = sig; tr._lastAct = s.lastActivityAt;
@@ -131,6 +131,8 @@ export function createSessionsView(root, { select, getSessions }) {
     const t = el('span', 't', s.title || s.project || s.id.slice(0, 8)); t.title = s.title || s.project || s.id;
     name.append(caret, dot, t);
     if (kids) name.append(el('span', 'sub', `${kids} sub`));
+    // Insight badges (same-file conflict with another session, stuck loop): hints from the server, never "needs you".
+    for (const b of badgesOf(s, now)) { const bd = el('span', `badge badge-${b.kind}`, b.short); bd.title = b.title; name.append(bd); }
     if (s.inferredParent) { const i = el('span', 'inferred', 'inferred'); i.title = 'Parent link was inferred from cwd and timing, not recorded by the agent.'; name.append(i); }
     td[0].replaceChildren(name);
     td[1].replaceChildren(harnessChip(s.harness));
@@ -262,6 +264,7 @@ export function createDrawer(root, { getSession, select }) {
     root.append(head);
     const ak = attentionKind(s);
     if (ak) root.append(el('div', `attn-banner attn-${ak}`, attentionSentence(s, now)));
+    for (const b of badgesOf(s, now)) root.append(el('div', `attn-banner banner-${b.kind}`, `${b.text}. ${b.title}`));
     const kv = el('dl', 'kv');
     const add = (k, v) => { if (v === null || v === undefined || v === '') return; kv.append(el('dt', '', k), el('dd', '', v)); };
     add('Project', s.project);

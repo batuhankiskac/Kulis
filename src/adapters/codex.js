@@ -32,9 +32,14 @@
  *    300 ms < gap <= 10 min and output >= 20 tokens. Ignored duplicate token_count events never touch this state.
  *  - If a file yields nothing recognisable (or kind is 'mtime') we emit an mtime-only session event
  *    `codex:<sid>:mtime` so the session still shows up with liveness.
+ * - Tool fingerprints: function_call/custom_tool_call events carry tool.sig (kit.toolSig) and, for apply_patch (also
+ *    when the patch is passed through a shell command), tool.files from the `*** Update|Add|Delete File:` lines,
+ *    resolved against the session cwd. A failed *_output (exit code != 0, success:false) emits 'tool_error' {sig}.
+ *    session_meta git.branch becomes `branch` on the session event.
  * Side effects: readdir/stat in discover only.
  */
 import path from 'node:path';
+import { toolSig, errorSig, filesFromToolInput } from './kit.js';
 import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount } from './safe.js';
 
 const ID = 'codex';
@@ -114,6 +119,51 @@ function estimateFor(st, ts, out) {
   return gap > EST_MIN_GAP_MS && gap <= EST_MAX_GAP_MS && out >= EST_MIN_OUT ? { durationMs: gap, speedBasis: 'estimated' } : {};
 }
 
+/** Strings inside call arguments (parsed JSON leaves, arrays joined) that may hold an apply_patch body. */
+function patchFiles(name, args, cwd) {
+  try {
+    let a = args;
+    if (typeof a === 'string') {
+      try { a = JSON.parse(a); } catch { /* raw patch text */ }
+    }
+    if (typeof a === 'string') return filesFromToolInput(a.includes('*** Begin Patch') ? 'apply_patch' : name, a, cwd);
+    if (!a || typeof a !== 'object') return [];
+    const direct = filesFromToolInput(name, a, cwd);
+    if (direct.length) return direct;
+    for (const v of Object.values(a)) {
+      const t = Array.isArray(v) ? v.filter((x) => typeof x === 'string').join('\n') : v;
+      if (typeof t === 'string' && t.includes('*** Begin Patch')) return filesFromToolInput('apply_patch', t, cwd);
+    }
+  } catch {
+    /* none */
+  }
+  return [];
+}
+
+/** Failed call output -> short error text, or null when the output looks successful. */
+function failureText(p) {
+  try {
+    if (p.success === false) return String(typeof p.output === 'string' ? p.output : 'failed');
+    const out = p.output;
+    let o = out;
+    if (typeof o === 'string') {
+      try { o = JSON.parse(o); } catch { /* plain text */ }
+    }
+    if (o && typeof o === 'object') {
+      const code = o.metadata && o.metadata.exit_code;
+      if (typeof code === 'number' && code !== 0) return String(o.output ?? `exit ${code}`);
+      return null;
+    }
+    if (typeof out === 'string') {
+      const m = /(?:exited with code|exit code:?)\s*(\d+)/i.exec(out.slice(0, 400));
+      if (m && Number(m[1]) !== 0) return out;
+    }
+  } catch {
+    /* none */
+  }
+  return null;
+}
+
 const adapter = {
   id: ID,
   label: 'Codex',
@@ -182,15 +232,18 @@ const adapter = {
         if (o.type === 'session_meta') {
           st.recognized++;
           if (typeof p.model_provider === 'string') st.provider = p.model_provider;
+          if (typeof p.cwd === 'string' && p.cwd) st.cwd = p.cwd;
+          const gb = p.git && typeof p.git === 'object' && typeof p.git.branch === 'string' && p.git.branch ? clip(p.git.branch, 120) : null;
           const par = (typeof p.parent_thread_id === 'string' && p.parent_thread_id) || findParent(p.source && p.source.subagent);
           if (par) {
             st.parent = par;
             base.parentSessionId = par;
           }
           if (!st.firstTs) st.firstTs = toMs(p.timestamp) ?? ts;
-          events.push({ ...base, key: `${ID}:${sid}:session`, type: 'session', ts: st.firstTs, ...(typeof p.cwd === 'string' ? { cwd: p.cwd } : {}), ...(st.provider ? { provider: st.provider } : {}), ...(p.source && p.source.subagent ? { agentId: sid } : {}), ...(typeof p.agent_nickname === 'string' && p.agent_nickname ? { title: clip(p.agent_nickname + (typeof p.agent_path === 'string' ? ' ' + p.agent_path : ''), 80) } : {}) });
+          events.push({ ...base, key: `${ID}:${sid}:session`, type: 'session', ts: st.firstTs, ...(typeof p.cwd === 'string' ? { cwd: p.cwd } : {}), ...(gb ? { branch: gb } : {}), ...(st.provider ? { provider: st.provider } : {}), ...(p.source && p.source.subagent ? { agentId: sid } : {}), ...(typeof p.agent_nickname === 'string' && p.agent_nickname ? { title: clip(p.agent_nickname + (typeof p.agent_path === 'string' ? ' ' + p.agent_path : ''), 80) } : {}) });
         } else if (o.type === 'turn_context') {
           st.recognized++;
+          if (typeof p.cwd === 'string' && p.cwd && !st.cwd) st.cwd = p.cwd;
           if (typeof p.model === 'string' && p.model !== st.model) {
             st.model = p.model;
             events.push({ ...base, key: `${ID}:${sid}:model:${seq}`, type: 'model', model: p.model, ...(st.provider ? { provider: st.provider } : {}) });
@@ -255,11 +308,20 @@ const adapter = {
           if (p.type === 'web_search_call') {
             events.push({ ...base, key: `${ID}:${sid}:tool:ws${seq}`, type: 'tool', tool: { name: 'web_search', summary: '' } });
           } else if ((p.type === 'function_call' || p.type === 'custom_tool_call') && typeof p.name === 'string') {
-            events.push({ ...base, key: `${ID}:${sid}:tool:${p.call_id || p.id || seq}`, type: 'tool', ...(typeof p.call_id === 'string' && p.call_id ? { callId: p.call_id } : {}), tool: { name: p.name, summary: callSummary(p.arguments ?? p.input) } });
+            const cargs = p.arguments ?? p.input;
+            const files = patchFiles(p.name, cargs, st.cwd);
+            if (typeof p.call_id === 'string' && p.call_id) {
+              const names = (st.callNames = st.callNames || new Map());
+              names.set(p.call_id, p.name);
+              if (names.size > 256) names.delete(names.keys().next().value);
+            }
+            events.push({ ...base, key: `${ID}:${sid}:tool:${p.call_id || p.id || seq}`, type: 'tool', ...(typeof p.call_id === 'string' && p.call_id ? { callId: p.call_id } : {}), tool: { name: p.name, summary: callSummary(cargs), ...(files.length ? { files } : {}), sig: toolSig(p.name, cargs) } });
           } else if ((p.type === 'function_call_output' || p.type === 'custom_tool_call_output') && typeof p.call_id === 'string' && p.call_id) {
             // The result of a call: lets the store resolve exactly this call (parallel calls resolve one by one).
             noteInput(st, ts);
             events.push({ ...base, key: `${ID}:${sid}:res:${p.call_id}`, type: 'progress', callId: p.call_id });
+            const ft = failureText(p);
+            if (ft !== null) events.push({ ...base, key: `${ID}:${sid}:err:${p.call_id}`, type: 'tool_error', callId: p.call_id, sig: errorSig((st.callNames && st.callNames.get(p.call_id)) || '', ft) });
           } else if (p.type === 'message' && (p.role === 'assistant' || p.role === 'user') && Array.isArray(p.content)) {
             const text = clip(p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' '), 160);
             if (text && !text.startsWith('<') && p.role === 'user') noteInput(st, ts);

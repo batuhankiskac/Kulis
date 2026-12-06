@@ -25,10 +25,15 @@
  *    the first one after that input, 300 ms < gap <= 10 min and output >= 20 tokens. Streaming snapshots of the same
  *    message id reuse the same base so the LAST snapshot (replace-by-key) carries the full duration.
  *  - liveHints reads only files matching ^\d+\.json$ in sessions/ (never *.key).
+ * - Tool fingerprints: tool events carry tool.sig (kit.toolSig) and, for Edit/Write/MultiEdit/NotebookEdit, tool.files
+ *    (absolute paths resolved against the record cwd). A tool_result block with is_error emits a 'tool_error' event
+ *    {sig: kit.errorSig(tool name, text)}; the tool name comes from a bounded callId->name map in fileState (lost on
+ *    a tailer restart: the name is then ''). The session event carries `branch` from the record's gitBranch.
  * Side effects: readdir/stat in discover and liveHints only.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { toolSig, errorSig, filesFromToolInput } from './kit.js';
 import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount, spawnedHarnesses } from './safe.js';
 
 const ID = 'claude';
@@ -201,10 +206,12 @@ const adapter = {
         // Session header: first record, and again when the cwd first becomes known.
         const cwd = typeof o.cwd === 'string' && o.cwd ? o.cwd : null;
         if (fs_.firstTs === undefined) fs_.firstTs = ts;
-        if (!fs_.sessionEmitted || (cwd && !fs_.cwd)) {
+        const branch = typeof o.gitBranch === 'string' && o.gitBranch && o.gitBranch !== 'HEAD' ? clip(o.gitBranch, 120) : null;
+        if (!fs_.sessionEmitted || (cwd && !fs_.cwd) || (branch && branch !== fs_.branch)) {
           if (cwd) fs_.cwd = cwd;
+          if (branch) fs_.branch = branch;
           fs_.sessionEmitted = true;
-          events.push({ ...base, key: `${ID}:${sid}:session`, type: 'session', ts: fs_.firstTs, ...(fs_.cwd ? { cwd: fs_.cwd } : {}) });
+          events.push({ ...base, key: `${ID}:${sid}:session`, type: 'session', ts: fs_.firstTs, ...(fs_.cwd ? { cwd: fs_.cwd } : {}), ...(fs_.branch ? { branch: fs_.branch } : {}) });
         }
 
         if (o.type === 'summary' && typeof o.summary === 'string') {
@@ -260,12 +267,18 @@ const adapter = {
             for (const b of m.content) {
               if (b && b.type === 'tool_use' && typeof b.name === 'string') {
                 const tid = b.id || `${mid}:${off}`;
+                const files = filesFromToolInput(b.name, b.input, fs_.cwd);
+                if (typeof b.id === 'string' && b.id) {
+                  const names = (fs_.callNames = fs_.callNames || new Map());
+                  names.set(b.id, b.name);
+                  if (names.size > 256) names.delete(names.keys().next().value);
+                }
                 events.push({
                   ...base,
                   key: `${ID}:${sid}:tool:${tid}`,
                   type: 'tool',
                   ...(typeof b.id === 'string' && b.id ? { callId: b.id } : {}),
-                  tool: { name: b.name, summary: toolSummary(b.input) },
+                  tool: { name: b.name, summary: toolSummary(b.input), ...(files.length ? { files } : {}), sig: toolSig(b.name, b.input) },
                 });
                 // An agent CLI started from Bash (omp -p, codex exec, ...) is a separate session on disk:
                 // the spawn event lets the store adopt it as a child of this session.
@@ -298,7 +311,15 @@ const adapter = {
             if (Array.isArray(c)) {
               const rs = c.filter((b) => b && b.type === 'tool_result');
               if (rs.length) noteInput(fs_, ts, rs.length, true);
-              rs.forEach((b, i) => events.push({ ...base, key: `${ID}:${sid}:res:${o.uuid || `o${off}`}${i ? `:${i}` : ''}`, type: 'progress', ...(typeof b.tool_use_id === 'string' && b.tool_use_id ? { callId: b.tool_use_id } : {}) }));
+              rs.forEach((b, i) => {
+                const rk = `${o.uuid || `o${off}`}${i ? `:${i}` : ''}`;
+                const cid = typeof b.tool_use_id === 'string' && b.tool_use_id ? b.tool_use_id : null;
+                events.push({ ...base, key: `${ID}:${sid}:res:${rk}`, type: 'progress', ...(cid ? { callId: cid } : {}) });
+                if (b.is_error === true) {
+                  const tn = (cid && fs_.callNames && fs_.callNames.get(cid)) || '';
+                  events.push({ ...base, key: `${ID}:${sid}:err:${rk}`, type: 'tool_error', ...(cid ? { callId: cid } : {}), sig: errorSig(tn, textOf(b.content) || (typeof b.content === 'string' ? b.content : '')) });
+                }
+              });
             }
             continue;
           }

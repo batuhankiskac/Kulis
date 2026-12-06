@@ -399,6 +399,7 @@ export function createStore({ now = Date.now, cfg = {} } = {}) {
   function applyOne(ev, changed) {
     if (!ev || typeof ev.sessionId !== 'string' || !ev.sessionId) return;
     if (ev.sessionId === PSEUDO_SESSION) return; // omp agent.db marker, not a real session
+    if (ev.type === 'tool_error') return; // insights-only signal (core/insights.js): no session, activity or status change
     const validTs = Number.isFinite(ev.ts);
     const ts = validTs ? ev.ts : 0;
     ev = ev.ts === ts ? ev : { ...ev, ts };
