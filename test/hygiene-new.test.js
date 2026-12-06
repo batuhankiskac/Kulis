@@ -9,7 +9,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 
 const repo = join(import.meta.dirname, '..');
-const W_RUNNER = 'run' + 'ner';
+const W_CI_USER = 'run' + 'ner';
 const W_AUTH = 'author' + 'ization';
 const W_BEARER = 'bea' + 'rer';
 const W_PLATFORM = 'platform' + '\\.claude\\.com';
@@ -70,7 +70,7 @@ test('AC22 no home path prefix, OS username, 40+ char hex string or the CI-guard
     for (const p of HOME_PREFIXES) if (t.includes(p)) bad.push(`${f}: home prefix`);
     if (user && countOf(t, user) > headCount(f, user)) bad.push(`${f}: OS username`);
     if (hex.test(t)) bad.push(`${f}: long hex string`);
-    if (new RegExp(W_RUNNER, 'i').test(t)) bad.push(`${f}: guarded word`);
+    if (new RegExp(W_CI_USER, 'i').test(t)) bad.push(`${f}: guarded word`);
   }
   assert.deepEqual(bad, []);
 });
