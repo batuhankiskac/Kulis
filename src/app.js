@@ -154,7 +154,7 @@ export async function startApp(opts = {}) {
   });
   // Which network features are on. Demo forces everything off by construction: nothing below is even constructed.
   const swCfg = resolveNetworkSwitches({ config: limitsCfg, env: envVars, demo });
-  // Under `node --test` (NODE_TEST_CONTEXT is set by the runner) the real network, the real Keychain and the user's
+  // Under `node --test` (NODE_TEST_CONTEXT is set by node itself) the real network, the real Keychain and the user's
   // real logins must never be touched by a test that merely starts the app: network features then need an injected
   // fetchImpl (and, for live limits, injected credential readers or execFileImpl).
   const underTest = !!process.env.NODE_TEST_CONTEXT;

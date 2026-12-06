@@ -1,5 +1,5 @@
 /**
- * registry.js - sandboxed runner for adapters. Turns files on disk into NormalizedEvents.
+ * registry.js - sandboxed host for adapters. Turns files on disk into NormalizedEvents.
  *
  * MAINTAINER NOTES
  * - Adapters are pure parsers (detect/discover/parse). This module owns all I/O around them:
