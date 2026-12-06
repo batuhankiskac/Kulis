@@ -108,6 +108,31 @@ npm test             # node --test
 Demo mode loads no adapters and never touches your home directory. All demo projects
 (`acme-api`, `moon-cafe`, ...) are fictional.
 
+## Setup: the workflow around Kulis
+
+Kulis watches agent sessions; the `setup/` folder installs the workflow those sessions run. It is a set
+of shell scripts kept apart from the dashboard code, and nothing in it runs unless you start it.
+
+```sh
+setup/install.sh --dry-run                       # print every command, change nothing
+setup/install.sh                                 # skills plugin + team workflow
+setup/install.sh --with-memory "$HOME/Brain"     # also the Beyin memory system, into that vault folder
+setup/doctor.sh                                  # report what is installed and what is missing
+```
+
+| Part | What it is | Installed |
+|---|---|---|
+| Skills | [batuhan-skills](https://github.com/batuhankiskac/batuhan-skills): orchestrator, team-mode, bug-hunt, model-routing and helpers that delegate to other agents | always |
+| Team workflow | the saved workflow behind `team-mode`, linked into `~/.claude/workflows` | always |
+| Memory | [Beyin](https://github.com/avenoxai/avenoxbeyin), a third-party Obsidian-based memory system (MIT). Not copied into this repository: the script fetches a pinned release and runs Beyin's own installer | only with `--with-memory` |
+
+What the installer changes: it runs `claude plugin marketplace add` and `claude plugin install`, creates
+`~/.claude/workflows/team.js` as a symlink, and with `--with-memory` clones Beyin into
+`~/.local/share/kulis-setup` and runs its installer on the vault folder you name. It needs `git` and the
+Claude Code CLI; memory also needs `python3`. macOS and Linux only. `npm test` runs the installer
+scenarios against fake `claude` and `git` binaries in a throwaway home directory; an install on a clean
+machine has not been tested yet.
+
 ## Configuration
 
 | Flag | Default | Meaning |
@@ -179,6 +204,9 @@ which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Ove
   SQLite databases are opened read-only and only the usage tables are queried, through an explicit allowlist.
   From `~/.claude.json` only the cached plan-usage reading and the plan tier are kept; the rest of
   the file is discarded on read.
+* **The dashboard, not the setup scripts.** These guarantees cover Kulis itself (`bin/`, `src/`, `web/`). The
+  optional scripts under `setup/` do change the machine, by design, and only when you run them: see
+  "Setup: the workflow around Kulis" for the exact list. No dashboard code calls them, and a test keeps it so.
 * **One file of its own.** The only file of its own Kulis writes is `~/.config/kulis/history.json` (mode
   0600, atomic rename): daily usage aggregates, record summaries and the limits calibration, so stats
   survive harnesses pruning old transcripts. Per day and harness either the history or the live scan

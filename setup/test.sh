@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# setup/test.sh - runs install.sh against fake `claude` and `git` binaries in a throwaway HOME,
+# so the test proves which commands the installer issues without touching the
+# real machine or the network.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin" "$tmp/home"
+for tool in claude git; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/calls.log"\n' "$tool" "$tmp" > "$tmp/bin/$tool"
+  chmod +x "$tmp/bin/$tool"
+done
+fails=0
+check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); fi; }
+runi() { HOME="$tmp/home" PATH="$tmp/bin:$PATH" bash "$here/install.sh" "$@"; }
+
+out="$(runi --dry-run --with-memory /abs/vault)"
+check "dry run issues no command" '[ ! -e "$tmp/calls.log" ] && [ ! -e "$tmp/home/.claude" ]'
+check "dry run shows the plugin install" 'grep -q "claude plugin install my-skills@batuhan-skills" <<<"$out"'
+check "dry run shows the pinned memory tag" 'grep -q -- "--branch v3" <<<"$out"'
+
+runi >/dev/null
+check "real run adds the marketplace" 'grep -q "^claude plugin marketplace add batuhankiskac/batuhan-skills$" "$tmp/calls.log"'
+check "real run installs the plugin" 'grep -q "^claude plugin install my-skills@batuhan-skills$" "$tmp/calls.log"'
+check "real run links the team workflow" '[ -L "$tmp/home/.claude/workflows/team.js" ]'
+check "optional parts stay off by default" '! grep -q "^git " "$tmp/calls.log" && [ ! -e "$tmp/home/.local/share/kulis-setup" ]'
+
+check "relative vault path is refused" '! runi --with-memory rel/vault >/dev/null 2>&1'
+check "unknown option is refused" '! runi --nope >/dev/null 2>&1'
+
+echo; [ "$fails" -eq 0 ] && echo "all checks passed" || { echo "$fails check(s) failed"; exit 1; }

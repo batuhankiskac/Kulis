@@ -23,7 +23,11 @@ test('AC16 no tracked file contains an absolute home path', () => {
 test('AC16 no tracked file contains the current OS username', () => {
   const name = userInfo().username;
   if (!name || name.length < 4) return;
-  const bad = files.filter((f) => text(f).toLowerCase().includes(name.toLowerCase()) || f.toLowerCase().includes(name.toLowerCase()));
+  // One exemption: the address of the skills repository that setup/ installs. On its owner's machine the GitHub
+  // handle in that address equals the OS username. Only the `<owner>/batuhan-skills` slug is dropped before the
+  // check, so a home path or any other mention of the username still fails.
+  const scrub = (t) => t.replace(/[\w-]+\/batuhan-skills\b/g, '');
+  const bad = files.filter((f) => scrub(text(f)).toLowerCase().includes(name.toLowerCase()) || f.toLowerCase().includes(name.toLowerCase()));
   assert.deepEqual(bad, []);
 });
 
