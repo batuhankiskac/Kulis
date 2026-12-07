@@ -143,6 +143,7 @@ test('AC4: edges are deduplicated and backlinks mirror forward links', async () 
   const degree = Object.fromEntries(idx.nodes.map((n) => [n.id, n.d]));
   assert.ok(degree['a.md'] >= 2);
   assert.ok(Number.isInteger(idx.nodes[0].g));
+  for (const n of idx.nodes) assert.ok(Number.isInteger(n.m) && Number.isInteger(n.c) && n.c > 0 && n.c <= n.m, 'change and first-seen times');
   t.done();
 });
 

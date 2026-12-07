@@ -1,11 +1,28 @@
 // views/brain.js - read-only notes browser: folder tree, rendered note, link graph.
 // Invariants: every child is built with createElement/textContent (note text is never HTML); all data
-// comes from the local /api/vault endpoints; nothing is cached outside this page; no writes anywhere.
-// Side effects: fetches through the injected fetchJson; navigation goes through the injected navigate().
+// comes from the local /api/vault endpoints; no note text is kept outside this page; no writes to the vault.
+// Side effects: fetches through the injected fetchJson; navigation goes through the injected navigate();
+// two document-level pointer listeners (pane splitter) that live as long as the page;
+// graph view preferences (hidden folders, force sliders, pane split) are kept in localStorage.
 import { parse, render } from '../lib/md.js';
-import { createGraph } from '../lib/graph.js';
+import { createGraph, groupColor, FORCES } from '../lib/graph.js';
 
 const PAGE = 200;
+const PREFS_KEY = 'kulis.brain.graph';
+const SLIDERS = [
+  { key: 'rep', label: 'Repel', min: 5, max: 60, step: 1, def: FORCES.rep },
+  { key: 'link', label: 'Link length', min: 10, max: 90, step: 1, def: FORCES.link },
+  { key: 'grav', label: 'Gravity', min: 0.01, max: 0.2, step: 0.005, def: FORCES.grav },
+  { key: 'float', label: 'Float', min: 0, max: 3, step: 0.1, def: 1 },
+];
+const PLAY_MS = 14000, TICK_MS = 50;
+function defaultStorage() { try { return globalThis.localStorage ?? null; } catch { return null; } }
+function readPrefs(storage) {
+  try {
+    const p = JSON.parse(storage?.getItem?.(PREFS_KEY) ?? 'null');
+    return p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+  } catch { return {}; }
+}
 const enc = encodeURIComponent;
 const nfc = (s) => String(s ?? '').normalize('NFC').toLowerCase();
 const REASONS = {
@@ -17,7 +34,7 @@ const REASONS = {
   too_large: 'The vault.json file is too large.',
 };
 
-export function createBrainView(root, { fetchJson, navigate = () => {} } = {}) {
+export function createBrainView(root, { fetchJson, navigate = () => {}, storage = defaultStorage() } = {}) {
   const doc = root.ownerDocument ?? document;
   const el = (tag, cls, text) => {
     const e = doc.createElement(tag);
@@ -29,6 +46,13 @@ export function createBrainView(root, { fetchJson, navigate = () => {} } = {}) {
   let status = null, index = null, seenRev = -1, token = 0, current = null, visible = false;
   let graph = null, loading = null, localOn = false, filter = '', filterTimer = null;
   let aliasTo = new Map(), titles = new Map(), byPath = new Map(), byBase = new Map(), imgByBase = new Map(), imgPaths = new Set();
+  const prefs = readPrefs(storage);
+  const groupsOff = new Set(Array.isArray(prefs.off) ? prefs.off.filter((x) => typeof x === 'string').slice(0, 200) : []);
+  const knobs = {};
+  for (const sl of SLIDERS) { const v = prefs[sl.key]; knobs[sl.key] = Number.isFinite(v) ? Math.min(sl.max, Math.max(sl.min, v)) : sl.def; }
+  let split = Number.isFinite(prefs.split) ? Math.min(0.85, Math.max(0.15, prefs.split)) : 0.5;
+  let wide = false, playTimer = null;
+  const savePrefs = () => { try { storage?.setItem?.(PREFS_KEY, JSON.stringify({ off: [...groupsOff], ...knobs, split })); } catch { /* preferences are optional */ } };
   const open = new Set(['']);
   const shown = new Map(); // folder path -> how many entries are rendered
 
@@ -48,16 +72,39 @@ export function createBrainView(root, { fetchJson, navigate = () => {} } = {}) {
   side.append(filterIn, meta, notice, treeEl);
   const canvas = el('canvas', 'brain-canvas');
   const gbar = el('div', 'brain-gbar');
-  const localBtn = el('button', 'brain-btn', 'Local graph');
-  localBtn.setAttribute('type', 'button');
-  localBtn.setAttribute('aria-pressed', 'false');
-  const fitBtn = el('button', 'brain-btn', 'Fit');
-  fitBtn.setAttribute('type', 'button');
-  gbar.append(localBtn, fitBtn);
-  gpane.append(gbar, canvas);
+  const btn = (label, pressed) => {
+    const b = el('button', 'brain-btn', label);
+    b.setAttribute('type', 'button');
+    if (pressed !== undefined) b.setAttribute('aria-pressed', String(pressed));
+    return b;
+  };
+  const press = (b, on) => { b.setAttribute('aria-pressed', String(on)); b.setAttribute('class', 'brain-btn' + (on ? ' on' : '')); };
+  const timeBtn = btn('Timeline', false), forceBtn = btn('Forces', false);
+  const localBtn = btn('Local graph', false), fitBtn = btn('Fit'), wideBtn = btn('Expand', false);
+  gbar.append(timeBtn, forceBtn, localBtn, fitBtn, wideBtn);
+  const legend = el('div', 'brain-legend');
+  legend.setAttribute('aria-label', 'Folders shown in the graph');
+  const panel = el('div', 'brain-panel');
+  panel.hidden = true;
+  const timeBar = el('div', 'brain-time');
+  timeBar.hidden = true;
+  const playBtn = btn('Play');
+  const timeIn = el('input', 'brain-range');
+  timeIn.setAttribute('type', 'range'); timeIn.setAttribute('min', '0'); timeIn.setAttribute('max', '1000'); timeIn.setAttribute('step', '1');
+  timeIn.setAttribute('aria-label', 'Point in time');
+  timeIn.value = '1000';
+  const timeLabel = el('span', 'brain-timelabel sub mono', '');
+  timeBar.append(playBtn, timeIn, timeLabel);
+  const splitEl = el('div', 'brain-split');
+  splitEl.setAttribute('role', 'separator');
+  splitEl.setAttribute('aria-orientation', 'vertical');
+  splitEl.setAttribute('aria-label', 'Resize the note and graph panes');
+  const top = el('div', 'brain-top');
+  top.append(gbar, panel);
+  gpane.append(top, canvas, legend, timeBar);
   const empty = el('div', 'brain-empty');
   empty.hidden = true;
-  wrap.append(side, mainEl, gpane);
+  wrap.append(side, mainEl, splitEl, gpane);
   root.append(wrap, empty);
 
   // ---- catalog (resolves [[names]] against the index; the server only ever sees vault-relative paths)
@@ -204,6 +251,10 @@ export function createBrainView(root, { fetchJson, navigate = () => {} } = {}) {
       const href = t && t !== bodyEl ? t.getAttribute?.('href') : null;
       if (href && href.startsWith('#brain/')) { e.preventDefault?.(); navigate(href); }
     });
+    // A note that opens with its own title as a top heading would show the title twice.
+    const first = bodyEl.children?.[0];
+    const shownTitle = String(note.title || '').trim();
+    if (first && first.localName === 'h1' && shownTitle && String(first.textContent).trim() === shownTitle) bodyEl.removeChild(first);
     mainEl.replaceChildren(head, bodyEl);
     const back = Array.isArray(note.backlinks) ? note.backlinks : [];
     const bl = el('section', 'brain-back');
@@ -253,14 +304,24 @@ export function createBrainView(root, { fetchJson, navigate = () => {} } = {}) {
     try { ix = await fetchJson('/api/vault/index'); } catch { ix = null; }
     if (my !== token) return;
     if (!ix) { wrap.hidden = false; empty.hidden = true; noteMessage('The notes index could not be loaded.'); return; }
+    const before = index ? new Map(index.nodes.map((nd) => [nd.id, nd.m])) : null;
     index = ix;
     if (Number.isFinite(ix.rev)) seenRev = Math.max(seenRev, ix.rev);
     if (Number.isFinite(st.rev)) seenRev = Math.max(seenRev, st.rev);
     wrap.hidden = false; empty.hidden = true;
     buildCatalog(); showMeta(); renderTree();
     if (!graph) {
-      graph = createGraph(canvas, { nodes: ix.nodes, edges: ix.edges, groups: ix.groups, ambient: true, onOpen: (id) => goto(id) });
+      graph = createGraph(canvas, { nodes: ix.nodes, edges: ix.edges, groups: ix.groups, ambient: true, onOpen: (id) => { if (wide) setWide(false); goto(id); } });
+      graph.setForces(knobs); graph.setFloat(knobs.float);
     } else graph.setData(ix);
+    graph.setGroupsOff(groupsOff);
+    renderLegend();
+    if (!timeBar.hidden) setTime(Number(timeIn.value));
+    // Notes written since the last index flash in the graph (a bulk change is not worth a firework).
+    if (before) {
+      const changed = (ix.nodes ?? []).filter((nd) => Number.isFinite(nd.m) && before.get(nd.id) !== nd.m).map((nd) => nd.id);
+      if (changed.length && changed.length <= 40) graph.pulse(changed);
+    }
     if (filter) graph.setFilter(filter);
     if (current) { graph.setHighlight(current); if (localOn) graph.local(current); }
   }
@@ -283,10 +344,135 @@ export function createBrainView(root, { fetchJson, navigate = () => {} } = {}) {
     clearTimeout(filterTimer);
     filterTimer = setTimeout(() => { filter = filterIn.value; shown.delete('?filter'); renderTree(); graph?.setFilter(filter); }, 120);
   });
+  // ---- graph controls: folder legend, force sliders, timeline, pane split
+  function renderLegend() {
+    legend.replaceChildren();
+    const groups = index?.groups ?? [];
+    if (groups.length < 2) return;
+    const counts = new Array(groups.length).fill(0);
+    for (const nd of index.nodes ?? []) counts[(nd.g ?? 0) | 0]++;
+    groups.forEach((name, g) => {
+      const on = !groupsOff.has(name);
+      const b = el('button', 'brain-leg' + (on ? '' : ' off'));
+      b.setAttribute('type', 'button');
+      b.setAttribute('aria-pressed', String(on));
+      b.setAttribute('title', (on ? 'Hide ' : 'Show ') + name);
+      const sw = el('span', 'sw');
+      sw.style.background = groupColor(g);
+      b.append(sw, el('span', 'lname', name), el('span', 'lcount sub', String(counts[g] ?? 0)));
+      b.addEventListener('click', () => {
+        if (groupsOff.has(name)) groupsOff.delete(name); else groupsOff.add(name);
+        savePrefs(); graph?.setGroupsOff(groupsOff); renderLegend();
+      });
+      legend.append(b);
+    });
+  }
+  const fmt = (sl, v) => (sl.step < 0.1 ? Number(v).toFixed(3) : sl.step < 1 ? Number(v).toFixed(1) : String(Math.round(v)));
+  function renderPanel() {
+    panel.replaceChildren();
+    for (const sl of SLIDERS) {
+      const row = el('label', 'brain-knob');
+      const val = el('span', 'sub mono', fmt(sl, knobs[sl.key]));
+      const inp = el('input', 'brain-range');
+      inp.setAttribute('type', 'range'); inp.setAttribute('min', String(sl.min)); inp.setAttribute('max', String(sl.max)); inp.setAttribute('step', String(sl.step));
+      inp.value = String(knobs[sl.key]);
+      inp.addEventListener('input', () => {
+        const v = Number(inp.value);
+        if (!Number.isFinite(v)) return;
+        knobs[sl.key] = Math.min(sl.max, Math.max(sl.min, v));
+        val.textContent = fmt(sl, knobs[sl.key]);
+        if (sl.key === 'float') graph?.setFloat(knobs.float); else graph?.setForces(knobs);
+        savePrefs();
+      });
+      row.append(el('span', 'kname', sl.label), inp, val);
+      panel.append(row);
+    }
+    const reset = btn('Reset');
+    reset.addEventListener('click', () => {
+      for (const sl of SLIDERS) knobs[sl.key] = sl.def;
+      graph?.setForces(knobs); graph?.setFloat(knobs.float); savePrefs(); renderPanel();
+    });
+    panel.append(reset);
+  }
+  forceBtn.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    press(forceBtn, !panel.hidden);
+    if (!panel.hidden) renderPanel();
+  });
+
+  const day = (ms) => { const d = new Date(ms); return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : ''; };
+  function setTime(v) {
+    const r = graph?.timeRange?.();
+    if (!r || !(r[1] > r[0])) { timeLabel.textContent = 'This vault has no note dates.'; graph?.setTimeCut(null); return; }
+    const pos = Math.min(1000, Math.max(0, Number.isFinite(v) ? v : 1000));
+    if (pos >= 1000) { graph.setTimeCut(null); timeLabel.textContent = `${day(r[1])} · all ${index?.nodes?.length ?? 0} notes`; return; }
+    const cut = r[0] + (r[1] - r[0]) * (pos / 1000);
+    graph.setTimeCut(cut);
+    let k = 0;
+    const gOff = (index?.groups ?? []).map((name) => groupsOff.has(name));
+    for (const nd of index?.nodes ?? []) if (!gOff[(nd.g ?? 0) | 0] && (!Number.isFinite(nd.c) || nd.c <= cut)) k++;
+    timeLabel.textContent = `${day(cut)} · ${k} notes`;
+  }
+  function stopPlay() {
+    if (playTimer !== null) { clearInterval(playTimer); playTimer = null; }
+    playBtn.textContent = 'Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (playTimer !== null) { stopPlay(); return; }
+    let v = Number(timeIn.value);
+    if (!(v < 1000)) v = 0;
+    playBtn.textContent = 'Pause';
+    playTimer = setInterval(() => {
+      v = Math.min(1000, v + 1000 / (PLAY_MS / TICK_MS));
+      timeIn.value = String(Math.round(v));
+      setTime(v);
+      if (v >= 1000) stopPlay();
+    }, TICK_MS);
+    playTimer.unref?.();
+  });
+  timeIn.addEventListener('input', () => { stopPlay(); setTime(Number(timeIn.value)); });
+  timeBtn.addEventListener('click', () => {
+    timeBar.hidden = !timeBar.hidden;
+    press(timeBtn, !timeBar.hidden);
+    stopPlay();
+    timeIn.value = '1000';
+    if (timeBar.hidden) graph?.setTimeCut(null); else setTime(1000);
+  });
+
+  function applySplit() {
+    wrap.style.setProperty?.('--brain-note', `${split.toFixed(4)}fr`);
+    wrap.style.setProperty?.('--brain-graph', `${(1 - split).toFixed(4)}fr`);
+  }
+  function setWide(on) {
+    wide = !!on;
+    wrap.setAttribute('class', 'brain' + (wide ? ' wide' : ''));
+    press(wideBtn, wide);
+    wideBtn.textContent = wide ? 'Collapse' : 'Expand';
+    graph?.resize?.();
+  }
+  wideBtn.addEventListener('click', () => setWide(!wide));
+  let splitting = false;
+  const onSplitMove = (e) => {
+    if (!splitting) return;
+    const a = mainEl.getBoundingClientRect?.(), b = gpane.getBoundingClientRect?.();
+    if (!a || !b || !(b.right > a.left)) return;
+    split = Math.min(0.85, Math.max(0.15, ((e.clientX ?? 0) - a.left) / (b.right - a.left)));
+    applySplit(); graph?.resize?.();
+  };
+  const onSplitUp = () => { if (!splitting) return; splitting = false; wrap.classList?.remove?.('splitting'); savePrefs(); };
+  splitEl.addEventListener('pointerdown', (e) => {
+    splitting = true; wrap.classList?.add?.('splitting'); e.preventDefault?.();
+    try { splitEl.setPointerCapture?.(e.pointerId); } catch { /* capture is a nicety */ }
+  });
+  doc.addEventListener?.('pointermove', onSplitMove);
+  doc.addEventListener?.('pointerup', onSplitUp);
+  doc.addEventListener?.('pointercancel', onSplitUp);
+  splitEl.addEventListener('lostpointercapture', onSplitUp);
+  applySplit();
+
   localBtn.addEventListener('click', () => {
     localOn = !localOn;
-    localBtn.setAttribute('aria-pressed', String(localOn));
-    localBtn.setAttribute('class', 'brain-btn' + (localOn ? ' on' : ''));
+    press(localBtn, localOn);
     graph?.local(localOn ? current : null);
     if (localOn && graph?.fit) graph.fit();
   });
@@ -303,7 +489,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {} } = {}) {
       if (arg) await showNote(arg);
       else if (!current) noteMessage('Pick a note from the tree or click a node in the graph.');
     },
-    hide() { visible = false; root.hidden = true; },
+    hide() { visible = false; root.hidden = true; stopPlay(); },
     onVaultEvent(ev) {
       const rev = ev?.rev;
       if (!Number.isFinite(rev) || rev <= seenRev) return;

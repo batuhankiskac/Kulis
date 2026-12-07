@@ -125,7 +125,7 @@ function makeNote(rel) {
   return { path: rel, rel, title, body, text: body, content: body, markdown: body, frontmatter: {}, tags: [], links: [], backlinks: ['Home.md'] };
 }
 
-function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vault', hidePrivate: false }, index = makeIndex() } = {}) {
+function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vault', hidePrivate: false }, index = makeIndex(), storage = null, note = makeNote } = {}) {
   const saved = {};
   for (const k of ['document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver', 'devicePixelRatio']) saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
   const doc = makeDoc();
@@ -143,12 +143,12 @@ function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vaul
     calls.push(url);
     if (url === '/api/vault') return state.vault;
     if (url === '/api/vault/index') return state.index;
-    if (url.startsWith('/api/vault/note?path=')) return makeNote(decodeURIComponent(url.slice('/api/vault/note?path='.length)));
+    if (url.startsWith('/api/vault/note?path=')) return note(decodeURIComponent(url.slice('/api/vault/note?path='.length)));
     throw new Error('unexpected url ' + url);
   };
   const navs = [];
   const root = doc.createElement('section'); root.setAttribute('id', 'view-brain'); root.className = 'view'; root.hidden = true;
-  const view = createBrainView(root, { fetchJson, navigate: (h) => navs.push(h) });
+  const view = createBrainView(root, { fetchJson, navigate: (h) => navs.push(h), storage });
   const restore = () => { for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } };
   return { root, view, calls, navs, state, restore, doc };
 }
@@ -306,4 +306,94 @@ test('review-4: a vault event during an in-flight index load is coalesced into o
     await flush(); await flush();
     assert.equal(n(), idx0 + 2, 'exactly one coalesced follow-up load');
   } finally { s.restore(); }
+});
+
+// ---- graph controls ----
+const memStore = (init = {}) => { const m = { ...init }; return { m, getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); } }; };
+const byClass = (n, c) => walkEls(n).filter((e) => e.classList.contains(c));
+
+test('a note that starts with its own title as a heading shows the title once', async () => {
+  const note = (rel) => ({ ...makeNote(rel), title: 'Same Title', body: '# Same Title\n\nBODY-TEXT\n\n# Another heading\n' });
+  const s = setup({ note });
+  try {
+    await s.view.show('Projects/Alpha note.md'); await flush();
+    assert.match(s.root.textContent, /BODY-TEXT/);
+    assert.deepEqual(byTag(s.root, 'h1').map((h) => h.textContent), ['Another heading']);
+    assert.equal(byTag(s.root, 'h2').filter((h) => h.textContent === 'Same Title').length, 1);
+  } finally { s.restore(); }
+});
+
+test('legend lists every folder with its count; a click hides the folder and the choice is remembered', async () => {
+  const store = memStore();
+  const s = setup({ storage: store });
+  try {
+    await s.view.show(); await flush();
+    const rows = byClass(s.root, 'brain-leg');
+    assert.equal(rows.length, 4);
+    const proj = rows.find((r) => /Projects/.test(r.textContent));
+    assert.match(proj.textContent, /2$/);
+    assert.equal(attr(proj, 'aria-pressed'), 'true');
+    proj.dispatch('click');
+    const after = byClass(s.root, 'brain-leg').find((r) => /Projects/.test(r.textContent));
+    assert.equal(attr(after, 'aria-pressed'), 'false');
+    assert.deepEqual(JSON.parse(store.m['kulis.brain.graph']).off, ['Projects']);
+  } finally { s.restore(); }
+  const s2 = setup({ storage: store });
+  try {
+    await s2.view.show(); await flush();
+    const row = byClass(s2.root, 'brain-leg').find((r) => /Projects/.test(r.textContent));
+    assert.equal(attr(row, 'aria-pressed'), 'false', 'restored from storage');
+  } finally { s2.restore(); }
+});
+
+test('stored preferences that are garbage, or a storage that throws, do not break the view', async () => {
+  for (const storage of [memStore({ 'kulis.brain.graph': '{not json' }), memStore({ 'kulis.brain.graph': '{"off":"x","rep":"big","split":99}' }), { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } }]) {
+    const s = setup({ storage });
+    try {
+      await s.view.show(); await flush();
+      assert.equal(byClass(s.root, 'brain-leg').length, 4);
+      assert.doesNotThrow(() => byClass(s.root, 'brain-leg')[0].dispatch('click'));
+    } finally { s.restore(); }
+  }
+});
+
+test('forces panel, timeline and expand open and close without touching the note pane', async () => {
+  const idx = makeIndex();
+  idx.nodes.forEach((n, i) => { n.m = 1000 + i * 1000; n.c = 1000 + i * 1000; });
+  const s = setup({ index: idx, storage: memStore() });
+  try {
+    await s.view.show(); await flush();
+    const button = (t) => byTag(s.root, 'button').find((b) => b.textContent === t);
+    button('Forces').dispatch('click');
+    const ranges = byClass(s.root, 'brain-range');
+    assert.ok(ranges.length >= 5, 'four sliders plus the timeline');
+    const knob = byClass(s.root, 'brain-knob')[0];
+    const inp = byTag(knob, 'input')[0];
+    inp.value = '44'; inp.dispatch('input');
+    assert.match(knob.textContent, /44/);
+    inp.value = 'nonsense'; assert.doesNotThrow(() => inp.dispatch('input'));
+    button('Timeline').dispatch('click');
+    const time = byClass(s.root, 'brain-time')[0];
+    assert.equal(time.hidden, false);
+    const tin = byTag(time, 'input')[0];
+    tin.value = '500'; tin.dispatch('input');
+    assert.match(time.textContent, /1970-01-01 · 3 notes/);
+    tin.value = '1000'; tin.dispatch('input');
+    assert.match(time.textContent, /all 5 notes/);
+    button('Timeline').dispatch('click');
+    assert.equal(time.hidden, true);
+    button('Expand').dispatch('click');
+    assert.ok(byClass(s.root, 'wide').length === 1 && button('Collapse'));
+    button('Collapse').dispatch('click');
+    assert.equal(byClass(s.root, 'wide').length, 0);
+  } finally { s.restore(); }
+});
+
+test('the page routes vault frames from the unnamed SSE stream (the server never sends named events)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const server = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(server, /['"`]event: /, 'frames carry their type in the JSON body');
+  assert.match(app, /case 'vault':\s*views\.brain\.onVaultEvent\(d\)/);
+  assert.doesNotMatch(app, /addEventListener\('vault'/);
 });

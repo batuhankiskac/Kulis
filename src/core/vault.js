@@ -490,7 +490,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     }
     const cached = parsed.get(rel);
     if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.abs === f.abs) return cached;
-    const entry = { abs: f.abs, size: st.size, mtimeMs: st.mtimeMs, title: stripNoteExt(baseOf(rel)), links: [], aliases: [], private: true }; // fail closed until privacy is determined
+    const entry = { abs: f.abs, size: st.size, mtimeMs: st.mtimeMs, birthMs: st.birthtimeMs, title: stripNoteExt(baseOf(rel)), links: [], aliases: [], private: true }; // fail closed until privacy is determined
     if (st.size <= MAX_NOTE_BYTES) {
       try {
         const info = await safeResolve(rel);
@@ -565,6 +565,14 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         groups.push(top);
       }
       const node = { id: rel, t: parsed.get(rel).title, g: groupOf.get(top), d: degree[i] };
+      // m = last change, c = first seen on disk (file birth time when the filesystem has one, else m).
+      // The client uses them to flash freshly written notes and to replay how the vault grew.
+      const m = Math.round(parsed.get(rel).mtimeMs);
+      if (Number.isFinite(m) && m > 0) {
+        const b = Math.round(parsed.get(rel).birthMs);
+        node.m = m;
+        node.c = Number.isFinite(b) && b > 0 && b < m ? b : m;
+      }
       // Aliases let the client resolve [[alias]] links exactly like the server does.
       const al = parsed.get(rel).aliases.filter((x) => typeof x === 'string' && x).slice(0, 20);
       if (al.length) node.a = al;

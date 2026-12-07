@@ -271,3 +271,62 @@ test('renderer: dragging a node moves it instead of panning, and does not open t
     assert.equal(e.queue.length, 0, 'settles again after the drag');
   } finally { restore(); }
 });
+
+// ---- live vault features ----
+const G = (ids, edges, extra = {}) => ({ nodes: ids.map((id, i) => ({ id, t: 'note ' + id, g: i % 2, c: 1000 * (i + 1), ...(extra[id] ?? {}) })), edges, groups: ['a', 'b'] });
+const nodeDraws = (e, fn) => { let k = 0; const real = e.ctx.arc; e.ctx.arc = () => { k++; }; try { fn(); e.frames(); } finally { e.ctx.arc = real; } return k; };
+
+test('layout: switched-off nodes keep their place and stop pushing the rest; params clamp', () => {
+  const L = createLayout({ n: 4, edges: [[0, 1], [2, 3]], seed: 5 });
+  while (L.step(50));
+  const x2 = L.x[2], y2 = L.y[2];
+  L.setOff(Uint8Array.from([0, 0, 1, 1])); L.reheat(1);
+  while (L.step(50));
+  assert.equal(L.x[2], x2); assert.equal(L.y[2], y2);
+  assert.ok(Math.hypot(L.x[0], L.y[0]) < 40 && Math.hypot(L.x[1], L.y[1]) < 40, 'the remaining pair settles around the centre');
+  L.setOff(Uint8Array.from([1, 1, 1, 1])); L.reheat(1);
+  assert.doesNotThrow(() => { while (L.step(50)); });
+  L.setOff(null);
+  assert.doesNotThrow(() => { L.setParams({ rep: 1e9, link: -5, grav: NaN }); L.setParams(); L.setParams(null); L.reheat(1); while (L.step(50)); });
+  for (let i = 0; i < 4; i++) assert.ok(Number.isFinite(L.x[i]) && Number.isFinite(L.y[i]));
+  const K = createLayout({ n: 2, edges: [], seed: 1, init: { x: [7, NaN], y: [9, 3] }, alpha: 0 });
+  assert.equal(K.x[0], 7); assert.equal(K.y[0], 9); assert.equal(K.hot, false);
+});
+
+test('renderer: a refreshed index keeps known notes in place and the flash runs out', () => {
+  const e = env();
+  const d = G(['a', 'b', 'c'], [[0, 1], [1, 2]]);
+  const g = createGraph(e.canvas, { ...d, reducedMotion: false, raf: e.raf });
+  e.frames();
+  assert.equal(g.pulse(['a', 'missing']), 1);
+  assert.ok(e.queue.length > 0, 'a flash asks for frames');
+  const k = e.frames();
+  assert.ok(k >= 100 && k < 400, `flash lasted ${k} frames`);
+  assert.equal(e.queue.length, 0);
+  g.setData(G(['a', 'b', 'c', 'new'], [[0, 1], [1, 2], [3, 0]]));
+  const k2 = e.frames();
+  assert.ok(k2 > 0 && k2 < 250, `a refresh re-settles gently (${k2} frames), not from scratch`);
+  assert.equal(e.queue.length, 0);
+  assert.equal(g.pulse([]), 0); assert.equal(g.pulse(null), 0);
+  g.destroy();
+});
+
+test('renderer: hiding a folder or cutting the timeline removes those notes from the drawing', () => {
+  const e = env();
+  const g = createGraph(e.canvas, { ...G(['a', 'b', 'c', 'd'], [[0, 1], [2, 3]]), reducedMotion: true, raf: e.raf });
+  e.frames();
+  const all = nodeDraws(e, () => g.resize());
+  const half = nodeDraws(e, () => g.setGroupsOff(['b']));
+  assert.equal(all, 4); assert.equal(half, 2);
+  assert.equal(nodeDraws(e, () => g.setGroupsOff([])), 4);
+  assert.deepEqual(g.timeRange(), [1000, 4000]);
+  assert.equal(nodeDraws(e, () => g.setTimeCut(2500)), 2);
+  assert.ok(nodeDraws(e, () => g.setTimeCut(null)) >= 4, 'everything is back (plus any flash rings)');
+  assert.equal(nodeDraws(e, () => g.setTimeCut(0)), 0);
+  g.setTimeCut(NaN);
+  assert.doesNotThrow(() => { g.setForces({ rep: 50, grav: 'x' }); g.setForces(null); g.setFloat(2); g.setFloat('x'); e.frames(); });
+  assert.equal(g.forces.rep, 50);
+  assert.equal(e.queue.length, 0);
+  assert.equal(createGraph(env().canvas, { nodes: [{ id: 'x' }], edges: [] }).timeRange(), null);
+  g.destroy();
+});

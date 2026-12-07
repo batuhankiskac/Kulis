@@ -38,7 +38,7 @@ characters and projects are shown by folder name unless the server runs with `--
 | `GET /api/provider-status` | `{anthropic?, openai?}`: public status-page summaries, see Provider status. `{}` until a provider error spike triggered a fetch |
 | `GET /api/setup` | `{rows: [{id: "skills"\|"team"\|"agy"\|"omp"\|"ffmpeg"\|"node"\|"vault", label, state: "ok"\|"missing"\|"optional-missing", detail, hint}]}`: read-only setup status (see Setup status). Computed per request; goes through the redactor |
 | `GET /api/vault` | `{connected: true, rootName, counts: {notes, images, folders, edges}, hidden, truncated, rev}`, or `{connected: false, reason}` when no vault is configured (see Vault) |
-| `GET /api/vault/index` | `{tree, nodes: [{id, t, g, d}], groups, edges: [[i, j]], truncated, rev}`: folder tree and link graph of the vault; **404** without a vault |
+| `GET /api/vault/index` | `{tree, nodes: [{id, t, g, d, m, c}], groups, edges: [[i, j]], truncated, rev}`: folder tree and link graph of the vault (`m` last change, `c` first seen, both ms); **404** without a vault |
 | `GET /api/vault/note?path=<rel>` | `{path, title, frontmatter, body, links, backlinks}` for one note; **400** for a bad path, **404** unknown or filtered, **413** over 1 MB |
 | `GET /api/vault/file?path=<rel>` | Raw bytes of one vault image with a fixed image content type; same status codes |
 | `GET /api/events` | Server-Sent Events stream, described below |

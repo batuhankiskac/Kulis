@@ -230,7 +230,6 @@ function connect() {
   const es = new EventSource('/api/events');
   es.onopen = () => setLive(true);
   es.onerror = () => setLive(false); // EventSource retries by itself; next 'hello' resyncs everything.
-  es.addEventListener('vault', (ev) => { try { views.brain.onVaultEvent(JSON.parse(ev.data)); } catch { /* ignore malformed */ } });
   es.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (!m || m.v !== 1) return;
@@ -254,6 +253,8 @@ function connect() {
       case 'stats': state.stats = d; break;
       case 'health': state.health = d; learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') { refreshPricing(); refreshProviders(); } break;
       case 'limits': if (d && Array.isArray(d.providers)) { state.limits = d; state.limitsLoaded = true; } break;
+      // Every frame is an unnamed SSE message with its type inside; the Brain view refetches on its own.
+      case 'vault': views.brain.onVaultEvent(d); return;
       case 'notify': toast(d); if (d?.kind !== 'stalled') chime(); break;
       default: return;
     }
