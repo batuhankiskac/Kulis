@@ -53,3 +53,29 @@ test('R36-02 a far-future replay the store clamps and drops does not reprice the
     await cleanup();
   }
 });
+
+test('R40-01 a burst of toasts evicts the oldest non-permission toast, not an unread permission request', async () => {
+  const el = () => {
+    const n = { className: '', children: [], classList: { add() {}, remove() {} }, parent: null,
+      setAttribute() {}, addEventListener() {}, append(...c) { for (const x of c) { x.parent = n; n.children.push(x); } },
+      remove() { if (n.parent) n.parent.children = n.parent.children.filter((x) => x !== n); } };
+    return n;
+  };
+  const host = el();
+  host.prepend = (x) => { x.parent = host; host.children.unshift(x); };
+  Object.defineProperty(host, 'lastElementChild', { get: () => host.children[host.children.length - 1] });
+  const saved = { document: globalThis.document, raf: globalThis.requestAnimationFrame, st: globalThis.setTimeout };
+  globalThis.document = { createElement: el };
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.setTimeout = () => 0;
+  try {
+    const { initToasts, toast } = await import('../web/lib/toast.js');
+    initToasts(host);
+    toast({ title: 'Needs permission', body: 'a', kind: 'permission', level: 'warn' });
+    for (let i = 0; i < 6; i++) toast({ title: 'Agent finished', body: 'b' + i, kind: 'finished' });
+    assert.equal(host.children.length, 5);
+    assert.ok(host.children.some((c) => c.className.includes('toast-k-permission')), 'the permission toast survives the burst');
+  } finally {
+    globalThis.document = saved.document; globalThis.requestAnimationFrame = saved.raf; globalThis.setTimeout = saved.st;
+  }
+});

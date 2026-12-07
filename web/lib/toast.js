@@ -23,7 +23,13 @@ export function toast({ title, body, level = 'info', kind, ttl }) {
   p.textContent = body ?? '';
   t.append(h, p);
   host.prepend(t);
-  while (host.children.length > MAX) host.lastElementChild.remove();
+  // Over the cap, drop the oldest toast that is not an unread permission request (R40-01): a burst of
+  // finishes must not hide an approval the user still has to give. Only permission toasts left: oldest goes.
+  while (host.children.length > MAX) {
+    const all = [...host.children];
+    const victim = all.reverse().find((c) => !String(c.className).includes('toast-k-permission')) ?? host.lastElementChild;
+    victim.remove();
+  }
   requestAnimationFrame(() => t.classList.add('in'));
   const kill = () => { t.classList.remove('in'); setTimeout(() => t.remove(), 350); };
   t.addEventListener('click', kill);
