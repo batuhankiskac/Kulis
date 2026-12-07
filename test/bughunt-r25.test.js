@@ -212,3 +212,12 @@ test('R29-01 an OpenRouter catalog with no usable entries does not wipe the cach
     assert.ok(p.lookup('claude-x', 'claude'), JSON.stringify(bad));
   }
 });
+
+test('R29-02 web/app.js: a stats/limits fetch answer does not overwrite a newer SSE frame', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  assert.match(src, /async function refreshStats\(\) \{ const g = statsGen;[^\n]*g === statsGen/);
+  assert.match(src, /async function refreshLimits\(\) \{ const g = limitsGen;[^\n]*g === limitsGen/);
+  assert.match(src, /case 'stats': statsGen\+\+;/);
+  assert.match(src, /case 'limits': if \(d && Array\.isArray\(d\.providers\)\) \{ limitsGen\+\+;/);
+});

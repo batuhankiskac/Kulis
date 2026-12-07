@@ -233,14 +233,16 @@ window.addEventListener('hashchange', route);
 async function getJson(path) {
   try { const r = await fetch(path, { headers: { Accept: 'application/json' } }); return r.ok ? await r.json() : null; } catch { return null; }
 }
-async function refreshStats() { const s = await getJson('/api/stats'); if (s) { state.stats = s; scheduleRender(); } }
+// An SSE frame that lands while a fetch is in flight is newer than that fetch's answer: the answer must not win.
+let statsGen = 0, limitsGen = 0;
+async function refreshStats() { const g = statsGen; const s = await getJson('/api/stats'); if (s && g === statsGen) { state.stats = s; scheduleRender(); } }
 // One-shot (route entry / SSE connect), never on a timer: feeds the cache-savings line of the stats view.
 async function refreshModels30() { const m = await getJson('/api/models?window=30d'); if (m) { state.models30 = m; scheduleRender(); } }
 async function refreshProviders() {
   const h = await getJson('/api/health'); if (h && Array.isArray(h.providerHealth)) { state.providers = h.providerHealth; scheduleRender(); }
   const st = await getJson('/api/provider-status'); if (st && typeof st === 'object') { state.providerStatus = st; scheduleRender(); } // best-effort: absent on older servers
 }
-async function refreshLimits() { const l = await getJson('/api/limits'); state.limitsLoaded = true; if (l && Array.isArray(l.providers)) state.limits = l; scheduleRender(); }
+async function refreshLimits() { const g = limitsGen; const l = await getJson('/api/limits'); state.limitsLoaded = true; if (l && Array.isArray(l.providers) && g === limitsGen) state.limits = l; scheduleRender(); }
 async function refreshPricing() { const p = await getJson('/api/pricing'); if (p) { state.pricing = p; scheduleRender(); } }
 
 function setLive(on) {
@@ -284,9 +286,9 @@ function connect() {
         score.setSessions(state.sessions); score.noteChanged(list);
         break;
       }
-      case 'stats': state.stats = d; break;
+      case 'stats': statsGen++; state.stats = d; break;
       case 'health': state.health = d; learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') { refreshPricing(); refreshProviders(); } break;
-      case 'limits': if (d && Array.isArray(d.providers)) { state.limits = d; state.limitsLoaded = true; } break;
+      case 'limits': if (d && Array.isArray(d.providers)) { limitsGen++; state.limits = d; state.limitsLoaded = true; } break;
       // Every frame is an unnamed SSE message with its type inside; the Brain view refetches on its own.
       case 'vault': views.brain.onVaultEvent(d); return;
       case 'notify': toast(d); if (d?.kind !== 'stalled') chime(); break;
