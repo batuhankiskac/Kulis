@@ -256,3 +256,21 @@ test('R14-07 claude: a forked transcript read first (cold scan, newest first) do
     assert.deepEqual(by, { ORIG: 180, L: 1 }, order.join(' then '));
   }
 });
+
+test('R15-04 claude: a fork of a resumed session (source out of the scan window) never takes its spend, in either read order', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const claude = adapters.find((a) => a.id === 'claude');
+  const R = (a) => a.map((obj, i) => ({ obj, offset: i * 100 }));
+  const ref = (n) => ({ adapterId: 'claude', path: `/x/${n}.jsonl`, kind: 'jsonl', sessionHint: n });
+  const mk = (sid, id, ts, out) => ({ type: 'assistant', sessionId: sid, uuid: 'u' + id + sid, timestamp: ts, message: { id, model: 'claude-sonnet-4-5', usage: { input_tokens: 10, output_tokens: out }, content: [{ type: 'text', text: 'x' }] } });
+  const o1 = [mk('O0', 'm1', '2026-01-01T00:00:00Z', 50), mk('O0', 'm2', '2026-01-01T00:01:00Z', 60), mk('O1', 'm3', '2026-01-02T00:00:00Z', 70)];
+  const f = [mk('O0', 'm1', '2026-01-01T00:00:00Z', 50), mk('O0', 'm2', '2026-01-01T00:01:00Z', 60), mk('O1', 'm3', '2026-01-02T00:00:00Z', 70), mk('F', 'm4', '2026-01-03T00:00:00Z', 5)];
+  const res = {};
+  for (const order of [['F', 'O1'], ['O1', 'F']]) {
+    const st = createStore({ now: () => Date.parse('2026-01-04') });
+    for (const n of order) st.apply(claude.parse(ref(n), R(n === 'O1' ? o1 : f), { fileState: {}, now: 0 }));
+    res[order.join('>')] = Object.fromEntries(st.list().map((s) => [s.id, s.tokens?.out ?? 0]));
+  }
+  assert.deepEqual(res['O1>F'], { O1: 180, F: 5 });
+  assert.deepEqual(res['F>O1'], res['O1>F'], 'ownership depends on parse order');
+});

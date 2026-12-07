@@ -569,3 +569,15 @@ test('R14-06 a hidden folder is un-hidden when the legend disappears (single gro
     assert.deepEqual(JSON.parse(store['kulis.brain.graph']).off, [], 'nothing left hidden with no control to undo it');
   } finally { s.restore(); }
 });
+
+test('R15-05 a live refresh after the open note was deleted says it is not available', async () => {
+  let gone = false;
+  const s = setup({ api: async () => undefined, note: (rel) => { if (gone) throw new Error('404'); return makeNote(rel); } });
+  try {
+    await s.view.show('Projects/Alpha note.md'); await flush();
+    gone = true;
+    const ix = makeIndex(); ix.nodes = ix.nodes.filter((n) => n.id !== 'Projects/Alpha note.md'); s.state.index = ix;
+    await s.view.onVaultEvent({ rev: 9 }); await flush();
+    assert.doesNotMatch(s.root.textContent, /UNIQUE-BODY-MARKER/, 'deleted note body still displayed');
+  } finally { s.restore(); }
+});

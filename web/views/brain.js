@@ -300,7 +300,8 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     if (my !== token) return;
     if (!note || typeof note.body !== 'string') {
       // A blip during a live refresh must not replace what is on screen; the next event or a reopen retries.
-      if (refresh && mainEl.querySelector?.('.brain-md')) return;
+      // A note gone from the index (deleted or moved) is not a blip.
+      if (refresh && mainEl.querySelector?.('.brain-md') && index?.nodes?.some((nd) => nd.id === rel)) return;
       noteMessage('This note is not available.');
       return;
     }
@@ -459,7 +460,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     if (groups.length < 2) {
       // The legend (the only way to show a hidden folder again) is not drawn: a saved hidden folder must not keep
       // hiding the whole graph.
-      if (groupsOff.size && groups.every((g) => groupsOff.has(g))) { groupsOff.clear(); savePrefs(); graph?.setGroupsOff(groupsOff); }
+      if (groupsOff.size && groups.length && groups.every((g) => groupsOff.has(g))) { groupsOff.clear(); savePrefs(); graph?.setGroupsOff(groupsOff); }
       return;
     }
     const counts = new Array(groups.length).fill(0);

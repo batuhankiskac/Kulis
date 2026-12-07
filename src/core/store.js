@@ -356,10 +356,17 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (rec.copied !== old.copied) return !rec.copied;
     const os = sessions.get(old.sessionId);
     if (!os) return true;
+    // A session that holds records copied from the other is derived from it (a fork of a resumed session holds
+    // copies of both): the source keeps the shared message, whichever file was read first.
+    if (meta.get(s.id)?.derivedFrom?.has(os.id)) return false;
+    if (meta.get(os.id)?.derivedFrom?.has(s.id)) return true;
     const a = s.startedAt > 0 ? s.startedAt : Infinity;
     const b = os.startedAt > 0 ? os.startedAt : Infinity;
     return a < b;
   }
+
+  /** The session that owns a usage key (copies of one message in several sessions are counted once). */
+  const usageOwner = (key) => usages.get(key)?.sessionId ?? null;
 
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
@@ -375,13 +382,18 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       durationMs: finPos(ev.durationMs),
       ttftMs: finPos(ev.ttftMs),
       speedBasis: ev.speedBasis === 'measured' || ev.speedBasis === 'estimated' ? ev.speedBasis : null,
-      copied: ev.copied === true,
+      copied: typeof ev.copiedFrom === 'string' && ev.copiedFrom !== '',
       stopReason: typeof ev.stopReason === 'string' ? ev.stopReason.slice(0, 40) : null,
       errorStatus: Number.isInteger(ev.errorStatus) && ev.errorStatus >= 0 && ev.errorStatus < 1000 ? ev.errorStatus : null,
       // Defence in depth: adapters sanitise already; re-clip so nothing raw (HTML, paths) can reach a payload.
       errorText: sanitizeError(ev.errorText, ev.errorStatus),
     };
     const micro = Math.round(rec.reportedCost * MICRO);
+    if (rec.copied && ev.copiedFrom !== s.id) {
+      const sm0 = meta.get(s.id);
+      if (!sm0.derivedFrom) sm0.derivedFrom = new Set();
+      if (sm0.derivedFrom.size < 64) sm0.derivedFrom.add(ev.copiedFrom);
+    }
     const old = usages.get(key);
     if (old) {
       if (rec.ts < old.ts) return; // stale replay of an older streaming snapshot
@@ -1007,6 +1019,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     list: () => [...sessions.values()],
     snapshot,
     usageRecords,
+    usageOwner,
     perfOf,
     onChange(fn) {
       listeners.add(fn);

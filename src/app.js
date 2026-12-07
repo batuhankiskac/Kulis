@@ -615,6 +615,10 @@ export async function startApp(opts = {}) {
 
   /** Price one usage event and feed cost, cache, stats (with project/branch) and the limits ledger. Replace-by-key. */
   function applyUsageEvent(ev) {
+    // The store counts a message copied into several sessions (forks) once, for one owner: cost, cache and stats
+    // follow that owner instead of whichever copy was read last.
+    const owner = ev.key ? store.usageOwner?.(ev.key) : null;
+    if (owner && owner !== ev.sessionId) return;
     const s = store.get(ev.sessionId);
     const model = ev.model ?? s?.model ?? null;
     const provider = ev.provider ?? s?.provider ?? null;

@@ -322,6 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard let b = base else { summary = nil; renderStatus(); return }
         if summaryMissing && pollCount % 10 != 0 { fetchSnapshotTotals(b); return } // re-probe /api/summary now and then
         fetch(b.appendingPathComponent("api/summary")) { code, obj in
+            if code != 0 { self.deadPolls = 0 } // only consecutive unanswered polls count as a dead server
             if code == 200, let o = obj {
                 self.summaryMissing = false; self.summary = o; self.renderStatus()
             } else if code == 404 {
@@ -333,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 if self.child == nil && code == 0 {
                     self.deadPolls += 1
                     if self.deadPolls >= 3 { self.deadPolls = 0; self.base = nil; self.start() }
-                } else { self.deadPolls = 0 }
+                }
             }
         }
     }

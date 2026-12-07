@@ -332,7 +332,7 @@ const adapter = {
               key: gid ? `${ID}:msg:${gid}` : `${ID}:${sid}:msg:${mid}`,
               type: 'usage',
               // A resumed/forked transcript repeats earlier records that still name the session they came from.
-              ...(!isSub && typeof o.sessionId === 'string' && o.sessionId && o.sessionId !== sid ? { copied: true } : {}),
+              ...(!isSub && typeof o.sessionId === 'string' && o.sessionId && o.sessionId !== sid ? { copiedFrom: o.sessionId.slice(0, 200) } : {}),
               model,
               provider: 'anthropic',
               tokens: {

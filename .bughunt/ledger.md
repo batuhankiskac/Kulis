@@ -144,6 +144,18 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R14-12 | native/KulisWindow.swift | BND | port regex matches a prefix of a longer number | log line with more digits -> wrong port | fixed (digit run must end) | - |
 | R14-13 | src/core/stats.js activeMs | CONTRACT | overlapping sessions counted twice in active time | deferred: design question (sum of session time vs wall time) |
 | R14-14 | src/core/store.js ANON pending slot | STATE | anonymous pending spawn slot reused | rejected: minor, no wrong output shown |
+| R15-01 | src/core/watcher.js attach | RES | a deleted watched root keeps its dead handle | root removed and recreated -> no fs hints until restart (3 s rescan only) | fixed (inode checked each rescan tick) | test/watcher.test.js |
+| R15-02 | src/desktop.js openBrowserWindow | ERR | spawn failure ignored, always reports opened | browser path exists but cannot run -> "open in its own window", no window, no fallback line | fixed (resolves on spawn/error) | test/desktop.test.js |
+| R15-03 | web/views/heatmap.js:82 | CONTRACT | breakdown share divides an unfiltered list by the filtered total | project A selected -> sibling B shown as 900% | fixed (share of the listed rows) | test/heatmap.test.js |
+| R15-04 | src/core/store.js ownsCopy | STATE | regression of R14-07: fork of a resumed session ties on startedAt | O1 resumed O0, F forks O1 -> F keeps O0-era spend after each restart | fixed (derivation: a session holding copies from another yields to it) | test/bughunt-r5-adapters.test.js |
+| R15-05 | web/views/brain.js showNote | STATE | regression of R14-05: deleted note kept on screen | note deleted/moved while open -> old body shown forever | fixed (kept only while still in the index) | test/brain-view.test.js |
+| R15-06 | src/app.js applyUsageEvent | STATE | cost/cache/stats ignore the store's copy owner | fork appears live -> tokens stay, dollar cost moves to the fork | fixed (skip events not owned per store.usageOwner) | test/bughunt-r15-app.test.js |
+| R15-07 | native/KulisWindow.swift poll | STATE | regression of R14-11: dead-poll counter never reset by answered polls | any 3 timeouts over the run -> web view reload, possibly a second server | fixed (reset on any answer; not compiled here) | - |
+| R15-08 | web/views/brain.js renderLegend | BND | regression of R14-06: empty group list clears saved hidden folders | empty vault -> hidden folders forgotten | fixed (needs at least one group) | - |
+| R15-09 | web/views/timeline.js laneChart | BND | parent startedAt/lastActivityAt not finite-checked | rejected: not shown that the server omits them |
+| R15-10 | web/lib/attention.js:179 | BND | tool name slice without surrogate guard | rejected: emoji at char 27 of a tool name, unrealistic |
+| R15-11 | src/adapters/copilot.js, cline.js, gemini.js | CONTRACT | keys/accumulators shift on in-place rewrites or id-less messages | rejected: rewrites/id-less messages not seen in real files |
+| R15-12 | src/core/store.js linkParent | STATE | a wrong inferred link can block the later definite parent | deferred: theoretical, not reproduced |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -169,3 +181,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 12 | 5 | 15 | 11 | 2 | 1 (R12-08 freeze, regression of R11-01) | 5 reviewers (2 opus, 3 sonnet) |
 | 13 | 5 | 20 | 16 | 2 | 0 (R13-07 was a 0.8 s parse, below freeze level) | 5 reviewers (1 opus, 4 sonnet) |
 | 14 | 5 | 14 | 12 | 1 (+1 deferred) | 1 (R14-07 restart moves spend to forks, regression of R13-05) | 5 reviewers (2 opus, 3 sonnet) |
+| 15 | 5 | 12 | 8 | 3 (+1 deferred) | 0 | 5 reviewers (1 opus, 4 sonnet); 2 of 4 fresh-area reviewers found nothing |
