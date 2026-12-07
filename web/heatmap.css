@@ -1,0 +1,32 @@
+/* heatmap.css - styles of the Activity (heat map) view. Invariants: no animation beyond a short hover colour change, which is
+   switched off under prefers-reduced-motion; levels are classes (.hm-l0..hm-l5), never inline colours from data. */
+#view-heatmap { position: relative; padding: 16px 20px 28px; overflow: auto; }
+.hm-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 4px 0 12px; }
+.hm-select { color: var(--dim); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+.hm-select select { background: var(--well); color: var(--text); border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 4px 8px; font: inherit; max-width: 220px; }
+.hm-sum { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-bottom: 12px; }
+.hm-stat small { display: block; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.hm-stat b { font-size: 15px; }
+.hm-grid-card { overflow-x: auto; }
+.hm-grid { display: grid; grid-template-columns: 76px repeat(24, minmax(14px, 1fr)) 64px; gap: 2px; align-items: center; min-width: 560px; }
+.hm-hour { font: 10px var(--mono); color: var(--faint); text-align: left; white-space: nowrap; overflow: visible; }
+.hm-day { font: 11px var(--mono); color: var(--dim); white-space: nowrap; }
+.hm-day-total { font: 10px var(--mono); color: var(--faint); text-align: right; white-space: nowrap; }
+.hm-cell { display: block; height: 16px; border-radius: 2px; background: #ffffff0a; transition: outline-color .1s; outline: 1px solid transparent; }
+.hm-grid .hm-cell:hover { outline-color: var(--text); }
+.hm-l1 { background: #f08a5d33; }
+.hm-l2 { background: #f08a5d66; }
+.hm-l3 { background: #f08a5d99; }
+.hm-l4 { background: #f08a5dcc; }
+.hm-l5 { background: #f08a5d; }
+.hm-legend { display: flex; align-items: center; gap: 4px; margin-top: 10px; font-size: 11px; color: var(--faint); }
+.hm-legend .hm-cell { width: 14px; height: 14px; display: inline-block; }
+.hm-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 14px; }
+.hm-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.hm-bars li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto 38px; gap: 8px; align-items: baseline; padding: 3px 6px; font-size: 12px; }
+.hm-bars li i { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); opacity: .7; }
+.hm-bars .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-bars b { font: 600 12px var(--mono); }
+.hm-pct { color: var(--faint); text-align: right; font-size: 11px; }
+.hm-tip { white-space: nowrap; z-index: 6; }
+@media (prefers-reduced-motion: reduce) { .hm-cell { transition: none; } }

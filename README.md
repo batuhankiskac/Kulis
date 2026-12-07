@@ -101,7 +101,10 @@ You just watch, which is half the fun.
   you is a band. Pick 1 minute to 24 hours, drag to look back through the last day, click a line to open the
   session. Recent dots are exact; older stretches are filled from the replay ring (kind of work per time step).
   The older theatre view is one click away (Stage) and the choice is remembered.
-* **Insights menu.** The top bar keeps Stage, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models,
+* **Activity heat map.** Insights > Activity lays the last 7 to 90 days out as local days by hour of day, coloured by
+  tokens or API-equivalent cost, with hover numbers, a project and a model filter and per-project / per-model
+  breakdowns, to answer when and on what you burn the most (`GET /api/activity`).
+* **Insights menu.** The top bar keeps Stage, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models, Activity,
   Records and Health into one square "Insights" menu (keyboard: Enter, Space or Down opens it, arrows move, Esc
   closes). Deep links such as `#stats` keep working.
 

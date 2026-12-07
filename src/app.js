@@ -481,6 +481,8 @@ export async function startApp(opts = {}) {
       const at = Date.now();
       return out({ window: label, rows: stats.compare(w, at), providers: stats.providerHealth(w, at) });
     },
+    /** Hour-of-day activity heat map feed for the last `days` local days (1..90, default 28). */
+    activity: (days) => out(stats.activity(days, Date.now())),
     context: () => out(ctxTable.describe()),
     health: () => healthView(),
     rawRoutes,

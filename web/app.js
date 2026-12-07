@@ -13,6 +13,7 @@ import { createSessionsView, createDrawer } from './views/sessions.js';
 import { createStatsView, tokensOf, apiOf, billedOf } from './views/stats.js';
 import { createRecordsView } from './views/records.js';
 import { createModelsView } from './views/models.js';
+import { createHeatmapView } from './views/heatmap.js';
 import { createHealthView } from './views/health.js';
 import { createLimitsView } from './views/limits.js';
 import { createProjectsView } from './views/projects.js';
@@ -68,6 +69,7 @@ const views = {
   projects: createProjectsView($('view-projects'), { fetchJson: getJson }),
   limits: createLimitsView($('view-limits')),
   stats: createStatsView($('view-stats')),
+  heatmap: createHeatmapView($('view-heatmap'), { fetchJson: getJson }),
   models: createModelsView($('view-models'), { fetchJson: getJson, fetchStatus: () => getJson('/api/provider-status') }),
   records: createRecordsView($('view-records')),
   health: createHealthView($('view-health')),
@@ -220,6 +222,7 @@ function route() {
   if (view === 'health') refreshProviders();
   if (view === 'stats') refreshModels30();
   if (view === 'models') views.models.show(); else views.models.hide();
+  if (view === 'heatmap') views.heatmap.show(); else views.heatmap.hide();
   if (view === 'projects') views.projects.show(); else views.projects.hide();
   if (view === 'brain') views.brain.show(parsed.arg); else views.brain.hide();
   dirtyViews = true; renderNow();
