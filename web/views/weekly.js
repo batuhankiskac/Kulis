@@ -12,6 +12,12 @@ const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const n = (v) => (Number.isFinite(v) ? v : 0);
 const hh = (h) => (Number.isFinite(h) ? `${String(Math.round(h)).padStart(2, '0')}:00` : '—');
 
+/** Bar widths for the top models: one measure (tokens, the number printed beside each bar) for every bar. */
+export function modelBars(models, full) {
+  const top = Math.max(1, ...models.map((x) => x.tokens));
+  return models.map((x) => Math.max(4, (x.tokens / top) * full));
+}
+
 /** Pure: what goes on the card. Exported so a test can assert that nothing identifying leaks in. */
 export function cardModel(stats) {
   const w = stats?.windows?.d7 ?? {};
@@ -90,13 +96,13 @@ export function drawCard(canvas, stats, now = Date.now()) {
 
   // left column: top models as square meters
   c.fillStyle = '#9a93b0'; c.font = `700 13px ${SANS}`; c.fillText('T O P   M O D E L S', 64, 326);
-  const top = Math.max(1, ...m.models.map((x) => x.usd || x.tokens));
+  const widths = modelBars(m.models, 250);
   if (!m.models.length) { c.fillStyle = '#6a6382'; c.font = `400 18px ${SANS}`; c.fillText('Nothing played this week.', 64, 366); }
   m.models.forEach((x, i) => {
     const y = 352 + i * 44;
     c.fillStyle = '#ece8f5'; c.font = `600 18px ${SANS}`; c.fillText(x.name, 64, y + 14);
     c.fillStyle = 'rgba(255,255,255,.07)'; c.fillRect(220, y + 2, 250, 10);
-    c.fillStyle = '#f08a5d'; c.fillRect(220, y + 2, Math.max(4, ((x.usd || x.tokens) / top) * 250), 10);
+    c.fillStyle = '#f08a5d'; c.fillRect(220, y + 2, widths[i], 10);
     c.fillStyle = '#9a93b0'; c.font = `500 15px ${MONO}`; c.textAlign = 'right'; c.fillText(fmtTokens(x.tokens), 560, y + 14); c.textAlign = 'left';
   });
 

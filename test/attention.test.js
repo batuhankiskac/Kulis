@@ -226,7 +226,7 @@ test('detail: timeline (tool/message/user), pending tool and exit flag; idempote
   s.apply(batch);
   const d = s.detail('A');
   assert.deepEqual(d.timeline.map((x) => [x.type, x.text]), [['user', 'do it'], ['message', 'ok'], ['tool', 'Bash npm test']]);
-  assert.deepEqual(Object.keys(d.timeline[0]).sort(), ['text', 'ts', 'type']);
+  assert.deepEqual(Object.keys(d.timeline[0]).sort(), ['key', 'text', 'ts', 'type']);
   assert.deepEqual(d.pendingTool, { name: 'Bash', since: T0 + 3 * S, started: false });
   assert.equal(d.exited, false);
   assert.equal(s.detail('nope'), null);

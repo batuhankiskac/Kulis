@@ -665,7 +665,8 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
           const pctPerHour = Math.max(0, (b[id].usedPct - a[id].usedPct) / hours);
           let fullAt = pctPerHour > 0 ? Math.round(b.ts + ((100 - b[id].usedPct) / pctPerHour) * HOUR) : null;
           if (fullAt !== null && reset !== null && fullAt >= reset) fullAt = null;
-          projection = { pctPerHour: r2(pctPerHour), fullAt };
+          // A pace from old readings is not the current pace: drop it when the newest reading is over 30 min old (Codex readings arrive only with a call) or fullAt is past.
+          if (at - b.ts <= 30 * MIN && (fullAt === null || fullAt > at)) projection = { pctPerHour: r2(pctPerHour), fullAt };
         }
       }
       const win = { id, label: windowLabel(w.windowMinutes), usedPct: r1(usedPct), estimated, resetsAt: reset, windowMs: W, projection, localUsd: r4(usd('codex', reset !== null ? reset - W : at - W, at)) };

@@ -80,6 +80,7 @@ export function createHistory({ home, now = Date.now }) {
 
   function save(data) {
     if (saveDisabled) return false;
+    let tmpPath = null;
     try {
       const extra = {};
       if (plainObj(data?.net)) extra.net = data.net;
@@ -90,7 +91,7 @@ export function createHistory({ home, now = Date.now }) {
       assertKulisWritable(file, home);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       assertKulisWritable(file, home); // re-check now that the directory exists (symlink / realpath checks)
-      const tmp = path.join(dir, `.${FILE}.${process.pid}.tmp`);
+      const tmp = (tmpPath = path.join(dir, `.${FILE}.${process.pid}.tmp`));
       assertKulisWritable(tmp, home);
       if (issue && !movedTo) {
         // Never overwrite a file we could not read: keep it next to the new one.
@@ -114,6 +115,7 @@ export function createHistory({ home, now = Date.now }) {
       lastWritten = body;
       return true;
     } catch {
+      if (tmpPath) try { fs.rmSync(tmpPath, { force: true }); } catch { /* best effort */ }
       return false;
     }
   }

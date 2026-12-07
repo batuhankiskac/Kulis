@@ -19,6 +19,8 @@ const MAX_TOKENS = 8;
 const MAX_COLLECT = 5000;
 const KEY_CAP_FACTOR = 1;
 
+// Length-preserving lower-case fold: U+0130 (I with dot) lower-cases to two code units, which would shift ranges.
+const fold = (s) => String(s).replace(/\u0130/g, 'i').toLowerCase();
 const fin = (n) => typeof n === 'number' && Number.isFinite(n);
 
 /**
@@ -74,7 +76,7 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
   function push(sid, harness, project, ts, kind, raw) {
     const text = scrub(String(raw)).slice(0, CLIP);
     if (!text.trim()) return;
-    const e = { sid, harness, project, ts, kind, text, lower: text.toLowerCase(), dead: false };
+    const e = { sid, harness, project, ts, kind, text, lower: fold(text), dead: false };
     queue.push(e);
     live++;
     let s = bySid.get(sid);
@@ -142,7 +144,7 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
   function query(q, { limit = 50, budgetMs = 150 } = {}) {
     try {
       const lim = Math.max(1, Math.min(50, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 50));
-      const tokens = [...new Set(String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean))].slice(0, MAX_TOKENS);
+      const tokens = [...new Set(fold(String(q ?? '')).split(/\s+/).filter(Boolean))].slice(0, MAX_TOKENS);
       if (!tokens.length) return { results: [], truncated: false };
       const deadline = now() + (Number.isFinite(Number(budgetMs)) ? Number(budgetMs) : 150);
       const hits = [];
@@ -174,7 +176,7 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
       if (hits.length > lim) truncated = true;
       const results = hits.slice(0, lim).map((e) => {
         const snippet = scrub(e.text);
-        return { sid: e.sid, harness: e.harness, project: e.project, ts: e.ts, kind: e.kind, snippet, ranges: rangesOf(snippet.toLowerCase(), tokens) };
+        return { sid: e.sid, harness: e.harness, project: e.project, ts: e.ts, kind: e.kind, snippet, ranges: rangesOf(fold(snippet), tokens) };
       });
       return { results, truncated };
     } catch {

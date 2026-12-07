@@ -168,15 +168,27 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     if (c.calls <= 0) mcells.delete(ck);
   }
 
-  /** The newest-error fields cannot be subtracted: rescan the call records of one cell. */
+  /** The newest-error fields cannot be subtracted: mark the cell, one rescan of the call records settles all marked cells. */
+  const staleErr = new Set();
   function recomputeLastError(ck) {
-    const c = mcells.get(ck);
-    if (!c) return;
-    c.lastErrorTs = 0;
-    c.lastErrorText = null;
-    if (c.errors <= 0) return;
+    if (mcells.has(ck)) staleErr.add(ck);
+  }
+  function settleLastErrors() {
+    if (!staleErr.size) return;
+    const todo = new Map();
+    for (const ck of staleErr) {
+      const c = mcells.get(ck);
+      if (!c) continue;
+      c.lastErrorTs = 0;
+      c.lastErrorText = null;
+      if (c.errors > 0) todo.set(ck, c);
+    }
+    staleErr.clear();
+    if (!todo.size) return;
     for (const r of calls.values()) {
-      if (r.err && cellKey(r) === ck && r.ts >= c.lastErrorTs) { c.lastErrorTs = r.ts; c.lastErrorText = r.err.text; }
+      if (!r.err) continue;
+      const c = todo.get(cellKey(r));
+      if (c && r.ts >= c.lastErrorTs) { c.lastErrorTs = r.ts; c.lastErrorText = r.err.text; }
     }
   }
 
@@ -336,6 +348,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       for (const b of a.buckets) effBuckets.push(b);
       counts.set(k, { day: a.day, harness: a.harness, roots: a.roots, agents: a.agents, calls: a.calls, tokens: a.tokens });
     }
+    settleLastErrors();
     const effModels = [];
     for (const c of mcells.values()) if (!fromArchive.has(`${c.day}|${c.harness}`)) effModels.push(c);
     for (const k of fromArchive) for (const c of archive.get(k).models) effModels.push(c);
@@ -873,7 +886,8 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
 
   /** Hour-of-day activity for the last `days` local days (see ACTIVITY in the header). */
   function activity(days = 28, at = now()) {
-    const n = Number.isFinite(Number(days)) && days !== null && days !== '' ? Math.min(90, Math.max(1, Math.floor(Number(days)))) : 28;
+    const dn = days === null || days === undefined || (typeof days === 'string' && days.trim() === '') ? NaN : Number(days);
+    const n = Number.isNaN(dn) ? 28 : Math.min(90, Math.max(1, Math.floor(dn)));
     const eff = effective();
     const today = dayOf(at);
     const minDay = today - n + 1;
@@ -881,7 +895,9 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     const top = (key) => {
       const t = new Map();
       for (const b of inRange) t.set(b[key], (t.get(b[key]) || 0) + b.in + b.out + b.cacheRead + b.cacheWrite);
-      const names = [...t.entries()].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).slice(0, ACTIVITY_TOP).map((e) => e[0]);
+      // A real name 'other' would collide with the overflow label: it folds into the overflow bucket.
+      const sorted = [...t.entries()].filter((e) => e[0] !== 'other').sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
+      const names = sorted.slice(0, ACTIVITY_TOP).map((e) => e[0]);
       const idx = new Map(names.map((nm, i) => [nm, i]));
       const list = names.slice();
       if (t.size > names.length) { idx.set(null, list.length); list.push('other'); }

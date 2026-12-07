@@ -30,8 +30,9 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
   const ctx = canvas.getContext?.('2d') ?? null;
   const doc = canvas.ownerDocument ?? globalThis.document;
   const log = createEventLog();
-  const fetched = new Set();
-  let coarse = new Map(), replayKey = '', replayBusy = false, replayAt = 0;
+  const fetched = new Map(); // session id -> 'done' | { retryAt, tries } after a failure
+  const BACKOFF_MS = 5000, BACKOFF_MAX_MS = 5 * 60_000;
+  let coarse = new Map(), replayKey = '', replayBusy = false, replayAt = 0, replayFails = 0;
   let sessions = new Map();
   let windowMs = WINDOWS[1].ms, panMs = 0, rowOffset = 0, wheelAcc = 0, stick = true; // stick: stay on the newest rows until the user scrolls up
   let running = false, frameId = 0, timer = null, inflight = 0;
@@ -117,11 +118,15 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
     if (!fetchJson || !layout) return;
     for (const r of layout.rows) {
       if (inflight >= FETCH_MAX) return;
-      if (fetched.has(r.id)) continue;
-      fetched.add(r.id); inflight++;
+      const st = fetched.get(r.id);
+      if (st === 'done' || (st && clockNow() < st.retryAt)) continue;
+      const tries = st ? st.tries : 0;
+      fetched.set(r.id, 'done'); inflight++;
+      const fail = () => { fetched.set(r.id, { tries: tries + 1, retryAt: clockNow() + Math.min(BACKOFF_MAX_MS, BACKOFF_MS * 2 ** tries) }); /* the live notes still arrive */ };
+      // The app's fetchJson resolves null on any failure instead of rejecting: both count as a failed attempt.
       Promise.resolve(fetchJson('/api/session?id=' + encodeURIComponent(r.id)))
-        .then((d) => { if (Array.isArray(d?.timeline)) log.add(r.id, d.timeline); })
-        .catch(() => { /* the live notes still arrive */ })
+        .then((d) => { if (Array.isArray(d?.timeline)) log.add(r.id, d.timeline); else fail(); })
+        .catch(fail)
         .finally(() => { inflight--; redraw(); });
     }
   }
@@ -136,9 +141,11 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
     const step = Math.max(5000, Math.round(windowMs / REPLAY_STEPS));
     const from = Math.round(to - windowMs * 1.5), end = Math.round(Math.min(now, to + windowMs / 4));
     Promise.resolve(fetchJson(`/api/replay?from=${from}&to=${end}&step=${step}`))
-      .then((d) => { if (Array.isArray(d?.frames)) coarse = coarseEvents(d.frames); })
-      .catch(() => { /* the exact notes are still there */ })
-      .finally(() => { replayBusy = false; replayAt = clockNow(); redraw(); });
+      .then((d) => {
+        if (Array.isArray(d?.frames)) { replayFails = 0; coarse = coarseEvents(d.frames); } else { replayFails++; if (replayKey === key) replayKey = ''; } // null = the app's fetchJson failed
+      })
+      .catch(() => { replayFails++; if (replayKey === key) replayKey = ''; /* the exact notes are still there; REPLAY_GAP_MS paces the retry */ })
+      .finally(() => { replayBusy = false; replayAt = clockNow() + (replayFails > 1 ? Math.min(30_000, 500 * 2 ** (replayFails - 2)) : 0); redraw(); });
   }
 
   // ---- drawing

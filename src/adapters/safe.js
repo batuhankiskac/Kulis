@@ -583,17 +583,83 @@ export function isBusyError(e) {
 export function clip(s, n = 160) {
   if (s === null || s === undefined) return '';
   const t = (typeof s === 'string' ? s : String(s)).replace(/\s+/g, ' ').trim();
-  return t.length > n ? t.slice(0, Math.max(0, n - 1)) + '…' : t;
+  if (t.length <= n) return t;
+  let cut = t.slice(0, Math.max(0, n - 1));
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // do not leave half a surrogate pair
+  return cut + '…';
 }
 
-/** Epoch ms from an ISO string / epoch seconds / epoch ms; null when unparseable. */
-export function toMs(v) {
-  if (typeof v === 'number' && Number.isFinite(v)) return v < 1e11 ? Math.round(v * 1000) : v;
-  if (typeof v === 'string' && v) {
-    const t = Date.parse(v);
-    return Number.isNaN(t) ? null : t;
+/**
+ * True when `raw` is an agent-injected wrapper (<system-reminder>..</system-reminder>, <command-name>,
+ * <environment_context>, ...) rather than a real prompt that merely starts with '<' (e.g. "<T> generics ...").
+ *
+ * Rule: the text starts with an opening tag and either
+ *  1. the tag is one the supported agents are known to inject (case-insensitive; Codex also uses a tag
+ *     name with a space, "<permissions instructions>", and attributes, "<image name=[Image #1] ...>").
+ *     Generic single-word names (image, skill, instructions) also need evidence: attributes, nothing after
+ *     the tag, a child element on the next line, or their closing tag; or
+ *  2. the whole text is that single element: it ends with the tag's own closing tag and nothing follows.
+ * A real prompt that starts with markup but carries text of its own ("<div>hi</div> fix this",
+ * "<T> generics break my build", "<my-widget> does not render") is kept. Trade-off: a prompt that is
+ * nothing but one element ("<role>..</role>") is treated as a wrapper.
+ */
+const WRAPPER_TAGS = new Set([
+  // Claude Code
+  'system-reminder', 'task-notification', 'local-command-caveat', 'local-command-stdout', 'local-command-stderr',
+  'command-name', 'command-message', 'command-args', 'command-contents', 'bash-input', 'bash-stdout', 'bash-stderr',
+  'user-prompt-submit-hook', 'tools-used-before-summary', 'persisted-output', 'tool_use_error',
+  'ide_opened_file', 'ide_selection', 'ide_diagnostics', 'session-start-hook',
+  // Codex
+  'environment_context', 'user_instructions', 'instructions', 'developer_instructions', 'skills_instructions',
+  'permissions instructions', 'plugins_instructions', 'apps_instructions', 'app-context', 'recommended_plugins',
+  'multi_agent_mode', 'multi_agent_role', 'collaboration_mode', 'send_user_message_question_reply', 'turn_aborted',
+  'subagent_notification', 'image_resize_notice', 'codex_internal_context', 'model_switch', 'skill', 'image',
+  'user_shell_command',
+]);
+export function isInjectedWrapper(raw) {
+  if (typeof raw !== 'string') return false;
+  const s = raw.trim();
+  const m = /^<([A-Za-z][\w-]*)((?:\s[^<>]{0,300})?)\/?>/.exec(s);
+  if (!m) return false;
+  const first = m[1];
+  const rest = m[2].trim();
+  // "<permissions instructions>": a multi-word name has no attribute syntax after the first word.
+  const full = rest && !/[="'[\]]/.test(rest) ? `${first} ${rest.replace(/\s+/g, ' ')}` : first;
+  const known = WRAPPER_TAGS.has(full.toLowerCase()) ? full : WRAPPER_TAGS.has(first.toLowerCase()) ? first : '';
+  if (known) {
+    // A specific name (hyphen/underscore/space) is evidence enough. A generic single word (<image>, <skill>,
+    // <instructions>) is also ordinary prose ("<image> elements do not render"), so it needs more: attributes,
+    // nothing after the tag, a child element on the next line, or its own closing tag anywhere.
+    if (/[-_ ]/.test(known)) return true;
+    const after = s.slice(m[0].length);
+    if (/[="'[\]]/.test(rest) || after === '' || /^[ \t]*\n\s*</.test(after)) return true;
+    if (s.toLowerCase().includes(`</${known.toLowerCase()}>`)) return true;
   }
-  return null;
+  for (const name of new Set([full, first])) {
+    const close = `</${name}>`;
+    const i = s.indexOf(close);
+    if (i > 0 && i + close.length === s.length) return true;
+  }
+  return false;
+}
+
+/** Timestamps further ahead than this are corrupt (or a skewed clock), not real activity. */
+export const MAX_FUTURE_MS = 31 * 24 * 3600e3;
+
+/**
+ * Epoch ms from an ISO string / epoch seconds / epoch ms; null when unparseable or implausibly far in the
+ * future (beyond `maxAheadMs` from now). The default leaves room for clock skew and for legitimately
+ * future values such as Codex's weekly limit `resets_at`; callers fall back (`toMs(x) ?? st.lastTs ?? stamp`).
+ */
+export function toMs(v, maxAheadMs = MAX_FUTURE_MS) {
+  let t = null;
+  if (typeof v === 'number' && Number.isFinite(v)) t = v < 1e11 ? Math.round(v * 1000) : v;
+  else if (typeof v === 'string' && v) {
+    const p = Date.parse(v);
+    t = Number.isNaN(p) ? null : p;
+  }
+  if (t === null) return null;
+  return t > Date.now() + maxAheadMs ? null : t;
 }
 
 /**

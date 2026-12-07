@@ -40,7 +40,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { toolSig, errorSig, filesFromToolInput, normalizePlan, parseWorkflowMeta, cleanPlanText } from './kit.js';
-import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount, spawnedHarnesses, assertReadable } from './safe.js';
+import { clip, isInjectedWrapper, toMs, cutoffMs, walkFiles, dirExists, safeCount, spawnedHarnesses, assertReadable } from './safe.js';
 
 const ID = 'claude';
 const KNOWN_TYPES = new Set([
@@ -394,7 +394,7 @@ const adapter = {
           const text = clip(rawText, 160);
           const ncid = notifiedCall(rawText);
           if (ncid) events.push({ ...base, key: `${ID}:${sid}:plan:n:${o.uuid || `o${off}`}`, type: 'progress', heartbeat: true, plan: { source: 'agents', op: 'finish', callId: ncid } });
-          if (!text || text.startsWith('<')) {
+          if (!text || isInjectedWrapper(rawText)) {
             // tool_result-only / system-injected wrappers: nothing to show, but a tool result proves the
             // pending tool finished and that the session is alive.
             const c = o.message && o.message.content;

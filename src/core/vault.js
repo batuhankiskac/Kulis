@@ -186,7 +186,12 @@ function splitFrontmatter(input) {
     if (text.startsWith('{')) {
       const end = jsonObjectEnd(text);
       if (end > 0) {
-        const obj = JSON.parse(text.slice(0, end));
+        let obj = null;
+        try {
+          obj = JSON.parse(text.slice(0, end));
+        } catch {
+          /* `{{title}} is a template`, `{foo} bar`: ordinary body text, not frontmatter */
+        }
         if (obj && typeof obj === 'object' && !Array.isArray(obj)) return { data: obj, rest: text.slice(end).replace(/^\r?\n/, '') };
       }
     }
@@ -506,13 +511,19 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       return null;
     }
     const cached = parsed.get(rel);
-    if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.abs === f.abs) return cached;
+    if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.abs === f.abs && !cached.retry) return cached;
     if (cached) dropParsed(rel);
     const entry = { abs: f.abs, size: st.size, mtimeMs: st.mtimeMs, birthMs: st.birthtimeMs, title: stripNoteExt(baseOf(rel)), links: [], aliases: [], private: true, text: null, fold: null }; // fail closed until privacy is determined
     if (st.size <= MAX_NOTE_BYTES) {
       try {
         const info = await safeResolve(rel);
-        const text = (await fs.readFile(info.abs)).toString('utf8');
+        let text;
+        try {
+          text = (await fs.readFile(info.abs)).toString('utf8');
+        } catch (e) {
+          entry.retry = true; // transient (EMFILE, EBUSY): hidden for now, read again on the next scan
+          throw e;
+        }
         const { data, rest, bad } = splitFrontmatter(text);
         entry.title = titleFrom(data, rest, rel);
         entry.aliases = data ? [...asList(data.aliases), ...asList(data.alias)].slice(0, 20) : [];

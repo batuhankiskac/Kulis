@@ -18,8 +18,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { clip, toMs, safeCount, safeCost, safeColumns, safeSelect, safeSelectSince, adapterRoots, isBusyError, dirExists } from './safe.js';
+import { clip, toMs, safeCount, safeCost, safeColumns, safeSelect, adapterRoots, isBusyError, dirExists } from './safe.js';
 import { isObj, str } from './kit.js';
+import { readPaged, GRACE_MS } from './opencode.js';
 
 const ID = 'goose';
 const PAGE = 1000;
@@ -73,7 +74,7 @@ export default {
   sqlite: {
     paths: (env) => dbFiles(env),
     read(db, cursor) {
-      const cur = { s: (cursor && cursor.s) || '', l: Number(cursor && cursor.l) || 0 };
+      const cur = { s: (cursor && cursor.s) || '', l: Number(cursor && cursor.l) || 0, sq: Number(cursor && cursor.sq) || 0 };
       const events = [];
       try {
         const have = new Set(safeColumns(db, 'sessions', ID));
@@ -82,8 +83,7 @@ export default {
         const hasLedger = ledgerCols.includes('session_id') && ledgerCols.includes('input_tokens');
         const cols = ['id', 'name', 'working_dir', 'created_at', 'updated_at', 'session_type', 'parent_session_id', 'provider_name', 'model_config_json', 'accumulated_input_tokens', 'accumulated_output_tokens', 'accumulated_cache_read_tokens', 'accumulated_cache_write_tokens', 'accumulated_cost'].filter((c) => have.has(c));
         let since = cur.s;
-        for (let i = 0; i < 8; i++) {
-          const rows = safeSelectSince(db, 'sessions', cols, 'updated_at', since, { limit: PAGE, adapterId: ID });
+        const process = (rows) => {
           for (const r of rows) {
             const sid = str(r.id);
             if (!sid) continue;
@@ -109,13 +109,12 @@ export default {
               }
             }
           }
-          const last = rows.length ? rows[rows.length - 1].updated_at : since;
-          if (rows.length < PAGE || last === since) {
-            since = last;
-            break;
-          }
-          since = last;
-        }
+        };
+        // compound cursor (updated_at, rowid); see readPaged in opencode.js
+        const o = readPaged(db, 'sessions', cols, 'updated_at', { t: since, r: cur.sq, adapterId: ID, isRecent: (t) => { const m = utcMs(t); return m !== null && m > Date.now() - GRACE_MS; } });
+        process(o.rows);
+        since = o.t;
+        cur.sq = o.r;
         cur.s = since;
         if (hasLedger) {
           for (let i = 0; i < 8; i++) {

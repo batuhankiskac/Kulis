@@ -38,7 +38,11 @@ export function escapeAppleScript(s) {
 
 function clip(s, max) {
   const t = String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+  if (t.length <= max) return t;
+  let end = max - 1;
+  const c = t.charCodeAt(end - 1);
+  if (c >= 0xd800 && c <= 0xdbff) end--; // do not leave half a surrogate pair
+  return `${t.slice(0, end)}…`;
 }
 
 function osascriptSend(title, body) {

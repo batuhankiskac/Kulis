@@ -233,7 +233,7 @@ export async function createServer(opts = {}) {
     ...(api.replay ? {
       '/api/replay': (url) => {
         const t = Date.now();
-        const n = (k) => { const v = url.searchParams.get(k); return v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v); };
+        const n = (k) => { const v = url.searchParams.get(k); return v === null || v.trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v); };
         const to = Math.min(n('to') ?? t, t);
         const from = Math.max(n('from') ?? to - DAY_MS, to - DAY_MS);
         const step = Math.max(5000, Math.floor(n('step') ?? 60_000));

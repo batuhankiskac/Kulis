@@ -24,11 +24,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { clip, toMs, safeCount, safeCost, safeColumns, safeSelectSince, adapterRoots, isBusyError, dirExists } from './safe.js';
+import { clip, toMs, safeCount, safeCost, safeColumns, guardTable, adapterRoots, isBusyError, dirExists } from './safe.js';
 import { detectRoots, isObj, str } from './kit.js';
 
-const PAGE = 1000;
-const MAX_PAGES = 8;
 const json = (s) => {
   try {
     return typeof s === 'string' ? JSON.parse(s) : null;
@@ -45,20 +43,61 @@ function argSummary(i) {
   return '';
 }
 
-/** Page through rows updated at/after cursor; returns {rows, next} with next = max time_updated seen. */
-function pages(db, table, cols, since, adapterId) {
-  const rows = [];
-  let cur = since;
-  for (let i = 0; i < MAX_PAGES; i++) {
-    const r = safeSelectSince(db, table, cols, 'time_updated', cur, { limit: PAGE, adapterId });
-    rows.push(...r);
-    if (r.length < PAGE) break;
-    const last = Number(r[r.length - 1].time_updated) || cur;
-    if (last === cur) break; // a whole page shares one timestamp: do not loop forever
-    cur = last;
+/**
+ * Compound-cursor paging for tables updated in place (opencode session/message/part, goose sessions).
+ *
+ * Cursor = (t, r): time_updated and rowid of the last row delivered. A page is
+ *   WHERE (time_updated, rowid) > (t, r) ORDER BY time_updated, rowid LIMIT n
+ * so every read makes progress however many rows share one timestamp, nothing is skipped and nothing delivered is
+ * read again; a row whose time_updated changes later sorts after the cursor again and is delivered once more.
+ *
+ * Same-tick guarantee (why the old code used >=): a row may be written/updated with the SAME timestamp as the cursor
+ * row but a lower rowid (timestamps are ms, goose's whole seconds). While the cursor timestamp is "recent"
+ * (isRecent, GRACE_MS) the scan restarts at (t, 0) so such rows are picked up; once older, the plain (t, r)
+ * cursor is used and an idle poll reads nothing. Event keys are idempotent, so the bounded re-read is harmless.
+ *
+ * Reads go through guardTable() and only columns safeColumns() accepted, so the secret table/column denylist
+ * still applies (safe.js has no compound-cursor helper).
+ */
+export const PAGE = 1000;
+export const MAX_PAGES = 8;
+export const GRACE_MS = 5000;
+
+/** @returns {{rows:object[], t:any, r:number}} rows plus the advanced cursor (unchanged when nothing was read) */
+export function readPaged(db, table, cols, tcol, { t, r, adapterId, isRecent }) {
+  guardTable(table, adapterId);
+  const ok = new Set(safeColumns(db, table, adapterId));
+  for (const c of [...cols, tcol]) {
+    if (!ok.has(c)) {
+      const err = new Error(`kulis: sqlite column denied: ${String(c).slice(0, 40)}`);
+      err.code = 'KULIS_DENIED';
+      throw err;
+    }
   }
-  const max = rows.reduce((m, r) => Math.max(m, Number(r.time_updated) || 0), since);
-  return { rows, next: max };
+  const stmt = db.prepare(`SELECT rowid AS _rowid, ${cols.map((c) => `"${c}"`).join(', ')} FROM "${table}" WHERE ("${tcol}", rowid) > (?, ?) ORDER BY "${tcol}", rowid LIMIT ?`);
+  const rows = [];
+  let ct = t;
+  let cr = isRecent && isRecent(t) ? 0 : r;
+  let moved = false;
+  for (let i = 0; i < MAX_PAGES; i++) {
+    const page = stmt.all(ct, cr, PAGE);
+    if (!page.length) break;
+    rows.push(...page);
+    const last = page[page.length - 1];
+    ct = last[tcol];
+    cr = Number(last._rowid) || 0;
+    moved = true;
+    if (page.length < PAGE) break;
+  }
+  // nothing new: keep the stored cursor exactly (the grace rewind must not lower it)
+  return moved ? { rows, t: ct, r: cr } : { rows, t, r };
+}
+
+const recentMs = (t) => Number(t) > Date.now() - GRACE_MS;
+
+function pages(db, table, cols, pos, adapterId) {
+  const o = readPaged(db, table, cols, 'time_updated', { t: pos.t, r: pos.r, adapterId, isRecent: recentMs });
+  return { rows: o.rows, next: Number(o.t) || 0, nextRowid: o.r };
 }
 
 export function createOpenCodeAdapter({ id, label, color, dbStem, extraDetect, extraDiscover }) {
@@ -102,9 +141,9 @@ export function createOpenCodeAdapter({ id, label, color, dbStem, extraDetect, e
 
     sqlite: {
       paths: (env) => dbFiles(env),
-      /** @param {{s?:number,m?:number,p?:number}|null} cursor */
+      /** @param {{s?:number,m?:number,p?:number,sq?:number,mq?:number,pq?:number}|null} cursor time + rowid per table */
       read(db, cursor) {
-        const cur = { s: Number(cursor && cursor.s) || 0, m: Number(cursor && cursor.m) || 0, p: Number(cursor && cursor.p) || 0 };
+        const cur = { s: Number(cursor && cursor.s) || 0, m: Number(cursor && cursor.m) || 0, p: Number(cursor && cursor.p) || 0, sq: Number(cursor && cursor.sq) || 0, mq: Number(cursor && cursor.mq) || 0, pq: Number(cursor && cursor.pq) || 0 };
         const events = [];
         try {
           const v2 = safeColumns(db, 'session_v2', id).length > 0;
@@ -112,8 +151,9 @@ export function createOpenCodeAdapter({ id, label, color, dbStem, extraDetect, e
           const have = new Set(safeColumns(db, stable, id));
           if (!have.has('id')) return { events, cursor: cur };
           const cols = ['id', 'parent_id', 'directory', 'title', 'time_created', 'time_updated', 'model', 'cost', 'tokens_input', 'tokens_output', 'tokens_reasoning', 'tokens_cache_read', 'tokens_cache_write'].filter((c) => have.has(c));
-          const { rows, next } = pages(db, stable, cols, cur.s, id);
+          const { rows, next, nextRowid } = pages(db, stable, cols, { t: cur.s, r: cur.sq }, id);
           cur.s = next;
+          cur.sq = nextRowid;
           for (const r of rows) {
             const sid = str(r.id);
             if (!sid) continue;
@@ -148,8 +188,9 @@ export function createOpenCodeAdapter({ id, label, color, dbStem, extraDetect, e
           if (!v2) {
             const mcols = ['id', 'session_id', 'time_created', 'time_updated', 'data'].filter((c) => safeColumns(db, 'message', id).includes(c));
             if (mcols.includes('data') && mcols.includes('session_id')) {
-              const m = pages(db, 'message', mcols, cur.m, id);
+              const m = pages(db, 'message', mcols, { t: cur.m, r: cur.mq }, id);
               cur.m = m.next;
+              cur.mq = m.nextRowid;
               for (const r of m.rows) {
                 const d = json(r.data);
                 if (!isObj(d) || d.role !== 'assistant' || !isObj(d.tokens)) continue;
@@ -169,8 +210,9 @@ export function createOpenCodeAdapter({ id, label, color, dbStem, extraDetect, e
             }
             const pcols = ['id', 'session_id', 'time_updated', 'data'].filter((c) => safeColumns(db, 'part', id).includes(c));
             if (pcols.includes('data') && pcols.includes('session_id')) {
-              const p = pages(db, 'part', pcols, cur.p, id);
+              const p = pages(db, 'part', pcols, { t: cur.p, r: cur.pq }, id);
               cur.p = p.next;
+              cur.pq = p.nextRowid;
               for (const r of p.rows) {
                 const d = json(r.data);
                 if (!isObj(d) || d.type !== 'tool' || !str(d.tool)) continue;

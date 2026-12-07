@@ -73,7 +73,9 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
           return;
         }
         try {
-          records.push({ obj: JSON.parse(data.toString('utf8', a, e)), offset: off });
+          let txt = data.toString('utf8', a, e);
+          if (off === 0 && txt.charCodeAt(0) === 0xfeff) txt = txt.slice(1); // UTF-8 BOM at file start
+          records.push({ obj: JSON.parse(txt), offset: off });
         } catch {
           bad++;
         }

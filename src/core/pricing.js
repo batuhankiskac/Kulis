@@ -128,6 +128,8 @@ const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
 /**
  * @returns {{apiEquivalentUsd:number|null, billedUsd:number|null, basis:'billed'|'notional'|'unpriced'}}
  */
+const rate = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
 export function priceUsage(table, { model, provider, tokens, reportedCost } = {}) {
   const entry = matchModel(table, model, provider);
   const billing = billingOf(table, provider);
@@ -140,12 +142,12 @@ export function priceUsage(table, { model, provider, tokens, reportedCost } = {}
     api =
       (n(tin) * inP +
         n(tout) * entry.outputPerM +
-        n(t.cacheRead) * (entry.cacheReadPerM ?? inP) +
-        n(t.cacheWrite) * (entry.cacheWritePerM ?? inP)) /
+        n(t.cacheRead) * (rate(entry.cacheReadPerM) ?? inP) +
+        n(t.cacheWrite) * (rate(entry.cacheWritePerM) ?? inP)) /
       1e6;
   }
   if (billing === 'free') return { apiEquivalentUsd: api, billedUsd: 0, basis: entry ? 'notional' : 'unpriced' };
-  if (billing === 'paid' && Number.isFinite(reportedCost)) return { apiEquivalentUsd: api, billedUsd: reportedCost, basis: 'billed' };
+  if (billing === 'paid' && Number.isFinite(reportedCost) && reportedCost >= 0) return { apiEquivalentUsd: api, billedUsd: reportedCost, basis: 'billed' };
   if (!entry) return { apiEquivalentUsd: null, billedUsd: null, basis: 'unpriced' };
   return { apiEquivalentUsd: api, billedUsd: null, basis: 'notional' };
 }

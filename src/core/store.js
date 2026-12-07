@@ -62,6 +62,7 @@
  */
 import { computeStatus, DEFAULT_CFG, isTerminalStop } from './liveness.js';
 import { safeCount, safeCost } from '../adapters/safe.js';
+import { createHash } from 'node:crypto';
 import { callSpeed, classifyError, sanitizeError } from './perf.js';
 
 const ACTIVITY_MAX = 8;
@@ -85,6 +86,9 @@ const ERRORS_RECENT_MAX = 5;
 const LIVE_TPS_MS = 60_000;
 /** Unclaimed spawn hints kept per harness. */
 const SPAWN_MAX = 300;
+/** Event timestamps this far ahead of the store clock are clamped to it. */
+const MAX_SKEW_MS = 10 * 60_000;
+
 /** Remembered spawn event keys (claimed or evicted): a replayed spawn must never adopt a second session. */
 const SPAWN_KEYS_MAX = 5000;
 /** Tools that legitimately stay silent for a long time: never flagged as "quiet on a tool call". */
@@ -223,6 +227,9 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     parked.get(parentId)?.delete(childId);
   }
 
+  /** Opaque public id of an event key (never the raw key, which may hold a file path): lets the page tell two same-text events apart. */
+  const publicKey = (key) => createHash('sha1').update(key).digest('base64url').slice(0, 12);
+
   function pushActivity(s, m, ev, type, text) {
     const key = ev.key || `${type}:${ev.ts}:${text}`;
     if (m.actKeys.includes(key)) return false;
@@ -230,7 +237,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (ring.length >= ACTIVITY_MAX && ev.ts <= ring[0].ts) return false; // full ring: anything not newer than the oldest is a replay (or would be evicted at once)
     let i = ring.length;
     while (i > 0 && ring[i - 1].ts > ev.ts) i--;
-    ring.splice(i, 0, { ts: ev.ts, type, text });
+    ring.splice(i, 0, { ts: ev.ts, type, text, key: publicKey(key) });
     m.actKeys.splice(i, 0, key);
     if (ring.length > ACTIVITY_MAX) {
       ring.shift();
@@ -246,7 +253,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (tl.length >= TIMELINE_MAX && ev.ts <= tl[0].ts) return;
     let i = tl.length;
     while (i > 0 && tl[i - 1].ts > ev.ts) i--;
-    tl.splice(i, 0, { ts: ev.ts, type, text, key });
+    tl.splice(i, 0, { ts: ev.ts, type, text, key, pub: publicKey(key) });
     m.tlKeys.add(key);
     tlTotal++;
     if (tl.length > TIMELINE_MAX) {
@@ -582,7 +589,8 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (ev.sessionId === PSEUDO_SESSION) return; // omp agent.db marker, not a real session
     if (ev.type === 'tool_error') return; // insights-only signal (core/insights.js): no session, activity or status change
     const validTs = Number.isFinite(ev.ts);
-    const ts = validTs ? ev.ts : 0;
+    // A ts far ahead of the store clock (corrupt file, wrong machine clock) would keep the session running and first forever.
+    const ts = validTs ? (ev.ts > now() + MAX_SKEW_MS ? now() : ev.ts) : 0;
     ev = ev.ts === ts ? ev : { ...ev, ts };
     const existed = sessions.has(ev.sessionId);
     const s = ensure(ev);
@@ -691,8 +699,9 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         applyUsage(s, ev, changed);
         break;
       case 'tool': {
-        const name = ev.tool?.name || 'tool';
-        const text = (ev.tool?.summary ? `${name} ${ev.tool.summary}` : name).slice(0, 200);
+        const name = typeof ev.tool?.name === 'string' && ev.tool.name ? ev.tool.name : 'tool';
+        const summary = typeof ev.tool?.summary === 'string' ? ev.tool.summary : '';
+        const text = (summary ? `${name} ${summary}` : name).slice(0, 200);
         pushTimeline(m, ev, 'tool', text);
         if (pushActivity(s, m, ev, 'tool', text)) changed.add(s.id);
         break;
@@ -821,7 +830,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       const liveQuiet = !!(hint && hint.pidAlive) && (computed === 'idle' || computed === 'waiting') && at - s.lastActivityAt >= conf.finishMs;
       if (liveQuiet && next === 'waiting') next = 'idle';
       if (next === 'finished') {
-        if (s.status !== 'finished') {
+        if (s.status !== 'finished' && m.finishedAt !== s.lastActivityAt) {
           transitions.push({
             id: s.id,
             from: m.wasActive ? m.lastActive : 'idle',
@@ -904,7 +913,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     const m = meta.get(id);
     return {
       id,
-      timeline: m.timeline.map(({ ts, type, text }) => ({ ts, type, text })),
+      timeline: m.timeline.map(({ ts, type, text, pub }) => ({ ts, type, text, key: pub })),
       pendingTool: pendingOf(m),
       exited: m.exitTs >= s.lastActivityAt,
     };

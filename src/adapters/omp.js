@@ -254,10 +254,10 @@ const adapter = {
               }
               const content = Array.isArray(m.content) ? m.content : typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : [];
               let text = '';
-              for (const b of content) {
+              for (const [bi, b] of content.entries()) {
                 if (!b || typeof b !== 'object') continue;
                 if ((b.type === 'toolCall' || b.type === 'tool_use' || b.type === 'tool_call') && typeof b.name === 'string') {
-                  const tid = b.id || `${idk}:${b.name}`;
+                  const tid = b.id || `${idk}:${bi}:${b.name}`;
                   const targs = b.arguments ?? b.input;
                   const files = filesFromToolInput(b.name, targs, st.cwd);
                   if (typeof b.id === 'string' && b.id) {

@@ -151,7 +151,7 @@ test('finish: a long silent tool call is neither finished nor "stopped mid-turn"
 // ---------------------------------------------------------------- 6. bounded timelines
 
 test('timeline: old quiet sessions lose their ring, replays do not refill it, active ones keep it', () => {
-  const s = mk();
+  const s = createStore({ now: () => T0 + 31 * 3_600_000, cfg }); // the store clock must be past the events (a ts far ahead of it is clamped)
   const batch = [session('OLD', T0), msg('OLD', T0 + S), msg('OLD', T0 + 2 * S, { role: 'user' })];
   s.apply(batch);
   assert.equal(s.detail('OLD').timeline.length, 2);

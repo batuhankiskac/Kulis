@@ -16,8 +16,13 @@ const isAlnum = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 // Bound every look-ahead so a crafted note cannot make inline parsing quadratic.
 const MAX_SPAN = 2000;
 
-function findBracketEnd(s, i) {
+function findBracketEnd(s, i, cache) {
   // s[i] === '['; returns the index of the matching ']' or -1 (nesting aware, backslash aware).
+  // A match needs a ']' inside the window; the next ']' is cached per string so a run of '[' costs O(1) each.
+  if (cache) {
+    if (!(i >= cache.from && (cache.pos === -1 || cache.pos >= i))) { cache.from = i; cache.pos = s.indexOf(']', i); }
+    if (cache.pos === -1 || cache.pos >= i + MAX_SPAN) return -1;
+  }
   let d = 0;
   const stop = Math.min(s.length, i + MAX_SPAN);
   for (let j = i; j < stop; j++) {
@@ -62,6 +67,7 @@ function parseInline(s, depth = 0) {
   let i = 0;
   // Once a search for a closing marker finds nothing, no later start can find one either: remember that.
   const miss = new Set();
+  const bcache = { from: Infinity, pos: -1 };
   const find = (m, from) => {
     if (miss.has(m)) return -1;
     const j = s.indexOf(m, from);
@@ -95,7 +101,7 @@ function parseInline(s, depth = 0) {
     if ((c === '!' && s[i + 1] === '[') || c === '[') {
       const isImg = c === '!';
       const open = isImg ? i + 1 : i;
-      const close = findBracketEnd(s, open);
+      const close = findBracketEnd(s, open, bcache);
       if (close > 0 && s[close + 1] === '(') {
         const dest = parseDest(s, close + 1);
         if (dest) {
@@ -137,7 +143,10 @@ function parseInline(s, depth = 0) {
 
 // ---------------------------------------------------------------- blocks
 
-const RE_FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([^`\s]*)/;
+const RE_FENCE_RAW = /^\s{0,3}(`{3,}|~{3,})\s*([^`\s]*)(.*)$/;
+// A backtick fence's info string may not contain backticks (CommonMark): "```x``` text" is an inline span.
+const fenceOf = (l) => { const m = RE_FENCE_RAW.exec(l); return m && !(m[1][0] === '`' && m[3].includes('`')) ? m : null; };
+const RE_FENCE = { test: (l) => fenceOf(l) !== null, exec: fenceOf };
 const RE_HEAD_OPEN = /^ {0,3}(#{1,6})(?:[ \t]+|$)/;
 // Linear heading parser: no backtracking on long whitespace runs.
 function parseHeading(line) {
@@ -238,7 +247,8 @@ function parseBlocks(lines, depth) {
             break;
           }
           const lind = l.replace(/\t/g, '    ').search(/\S/);
-          if (lind > base) { childLines.push(l.replace(/\t/g, '    ').slice(Math.min(lind, base + 2))); i++; continue; }
+          // A list line indented less than two columns past this item's marker is a sibling, not a child.
+          if (lind > base + 1 || (lind > base && !RE_LIST.test(l))) { childLines.push(l.replace(/\t/g, '    ').slice(Math.min(lind, base + 2))); i++; continue; }
           if (RE_LIST.test(l) || startsBlock(l)) break;
           childLines.push(l.trim()); i++; // lazy continuation
         }

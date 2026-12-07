@@ -55,7 +55,7 @@ characters and projects are shown by folder name unless the server runs with `--
   "model": "string|null", "provider": "string|null", "title": "string|null",
   "startedAt": 0, "lastActivityAt": 0,
   "status": "running|waiting|idle|finished",
-  "activity": [{"ts": 0, "type": "tool|message", "text": "string"}],
+  "activity": [{"ts": 0, "type": "tool|message", "text": "string", "key": "opaque"}],
   "tokens": {"in": 0, "out": 0, "cacheRead": 0, "cacheWrite": 0},
   "children": ["session id"],
   "attention": {"kind": "permission", "since": 0, "tool": "bash"},
@@ -104,7 +104,7 @@ reported as `running`.
 ```json
 {
   "id": "string",
-  "timeline": [{"ts": 0, "type": "tool|message|user", "text": "string"}],
+  "timeline": [{"ts": 0, "type": "tool|message|user", "text": "string", "key": "opaque"}],
   "pendingTool": {"name": "Bash", "since": 0, "started": false},
   "exited": false,
   "errors": {"count": 0, "recent": [{"ts": 0, "kind": "tunnel", "status": 530, "text": "HTML error page (status 530)"}]},
@@ -130,7 +130,7 @@ Drawer summary fields (additive, optional; absent from servers that predate them
 
 `errors.recent` holds at most 5 failed calls, oldest first.
 
-`timeline` holds up to 600 entries, oldest first (kept for a day after the session went quiet). `pendingTool` is the last tool call without a
+Each `activity` / `timeline` entry has a `key`: a 12-character opaque hash of the event identity (never the raw key, which can contain a file path), equal for the same event in both lists, so the page can tell two same-text events in one millisecond apart. `timeline` holds up to 600 entries, oldest first (kept for a day after the session went quiet). `pendingTool` is the last tool call without a
 result yet (`started` is true once the harness recorded that it began), else `null`. `exited` is true
 when the harness wrote its own exit marker after the last activity.
 

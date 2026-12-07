@@ -18,10 +18,12 @@ export function fmtUsd(n) {
 export function fmtTokens(n) {
   if (!ok(n)) return DASH;
   const a = Math.abs(n);
-  const scale = (v, u) => `${n < 0 ? '-' : ''}${(v >= 100 ? Math.round(v) : Math.round(v * 10) / 10)}${u}`;
+  const r = (v) => (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
+  const scale = (v, u) => `${n < 0 ? '-' : ''}${r(v)}${u}`;
   if (a < 1000) return String(Math.round(n));
-  if (a < 1e6) return scale(a / 1e3, 'k');
-  if (a < 1e9) return scale(a / 1e6, 'M');
+  // Rounding can reach 1000 of the unit (999_999 -> 1000k): promote to the next unit instead.
+  if (r(a / 1e3) < 1000 && a < 1e6) return scale(a / 1e3, 'k');
+  if (r(a / 1e6) < 1000 && a < 1e9) return scale(a / 1e6, 'M');
   return scale(a / 1e9, 'B');
 }
 
@@ -85,16 +87,24 @@ export const hColor = (id) => {
 };
 export const hLabel = (id) => HARNESS[id]?.label ?? String(id ?? 'unknown');
 
+/** First k UTF-16 units of s, never ending in half a surrogate pair. */
+export function head(s, k) {
+  if (k <= 0) return '';
+  if (k >= s.length) return s;
+  const c = s.charCodeAt(k - 1);
+  return s.slice(0, c >= 0xd800 && c <= 0xdbff ? k - 1 : k);
+}
+
 /** 'claude-sonnet-4-5-20250929' -> 'sonnet-4-5'; keeps short names; never throws. */
 export function shortModel(m) {
   if (typeof m !== 'string' || !m) return 'model?';
   let s = m.split('/').pop().replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/-latest$/, '');
-  if (s.length > 20) s = s.slice(0, 19) + '…';
+  if (s.length > 20) s = head(s, 19) + '…';
   return s;
 }
 
 /** Truncate with an ellipsis. */
-export const clip = (s, n) => (typeof s !== 'string' ? '' : s.length > n ? s.slice(0, n - 1) + '…' : s);
+export const clip = (s, n) => (typeof s !== 'string' ? '' : s.length > n ? (n <= 0 ? '' : head(s, n - 1) + '…') : s);
 
 // ---- token speed, context fill (Models tab, session rows, stage) ---------------------------------
 /** Decode speed: '84 tok/s' (harness-measured) or '84 tok/s est.' (derived from timestamps, a lower bound). Missing -> dash. */
@@ -106,7 +116,9 @@ export function fmtTps(tps, basis) {
 /** Milliseconds as a short latency: '420 ms', '1.3 s'. */
 export function fmtMs(ms) {
   if (!ok(ms) || ms < 0) return DASH;
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
+  if (Math.round(ms) < 1000) return `${Math.round(ms)} ms`;
+  const sec = ms / 1000;
+  return Math.round(sec * 10) / 10 < 10 ? `${sec.toFixed(1)} s` : `${Math.round(sec)} s`;
 }
 /** CSS class for a context-fill level from the server ('ok'|'warn'|'crit'|'unknown'); unknown input -> 'ctx-unknown'. */
 export function ctxLevelClass(level) {

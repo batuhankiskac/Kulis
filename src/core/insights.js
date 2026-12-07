@@ -41,6 +41,7 @@ const MAX_SNAPSHOTS = 2000;
 const MAX_ALERT_KEYS = 2000;
 const STALE_MS = 30 * 60000; // a session silent this long (by the injected clock) is no longer reported as stuck
 const FILES_PER_SESSION = 100;
+const DROPPED_TRACK_MAX = 2000;
 const SEEN_PER_FILE = 8;
 
 /** Coarse tool category used by the Stage (read/edit/shell/web/agent/other). */
@@ -247,6 +248,8 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
       st.files.delete(file); // LRU: most recently edited last
     } else {
       e = { n: 0, firstTs: ts, lastTs: ts, seen: [] };
+      // A previously dropped path that comes back is no longer dropped (counted once per distinct path).
+      if (st.droppedSet && st.droppedSet.delete(file)) st.filesDropped--;
     }
     st.files.set(file, e);
     e.n++;
@@ -255,8 +258,12 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     if (ts > e.lastTs) e.lastTs = ts;
     if (ts < e.firstTs) e.firstTs = ts;
     if (st.files.size > FILES_PER_SESSION) {
-      st.files.delete(st.files.keys().next().value);
+      const gone = st.files.keys().next().value;
+      st.files.delete(gone);
       st.filesDropped++;
+      // Remember dropped paths (bounded) so a re-edit does not count them twice; past the cap the count is approximate.
+      if (!st.droppedSet) st.droppedSet = new Set();
+      if (st.droppedSet.size < DROPPED_TRACK_MAX) st.droppedSet.add(gone);
     }
   }
 

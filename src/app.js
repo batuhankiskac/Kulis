@@ -328,7 +328,7 @@ export async function startApp(opts = {}) {
       const hiddenNotes = new Set();
       if (inVault.length && vault) {
         const ids = new Set((await vault.index()).nodes.map((n) => n.id));
-        for (const v of inVault) if (/\.md$/i.test(v.rel) && !ids.has(v.rel)) hiddenNotes.add(v.x);
+        for (const v of inVault) if (/\.(md|markdown)$/i.test(v.rel) && !ids.has(v.rel)) hiddenNotes.add(v.x);
         f.vaultNotes = inVault.filter((v) => ids.has(v.rel) && redactor.str(v.rel) === v.rel).slice(0, DRAWER_FILES_MAX).map((v) => ({ path: v.rel, edits: v.x.edits }));
       }
       const shown = merged.files.filter((x) => !hiddenNotes.has(x));
@@ -542,18 +542,19 @@ export async function startApp(opts = {}) {
     search: (q, limit) => {
       const text = typeof q === 'string' ? q.trim() : '';
       if (text.length < 2 || text.length > 200) return { error: 'bad_query' };
-      const lim = Number.isFinite(Number(limit)) ? Math.min(50, Math.max(1, Math.floor(Number(limit)))) : 50;
+      const lim = limit !== null && limit !== undefined && !(typeof limit === 'string' && limit.trim() === '') && Number.isFinite(Number(limit)) ? Math.min(50, Math.max(1, Math.floor(Number(limit)))) : 50;
       return out(search.query(text, { limit: lim, budgetMs: 150 }));
     },
     /** Reconstructed agent activity for [from,to] sampled every `step` ms; span <= 24 h, step >= 5 s, <= 720 frames. */
     replay: (from, to, step) => {
       const t = Date.now();
-      let b = Number.isFinite(Number(to)) && to !== null && to !== '' ? Number(to) : t;
+      const num = (v, d) => (v === null || v === undefined || (typeof v === 'string' && v.trim() === '') || !Number.isFinite(Number(v)) ? d : Number(v));
+      let b = num(to, t);
       b = Math.min(b, t);
-      let a = Number.isFinite(Number(from)) && from !== null && from !== '' ? Number(from) : b - DAY_MS;
+      let a = num(from, b - DAY_MS);
       a = Math.max(a, b - DAY_MS);
       if (a > b) a = b;
-      let st = Number.isFinite(Number(step)) && step !== null && step !== '' ? Math.floor(Number(step)) : 60_000;
+      let st = Math.floor(num(step, 60_000));
       st = Math.max(5000, st, Math.ceil((b - a) / 720));
       return out({ from: a, to: b, step: st, frames: insights.replay(a, b, st) });
     },

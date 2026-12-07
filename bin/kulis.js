@@ -40,7 +40,7 @@ function parse(argv) {
   o.flags = [...argv];
   const numArg = (name, v) => {
     const n = Number(v);
-    if (v === undefined || !Number.isFinite(n) || n < 0) { console.error(`kulis: ${name} needs a non-negative number`); process.exit(2); }
+    if (v === undefined || String(v).trim() === '' || !Number.isFinite(n) || n < 0) { console.error(`kulis: ${name} needs a non-negative number`); process.exit(2); }
     return n;
   };
   for (let i = 0; i < argv.length; i++) {

@@ -69,7 +69,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     return e;
   };
 
-  let status = null, index = null, seenRev = -1, token = 0, current = null, visible = false;
+  let status = null, index = null, seenRev = -1, token = 0, loadToken = 0, current = null, visible = false;
   let graph = null, loading = null, localOn = false, filter = '', filterTimer = null;
   let textHits = null, searchTimer = null, searchGen = 0;
   let aliasTo = new Map(), titles = new Map(), byPath = new Map(), byBase = new Map(), imgByBase = new Map(), imgPaths = new Set();
@@ -380,15 +380,15 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     notice.textContent = trunc ? 'This vault is larger than the index limits, so some notes are not shown.' : '';
   }
   async function load() {
-    const my = ++token;
+    const my = ++loadToken; // separate from showNote's counter: opening a note must not discard a reload in flight
     let st;
     try { st = await fetchJson('/api/vault'); } catch { st = null; }
-    if (my !== token) return;
+    if (my !== loadToken) return;
     status = st;
     if (!st || !st.connected) { index = null; showEmpty(st?.reason); return; }
     let ix;
     try { ix = await fetchJson('/api/vault/index'); } catch { ix = null; }
-    if (my !== token) return;
+    if (my !== loadToken) return;
     if (!ix) { wrap.hidden = false; empty.hidden = true; noteMessage('The notes index could not be loaded.'); return; }
     const before = index ? new Map(index.nodes.map((nd) => [nd.id, nd.m])) : null;
     index = ix;
@@ -590,8 +590,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     async show(arg) {
       visible = true;
       root.hidden = false;
-      if (!index && !status) await ensure();
-      else if (!status?.connected && !index) await ensure();
+      if (!index) await ensure(); // also retries after a failed index load
       if (!visible || !index) return;
       graph?.resize?.();
       if (arg) await showNote(arg);

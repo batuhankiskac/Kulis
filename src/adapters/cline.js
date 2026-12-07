@@ -62,26 +62,32 @@ export function parseTask(id, ref, records, ctx = {}) {
         const t0 = first ? toMs(first.ts) : stamp;
         const task = o.find((m) => isObj(m) && m.type === 'say' && m.say === 'text' && typeof m.text === 'string');
         events.push({ ...base(t0), key: `${id}:${sid}:session`, type: 'session', ...(task ? { title: clip(task.text, 120) } : {}) });
-        for (const m of o) {
+        // Key discriminator: the ts alone collapses messages with a missing or repeated ts. First use of a ts keeps the
+        // plain key; later ones (and ts-less ones) get a positional suffix. ui_messages.json is append-only, so stable.
+        const usedTs = new Map();
+        for (const [mi, m] of o.entries()) {
           if (!isObj(m)) continue;
           const ts = toMs(m.ts) ?? stamp;
+          const n = usedTs.get(m.ts) ?? 0;
+          usedTs.set(m.ts, n + 1);
+          const kt = m.ts === undefined || m.ts === null ? `i${mi}` : n ? `${m.ts}#${mi}` : `${m.ts}`;
           if (m.say === 'api_req_started') {
             const j = parseJson(m.text);
             if (!isObj(j)) continue;
             const rc = safeCost(j.cost);
             events.push({
-              ...base(ts), key: `${id}:${sid}:req:${m.ts}`, type: 'usage',
+              ...base(ts), key: `${id}:${sid}:req:${kt}`, type: 'usage',
               tokens: { in: safeCount(j.tokensIn), out: safeCount(j.tokensOut), cacheRead: safeCount(j.cacheReads), cacheWrite: safeCount(j.cacheWrites) },
               ...(rc !== undefined ? { reportedCost: rc } : {}),
             });
           } else if ((m.say === 'tool' || m.ask === 'tool') && typeof m.text === 'string') {
-            events.push({ ...base(ts), key: `${id}:${sid}:tool:${m.ts}`, type: 'tool', tool: toolSummary(m.text) });
+            events.push({ ...base(ts), key: `${id}:${sid}:tool:${kt}`, type: 'tool', tool: toolSummary(m.text) });
           } else if (m.ask === 'command' && typeof m.text === 'string') {
-            events.push({ ...base(ts), key: `${id}:${sid}:tool:${m.ts}`, type: 'tool', tool: { name: 'command', summary: clip(m.text, 100) } });
+            events.push({ ...base(ts), key: `${id}:${sid}:tool:${kt}`, type: 'tool', tool: { name: 'command', summary: clip(m.text, 100) } });
           } else if (m.ask === 'use_mcp_server' || m.say === 'mcp_server_request_started') {
-            events.push({ ...base(ts), key: `${id}:${sid}:tool:${m.ts}`, type: 'tool', tool: { name: 'mcp', summary: '' } });
+            events.push({ ...base(ts), key: `${id}:${sid}:tool:${kt}`, type: 'tool', tool: { name: 'mcp', summary: '' } });
           } else if (m.say === 'completion_result' || m.ask === 'completion_result') {
-            events.push({ ...base(ts), key: `${id}:${sid}:end:${m.ts}`, type: 'end', stopReason: 'end_turn' });
+            events.push({ ...base(ts), key: `${id}:${sid}:end:${kt}`, type: 'end', stopReason: 'end_turn' });
           }
         }
       } else if (file === 'task_metadata.json' && isObj(o) && Array.isArray(o.model_usage)) {
@@ -121,8 +127,8 @@ export function parseTask(id, ref, records, ctx = {}) {
               ...(rc !== undefined ? { reportedCost: rc } : {}),
             });
           }
-          for (const b of Array.isArray(m.content) ? m.content : []) {
-            if (isObj(b) && b.type === 'tool_use' && str(b.name)) events.push({ ...base(ts), key: `${id}:${sid}:tool:${str(b.id) || `${i}:${b.name}`}`, type: 'tool', tool: { name: b.name, summary: '' } });
+          for (const [bi, b] of (Array.isArray(m.content) ? m.content : []).entries()) {
+            if (isObj(b) && b.type === 'tool_use' && str(b.name)) events.push({ ...base(ts), key: `${id}:${sid}:tool:${str(b.id) || `${i}:${bi}:${b.name}`}`, type: 'tool', tool: { name: b.name, summary: '' } });
           }
         }
       } else st.unknown++;

@@ -218,12 +218,13 @@ const STEP_STATUS = new Set(['pending', 'in_progress', 'completed']);
 /** Control characters out (tabs/newlines become spaces), whitespace collapsed, clipped to `max` characters. */
 export function cleanPlanText(v, max = PLAN_TEXT_MAX) {
   if (typeof v !== 'string') return '';
-  return v
+  const t = v
     .replace(/[\t\n\r]+/g, ' ')
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, max);
+  return /[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t;
 }
 
 const stepStatus = (s) => (typeof s === 'string' && STEP_STATUS.has(s) ? s : 'pending');

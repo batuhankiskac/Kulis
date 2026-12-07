@@ -44,19 +44,20 @@ export function recordCanvas(canvas, name, ms = 8000) {
   return new Promise((resolve) => {
     const MR = globalThis.MediaRecorder;
     if (typeof canvas?.captureStream !== 'function' || typeof MR !== 'function') { resolve(false); return; }
-    let rec;
+    let rec, stream;
     const chunks = [];
+    const release = () => { for (const t of stream?.getTracks?.() ?? []) { try { t.stop?.(); } catch { /* already stopped */ } } };
     try {
-      const stream = canvas.captureStream(30);
+      stream = canvas.captureStream(30);
       rec = new MR(stream, { mimeType: MR.isTypeSupported?.('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm' });
       rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
-      rec.onerror = () => resolve(false);
+      rec.onerror = () => { release(); resolve(false); };
       rec.onstop = () => {
-        for (const t of stream.getTracks?.() ?? []) t.stop?.();
+        release();
         resolve(chunks.length ? download(canvas.ownerDocument ?? globalThis.document, new Blob(chunks, { type: 'video/webm' }), name) : false);
       };
       rec.start();
-    } catch { resolve(false); return; }
-    setTimeout(() => { try { if (rec.state !== 'inactive') rec.stop(); } catch { resolve(false); } }, Math.min(30_000, Math.max(500, ms))).unref?.();
+    } catch { release(); resolve(false); return; }
+    setTimeout(() => { try { if (rec.state !== 'inactive') rec.stop(); } catch { release(); resolve(false); } }, Math.min(30_000, Math.max(500, ms))).unref?.();
   });
 }

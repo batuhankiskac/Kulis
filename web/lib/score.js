@@ -33,7 +33,7 @@ const TYPES = new Set(['tool', 'message', 'user']);
 /** Per-session event log: merges snapshot activity and fetched timelines without duplicates, oldest first. */
 export function createEventLog({ cap = EVENT_CAP } = {}) {
   const by = new Map(); // id -> { list, seen }
-  const keyOf = (e) => `${e.ts}|${e.type}|${String(e.text ?? '').slice(0, 80)}`;
+  const keyOf = (e) => `${e.ts}|${e.type}|${String(e.text ?? '')}`; // the full text: the server caps it at 200 chars in both the snapshot and the timeline
   return {
     add(id, items) {
       if (typeof id !== 'string' || !Array.isArray(items)) return 0;
@@ -41,10 +41,20 @@ export function createEventLog({ cap = EVENT_CAP } = {}) {
       let added = 0, sorted = true;
       for (const e of items) {
         if (!e || !ok(e.ts) || !TYPES.has(e.type)) continue;
-        if (!slot) { slot = { list: [], seen: new Set() }; by.set(id, slot); }
+        if (!slot) { slot = { list: [], seen: new Map() }; by.set(id, slot); }
         const k = keyOf(e);
-        if (slot.seen.has(k)) continue;
-        slot.seen.add(k);
+        // Timeline items carry the server's unique key, snapshot activity does not. A keyed item is a new event unless
+        // its key is known or it is the twin of one unkeyed snapshot item; an unkeyed item matches by content.
+        const sk = typeof e.key === 'string' && e.key ? e.key : null;
+        const ent = slot.seen.get(k);
+        if (sk) {
+          if (ent?.keys.has(sk)) continue;
+          if (ent?.unkeyed) { ent.unkeyed = false; ent.keys.add(sk); continue; }
+          if (ent) ent.keys.add(sk); else slot.seen.set(k, { unkeyed: false, keys: new Set([sk]) });
+        } else {
+          if (ent) continue;
+          slot.seen.set(k, { unkeyed: true, keys: new Set() });
+        }
         const cat = e.type === 'user' ? 'user' : parseActivity(e)?.cat ?? 'other';
         const last = slot.list[slot.list.length - 1];
         if (last && last.ts > e.ts) sorted = false;

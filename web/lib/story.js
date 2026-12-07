@@ -10,7 +10,7 @@
 //    ever leaves these helpers. Subagent titles can be the start of the delegation prompt, so they are cut to a
 //    short first clause; the parent's own Task description (already short) is preferred when present.
 //  - All text is drawn with canvas fillText or DOM textContent by callers, never as HTML.
-import { shortModel, hLabel, clip, isLiveMeasured } from './format.js';
+import { shortModel, hLabel, clip, head, isLiveMeasured } from './format.js';
 import { attentionKind, attentionShort, needsUser } from './attention.js';
 
 /** Note glyph and colour per tool category (legend order). `message` is assistant/user text, not a tool. */
@@ -120,7 +120,7 @@ export function shortTitle(t, n = 32) {
   if (!s) return '';
   const cut = /^(.{12,}?)[.;:!?](\s|$)/.exec(s);
   if (cut && cut[1].length < s.length) s = cut[1];
-  return s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s;
+  return s.length > n ? `${head(s, n - 1).trimEnd()}…` : s;
 }
 
 /** Who an agent is in plain words: its short model name, else the harness label. */
@@ -163,7 +163,7 @@ export function storyEvents(prev, s, { now, parentOf = () => null } = {}) {
     const fresh = s.status !== 'finished' && now - (Number(s.startedAt) || 0) < SPAWN_FRESH_MS;
     if (fresh && parent) events.push({ kind: 'spawn', id: s.id, parent: parent.id, who: who(s), parentWho: who(parent), title: delegationTitle(parent, s), model: shortModel(s.model) });
     else if (fresh) events.push({ kind: 'start', id: s.id, who: who(s), title });
-    if (s.status === 'finished') next.done = true;
+    if (s.status === 'finished' || (s.parentId && s.status === 'waiting')) next.done = true;
     return { events, next };
   }
   if (s.status === 'running') next.done = false;

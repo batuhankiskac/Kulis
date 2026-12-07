@@ -66,13 +66,13 @@ export default {
             });
           }
           let text = '';
-          for (const b of Array.isArray(m.content) ? m.content : []) {
+          for (const [bi, b] of (Array.isArray(m.content) ? m.content : []).entries()) {
             if (!isObj(b)) continue;
             if (b.type === 'text' && typeof b.text === 'string') text += ' ' + b.text;
             else if (b.type === 'tool_use' && str(b.name)) {
               const inp = isObj(b.input) ? b.input : {};
               const sum = ['cmd', 'command', 'path', 'filePath', 'pattern', 'query', 'url', 'prompt', 'description'].map((k) => inp[k]).find((v) => typeof v === 'string' && v);
-              events.push({ ...base, key: `${ID}:${sid}:tool:${str(b.id) || `${mid}:${b.name}`}`, type: 'tool', tool: { name: b.name, summary: clip(sum || '', 100) } });
+              events.push({ ...base, key: `${ID}:${sid}:tool:${str(b.id) || `${mid}:${bi}:${b.name}`}`, type: 'tool', tool: { name: b.name, summary: clip(sum || '', 100) } });
             }
           }
           text = clip(text, 160);

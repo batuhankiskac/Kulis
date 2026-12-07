@@ -100,12 +100,20 @@ export default {
             break;
           case 'session.shutdown': {
             const mm = isObj(d.modelMetrics) ? d.modelMetrics : {};
+            // Streamed output may be keyed by a different name (selectedModel 'auto') than the metrics key: the unmatched
+            // remainder is subtracted from entries without a streamed match so it is not counted twice.
+            let unmatched = Object.entries(st.outByModel).reduce((n, [k, v]) => (Object.hasOwn(mm, k) ? n : n + v), 0);
             for (const [model, v] of Object.entries(mm)) {
               const u = isObj(v) && isObj(v.usage) ? v.usage : null;
               if (!u) continue;
               const cr = safeCount(u.cacheReadTokens);
               const cw = safeCount(u.cacheWriteTokens);
-              const out = Math.max(0, safeCount(u.outputTokens) - (st.outByModel[model] || 0));
+              let streamed = st.outByModel[model] || 0;
+              if (!streamed && unmatched > 0) {
+                streamed = Math.min(unmatched, safeCount(u.outputTokens));
+                unmatched -= streamed;
+              }
+              const out = Math.max(0, safeCount(u.outputTokens) - streamed);
               events.push({ ...base, key: `${ID}:${sid}:shutdown:${idk}:${model}`, type: 'usage', model, tokens: { in: Math.max(0, safeCount(u.inputTokens) - cr - cw), out, cacheRead: cr, cacheWrite: cw } });
             }
             st.outByModel = {}; // a resumed session starts a new accounting window

@@ -35,10 +35,13 @@ const str = (v) => (typeof v === 'string' && v ? v : undefined);
 function usageOf(o) {
   const u = o.usage || o.token_usage || (o.message && o.message.usage);
   if (!u || typeof u !== 'object') return null;
-  const inp = safeCount(u.input_tokens ?? u.prompt_tokens ?? u.input);
+  const rawIn = safeCount(u.input_tokens ?? u.prompt_tokens ?? u.input);
   const out = safeCount(u.output_tokens ?? u.completion_tokens ?? u.output);
+  const cachedTok = u.cache_read_input_tokens === undefined && u.cacheRead === undefined && u.cached_tokens !== undefined;
   const cr = safeCount(u.cache_read_input_tokens ?? u.cached_tokens ?? u.cacheRead);
   const cw = safeCount(u.cache_creation_input_tokens ?? u.cacheWrite);
+  // OpenAI-style cached_tokens is a SUBSET of prompt_tokens (the meta.json branch subtracts it too).
+  const inp = cachedTok ? Math.max(0, rawIn - cr) : rawIn;
   if (!inp && !out && !cr && !cw) return null;
   return { in: inp, out, cacheRead: cr, cacheWrite: cw };
 }
@@ -156,7 +159,7 @@ const adapter = {
           st.model = model;
           events.push({ ...base, key: `${ID}:${hint}:model:${idk}`, type: 'model', model, provider: 'mistral' });
         }
-        for (const c of calls) {
+        for (const [ci, c] of calls.entries()) {
           const name = str(c && c.function && c.function.name) || str(c && c.name);
           if (!name) continue;
           const args = (c.function && c.function.arguments) ?? c.arguments;
@@ -167,7 +170,7 @@ const adapter = {
           } catch {
             summary = clip(args, 100);
           }
-          events.push({ ...base, key: `${ID}:${hint}:tool:${str(c.id) || `${idk}:${name}`}`, type: 'tool', tool: { name, summary } });
+          events.push({ ...base, key: `${ID}:${hint}:tool:${str(c.id) || `${idk}:${ci}:${name}`}`, type: 'tool', tool: { name, summary } });
         }
         if ((role === 'assistant' || role === 'user') && content) {
           events.push({ ...base, key: `${ID}:${hint}:${role}:${idk}`, type: 'message', role, text: clip(content, 160) });

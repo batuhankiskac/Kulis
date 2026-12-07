@@ -40,7 +40,7 @@
  */
 import path from 'node:path';
 import { toolSig, errorSig, filesFromToolInput } from './kit.js';
-import { clip, toMs, cutoffMs, walkFiles, dirExists, safeCount } from './safe.js';
+import { clip, isInjectedWrapper, toMs, cutoffMs, walkFiles, dirExists, safeCount } from './safe.js';
 
 const ID = 'codex';
 const KNOWN_TYPES = new Set(['session_meta', 'turn_context', 'event_msg', 'response_item', 'compacted', 'token_usage_record', 'world_state', 'inter_agent_communication_metadata']);
@@ -323,9 +323,11 @@ const adapter = {
             const ft = failureText(p);
             if (ft !== null) events.push({ ...base, key: `${ID}:${sid}:err:${p.call_id}`, type: 'tool_error', callId: p.call_id, sig: errorSig((st.callNames && st.callNames.get(p.call_id)) || '', ft) });
           } else if (p.type === 'message' && (p.role === 'assistant' || p.role === 'user') && Array.isArray(p.content)) {
-            const text = clip(p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' '), 160);
-            if (text && !text.startsWith('<') && p.role === 'user') noteInput(st, ts);
-            if (text && !text.startsWith('<')) events.push({ ...base, key: `${ID}:${sid}:${p.role}:${seq}`, type: 'message', role: p.role, text });
+            const rawMsg = p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' ');
+            const text = clip(rawMsg, 160);
+            const injected = isInjectedWrapper(rawMsg);
+            if (text && !injected && p.role === 'user') noteInput(st, ts);
+            if (text && !injected) events.push({ ...base, key: `${ID}:${sid}:${p.role}:${seq}`, type: 'message', role: p.role, text });
           }
         } else {
           st.recognized++;

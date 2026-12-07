@@ -108,6 +108,6 @@ export function cellLines(grid, d, h, fmt) {
   const wd = day.weekday === null ? '' : `${WEEKDAYS[day.weekday]} `;
   const hh = (x) => `${String(x % 24).padStart(2, '0')}:00`;
   const lines = [`${wd}${day.label ?? ''}, ${hh(h)}-${hh(h + 1)}`];
-  if (c.calls <= 0 && c.tokens <= 0) return [...lines, 'No activity'];
+  if (c.calls <= 0 && c.tokens <= 0 && !(c.usd > 0)) return [...lines, 'No activity'];
   return [...lines, `${fmt.fmtTokens(c.tokens)} tokens`, `${fmt.fmtUsd(c.usd)} API-equiv.`, `${Math.round(c.calls)} call${Math.round(c.calls) === 1 ? '' : 's'}`];
 }
