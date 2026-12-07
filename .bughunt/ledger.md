@@ -235,6 +235,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R32-04 | src/core/redact.js HEADER_AUTH (regression of R31-03) | CONTRACT | quoted-part group paired quotes across later JSON keys | minified JSON / requests.post(...) line -> following keys and arguments deleted | fixed (quoted part only after '=', value stops at , ;) | test/bughunt-r25.test.js |
 | R32-05 | web/lib/md.js (regression of R31-01) | CONTRACT | flat scan budget ran out on prose with unmatched '[' | half-open intervals + links -> half the links rendered as text | fixed (budget replaced by one-pass bracket/paren pairing: linear, no cut-off) | test/bughunt-r25.test.js |
 | R33-01 | src/app.js applyUsageEvent | STATE | stale replay of an older snapshot (same key, same owner) not skipped as the store skips it | out-of-order streaming snapshots / rewritten file -> stats, cost and limits take the older smaller record while the card shows the newer | fixed (skip events older than the store's kept record: store.usageTs) | test/bughunt-r33-app.test.js |
+| R34-01 | web/views/health.js + web/app.js | STATE | uptime shown from the last health frame, which is only re-sent on a change | idle server -> "up for 2s" for hours | fixed (advance by the time since the frame arrived) | test/health-setup.test.js |
+| R34-02 | src/core/vault.js parseNote cache | STATE | a note that missed the search budget stayed cached without its body | big vault, then notes deleted -> starved notes searchable by title only until edited | fixed (re-parse a starved note once its body fits) | test/bughunt-r25.test.js |
+| R34-03 | src/core/vault.js retry | STATE | a transient read error hides the note until the next invalidate | EMFILE during a build | rejected (recovers on the next vault event or rescan; by design) | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -280,3 +283,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 31 | 8 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); md.js + web lib, regression review of rounds 29-30 |
 | 32 | 6 | 5 | 5 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); registry/watcher + regression review of round 31 (3 of 5 were my round-31 fixes) |
 | 33 | 6 | 1 | 1 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); regression review of round 32 NONE (md pairing fuzzed equal to the old scan); low yield but 0 rejected, so not 'mostly false positives' |
+| 34 | 7 | 3 | 2 | 1 | 0 | 2 reviewers (sonnet); limits/health/stats/sessions views, vault state; low yield, 1 of 3 rejected: not 'mostly false positives' |

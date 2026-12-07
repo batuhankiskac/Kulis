@@ -323,3 +323,20 @@ test('R32-05 markdown: unmatched "[" in prose (half-open intervals) does not cos
   const p = Array.from({ length: 200 }, (_, i) => `for x in [${i}, ${i + 1}) we use [ref](https://e.com/${i}) here`).join(' ');
   assert.equal(count(parse(p)), 200);
 });
+
+test('R34-02 vault: notes that missed the search budget become searchable once room is freed', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createVault } = await import('../src/core/vault.js');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'v-r34-'));
+  try {
+    const big = 'needle '.repeat(40000);
+    for (let i = 0; i < 52; i++) fs.writeFileSync(path.join(d, `n${String(i).padStart(2, '0')}.md`), big);
+    const v = createVault({ root: d });
+    assert.ok((await v.search('needle', { limit: 100 })).partial > 0);
+    for (let i = 0; i < 30; i++) fs.unlinkSync(path.join(d, `n${String(i).padStart(2, '0')}.md`));
+    v.invalidate('rescan');
+    assert.equal((await v.search('needle', { limit: 100 })).partial, 0);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
