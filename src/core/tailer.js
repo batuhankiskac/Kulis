@@ -39,7 +39,7 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
   /** @type {Map<string, {ino:number,size:number,offset:number,carry:Buffer,badLines:number,skipping:boolean}>} */
   const states = new Map();
 
-  async function read(path) {
+  async function read(path, again = false) {
     if (guard) guard(path);
     let fh;
     try {
@@ -129,6 +129,19 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
         } else {
           // Copy: `buf` is reused on the next iteration.
           pending = rest > 0 ? Buffer.from(data.subarray(start)) : EMPTY;
+        }
+      }
+      // The tail check ran before the reads: a same-inode rewrite landing during them would be read as the old file's
+      // continuation (and its fingerprint then accepted forever). Appends leave both fingerprints intact.
+      if (pos > s.offset) {
+        const n = tail.length;
+        const b = Buffer.alloc(n);
+        const { bytesRead } = n ? await fh.read(b, 0, n, pos - n) : { bytesRead: 0 };
+        if (bytesRead !== n || !b.equals(tail) || !(await sameTail(fh, s))) {
+          states.delete(path);
+          if (again) return { records: [], badLines: 0, reset: true }; // still churning: the next read starts over
+          const r = await read(path, true);
+          return { ...r, reset: true };
         }
       }
       s.offset = pos;

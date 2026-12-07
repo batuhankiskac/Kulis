@@ -168,6 +168,11 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R17-02 | src/core/vault.js search/locate | SEC | note made private shows its new text in search during the rebuild | private: true added, search while rebuilding -> snippet of the private text | fixed (parsed entry's private flag checked) | test/vault-guard.test.js |
 | R17-03 | src/core/vault.js note/file/parseNote | SEC | path checked, then read again by name | dir or file swapped for a symlink after the check -> file outside the vault served, size cap bypassed | fixed (open O_NOFOLLOW, fstat dev/ino must match, capped read) | test/vault-guard.test.js |
 | R17-04 | src/app.js refreshSetup | STATE | in-flight promise could be cleared before it is assigned on a sync throw | rejected: no sync throw reachable; hardened anyway (await before the try) |
+| R18-01 | src/core/tailer.js:62,98 | CONC | tail fingerprint checked only before the chunk reads | same-inode rewrite during the read -> new file read as an append, its first records never emitted | fixed (both fingerprints re-checked after the reads; reset and re-read once) | test/bughunt-r18-tailer.test.js |
+| R18-02 | src/core/vault.js locate | SEC | regression of R17-02: a missing parsed entry passes the private check | sessions?path= during the re-parse of a note made private -> its writing sessions listed | fixed (no entry = hidden) | test/vault-guard.test.js |
+| R18-03 | src/core/vault.js readChecked | RES | open() blocks on a FIFO before the type check | note swapped for a FIFO -> threadpool thread blocked forever (4 = server fs frozen) | fixed (O_NONBLOCK) | test/vault-guard.test.js |
+| R18-04 | src/core/tailer.js states | CONC | two adapters discovering the same file split its offset | rejected: needs overlapping roots by configuration (PI_CODING_AGENT_DIR=~/.omp/agent) |
+| R18-05 | src/core/registry.js json refs | RES | 32 MiB cap checked on the plan-time size | rejected: low impact, file must grow past the cap between stat and read |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -196,3 +201,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 15 | 5 | 12 | 8 | 3 (+1 deferred) | 0 | 5 reviewers (1 opus, 4 sonnet); 2 of 4 fresh-area reviewers found nothing |
 | 16 | 3 | 8 | 5 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); fresh areas: 2 of 4 findings real, 3 of 5 confirmed bugs were regressions of round-15 fixes |
 | 17 | 2 | 4 | 3 | 1 | 0 (R17-02/03: hidePrivate is a courtesy filter; R17-03 needs vault write access) | 2 reviewers (2 opus) |
+| 18 | 2 | 5 | 3 | 2 | 0 | 2 reviewers (2 opus); 2 of 3 confirmed were incomplete round-17 fixes |

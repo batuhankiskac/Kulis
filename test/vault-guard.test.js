@@ -283,3 +283,47 @@ test('R17-03 a note swapped for a symlink out of the vault after the path check 
     await assert.rejects(v.note('sub/a.md'), (e) => e.code === 'not_found');
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test('R18-02 locate during the rebuild of a note made private is not_found (no parsed entry = hidden)', async () => {
+  const { createVault } = await import('../src/core/vault.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-v18-'));
+  try {
+    for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.md`), `# n${i}\n`);
+    fs.writeFileSync(path.join(root, 'd.md'), '# Diary\npublic\n');
+    const v = createVault({ root, hidePrivate: true });
+    await v.index();
+    fs.writeFileSync(path.join(root, 'd.md'), '---\nprivate: true\n---\n# Diary\nsecret\n');
+    v.invalidate([path.join(root, 'd.md')]);
+    let done = false;
+    const b = v.index().then(() => { done = true; });
+    let leaks = 0;
+    while (!done) {
+      try { await v.locate('d.md'); leaks++; } catch { /* expected */ }
+      await new Promise((r) => setImmediate(r));
+    }
+    await b;
+    assert.equal(leaks, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('R18-03 a note swapped for a FIFO after the path check does not block the read', { skip: process.platform === 'win32', timeout: 5000 }, async () => {
+  const { createVault, realFsSubset } = await import('../src/core/vault.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-v18f-'));
+  const p = path.join(root, 'a.md');
+  fs.writeFileSync(p, '# a\n');
+  const wrapped = { ...realFsSubset, async lstat(q) { const st = await realFsSubset.lstat(q); if (q.endsWith('a.md')) { fs.rmSync(q); execFileSync('mkfifo', [q]); } return st; } };
+  try {
+    const v = createVault({ root, fs: wrapped });
+    await assert.rejects(v.note('a.md'), (e) => e.code === 'not_found');
+  } finally {
+    try { fs.closeSync(fs.openSync(p, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK)); } catch { /* no blocked reader */ }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

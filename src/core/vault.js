@@ -524,7 +524,8 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
   async function readChecked(info) {
     const cap = info.kind === 'note' ? MAX_NOTE_BYTES : MAX_IMAGE_BYTES;
     if (typeof fs.open !== 'function') return fs.readFile(info.abs);
-    const fh = await fs.open(info.abs, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0));
+    // O_NONBLOCK: a FIFO swapped in after the check must not block a threadpool thread in open().
+    const fh = await fs.open(info.abs, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0));
     try {
       const st = await fh.stat();
       if (!st.isFile() || (info.ino !== undefined && (st.ino !== info.ino || st.dev !== info.dev))) throw new VaultError('not_found');
@@ -853,7 +854,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       const info = await safeResolve(rel);
       if (info.kind !== 'note') throw new VaultError('bad_path');
       const s = await ensure();
-      if (!s.visibleSet.has(info.rel) || (hidePrivate && parsed.get(info.rel)?.private)) throw new VaultError('not_found');
+      if (!s.visibleSet.has(info.rel) || (hidePrivate && (parsed.get(info.rel)?.private ?? true))) throw new VaultError('not_found');
       const segs = info.rel.split('/');
       const out = new Set([path.join(root, ...segs), path.join(root, ...info.rel.normalize('NFD').split('/')), info.abs]);
       const known = files.get(info.rel);
