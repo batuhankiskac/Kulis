@@ -385,14 +385,28 @@ export async function startApp(opts = {}) {
   let claudeAuth = null;
 
   // Setup status is read asynchronously (files only); health serves the last result.
+  const SETUP_STALE_MS = 15_000;
   let setupCache = demo ? demoSetup() : null;
-  async function refreshSetup() {
-    if (demo) return setupCache;
-    try {
-      const vs = readVaultConfig({ home, overridePath: vaultConfigPath, flag: vaultPath });
-      setupCache = await readSetup({ home, pathEnv: envVars.PATH ?? '', nodeVersion: process.versions.node, vaultStatus: { connected: vs.connected === true } });
-    } catch { /* setup status is best effort */ }
-    return setupCache;
+  // Monotonic: a wall-clock step must not freeze the refresh. One read at a time.
+  let setupAt = -Infinity, setupInFlight = null;
+  function refreshSetup() {
+    if (demo) return Promise.resolve(setupCache);
+    if (setupInFlight) return setupInFlight;
+    setupAt = performance.now();
+    setupInFlight = (async () => {
+      try {
+        const vs = readVaultConfig({ home, overridePath: vaultConfigPath, flag: vaultPath });
+        setupCache = await readSetup({ home, pathEnv: envVars.PATH ?? '', nodeVersion: process.versions.node, vaultStatus: { connected: vs.connected === true } });
+      } catch { /* setup status is best effort */ }
+      setupInFlight = null;
+      return setupCache;
+    })();
+    return setupInFlight;
+  }
+  /** Setup rows change when the user installs something while Kulis runs: re-read them when older than maxAgeMs. */
+  function setupFresh(maxAgeMs) {
+    if (demo || performance.now() - setupAt < maxAgeMs) return Promise.resolve(setupCache);
+    return refreshSetup();
   }
   if (!demo) refreshSetup();
 
@@ -426,6 +440,7 @@ export async function startApp(opts = {}) {
   let vaultWatcher = null;
 
   function healthView() {
+    setupFresh(SETUP_STALE_MS); // the pushed health shows the new rows once the read finishes
     const counts = {};
     for (const s of store.list()) counts[s.harness] = (counts[s.harness] ?? 0) + 1;
     let adaptersH;
@@ -530,7 +545,7 @@ export async function startApp(opts = {}) {
     /** Hour-of-day activity heat map feed for the last `days` local days (1..90, default 28). */
     activity: (days) => out(stats.activity(days, Date.now())),
     context: () => out(ctxTable.describe()),
-    health: () => healthView(),
+    health: async () => { await setupFresh(2000); return healthView(); },
     rawRoutes,
     setup: async () => out(await refreshSetup() ?? { rows: [] }),
     /** Per repo and branch API-equivalent cost for 'today' | '7d' | '30d' | 'all' (anything else: 7d). */

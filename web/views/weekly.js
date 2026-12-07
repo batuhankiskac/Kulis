@@ -4,6 +4,7 @@
 // and a missing one is drawn as a dash. Fonts are system serif/sans stacks, no external origins.
 import { fmtTokens, fmtUsd, fmtDuration, hColor, hLabel, shortModel } from '../lib/format.js';
 import { tokensOf, apiOf, unpricedOf } from './stats.js';
+import { roundPct } from '../lib/limits.js';
 
 export const CARD_W = 1200, CARD_H = 630;
 const SERIF = '"Bodoni 72", Didot, "Bodoni MT", "Playfair Display", Georgia, serif';
@@ -109,13 +110,14 @@ export function drawCard(canvas, stats, now = Date.now()) {
   // right column: harness share bar + facts
   const rx = 640;
   c.fillStyle = '#9a93b0'; c.font = `700 13px ${SANS}`; c.fillText('H A R N E S S E S', rx, 326);
-  const tot = m.harnesses.reduce((a, h) => a + h.tokens, 0) || 1;
+  // Shares of the week's tokens (only the top 5 harnesses are listed): never of the listed ones alone.
+  const tot = Math.max(m.harnesses.reduce((a, h) => a + h.tokens, 0), Number.isFinite(m.tokens) ? m.tokens : 0) || 1;
   let hx = rx;
   for (const h of m.harnesses) { const w = Math.max(3, (h.tokens / tot) * (CARD_W - 64 - rx)); c.fillStyle = hColor(h.id); c.fillRect(hx, 342, Math.max(1, w - 3), 14); hx += w; }
   let lx = rx, ly = 388;
   c.font = `600 16px ${SANS}`;
   for (const h of m.harnesses) {
-    const label = `${h.name} ${Math.round((h.tokens / tot) * 100)}%`;
+    const label = `${h.name} ${roundPct((h.tokens / tot) * 100)}%`;
     const w = c.measureText(label).width + 34;
     if (lx + w > CARD_W - 64) { lx = rx; ly += 26; }
     c.fillStyle = hColor(h.id); c.fillRect(lx, ly - 11, 10, 10);

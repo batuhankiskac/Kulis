@@ -31,3 +31,34 @@ test('R15-06 a fork appearing live does not take the original session cost (cost
     assert.ok(by[FORK].usd < by[ORIG].usd, 'fork should not hold original cost');
   } finally { await app.close(); await cleanup(); }
 });
+
+test('R16-01 /api/health serves setup rows re-read after an install while running', { timeout: 30000 }, async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const home = fs.mkdtempSync(join(os.tmpdir(), 'kulis-setup-'));
+  const app = await startApp({ home, port: 0, notify: false, env: { PATH: '' } });
+  try {
+    await new Promise((r) => setTimeout(r, 500));
+    const team = async () => JSON.parse(await get(app.port, '/api/health')).setup.rows.find((r) => r.id === 'team').state;
+    assert.notEqual(await team(), 'ok');
+    fs.mkdirSync(join(home, '.claude/workflows'), { recursive: true });
+    fs.writeFileSync(join(home, '.claude/workflows/team.js'), 'x');
+    await new Promise((r) => setTimeout(r, 2100));
+    assert.equal(await team(), 'ok');
+  } finally { await app.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('R16-02 weekly card: harness shares are of the week, not of the five listed', async () => {
+  const { drawCard } = await import('../web/views/weekly.js');
+  const texts = [];
+  const ctx = new Proxy({}, {
+    get: (t, k) => k === 'fillText' ? (s) => texts.push(String(s)) : k === 'measureText' ? (s) => ({ width: String(s).length * 8 }) : k in t ? t[k] : () => ({ addColorStop() {} }),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  const canvas = { width: 0, height: 0, getContext: () => ctx };
+  const e = (n, t) => ({ name: n, tokens: { total: t, in: t, out: 0, cacheRead: 0, cacheWrite: 0 }, apiEquivalentUsd: t });
+  drawCard(canvas, { windows: { d7: { tokens: { total: 700, in: 700, out: 0, cacheRead: 0, cacheWrite: 0 } } }, byWindow: { d7: { harness: ['claude', 'codex', 'omp', 'agy', 'goose', 'gemini', 'cline'].map((h) => e(h, 100)) } } });
+  const shares = texts.filter((s) => /\d+%$/.test(s));
+  assert.equal(shares.length, 5, String(texts));
+  for (const s of shares) assert.match(s, / 14%$/);
+});
