@@ -435,3 +435,35 @@ test('R41-01 vibe: untimestamped lines appended in a later scan take the new mti
   assert.ok(m3.length > 0);
   for (const e of m3) assert.equal(e.ts, T5);
 });
+
+test('R41-04 apply_patch path lines with long inner whitespace parse in linear time', async () => {
+  const { parseApplyPatchFiles } = await import('../src/adapters/kit.js');
+  const line = '*** Update File: /x' + ' '.repeat(200_000) + 'y\n*** Update File: /a/b.js  \n';
+  const t = performance.now();
+  const out = parseApplyPatchFiles(line, '/');
+  assert.ok(performance.now() - t < 500, `took ${(performance.now() - t).toFixed(0)}ms`);
+  assert.ok(out.includes('/a/b.js'));
+});
+
+test('R41-05 apply_patch arguments passed as a JSON string are decoded before patch parsing', async () => {
+  const { filesFromToolInput } = await import('../src/adapters/kit.js');
+  const body = '*** Begin Patch\n*** Update File: /a/b.js\n*** End Patch';
+  assert.deepEqual(filesFromToolInput('apply_patch', JSON.stringify({ input: body }), '/'), ['/a/b.js']);
+  assert.deepEqual(filesFromToolInput('apply_patch', body, '/'), ['/a/b.js']);
+});
+
+test('R41-06 workflow meta: block comments do not split or swallow phases', async () => {
+  const { parseWorkflowMeta } = await import('../src/adapters/kit.js');
+  assert.deepEqual(parseWorkflowMeta("export const meta = { phases: [ /* a, b */ 'Plan', 'Build' ] }"), ['Plan', 'Build']);
+  assert.deepEqual(parseWorkflowMeta("export const meta = { /* don't */ phases: ['Plan'] }"), ['Plan']);
+});
+
+test('R41-07 workflow meta: \\u{...} escapes decode; a bare \\u keeps its letter', async () => {
+  const { parseWorkflowMeta } = await import('../src/adapters/kit.js');
+  assert.deepEqual(parseWorkflowMeta("export const meta = { phases: ['a\\u{1F600}b', 'c\\uZd'] }"), ['a\u{1F600}b', 'cuZd']);
+});
+
+test('R41-08 wrap_up with an empty-string input still finishes the plan', async () => {
+  const { normalizePlan } = await import('../src/adapters/kit.js');
+  assert.deepEqual(normalizePlan('mcp__ccd_turn__wrap_up', ''), { source: 'tasks', op: 'finish' });
+});

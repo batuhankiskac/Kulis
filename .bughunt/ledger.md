@@ -266,6 +266,16 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R40-05 | web/lib/toast.js rAF in a background tab | STATE | Toast never visible if the tab stays hidden past ttl | rejected: by design (transient toasts; shown on return within ttl) |
 | R40-06 | src/core/config.js hidePrivate on unsearchable ~/.config with --vault | CONTRACT | Silent fail-closed | rejected: intended; reason now 'unreadable' |
 
+| R41-01 | src/adapters/vibe.js ts inheritance | STATE | Regression of R40-03: st.lastReal stayed true forever, so untimestamped lines appended later froze at an old real timestamp | confirmed, fixed: inherit only within the same parse batch; test R41-01 |
+| R41-02 | web/lib/toast.js eviction | STATE | Regression of R40-01: with 5 permission toasts up, the just-added toast was evicted (chime with nothing shown) | confirmed, fixed: never evict the new toast; oldest permission goes; test R41-02 |
+| R41-03 | src/core/config.js readFile | SEC | Gap in R40-02: a dangling symlinked parent dir (~/.config/kulis -> unmounted) counted as no config, fail open with --vault | confirmed, fixed: danglingOnPath walks up to the deepest existing component; test R41-03 |
+| R41-04 | src/adapters/kit.js parseApplyPatchFiles | PERF/BND | `(.+?)\s*$` quadratic on long inner whitespace in a patch path line (40k spaces ~2 s, 1 MB cap ~hours): event loop freeze from agent content | confirmed, fixed: greedy `[^\n]*` then trim; test R41-04. Class search: no other lazy-then-\s*$ regex |
+| R41-05 | src/adapters/kit.js filesFromToolInput | BND | apply_patch args as a JSON string went straight to the patch parser (escaped \n), losing edited files | confirmed, fixed: JSON-decode strings starting with '{' first; test R41-05 |
+| R41-06 | src/adapters/kit.js parseWorkflowMeta | BND | Block comments split phase elements or opened a fake string (apostrophe), dropping phases | confirmed, fixed: blockEnd in both scans and phaseTitle leading comments; test R41-06 |
+| R41-07 | src/adapters/kit.js readString | BND | \u{...} and bare \u/\x decoded to NUL plus leftovers | confirmed, fixed: code point escapes, bare escapes keep the letter; test R41-07 |
+| R41-08 | src/adapters/kit.js normalizePlan | BND | wrap_up with '' input returned null (plan stayed open) | confirmed, fixed: wrap_up checked before JSON parse; test R41-08 |
+| R41-09 | src/app.js runScan catch / watcher recursive retry | ERR/RES | ingest throw swallowed; recursive watch never retried after ENOSPC | rejected: no trigger; 3 s rescan covers (cf. R10-09) |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -318,3 +328,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 38 | 3 | 7 | 2 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); config/net/setup-status, small adapters, liveness/context; +1 deferred; low-yield round 1 of 2 |
 | 39 | 3 | 3 | 2 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R37/R38 regression review (1 gap), web lib NONE, opencode/vibe; only 1/3 rejected, so NOT low-yield: the count restarts |
 | 40 | 3 | 7 | 4 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R39 regression review (2 regressions of own fixes + 1 gap), charts/heatmap NONE, notifier/toast; NOT low-yield |
+| 41 | 3 | 10 | 8 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R40 regression review (3), kit.js (5 incl. ReDoS), perf/watcher NONE; NOT low-yield |

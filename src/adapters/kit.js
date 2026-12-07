@@ -162,11 +162,13 @@ export function parseApplyPatchFiles(patchText, cwd) {
   try {
     if (typeof patchText !== 'string' || !patchText) return [];
     const out = [];
-    const re = /^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+?)\s*$/gm;
+    // Greedy to end of line, trimmed in JS: a lazy `.+?\s*$` was quadratic on long inner whitespace (R41-04).
+    const re = /^\*\*\* (?:Update File|Add File|Delete File|Move to): ([^\n]*)$/gm;
     let m;
     const text = patchText.slice(0, 1 << 20);
     while ((m = re.exec(text)) && out.length < MAX_FILES) {
-      const abs = absolutize(m[1], cwd);
+      const p = m[1].trim();
+      const abs = p ? absolutize(p, cwd) : null;
       if (abs && !out.includes(abs)) out.push(abs);
     }
     return out;
@@ -184,8 +186,11 @@ export function filesFromToolInput(name, input, cwd) {
     if (typeof name !== 'string' || !EDIT_TOOL.test(name)) return [];
     let a = input;
     if (typeof a === 'string') {
-      if (/apply_patch/i.test(name) || a.includes('*** Begin Patch')) return parseApplyPatchFiles(a, cwd);
-      try { a = JSON.parse(a); } catch { return []; }
+      let parsed;
+      if (a.trimStart().startsWith('{')) { try { parsed = JSON.parse(a); } catch { /* not JSON */ } }
+      if (parsed !== undefined) a = parsed; // arguments sent as a JSON string (R41-05)
+      else if (/apply_patch/i.test(name) || a.includes('*** Begin Patch')) return parseApplyPatchFiles(a, cwd);
+      else return [];
     }
     if (!isObj(a)) return [];
     if (/apply_patch/i.test(name)) {
@@ -265,11 +270,11 @@ export function normalizePlan(toolName, input) {
   try {
     if (typeof toolName !== 'string') return null;
     const name = toolName.toLowerCase();
+    if (name === 'mcp__ccd_turn__wrap_up') return { source: 'tasks', op: 'finish' }; // any input, even '' (R41-08)
     let a = input;
     if (typeof a === 'string') {
       try { a = JSON.parse(a); } catch { return null; }
     }
-    if (name === 'mcp__ccd_turn__wrap_up') return { source: 'tasks', op: 'finish' };
     if (!isObj(a)) return null;
     if (name === 'mcp__ccd_turn__update_plan') {
       if (Array.isArray(a.items)) return { source: 'tasks', op: 'replace', steps: stepsOf(a.items, ['content', 'text', 'step']) };
@@ -336,13 +341,20 @@ function skipString(s, i) {
   return s.length;
 }
 
+/** Index of the closing '/' of a block comment starting at s[i] (s.length - 1 when unterminated). */
+function blockEnd(s, i) {
+  const e = s.indexOf('*/', i + 2);
+  return e < 0 ? s.length - 1 : e + 1;
+}
+
 /** Literal string at s[i] (quote char) -> {value, end}; template literals with ${} are rejected (value null). */
 function readString(s, i) {
   const end = skipString(s, i);
   const raw = s.slice(i + 1, end);
   if (s[i] === '`' && raw.includes('${')) return { value: null, end };
-  const value = raw.replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)/gs, (_m, g) => {
-    if (g[0] === 'u' || g[0] === 'x') return String.fromCharCode(parseInt(g.slice(1), 16));
+  const value = raw.replace(/\\(u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)/gs, (_m, g) => {
+    if (g[0] === 'u' && g[1] === '{') { const cp = parseInt(g.slice(2, -1), 16); return cp <= 0x10ffff ? String.fromCodePoint(cp) : ''; } // R41-07
+    if (g.length > 1) return String.fromCharCode(parseInt(g.slice(1), 16));
     return g === 'n' || g === 't' || g === 'r' ? ' ' : g;
   });
   return { value, end };
@@ -351,7 +363,12 @@ function readString(s, i) {
 /** Title of one phase element: a string literal, or the string value of the object's top-level `title` key. */
 function phaseTitle(el) {
   let i = 0;
-  while (i < el.length && /\s/.test(el[i])) i++;
+  for (;;) { // leading whitespace and comments
+    while (i < el.length && /\s/.test(el[i])) i++;
+    if (el[i] === '/' && el[i + 1] === '*') i = blockEnd(el, i) + 1;
+    else if (el[i] === '/' && el[i + 1] === '/') i = el.indexOf('\n', i) < 0 ? el.length : el.indexOf('\n', i) + 1;
+    else break;
+  }
   if (el[i] === '"' || el[i] === "'" || el[i] === '`') return readString(el, i).value;
   if (el[i] !== '{') return null;
   let depth = 0;
@@ -405,6 +422,7 @@ export function parseWorkflowMeta(text) {
       const c = body[i];
       if (c === '"' || c === "'" || c === '`') i = skipString(body, i);
       else if (c === '/' && body[i + 1] === '/') i = (body.indexOf('\n', i) + 1 || body.length) - 1;
+      else if (c === '/' && body[i + 1] === '*') i = blockEnd(body, i); // R41-06
       else if (c === '[' || c === '{' || c === '(') depth++;
       else if (c === ']' || c === '}' || c === ')') depth--;
       else if (depth === 1 && body.startsWith('phases', i) && !/[\w$]/.test(body[i - 1] || ' ') && /^phases\s*:\s*\[/.test(body.slice(i, i + 40))) {
@@ -428,6 +446,7 @@ export function parseWorkflowMeta(text) {
       const c = arr[i];
       if (c === '"' || c === "'" || c === '`') i = skipString(arr, i);
       else if (c === '/' && arr[i + 1] === '/') i = (arr.indexOf('\n', i) + 1 || arr.length) - 1;
+      else if (c === '/' && arr[i + 1] === '*') i = blockEnd(arr, i);
       else if (c === '[' || c === '{' || c === '(') depth++;
       else if (c === ']' || c === '}' || c === ')') {
         depth--;
