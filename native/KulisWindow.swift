@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var base: URL?                 // http://127.0.0.1:<port>, set once the server is known
     var stderrTail = ""
     var quitting = false
+    var starting = false           // a start() is probing: a second one would spawn a second server
     var statusItem: NSStatusItem!
     var summary: [String: Any]?    // last /api/summary (or snapshot-derived) payload; nil = server unreachable
     var summaryMissing = false     // the server answered 404 for /api/summary: use /api/snapshot totals
@@ -120,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     // MARK: server
 
     func start() {
+        if starting { return }
         guard let url = Bundle.main.url(forResource: "launch", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let cfg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -129,7 +131,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let port = (cfg["port"] as? Int) ?? 4317
         let extra = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn") && !$0.hasPrefix("-NS") && !$0.hasPrefix("-Apple") }
         let wantsOwn = extra.contains("--demo") || extra.contains("--port") || extra.contains(where: { $0 == "--vault" || $0.hasPrefix("--vault=") }) // explicit flags always get their own server
+        starting = true
         probe(port: port) { alive in
+            self.starting = false
             if alive && !wantsOwn { self.show(port: port); return }
             guard FileManager.default.isExecutableFile(atPath: node), FileManager.default.fileExists(atPath: script) else {
                 self.note_("Kulis cannot find its files.", detail: "The Kulis folder or Node moved. Run `kulis install-app` again from the Kulis folder."); return
@@ -170,7 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         p.terminationHandler = { proc in
             DispatchQueue.main.async {
-                if self.quitting { return }
+                // Only the server we track: a stray child (lost a race for the port) must not tear down the page.
+                if self.quitting || self.child !== proc { return }
                 self.child = nil; self.base = nil
                 self.note_("The Kulis server stopped.", detail: self.stderrTail.isEmpty ? "Exit code \(proc.terminationStatus). Quit and open Kulis again." : self.stderrTail)
             }

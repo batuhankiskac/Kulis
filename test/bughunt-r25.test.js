@@ -221,3 +221,11 @@ test('R29-02 web/app.js: a stats/limits fetch answer does not overwrite a newer 
   assert.match(src, /case 'stats': statsGen\+\+;/);
   assert.match(src, /case 'limits': if \(d && Array\.isArray\(d\.providers\)\) \{ limitsGen\+\+;/);
 });
+
+test('R30-01 native: a second start() while probing does not spawn a second server; a stray child does not tear down the page', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../native/KulisWindow.swift', import.meta.url), 'utf8');
+  assert.match(src, /func start\(\) \{\n\s+if starting \{ return \}/);
+  assert.match(src, /starting = true\n\s+probe\(port: port\) \{ alive in\n\s+self\.starting = false/);
+  assert.match(src, /if self\.quitting \|\| self\.child !== proc \{ return \}/);
+});
