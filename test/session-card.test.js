@@ -313,3 +313,33 @@ test('R52-01/02: the drawer fails closed on a truncated vault walk and never wai
     }
   }
 });
+
+test('R53-02: with hidePrivate off a truncated vault walk does not hide Markdown files', { timeout: 30000 }, async () => {
+  const base = mkdtempSync(join(tmpdir(), 'kulis-card-open-'));
+  const vreal = join(base, 'Vault');
+  mkdirSync(join(vreal, 'a', 'b'), { recursive: true });
+  writeFileSync(join(vreal, 'a', 'b', 'n.md'), '# n\n');
+  const sid = 'abababab-1111-4222-8333-444444444444';
+  const t0 = Date.now() - 120000;
+  const lines = [
+    claudeUser({ sid, ts: t0, cwd: '/srv/proj' }),
+    claudeToolUse({ sid, toolId: 't1', id: 'm1', ts: t0 + 1000, cwd: '/srv/proj', name: 'Write', input: { file_path: '/srv/proj/README.md', content: 'x' } }),
+    claudeToolUse({ sid, toolId: 't2', id: 'm2', ts: t0 + 2000, cwd: '/srv/proj', input: { file_path: '/srv/proj/a.js', old_string: 'a', new_string: 'b' } }),
+  ];
+  const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-srv-proj/${sid}.jsonl`]: lines } } });
+  writeFileSync(join(base, 'vault.json'), JSON.stringify({ path: vreal, hidePrivate: false }));
+  const app = await startApp({ home, port: 0, notify: false, vaultConfigPath: join(base, 'vault.json'), vaultOptions: { maxDepth: 1 } });
+  try {
+    let d = null;
+    for (let i = 0; i < 40; i++) {
+      const r = await getJson(app.port, `/api/session?id=${sid}`);
+      if (r.status === 200) { d = JSON.parse(r.body); if ((d.files?.length ?? 0) + (d.filesMore ?? 0) >= 2) break; }
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    assert.ok(JSON.stringify(d.files).includes('README.md'), JSON.stringify(d.files));
+  } finally {
+    await app.close();
+    await cleanup();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

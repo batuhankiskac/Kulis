@@ -180,8 +180,8 @@ test('AC16 child_process is used only as execFile: osascript in the notifier, th
       continue;
     }
     if (basename(f) !== 'notifier.js') { bad.push(`${relative(repo, f)}: child_process outside notifier`); continue; }
-    if (/\b(spawn|spawnSync|fork|execSync|execFileSync|exec)\s*\(/.test(c.replace(/\bexecFile\s*\(/g, ''))) bad.push(`${relative(repo, f)}: non-execFile process API`);
-    const calls = [...c.matchAll(/\bexecFile\s*\(\s*([^,)]+)/g)].map((m) => m[1].trim());
+    if (/\b(spawn|spawnSync|fork|execSync|execFileSync|exec)\s*\(/.test(c.replace(/\bexecFile(?:Impl)?\s*\(/g, ''))) bad.push(`${relative(repo, f)}: non-execFile process API`);
+    const calls = [...c.matchAll(/\bexecFile(?:Impl)?\s*\(\s*([^,)]+)/g)].map((m) => m[1].trim());
     for (const a of calls) if (!/^['"]osascript['"]$/.test(a) && !/osascript/i.test(a)) bad.push(`${relative(repo, f)}: execFile(${a})`);
   }
   assert.deepEqual(bad, []);

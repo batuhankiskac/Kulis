@@ -47,10 +47,10 @@ function clip(s, max) {
 
 /** A hung osascript (a permission prompt, a wedged UI agent) is killed after OSASCRIPT_TIMEOUT_MS, so hung children never pile up. */
 export const OSASCRIPT_TIMEOUT_MS = 10000;
-export function osascriptSend(title, body, exec = execFile) {
+export function osascriptSend(title, body, execFileImpl = execFile) {
   try {
     const script = `display notification "${escapeAppleScript(clip(body, 200))}" with title "${escapeAppleScript(clip(title, 80))}"`;
-    const child = exec('osascript', ['-e', script], { timeout: OSASCRIPT_TIMEOUT_MS, killSignal: 'SIGKILL' }, () => {});
+    const child = execFileImpl('osascript', ['-e', script], { timeout: OSASCRIPT_TIMEOUT_MS, killSignal: 'SIGKILL' }, () => {});
     child.on?.('error', () => {});
   } catch {
     /* notifications are best-effort */

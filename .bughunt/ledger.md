@@ -338,6 +338,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R52-01 | src/app.js drawerFacts | RES | Regression of R51-01: every /api/session awaited a full vault build with no timeout whenever a vault was configured; a hung mount, huge vault or constant vault writes stalled every drawer | confirmed (hung-fs repro), fixed: vault.privacyView() raced against 1.5 s; no view means fail closed (note paths counted, not named); test R52-01/02 |
 | R52-02 | src/core/vault.js hiddenNames / src/app.js drawerFacts | SEC | Regression of R51-01: a private note past maxDepth/maxFiles is in neither the visible ids nor hiddenNames, so its symlinked-spelling path was named | confirmed (test), fixed: a truncated walk fails closed for unplaced note paths; test R52-01/02 |
 | R52-03 | src/server.js serveStatic symlink inside web/ | SEC | stat/readFile follow symlinks without realpath containment | rejected: no symlinks in web/ and nothing creates one |
+| R53-01 | src/core/notifier.js osascriptSend | RES | osascript spawned with no timeout: a hung child (permission prompt, wedged UI agent) lived until exit, one per notification | confirmed by reading, fixed: timeout 10 s + SIGKILL (injectable execFileImpl; AC16 guard extended to it); test R53-01 |
+| R53-02 | src/app.js drawerFacts fail-closed rule | CONTRACT | Regression of R52-02: with hidePrivate off, a truncated (deep/large) vault permanently hid every edited Markdown file (README.md...) | confirmed (test), fixed: fail closed only when vault.hidesPrivate; test R53-02 |
+| R53-03 | src/app.js drawerFacts privacyView | RES | Regression of R52-01: each poll against a hung build added a never-released waiter (~1.3 KB) and a stray timer | confirmed (reviewer measurement), fixed: one shared pending privacyView promise, timer cleared |
+| R53-04 | src/core/project.js case/NFC keys; perf.js quantile(NaN) | BND | Windows drive-case and NFC/NFD cwd spellings give two keys; NaN p returns hi | rejected: unverified adapter behaviour (<=25%) / unreachable (literal p only) |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -403,3 +407,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 50 | 4 | 7 | 4 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R49 regression (3), liveness (1 + 1 deferred), attention/drawer-cards (2 rejected); NOT low-yield |
 | 51 | 6 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R50 regression (3 + comment nit), nav/progress/sound NONE, charts/vault-demo NONE; all 4 confirmed are regressions of R50; NOT low-yield |
 | 52 | 4 | 3 | 2 | 1 | 0 | 3 reviewers (2 opus, 1 sonnet); R51 regression (2), server.js SEC NONE (1 rejected note), gemini/goose/droid NONE; fewer than 3 confirmed, nothing critical, but only 1 of 3 rejected, so NOT low-yield |
+| 53 | 4 | 4 | 3 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R52 regression (2), notifier (1), project/perf NONE (1 rejected note); NOT low-yield (3 confirmed) |

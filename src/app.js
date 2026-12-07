@@ -317,6 +317,7 @@ export async function startApp(opts = {}) {
    * the newest stuck episode and the edited files that are notes of the current vault index (vault-relative paths).
    */
   const DRAWER_VAULT_WAIT_MS = 1500;
+  let pvPending = null;
   async function drawerFacts(id) {
     const f = {};
     try {
@@ -334,11 +335,13 @@ export async function startApp(opts = {}) {
       const hiddenNotes = new Set();
       if (root && vault) {
         const NOTE = /\.(md|markdown)$/i;
-        const pv = await Promise.race([
-          vault.privacyView().catch(() => null),
-          new Promise((res) => setTimeout(res, DRAWER_VAULT_WAIT_MS, null).unref?.()),
-        ]);
-        const closed = !pv || pv.truncated;
+        // One shared request while a build is pending: polls against a hung build must not pile up waiters.
+        if (!pvPending) pvPending = vault.privacyView().catch(() => null).finally(() => { pvPending = null; });
+        let timer;
+        const pv = await Promise.race([pvPending, new Promise((res) => { timer = setTimeout(res, DRAWER_VAULT_WAIT_MS, null); timer.unref?.(); })]);
+        clearTimeout(timer);
+        // With hidePrivate off nothing is private, so an incomplete view hides nothing.
+        const closed = vault.hidesPrivate !== false && (!pv || pv.truncated);
         const placed = new Set(inVault.map((v) => v.x));
         for (const v of inVault) if (NOTE.test(v.rel) && (!pv || !pv.ids.has(v.rel))) hiddenNotes.add(v.x);
         for (const x of merged.files) {

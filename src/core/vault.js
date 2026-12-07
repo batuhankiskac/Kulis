@@ -807,6 +807,8 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
 
   return {
     get rev() { return rev; },
+    /** Whether private notes are hidden: callers only need to fail closed on unknown paths when they are. */
+    get hidesPrivate() { return !!hidePrivate; },
     safeResolve,
     invalidate,
     async status() {
