@@ -86,3 +86,11 @@ test('R25-07 a cwd learned without a valid ts re-matches at once, not on the nex
   assert.deepEqual([st.get('O1').parentId, st.get('O2').parentId], before);
   assert.deepEqual([...ch], ['X']);
 });
+
+import { planWindow } from '../src/core/planning.js';
+
+test('R26-01 typicalSessions is not floored one short by float division', () => {
+  const p = planWindow({ usedPct: 70, resetsAt: 1e12 + 3600e3 }, { usdPerPct: 0.01, medianSessionUsd: 0.1, now: 1e12 });
+  assert.equal(p.remainingUsd, 0.3);
+  assert.equal(p.typicalSessions, 3);
+});

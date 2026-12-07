@@ -72,7 +72,8 @@ export function planWindow(window, { samples = [], usdPerPct = null, medianSessi
   const rate = fin(usdPerPct);
   const remainingUsd = remainingPct !== null && rate !== null && rate > 0 ? r2(remainingPct * rate) : null;
   const med = fin(median);
-  const typicalSessions = remainingUsd !== null && med !== null && med > 0 ? Math.floor(remainingUsd / med) : null;
+  // + 1e-9: decimal dollars divide to just under a whole number (0.3 / 0.1 = 2.9999999999999996).
+  const typicalSessions = remainingUsd !== null && med !== null && med > 0 ? Math.floor(remainingUsd / med + 1e-9) : null;
   return { remainingPct, projectedFullAt, resetsAt, exhaustsBeforeReset, remainingUsd, typicalSessions };
 }
 
