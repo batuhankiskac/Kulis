@@ -134,3 +134,39 @@ test('R9-02/03 registry: a sqlite backlog larger than one batch is read on follo
     assert.equal(fresh, 5, 'rows of a recreated db are read');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('R10-07/08 registry: a recreated db adds to the old records (no key reuse); a ctime-like birth time does not reset the cursor', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r10r-'));
+  try {
+    const omp = adapters.find((a) => a.id === 'omp');
+    const p = path.join(dir, 'agent.db');
+    const mk = (n, t0, fresh = true) => {
+      if (fresh) for (const s of ['', '-wal', '-shm']) fs.rmSync(p + s, { force: true });
+      const db = new DatabaseSync(p);
+      db.exec('create table if not exists model_usage(id integer primary key, model text, input_tokens integer, output_tokens integer, timestamp integer)');
+      const ins = db.prepare('insert into model_usage(model,input_tokens,output_tokens,timestamp) values(?,?,?,?)');
+      for (let i = 0; i < n; i++) ins.run('acme/m', 1, 1, t0 + i);
+      db.close();
+    };
+    const ad = { ...omp, sqlite: { path: () => p, read: omp.sqlite.read }, roots: () => [], detect: () => ({ state: 'ok' }), discover: () => [], parse: () => [] };
+    const keys = new Set();
+    const scanAll = async (reg) => { for (let i = 0; i < 3; i++) for (const e of await reg.scan()) if (e.type === 'usage') keys.add(e.key); };
+    mk(10, Date.now() - 3600e3);
+    const reg = createRegistry([ad], { env: {}, tailer: {}, guard: () => {}, openSqlite: (f) => new DatabaseSync(f, { readOnly: true }) });
+    await scanAll(reg);
+    mk(3, Date.now() - 60e3);
+    await scanAll(reg);
+    assert.equal(keys.size, 13, 'old and new calls have distinct keys');
+
+    // birth time reported as ctime (hosts without statx): writes must not restart the cursor
+    const fsp = await import('node:fs/promises');
+    const statFn = async (f) => { const s = await fsp.stat(f); s.birthtimeMs = s.ctimeMs; return s; };
+    const reg2 = createRegistry([ad], { env: {}, tailer: {}, guard: () => {}, statFn, openSqlite: (f) => new DatabaseSync(f, { readOnly: true }) });
+    {
+      let n = 0;
+      for (let i = 0; i < 4; i++) { n += (await reg2.scan()).filter((e) => e.type === 'usage').length; mk(1, Date.now() - 1000, false); await new Promise((r) => setTimeout(r, 15)); }
+      n += (await reg2.scan()).filter((e) => e.type === 'usage').length;
+      assert.equal(n, 3 + 4, 'each row read once');
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

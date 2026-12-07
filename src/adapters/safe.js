@@ -739,7 +739,7 @@ const AGENT_CLIS = {
 // are not agent runs. The argument tail is a lookahead so it never swallows the next command of the same line.
 // It runs on text where heredoc bodies are removed and quoted strings are blanked (see maskShell), so prose
 // that merely starts with an agent name ("claude fixed ...", "omp is great") is never in command position.
-const SPAWN_RE = /(?:^|[;&|(`\n])[ \t]*(?:(?:do|then|else|nohup|time|exec|caffeinate(?:[ \t]+-\w+)*|sudo|xargs|timeout[ \t]+\S+|env|\w+=(?:\$\([^()\n]{0,200}\)|[^\s;&|$]|\$(?!\())+)[ \t]+)*(?:[\w.~-]*\/)*([a-z]+)(?=[ \t])(?=([^;&|\n]{0,300}))/g;
+const SPAWN_RE = /(?:^|[;&|(`\n])[ \t]*(?:(?:do|then|else|nohup|time|exec|caffeinate(?:[ \t]+-\w+)*|sudo|xargs|timeout[ \t]+\S+|env|\w+=(?:\$\(\([^\n]{0,200}?\)\)|\$\([^()\n]{0,200}\)|[^\s;&|$]|\$(?!\())+)[ \t]+)*(?:[\w.~-]*\/)*([a-z]+)(?=[ \t])(?=([^;&|\n]{0,300}))/g;
 // A run-style invocation: print/prompt flag, an exec/run subcommand, or a prompt as the first argument.
 // Everything else (`omp --version`, `claude mcp list`, `codex login`, a bare `gemini --help`) starts nothing.
 const RUN_STYLE = /(?:^|\s)(?:-p|--print|--prompt|-x|--execute)(?=[\s=]|$)|^(?:\s+-[\w-]+(?:=\S+)?)*\s+(?:exec|run|e)(?=\s|$)|^\s+["']/;

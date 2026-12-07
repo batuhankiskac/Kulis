@@ -59,6 +59,7 @@ export function createRegistry(
     maxFiles = 20000,
     backoffMs = 30_000,
     now = Date.now,
+    statFn = stat, // injectable for tests (e.g. a host that reports ctime as the birth time)
   } = {},
 ) {
   const list = Array.isArray(adapters) ? adapters.filter(Boolean) : [];
@@ -104,7 +105,7 @@ export function createRegistry(
 
   async function statOrNull(p) {
     try {
-      return await stat(p);
+      return await statFn(p);
     } catch {
       return null;
     }
@@ -264,9 +265,18 @@ export function createRegistry(
         // skip every new row until they passed the old high-water mark.
         // The inode alone is not enough: a filesystem may hand the freed inode straight back to the new file, so the
         // birth time (where the platform reports one) is part of the identity too.
-        const id = `${main.dev}:${main.ino}:${main.birthtimeMs || 0}`;
-        if (ss.ino !== undefined && id !== ss.ino) ss.cursor = null;
+        // Some hosts (no statx) report ctime as the birth time, which changes on every write: a birth time equal to
+        // ctime is not trusted, and birth times are compared only when both sides have one.
+        const id = `${main.dev}:${main.ino}`;
+        const birth = main.birthtimeMs > 0 && main.birthtimeMs !== main.ctimeMs ? main.birthtimeMs : 0;
+        if (ss.ino !== undefined && (id !== ss.ino || (birth && ss.birth && birth !== ss.birth))) {
+          ss.cursor = null;
+          // The new file's rowids start over: its event keys get a generation suffix so they add to the old
+          // file's records instead of replacing them (stats, limits and costs replace by key).
+          ss.gen = (ss.gen ?? 0) + 1;
+        }
         ss.ino = id;
+        if (birth) ss.birth = birth;
         const open = openSqlite || (await defaultOpenSqlite());
         db = open(p);
         const res = ad.sqlite.read(db, ss.cursor, { path: p }) || {};
@@ -278,7 +288,10 @@ export function createRegistry(
         ss.sig = moved ? null : sig;
         ss.busy = 0;
         const events = Array.isArray(res.events) ? res.events : [];
-        for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
+        for (const ev of events) {
+          if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
+          if (ev && ss.gen && typeof ev.key === 'string') ev.key += `#g${ss.gen}`;
+        }
         out.push(...events);
       } catch (e) {
         if (isBusyError(e)) {

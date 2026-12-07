@@ -383,3 +383,24 @@ test('R10-04 vault search: a clipped query never ends in half a surrogate pair',
   assert.equal(c.length, MAX_QUERY - 1);
   assert.equal(clipUnits('ab😀', 10), 'ab😀');
 });
+
+test('R10-05 spawn detection: arithmetic expansion in an env value still finds the agent', async () => {
+  const { spawnedHarnesses } = await import('../src/adapters/safe.js');
+  assert.deepEqual(spawnedHarnesses('X=$((1+2)) claude -p "x"'), ['claude']);
+  assert.deepEqual(spawnedHarnesses('J=$((J+1)) codex exec "x"'), ['codex']);
+  const t0 = performance.now();
+  spawnedHarnesses('A=' + '$(('.repeat(5000) + ' claude');
+  spawnedHarnesses(('B=$((' + 'x'.repeat(190) + ';').repeat(500));
+  assert.ok(performance.now() - t0 < 500);
+});
+
+test('R10-06 limits: usage older than the keep window is not appended to a cached series', () => {
+  const T = Date.UTC(2026, 5, 1, 12);
+  const cfg = { providers: { claude: { usage: [{ harness: 'claude' }] } } };
+  const mk = () => createLimits({ now: () => T, config: cfg, dataSince: T - 60 * 86400e3 });
+  const A = mk(); A.markReady(); A.compute(T);
+  const old = { key: 'o', ts: T - 36 * 86400e3, harness: 'claude', provider: 'anthropic', apiEquivalentUsd: 1 };
+  A.addUsage(old);
+  const B = mk(); B.addUsage(old); B.markReady();
+  assert.deepEqual(A.compute(T), B.compute(T));
+});

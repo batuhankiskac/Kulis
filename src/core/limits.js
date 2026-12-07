@@ -315,6 +315,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     if (replaced || sortedCache.version !== version || !appendCached(rec)) version++;
   }
   function appendCached(rec) {
+    if (rec.ts < now() - KEEP_USAGE_MS) return false; // a rebuild prunes it; an append would keep it
     const hit = [];
     for (const g of rec.groups) {
       const c = sortedCache.by.get(g);

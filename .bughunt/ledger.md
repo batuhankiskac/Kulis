@@ -79,11 +79,22 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R9-12 | src/core/store.js | STATE | moveTs from an mtime fallback ts can hide a later stop | rejected: only ts-less corrupt records |
 | R9-13 | src/core/stats.js:859 | PERF | exportArchive O(buckets) every 10 min | rejected: 30-60 ms realistic, 10 min cadence |
 | R9-14 | src/core/doctor (Beyin check) | CONTRACT | shallow vault check | rejected: informational |
+| R10-01 | web/lib/score.js:161 | BND | axis ticks use the UTC offset at `now` for the whole window | 24 h window across a DST change -> ticks an hour off, uneven gap | fixed (offset per instant) | test/bughunt-r6-web.test.js |
+| R10-02 | src/core/vault-watch.js:47, vault.js:668 | PERF/RES | watch burst kept every path; invalidate O(paths x notes) synchronous | npm install in the vault (50k paths, 10k notes) -> server frozen ~9 s (critical) | fixed (rescan past 256 paths, ancestor-set pass, max wait) | test/bughunt-r5-core.test.js |
+| R10-03 | src/core/vault.js:462 | RES | walk cap counts only notes; other entries and dirs unbounded | vault with node_modules -> every rebuild lists 60k+ files | fixed (skip node_modules, entry budget, stop at note cap) | test/bughunt-r5-core.test.js |
+| R10-04 | src/core/vault-routes.js:67, vault-search.js:33 | BND | query clipped mid surrogate pair | 200-char query ending in an emoji -> lone surrogate term | fixed (clipUnits) | test/bughunt-r5-core.test.js |
+| R10-05 | src/adapters/safe.js:742 | BND | R9-06 pattern rejects $((...)) | `X=$((1+2)) claude` -> spawn not detected | fixed | test/bughunt-r5-core.test.js |
+| R10-06 | src/core/limits.js appendCached | STATE | an empty cached series accepts usage older than the keep window | 36-day-old call -> estimate card until the hourly rebuild | fixed | test/bughunt-r5-core.test.js |
+| R10-07 | src/core/registry.js + omp.js:346 | STATE | R9-03 cursor reset reuses rowid keys of the old db | recreated agent.db -> old calls replaced, history lost | fixed (generation suffix on keys after a reset) | test/bughunt-r5-adapters.test.js |
+| R10-08 | src/core/registry.js:267 | STATE | birth time = ctime on hosts without statx resets the cursor on every write | busy agent -> first batch re-read every scan, new rows never read | fixed (birth time ignored when equal to ctime, compared only when both known) | test/bughunt-r5-adapters.test.js |
+| R10-09 | src/core/vault-watch.js:267 | RES | recursive watch adds inotify watches under .git/node_modules; ENOSPC falls back to root only | huge repo vault -> startup block, live updates lost in subfolders | partly fixed (ignore option); ENOSPC fallback not reproduced |
+| R10-10 | src/adapters/safe.js toMs | BND | toMs accepts 0/negative | rejected: no realistic source |
+| R10-11 | src/adapters/copilot.js | STATE | outByModel not reset on tailer reset | rejected: not reproduced |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
 | naive SQL datetime text read with Date.parse (local time) | 2 (goose ledger, every toMs caller via safe.js) | toMs normalises it; test R5-05 class |
-| text clipped with .slice without a surrogate guard | 1 (search); notifier, safe.clip, format.js already guard | - |
+| text clipped with .slice without a surrogate guard | 2 (search snippet, vault query); notifier, safe.clip, format.js already guard | - |
 | injected-wrapper check on the joined text of several blocks | 3 (droid, claude, codex) | - |
 | unanchored version digits in pricing regexes | 4 (fable/mythos 5-2, opus/sonnet/haiku 5-5) | - |
 | unpriced (null) cost coerced to 0 in a display/aggregate path | 6 (stats windows/by, drawer x2, session detail, menu bar, summary doc) | - |
@@ -98,3 +109,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 7 | 5 | 14 | 10 (incl. 2 class instances) | 3 | 1 (R7-01 data moved aside) | 5 reviewers (1 opus, 4 sonnet) |
 | 8 | 4 | 12 | 9 | 3 | 2 (R8-03 history loss on downgrade, R8-06 server freeze) | 4 reviewers (1 opus, 3 sonnet) |
 | 9 | 5 | 14 | 8 | 4 (+2 deferred) | 0 | 4 reviewers (1 opus, 3 sonnet) |
+| 10 | 6 | 17 | 10 | 2 (+1 partly) | 1 (R10-02 server freeze) | 5 reviewers (2 opus, 3 sonnet) |
