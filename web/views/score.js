@@ -7,17 +7,21 @@
 //  - Frames are requested only between start() and stop(); under prefers-reduced-motion it redraws once a second
 //    instead of animating. One detail fetch per session per page load fills in the history before the page opened;
 //    /api/replay (category per time step, no text) is fetched for the stretch on screen, one request at a time.
+//  - Sharing (Save image / Record) draws with neutral names ("Agent 1") and no project, file or command text
+//    for as long as the capture lasts; the file is a local download, nothing is sent anywhere.
 //  - Side effects: listeners on the canvas, the toolbar it builds inside `bar`, timers cleared by stop().
 import { createEventLog, coarseEvents, layoutScore, hitNote, hitRow, WINDOWS, MAX_PAN_MS } from '../lib/score.js';
 import { NOTE_CATS, NOTE_ORDER, shortAction, pastTense, shortTitle, who, cardFor } from '../lib/story.js';
 import { needsUser, attentionShort } from '../lib/attention.js';
 import { hColor, fmtDuration, clip } from '../lib/format.js';
 import { hasProgress } from '../lib/progress.js';
+import { savePng, recordCanvas, shareName, anonLabel } from '../lib/share.js';
 
 const SANS = 'ui-sans-serif, system-ui, -apple-system, sans-serif';
 const MONO = 'ui-monospace, "SF Mono", Menlo, monospace';
 const COL = { bg: '#0b0a12', line: '#ffffff1c', lineDim: '#ffffff0d', text: '#ece8f5', dim: '#9a93b0', faint: '#6a6382', accent: '#f08a5d', warn: '#ffd166', user: '#ff9fd0' };
 const NOTE_R = { edit: 5.5, shell: 4.5, read: 4, web: 4.5, spawn: 5, other: 3.5, message: 2.5, user: 4 };
+const CLIP_MS = 8000;
 const POP_MS = 700, FETCH_MAX = 3, REPLAY_GAP_MS = 400, REPLAY_STEPS = 240;
 const pad2 = (n) => String(n).padStart(2, '0');
 const clock = (ts, secs) => { const d = new Date(ts); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${secs ? ':' + pad2(d.getSeconds()) : ''}`; };
@@ -29,14 +33,15 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
   const fetched = new Set();
   let coarse = new Map(), replayKey = '', replayBusy = false, replayAt = 0;
   let sessions = new Map();
-  let windowMs = WINDOWS[1].ms, panMs = 0;
+  let windowMs = WINDOWS[1].ms, panMs = 0, rowOffset = 0, wheelAcc = 0, stick = true; // stick: stay on the newest rows until the user scrolls up
   let running = false, frameId = 0, timer = null, inflight = 0;
   let W = 300, H = 200, dpr = 1;
+  let anon = false, busyShare = false;
   let layout = null, hover = null, hoverRow = null, mouse = null, drag = null, moved = false;
   const reduced = () => (typeof reducedMotion === 'boolean' ? reducedMotion : !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
   // ---- toolbar: window length, back to live, legend
-  const ui = { win: [], live: null, when: null };
+  const ui = { win: [], live: null, when: null, shot: null, rec: null };
   if (bar && doc) {
     const mk = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
     bar.replaceChildren();
@@ -61,12 +66,33 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
       legend.append(it);
     }
     const you = mk('span', 'score-key'); const yd = mk('i'); yd.style.background = COL.user; you.append(yd, mk('span', '', 'you')); legend.append(you);
-    bar.append(seg, ui.live, ui.when, legend);
+    ui.shot = mk('button', 'score-btn score-share', 'Save image');
+    ui.shot.type = 'button'; ui.shot.title = 'Save this view as a PNG with agent names and projects hidden';
+    ui.shot.addEventListener('click', () => share(false));
+    ui.rec = mk('button', 'score-btn score-share', 'Record 8 s');
+    ui.rec.type = 'button'; ui.rec.title = 'Record a short clip with agent names and projects hidden';
+    ui.rec.addEventListener('click', () => share(true));
+    bar.append(seg, ui.live, ui.when, legend, ui.shot, ui.rec);
   }
   function paintBar() {
     for (const [ms, b] of ui.win) { const on = ms === windowMs; b.classList?.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     if (ui.live) { ui.live.classList?.toggle('on', panMs === 0); ui.live.setAttribute('aria-pressed', String(panMs === 0)); }
     if (ui.when) ui.when.textContent = panMs > 0 ? `${fmtDuration(panMs)} ago` : '';
+  }
+
+  /** Capture with neutral names; the normal drawing returns when the capture ends. */
+  async function share(clip) {
+    if (busyShare || !running) return false;
+    busyShare = true; anon = true; hover = null; if (tip) tip.hidden = true;
+    const btn = clip ? ui.rec : ui.shot, label = btn?.textContent;
+    if (btn) btn.textContent = clip ? 'Recording…' : 'Saving…';
+    draw();
+    let ok = false;
+    try { ok = clip ? await recordCanvas(canvas, shareName('score', 'webm'), CLIP_MS) : await savePng(canvas, shareName('score', 'png')); } catch { ok = false; }
+    anon = false; busyShare = false;
+    if (btn) { btn.textContent = ok ? 'Saved' : 'Not supported here'; setTimeout(() => { btn.textContent = label; }, 1800).unref?.(); }
+    redraw();
+    return ok;
   }
 
   function size() {
@@ -134,13 +160,15 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
     return { text: bits.filter(Boolean).join(' · '), color: COL.dim };
   }
 
+  const hLabelOf = (s) => String(s.harness ?? 'agent');
   function draw() {
     if (!ctx) return;
     size();
     const now = clockNow();
     const still = reduced();
-    layout = layoutScore({ sessions, log, coarse, now, tEnd: now - panMs, windowMs, W, H, tzOffsetMs: -new Date(now).getTimezoneOffset() * 60_000 });
+    layout = layoutScore({ sessions, log, coarse, now, tEnd: now - panMs, windowMs, W, H, offset: stick ? Number.MAX_SAFE_INTEGER : rowOffset, tzOffsetMs: -new Date(now).getTimezoneOffset() * 60_000 });
     const L = layout;
+    rowOffset = L.offset;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = COL.bg; ctx.fillRect(0, 0, W, H);
     ctx.textBaseline = 'middle';
@@ -168,7 +196,7 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
       const pulse = still ? 0.1 : 0.06 + 0.07 * (0.5 + 0.5 * Math.sin(now / 520));
       ctx.globalAlpha = pulse; ctx.fillStyle = COL.warn; ctx.fillRect(b.x0, b.y - bh, Math.max(3, b.x1 - b.x0), bh * 2);
       ctx.globalAlpha = 0.55; ctx.strokeStyle = COL.warn; ctx.lineWidth = 1; ctx.strokeRect(b.x0 + 0.5, b.y - bh + 0.5, Math.max(3, b.x1 - b.x0) - 1, bh * 2 - 1);
-      const txt = `${attentionShort(b.s) || 'Waiting on you'} · ${fmtDuration(Math.max(0, now - b.since))}`;
+      const txt = `${(!anon && attentionShort(b.s)) || 'Waiting on you'} · ${fmtDuration(Math.max(0, now - b.since))}`;
       ctx.font = `11px ${SANS}`; ctx.textAlign = 'right';
       ctx.globalAlpha = 1;
       if (b.x1 - b.x0 > ctx.measureText(txt).width + 14) { ctx.fillStyle = COL.warn; ctx.fillText(txt, b.x1 - 9, b.y - bh + 10); }
@@ -208,18 +236,20 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
     }
     // labels (drawn last, on a strip that hides notes scrolling under them)
     ctx.fillStyle = COL.bg; ctx.fillRect(0, 30, L.x0 - 10, H - 30 - 26);
+    let rootNo = 0;
     for (const r of L.rows) {
       const lx = 16 + r.depth * 16, maxW = L.x0 - 22 - lx;
+      const name = anon ? anonLabel(r.depth ? 0 : rootNo++, r.depth) : shortTitle(r.s.title, 48) || who(r.s);
       if (r.depth) { ctx.strokeStyle = COL.line; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(lx - 10, r.y - L.rowH / 2 + 2); ctx.lineTo(lx - 10, r.y - 6); ctx.lineTo(lx - 4, r.y - 6); ctx.stroke(); }
       ctx.fillStyle = hColor(r.s.harness); ctx.fillRect(lx, r.y - 11, 7, 7);
       ctx.textAlign = 'left';
       ctx.font = `600 13px ${SANS}`; ctx.fillStyle = r.s.status === 'finished' ? COL.dim : COL.text;
-      ctx.fillText(fit(shortTitle(r.s.title, 48) || who(r.s), maxW - 12), lx + 12, r.y - 7);
-      const sub = subline(r.s, now);
+      ctx.fillText(fit(name, maxW - 12), lx + 12, r.y - 7);
+      const sub = anon ? { text: needsUser(r.s) ? 'waiting' : r.s.status === 'finished' ? 'finished' : hLabelOf(r.s), color: COL.dim } : subline(r.s, now);
       ctx.font = `11px ${SANS}`; ctx.fillStyle = sub.color;
       ctx.fillText(fit(sub.text, maxW), lx, r.y + 9);
     }
-    if (L.hidden > 0) { ctx.font = `11px ${SANS}`; ctx.textAlign = 'left'; ctx.fillStyle = COL.faint; ctx.fillText(`+${L.hidden} more`, 16, axisY); }
+    if (L.hidden > 0) { ctx.font = `11px ${SANS}`; ctx.textAlign = 'left'; ctx.fillStyle = COL.faint; ctx.fillText(`${L.offset + 1}-${L.offset + L.rows.length} of ${L.total} · scroll`, 16, axisY); }
   }
 
   function showTip() {
@@ -268,7 +298,7 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
       }
       return;
     }
-    const n = hitNote(layout, p[0], p[1]);
+    const n = anon ? null : hitNote(layout, p[0], p[1]);
     const row = hitRow(layout, p[1]);
     if (n !== hover || (row?.id ?? null) !== hoverRow) {
       hover = n; hoverRow = row?.id ?? null;
@@ -285,8 +315,20 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
   };
   const onLeave = () => { drag = null; mouse = null; if (hover || hoverRow) { hover = null; hoverRow = null; redraw(); } showTip(); };
   const onWheel = (e) => {
+    if (!layout) return;
     const dx = Math.abs(e.deltaX ?? 0) > Math.abs(e.deltaY ?? 0) ? e.deltaX : 0;
-    if (!dx || !layout) return; // vertical wheel keeps scrolling the page
+    if (!dx) {
+      // A vertical wheel walks through the rows that did not fit; with nothing hidden it keeps scrolling the page.
+      const dy = e.deltaY ?? 0;
+      if (!dy || layout.hidden <= 0) return;
+      const max = layout.total - layout.rows.length;
+      if ((dy < 0 && rowOffset <= 0) || (dy > 0 && rowOffset >= max)) return;
+      e.preventDefault?.();
+      wheelAcc += dy;
+      const stepRows = Math.trunc(wheelAcc / 30);
+      if (stepRows) { wheelAcc -= stepRows * 30; rowOffset = Math.min(max, Math.max(0, rowOffset + stepRows)); stick = rowOffset >= max; hover = null; redraw(); }
+      return;
+    }
     e.preventDefault?.();
     panMs = Math.min(MAX_PAN_MS, Math.max(0, panMs - dx * (windowMs / Math.max(1, layout.x1 - layout.x0))));
     paintBar(); redraw();
@@ -296,7 +338,7 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
   paintBar();
 
   return {
-    setSessions, noteChanged, start, stop,
+    setSessions, noteChanged, start, stop, share,
     resize() { redraw(); },
     get running() { return running; },
     /** Test and debugging aid: the last computed layout. */

@@ -472,3 +472,5 @@ td.lv-hot { color: var(--bad); } td.lv-warn { color: var(--warn); }
 .setup-row .note { grid-column: 2 / -1; margin: 0 0 2px; }
 .setup-row .lamp { width: 7px; height: 7px; border-radius: 1px; background: var(--faint); align-self: center; }
 .setup-row .lamp-ok { background: var(--ok); } .setup-row .lamp-missing { background: var(--bad); } .setup-row .lamp-optional-missing { background: transparent; border: 1px solid var(--faint); }
+
+.score-share { margin-left: 6px; }

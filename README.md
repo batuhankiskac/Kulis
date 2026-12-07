@@ -100,6 +100,8 @@ You just watch, which is half the fun.
   kind), time running left to right. Hand-offs to subagents are curves between lines, a session that waits on
   you is a band. Pick 1 minute to 24 hours, drag to look back through the last day, click a line to open the
   session. Recent dots are exact; older stretches are filled from the replay ring (kind of work per time step).
+  More agents than fit are reached with the mouse wheel. Save image / Record 8 s save the view with agent names,
+  projects and file names hidden, as a local PNG or WebM.
   The older theatre view is one click away (Stage) and the choice is remembered.
 * **Insights menu.** The top bar keeps Stage, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models,
   Records and Health into one square "Insights" menu (keyboard: Enter, Space or Down opens it, arrows move, Esc

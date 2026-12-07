@@ -155,13 +155,13 @@ test('timeline: old quiet sessions lose their ring, replays do not refill it, ac
   const batch = [session('OLD', T0), msg('OLD', T0 + S), msg('OLD', T0 + 2 * S, { role: 'user' })];
   s.apply(batch);
   assert.equal(s.detail('OLD').timeline.length, 2);
-  s.apply([session('LIVE', T0 + 3 * 3_600_000), msg('LIVE', T0 + 3 * 3_600_000 + S)]);
-  s.tick(T0 + 3 * 3_600_000 + 2 * S, alive('LIVE'));
-  assert.equal(s.detail('OLD').timeline.length, 0, 'quiet for over an hour: dropped');
+  s.apply([session('LIVE', T0 + 30 * 3_600_000), msg('LIVE', T0 + 30 * 3_600_000 + S)]);
+  s.tick(T0 + 30 * 3_600_000 + 2 * S, alive('LIVE'));
+  assert.equal(s.detail('OLD').timeline.length, 0, 'quiet for over a day: dropped');
   assert.equal(s.detail('LIVE').timeline.length, 1);
   s.apply(batch); // a rescan replays the old events
   assert.equal(s.detail('OLD').timeline.length, 0);
-  s.apply([msg('OLD', T0 + 3 * 3_600_000 + 5 * S)]);
+  s.apply([msg('OLD', T0 + 30 * 3_600_000 + 5 * S)]);
   assert.equal(s.detail('OLD').timeline.length, 1, 'new activity is recorded again');
 });
 
@@ -169,14 +169,14 @@ test('timeline: the total over all sessions is capped, least recently active fir
   const s = mk();
   for (let i = 0; i < 160; i++) {
     const evs = [session(`S${i}`, T0 + i)];
-    for (let k = 0; k < 160; k++) evs.push(msg(`S${i}`, T0 + i * 1000 + k, { text: `m${k}` }));
+    for (let k = 0; k < 600; k++) evs.push(msg(`S${i}`, T0 + i * 1000 + k, { text: `m${k}` }));
     s.apply(evs);
   }
   let total = 0;
   for (let i = 0; i < 160; i++) total += s.detail(`S${i}`).timeline.length;
-  assert.ok(total <= 20_000, `total ${total}`);
+  assert.ok(total <= 60_000, `total ${total}`);
   assert.equal(s.detail('S0').timeline.length, 0, 'oldest evicted');
-  assert.equal(s.detail('S159').timeline.length, 160, 'newest kept in full');
+  assert.equal(s.detail('S159').timeline.length, 600, 'newest kept in full');
 });
 
 // ---------------------------------------------------------------- 5. history never overwritten

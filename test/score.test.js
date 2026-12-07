@@ -45,10 +45,14 @@ test('rows: who is on the score, children under their parent, stable order, cap 
   assert.deepEqual(rows.map((r) => r.depth), [0, 0, 1, 1, 0, 0]);
   assert.equal(rows[2].parent, 'root1'); assert.equal(hidden, 0);
   const capped = scoreRows(sessions, { ...win, maxRows: 3 });
-  assert.equal(capped.rows.length, 3); assert.equal(capped.hidden, 3);
-  assert.ok(capped.rows.some((r) => r.s.id === 'wait'), 'the one waiting on you is never dropped first');
-  const shown = scoreRows(sessions, { ...win, maxRows: 3, played: (id) => id === 'kidA' || id === 'root1' }).rows.map((r) => r.s.id);
-  assert.deepEqual(shown, ['wait', 'root1', 'kidA'], 'rows with nothing to show in the stretch are dropped before busy ones');
+  assert.equal(capped.rows.length, 3); assert.equal(capped.hidden, 3); assert.equal(capped.total, 6); assert.equal(capped.offset, 0);
+  assert.deepEqual(scoreRows(sessions, { ...win, maxRows: 3, offset: 2 }).rows.map((r) => r.s.id), ['kidA', 'kidB', 'root2'], 'the offset scrolls through the rows');
+  assert.equal(scoreRows(sessions, { ...win, maxRows: 3, offset: 99 }).offset, 3, 'the offset stops at the last page');
+  assert.equal(scoreRows(sessions, { ...win, maxRows: 3, offset: -5 }).offset, 0);
+  // Rows with nothing to show in the stretch are left out first; a shown child keeps its quiet parent.
+  const fin = M(...[...sessions.values()].map((s) => ({ ...s, status: s.status === 'running' ? 'finished' : s.status })));
+  const busy = scoreRows(fin, { ...win, maxRows: 3, played: (id) => id === 'kidA' });
+  assert.deepEqual(busy.rows.map((r) => r.s.id), ['wait', 'root1', 'kidA']); assert.equal(busy.hidden, 0); assert.equal(busy.total, 3);
   // Looking back in time: whoever was alive across that stretch; nobody counts as "running now" in the past.
   const past = scoreRows(sessions, { now: NOW, tStart: NOW - 8.2e6, tEnd: NOW - 7.9e6 });
   assert.deepEqual(past.rows.map((r) => r.s.id), ['idle', 'old', 'wait']);
@@ -131,7 +135,9 @@ test('layout: more agents than the height holds are counted as hidden, never squ
   const many = M(...Array.from({ length: 40 }, (_, i) => S('s' + i, { startedAt: NOW - 1000 * (i + 1) })));
   const L = layoutScore({ sessions: many, log: createEventLog(), now: NOW, W: 900, H: 300 });
   assert.ok(L.rows.length >= 1 && L.rows.length < 40);
-  assert.equal(L.rows.length + L.hidden, 40);
+  assert.equal(L.rows.length + L.hidden, 40); assert.equal(L.total, 40);
+  const L2 = layoutScore({ sessions: many, log: createEventLog(), now: NOW, W: 900, H: 300, offset: 5 });
+  assert.equal(L2.offset, 5); assert.notEqual(L2.rows[0].id, L.rows[0].id);
   assert.ok(L.rowH >= 34);
 });
 
@@ -209,4 +215,40 @@ test('renderer: reduced motion redraws on a slow timer instead of animating; emp
   sc.stop();
   e.calls.length = 0; sc.setSessions(M(S('a')));
   assert.equal(e.calls.length, 0, 'no drawing after stop');
+});
+
+test('renderer: a vertical wheel walks the rows that did not fit; sharing draws neutral names and restores them', async () => {
+  const e = env();
+  const sc = createScore({ canvas: e.canvas, tip: e.tip, bar: e.bar, reducedMotion: true, raf: e.raf, caf: e.caf, clockNow: () => NOW });
+  sc.setSessions(M(...Array.from({ length: 30 }, (_, i) => S('s' + i, { title: 'Secret project ' + i, startedAt: NOW - 1000 * (i + 1) }))));
+  sc.start();
+  const max = sc.layout.total - sc.layout.rows.length;
+  assert.ok(sc.layout.hidden > 0); assert.equal(sc.layout.offset, max, 'opens on the newest rows');
+  assert.match(texts(e).join('\n'), /\d+-30 of 30/);
+  let prevented = 0;
+  e.ls.wheel({ deltaX: 0, deltaY: -90, preventDefault: () => { prevented++; } });
+  assert.equal(sc.layout.offset, max - 3); assert.equal(prevented, 1);
+  e.ls.wheel({ deltaX: 0, deltaY: -9000, preventDefault: () => { prevented++; } });
+  assert.equal(sc.layout.offset, 0);
+  e.ls.wheel({ deltaX: 0, deltaY: -50, preventDefault: () => { prevented++; } });
+  assert.equal(prevented, 2, 'at the top the page scrolls again');
+  sc.setSessions(M(...Array.from({ length: 31 }, (_, i) => S('s' + i, { title: 'Secret project ' + i, startedAt: NOW - 1000 * (i + 1) }))));
+  assert.equal(sc.layout.offset, 0, 'a scrolled view stays where it is when rows arrive');
+  // Sharing: the captured frame carries no titles; afterwards the titles are back.
+  let captured = '';
+  e.canvas.toBlob = (cb) => { captured = texts(e).join('\n'); cb(null); };
+  e.calls.length = 0;
+  assert.equal(await sc.share(false), false, 'no blob here, so nothing was saved');
+  assert.match(captured, /Agent 1/); assert.doesNotMatch(captured, /Secret project/);
+  assert.match(texts(e).join('\n'), /Secret project/, 'the normal drawing is back');
+  sc.destroy();
+});
+
+test('share: file names are safe and dated, labels are neutral, missing browser features resolve to false', async () => {
+  const { shareName, anonLabel, savePng, recordCanvas } = await import('../web/lib/share.js');
+  assert.equal(shareName('Score view!', 'png', new Date(2026, 11, 7, 9, 5)), 'kulis-score-view-20261207-0905.png');
+  assert.equal(shareName('', 'webm', new Date(2026, 0, 1, 0, 0)), 'kulis-frame-20260101-0000.webm');
+  assert.equal(anonLabel(0), 'Agent 1'); assert.equal(anonLabel(4, 1), 'Subagent');
+  assert.equal(await savePng({}, 'x.png'), false);
+  assert.equal(await recordCanvas({}, 'x.webm', 10), false);
 });

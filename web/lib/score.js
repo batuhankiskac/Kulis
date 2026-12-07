@@ -4,7 +4,8 @@
 //  - Pure: no DOM, no clock reads (pass `now`), no network. Tested from Node (test/score.test.js).
 //  - Input is the redacted snapshot the browser already has plus the per-session event log below; the log only
 //    ever holds {ts, type, text} items the server already sent (snapshot activity[] or the drawer timeline).
-//  - Output is bounded: rows are capped by the height that is available, events per session by EVENT_CAP.
+//  - Output is bounded: rows are capped by the height that is available (the rest is reached by scrolling, see
+//    `offset`), events per session by EVENT_CAP.
 //  - A session is on the score when it played inside the visible window, is running, or needs the human; a child
 //    always brings its parent along so a hand-off has somewhere to start from.
 //  - Two sources of dots: the exact event log (recent, short) and the coarse map built from /api/replay frames
@@ -87,9 +88,11 @@ const endOf = (s, now) => (s.status === 'finished' ? (ok(s.lastActivityAt) ? s.l
 
 /**
  * Which sessions get a line, in a stable order: roots by start time, each followed by its children.
- * @returns {{rows: {s: object, depth: number, parent: string|null}[], hidden: number}}
+ * When they do not fit: rows with nothing to show in this stretch are left out first (`played(id)` says so; whoever
+ * waits on the human, is running, or is the parent of a shown row stays), then `offset` scrolls through the rest.
+ * @returns {{rows: {s: object, depth: number, parent: string|null}[], hidden: number, total: number, offset: number}}
  */
-export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = null } = {}) {
+export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = null, offset = 0 } = {}) {
   const all = sessions instanceof Map ? sessions : new Map();
   const want = new Set();
   for (const s of all.values()) {
@@ -123,14 +126,20 @@ export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = 
   for (const r of roots) walk(r, 0, null);
   for (const id of want) if (!placed.has(id)) walk(all.get(id), 0, null);
   const cap = Math.max(1, maxRows | 0);
-  if (rows.length <= cap) return { rows, hidden: 0 };
-  // Too many for the height: rows with nothing to show in this stretch go first (`played(id)` says so), then the
-  // quietest; whoever waits on the human stays. The order of the rest is kept.
-  const empty = (r) => (typeof played === 'function' && !played(r.s.id) ? 0 : 1);
-  const droppable = rows.filter((r) => !needsUser(r.s)).sort((a, b) => empty(a) - empty(b) || (a.s.lastActivityAt ?? 0) - (b.s.lastActivityAt ?? 0));
-  const drop = new Set(droppable.slice(0, rows.length - cap).map((r) => r.s.id));
-  const kept = rows.filter((r) => !drop.has(r.s.id)).slice(0, cap);
-  return { rows: kept, hidden: rows.length - kept.length };
+  if (rows.length <= cap) return { rows, hidden: 0, total: rows.length, offset: 0 };
+  let list = rows;
+  if (typeof played === 'function') {
+    const keep = new Set();
+    for (const r of rows) {
+      if (!(played(r.s.id) || needsUser(r.s) || r.s.status === 'running')) continue;
+      for (let id = r.s.id, hops = 0; id && !keep.has(id) && hops++ < 6; id = all.get(id)?.parentId) keep.add(id);
+    }
+    const busy = rows.filter((r) => keep.has(r.s.id));
+    if (busy.length) list = busy;
+  }
+  const off = Math.min(Math.max(0, list.length - cap), Math.max(0, ok(offset) ? Math.floor(offset) : 0));
+  const kept = list.slice(off, off + cap);
+  return { rows: kept, hidden: list.length - kept.length, total: list.length, offset: off };
 }
 
 /**
@@ -153,7 +162,7 @@ export function scoreTicks(tStart, tEnd, offsetMs = 0) {
  * @returns {{rows: object[], notes: object[], arcs: object[], bands: object[], ticks: {x:number,t:number}[],
  *   nowX: number|null, hidden: number, x0: number, x1: number, tStart: number, tEnd: number, rowH: number}}
  */
-export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, windowMs = WINDOWS[1].ms, W = 800, H = 400, labelW = 220, top = 46, bottom = 34, tzOffsetMs = 0 } = {}) {
+export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, windowMs = WINDOWS[1].ms, W = 800, H = 400, labelW = 220, top = 46, bottom = 34, tzOffsetMs = 0, offset = 0 } = {}) {
   const win = ok(windowMs) && windowMs > 0 ? windowMs : WINDOWS[1].ms;
   const end = ok(tEnd) ? Math.min(tEnd, now) : now;
   const tStart = end - win;
@@ -165,7 +174,7 @@ export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, win
   const firstAt = (list, t) => { let lo = 0, hi = list.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].ts < t) lo = mid + 1; else hi = mid; } return lo; };
   const inWin = (list) => { const i = firstAt(list, tStart); return i < list.length && list[i].ts <= end; };
   const played = (id) => inWin(log?.get?.(id) ?? []) || (coarse instanceof Map && inWin(coarse.get(id) ?? []));
-  const { rows: picked, hidden } = scoreRows(sessions, { now, tStart, tEnd: end, maxRows: Math.max(1, Math.floor(avail / 34)), played });
+  const { rows: picked, hidden, total, offset: rowOffset } = scoreRows(sessions, { now, tStart, tEnd: end, maxRows: Math.max(1, Math.floor(avail / 34)), played, offset });
   const rowH = picked.length ? Math.min(72, Math.max(34, avail / picked.length)) : 48;
   const yOf = new Map();
   const rows = picked.map((r, i) => {
@@ -205,7 +214,7 @@ export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, win
     bands.push({ x0: clampX(xOf(since)), x1: clampX(xOf(end)), y: r.y, id: r.id, since, s: r.s });
   }
   const ticks = scoreTicks(tStart, end, tzOffsetMs).map((t) => ({ x: xOf(t), t }));
-  return { rows, notes, arcs, bands, ticks, nowX: end >= now - 1000 ? xOf(end) : null, hidden, x0, x1, tStart, tEnd: end, rowH };
+  return { rows, notes, arcs, bands, ticks, nowX: end >= now - 1000 ? xOf(end) : null, hidden, total, offset: rowOffset, x0, x1, tStart, tEnd: end, rowH };
 }
 
 /** The note nearest to (mx, my) within `r` pixels, or null. */

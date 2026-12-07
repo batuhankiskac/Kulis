@@ -110,7 +110,7 @@ reported as `running`.
 
 `errors.recent` holds at most 5 failed calls, oldest first.
 
-`timeline` holds up to 160 entries, oldest first. `pendingTool` is the last tool call without a
+`timeline` holds up to 600 entries, oldest first (kept for a day after the session went quiet). `pendingTool` is the last tool call without a
 result yet (`started` is true once the harness recorded that it began), else `null`. `exited` is true
 when the harness wrote its own exit marker after the last activity.
 

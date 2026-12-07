@@ -66,11 +66,11 @@ import { callSpeed, classifyError, sanitizeError } from './perf.js';
 
 const ACTIVITY_MAX = 8;
 /** Per-session detail ring served by /api/session (not part of snapshots). */
-const TIMELINE_MAX = 160;
+const TIMELINE_MAX = 600;
 /** Sessions quiet for longer than this lose their timeline (the detail view then falls back to activity[]). */
-const TIMELINE_KEEP_MS = 3_600_000;
+const TIMELINE_KEEP_MS = 86_400_000;
 /** Upper bound for timeline entries over ALL sessions. */
-const TIMELINE_TOTAL_MAX = 20_000;
+const TIMELINE_TOTAL_MAX = 60_000;
 /** Pending calls tracked per session, and finished call ids remembered (so a replayed tool event stays resolved). */
 const PENDING_MAX = 64;
 const DONE_CALLS_MAX = 256;
