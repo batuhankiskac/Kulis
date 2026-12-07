@@ -793,3 +793,23 @@ test('R23-02 a hint whose child gets another definite parent is freed and adopts
   assert.equal(st.get('C').parentId, 'P2');
   assert.equal(st.get('D').parentId, 'P1');
 });
+
+test('R24-01 cross-harness spawns (claude runs omp, omp runs claude) give one tree in any read order', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const T = 1_700_000_000_000;
+  const A = [{ type: 'message', sessionId: 'A', harness: 'claude', ts: T + 1200, text: 'x', key: 'a0', cwd: '/p' },
+    { type: 'spawn', sessionId: 'A', harness: 'claude', ts: T + 1500, key: 'ah', spawn: { harness: 'omp' }, cwd: '/p' }];
+  const B = [{ type: 'message', sessionId: 'B', harness: 'omp', ts: T + 1300, text: 'x', key: 'b0', cwd: '/p' },
+    { type: 'spawn', sessionId: 'B', harness: 'omp', ts: T + 1600, key: 'bh', spawn: { harness: 'claude' }, cwd: '/p' }];
+  const show = (st) => ['A', 'B'].map((i) => i + ':' + st.get(i).parentId).join(' ');
+  const out = new Set();
+  for (const evs of [[...A, ...B], [...B, ...A]]) {
+    const st = createStore({ now: () => T + 600000 });
+    st.apply(evs);
+    out.add(show(st));
+    const one = createStore({ now: () => T + 600000 });
+    for (const e of evs) one.apply([e]);
+    out.add(show(one));
+  }
+  assert.equal(out.size, 1, [...out].join(' | '));
+});

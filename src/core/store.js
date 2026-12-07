@@ -323,14 +323,27 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
    * A hint whose child got a definite parent, or whose child is gone, is spent and leaves the list.
    */
   const startCwd = (id) => meta.get(id)?.startCwd ?? sessions.get(id)?.cwd ?? null;
-  function adopt(harnesses, changed) {
-    for (const h of harnesses) {
-      const list = spawns.get(h);
-      if (!list || !list.length) continue;
-      const held = (sp) => {
-        const c = sp.child ? sessions.get(sp.child) : null;
-        return c && c.parentId === sp.parentId && c.inferredParent ? c : null;
-      };
+  /**
+   * One plan over every harness with hints (omp spawning claude and claude spawning omp share one tree): the
+   * inferred links are derived state, re-planned from the current sessions and hints on every pass, so the tree
+   * depends neither on the order sessions were read in nor on which harness was triggered first.
+   */
+  let linkMoves = 0;
+  function adoptAll(_triggered, changed) {
+    for (let round = 0; round < 3; round++) {
+      const before = linkMoves;
+      adopt(changed);
+      if (linkMoves === before) return; // a refused link (live cycle check) can leave one more move to make
+    }
+  }
+
+  function adopt(changed) {
+    const held = (sp) => {
+      const c = sp.child ? sessions.get(sp.child) : null;
+      return c && c.parentId === sp.parentId && c.inferredParent ? c : null;
+    };
+    const all = [];
+    for (const [h, list] of spawns) {
       for (let k = list.length - 1; k >= 0; k--) {
         const sp = list[k];
         if (!sp.child || held(sp)) continue;
@@ -340,83 +353,88 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         if (c && c.parentId === sp.parentId && !c.inferredParent) list.splice(k, 1);
         else sp.child = undefined;
       }
-      const cands = [];
-      const claimed = new Set(list.filter((sp) => sp.child).map((sp) => sp.child));
-      for (const s of sessions.values()) {
-        if (s.harness === h && s.startedAt > 0 && (s.parentId === null || claimed.has(s.id))) cands.push(s);
+      for (const sp of list) all.push({ sp, h });
+    }
+    if (!all.length) return;
+    const claimed = new Set(all.filter((x) => x.sp.child).map((x) => x.sp.child));
+    const byH = new Map();
+    for (const { h } of all) if (!byH.has(h)) byH.set(h, []);
+    for (const s of sessions.values()) {
+      const cl = byH.get(s.harness);
+      if (cl && s.startedAt > 0 && (s.parentId === null || claimed.has(s.id))) cl.push(s);
+    }
+    for (const cl of byH.values()) cl.sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    all.sort((a, b) => a.sp.ts - b.sp.ts || (a.sp.key < b.sp.key ? -1 : a.sp.key > b.sp.key ? 1 : 0));
+    const taken = new Set();
+    const plan = new Array(all.length).fill(null);
+    // Parent of x as this pass will leave it: planned links win; claimed children not (yet) planned are free.
+    const planned = new Map();
+    const parentAfter = (id) => (planned.has(id) ? planned.get(id) : claimed.has(id) ? null : sessions.get(id)?.parentId ?? null);
+    const plannedAncestor = (anc, id) => {
+      for (let cur = id, n = 0; cur && n < 10000; cur = parentAfter(cur), n++) if (cur === anc) return true;
+      return false;
+    };
+    for (let k = 0; k < all.length; k++) {
+      const { sp, h } = all[k];
+      const cands = byH.get(h);
+      // first candidate with startedAt >= sp.ts - 2 s (binary search)
+      let lo = 0;
+      let hi = cands.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cands[mid].startedAt < sp.ts - 2000) lo = mid + 1;
+        else hi = mid;
       }
-      if (!cands.length) continue;
-      cands.sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      list.sort((a, b) => a.ts - b.ts || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-      const taken = new Set();
-      const plan = new Array(list.length).fill(null);
-      // Parent of x as this pass will leave it: planned links win; claimed children not (yet) planned are free.
-      const candIds = new Set(cands.map((c) => c.id));
-      const planned = new Map();
-      const parentAfter = (id) => (planned.has(id) ? planned.get(id) : candIds.has(id) && claimed.has(id) ? null : sessions.get(id)?.parentId ?? null);
-      const plannedAncestor = (anc, id) => {
-        for (let cur = id, n = 0; cur && n < 10000; cur = parentAfter(cur), n++) if (cur === anc) return true;
-        return false;
-      };
-      for (let k = 0; k < list.length; k++) {
-        const sp = list[k];
-        // first candidate with startedAt >= sp.ts - 2 s (binary search)
-        let lo = 0;
-        let hi = cands.length;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (cands[mid].startedAt < sp.ts - 2000) lo = mid + 1;
-          else hi = mid;
-        }
-        // The earliest eligible candidate wins, except that one running in the spawner's cwd is preferred when
-        // several fit. The cwd is only a tie-break: agents routinely `cd` elsewhere before launching a child.
-        const spCwd = sp.cwd ?? startCwd(sp.parentId);
-        let pick = null;
-        for (let i = lo; i < cands.length && cands[i].startedAt <= sp.ts + conf.spawnWindowMs; i++) {
-          const c = cands[i];
-          if (taken.has(c.id) || c.id === sp.parentId) continue;
-          if (c.parentId !== null && c.parentId !== sp.parentId && !claimed.has(c.id)) continue;
-          if (plannedAncestor(c.id, sp.parentId)) continue; // never plan a cycle, counting this pass's own plan
-          if (!pick) pick = c;
-          const cCwd = startCwd(c.id);
-          if (!spCwd || cCwd === spCwd) {
-            if (cCwd === spCwd) pick = c;
-            break;
-          }
-        }
-        if (pick) {
-          taken.add(pick.id);
-          plan[k] = pick;
-          planned.set(pick.id, sp.parentId);
+      // The earliest eligible candidate wins, except that one running in the spawner's cwd is preferred when
+      // several fit. The cwd is only a tie-break: agents routinely `cd` elsewhere before launching a child.
+      const spCwd = sp.cwd ?? startCwd(sp.parentId);
+      let pick = null;
+      for (let i = lo; i < cands.length && cands[i].startedAt <= sp.ts + conf.spawnWindowMs; i++) {
+        const c = cands[i];
+        if (taken.has(c.id) || c.id === sp.parentId) continue;
+        if (plannedAncestor(c.id, sp.parentId)) continue; // never plan a cycle, counting this pass's own plan
+        if (!pick) pick = c;
+        const cCwd = startCwd(c.id);
+        if (!spCwd || cCwd === spCwd) {
+          if (cCwd === spCwd) pick = c;
+          break;
         }
       }
-      // Detach claims that moved first (linkParent never replaces an inferred link with another inferred one).
-      // Apply the plan as a whole: first detach every inferred claim that ends up elsewhere (or nowhere), then link,
-      // so linkParent's live cycle check sees the tree the plan was checked against.
-      const release = (c) => {
-        detachChild(c.parentId, c.id, changed);
-        c.parentId = null;
-        c.inferredParent = false;
-        changed.add(c.id);
-      };
-      for (let k = 0; k < list.length; k++) {
-        const old = held(list[k]);
-        if (old && planned.get(old.id) !== old.parentId) release(old);
+      if (pick) {
+        taken.add(pick.id);
+        plan[k] = pick;
+        planned.set(pick.id, sp.parentId);
       }
-      for (let k = 0; k < list.length; k++) {
-        const pick = plan[k];
-        if (pick && pick.parentId !== null && pick.parentId !== list[k].parentId) release(pick);
+    }
+    // Apply the plan as a whole: first release every inferred claim that ends up elsewhere (or nowhere), then link,
+    // so linkParent's live cycle check sees the tree the plan was checked against.
+    const release = (c) => {
+      linkMoves++;
+      detachChild(c.parentId, c.id, changed);
+      c.parentId = null;
+      c.inferredParent = false;
+      changed.add(c.id);
+    };
+    for (const { sp } of all) {
+      const old = held(sp);
+      if (old && planned.get(old.id) !== old.parentId) release(old);
+    }
+    for (let k = 0; k < all.length; k++) {
+      const pick = plan[k];
+      if (pick && pick.parentId !== null && pick.parentId !== all[k].sp.parentId) release(pick);
+    }
+    for (let k = 0; k < all.length; k++) {
+      const { sp } = all[k];
+      const pick = plan[k];
+      if (!pick) {
+        sp.child = undefined;
+        continue;
       }
-      for (let k = 0; k < list.length; k++) {
-        const sp = list[k];
-        const pick = plan[k];
-        if (!pick) {
-          sp.child = undefined;
-          continue;
-        }
-        if (pick.parentId !== sp.parentId) linkParent(pick, { parentSessionId: sp.parentId, inferredParent: true }, changed);
-        sp.child = pick.parentId === sp.parentId ? pick.id : undefined;
+      if (pick.parentId !== sp.parentId) {
+        linkParent(pick, { parentSessionId: sp.parentId, inferredParent: true }, changed);
+        if (pick.parentId === sp.parentId) linkMoves++;
       }
+      sp.child = pick.parentId === sp.parentId ? pick.id : undefined;
     }
   }
 
@@ -885,7 +903,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     const changed = new Set();
     changed.adopt = new Set(); // harnesses whose spawn hints / new roots need a matching pass
     if (Array.isArray(events)) for (const ev of events) applyOne(ev, changed);
-    if (changed.adopt.size) adopt(changed.adopt, changed);
+    if (changed.adopt.size) adoptAll(changed.adopt, changed);
     delete changed.adopt;
     enforceTimelineCap();
     emit(changed);

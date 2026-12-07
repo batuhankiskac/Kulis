@@ -193,6 +193,7 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R23-03 | src/core/store.js adopt spent hints | STATE | a hint whose child got a different definite parent was dropped | claimed child linked definitely elsewhere -> the real child never adopted | fixed (hint freed; pass scheduled on inferred->definite) | test/bughunt-r5-core.test.js |
 | R23-04 | src/core/store.js linkParent | STATE | a definite link refused because an inferred link would close a cycle | guessed link made first -> the real (definite) parent link lost | fixed (the inferred link on the path is dropped instead) | fuzz (r23a/fuzz3) |
 | R23-05 | src/core/store.js adopt | STATE | residual order dependence with random definite links among same-harness spawners | deferred: exotic (definite links to arbitrary sessions); tree stays consistent, no cycles; without definite links the fuzzer finds none |
+| R24-01 | src/core/store.js adopt | STATE | passes ran per harness; cross-harness claims treated as fixed links | claude runs omp and omp runs claude close together -> tree depends on read order, settles only after unrelated passes | fixed (one global plan over all harnesses, re-derived each pass) | test/bughunt-r5-core.test.js |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -228,3 +229,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 21 | 2 | 5 | 4 | 1 | 0 | 2 reviewers (1 opus, 1 sonnet); 3 of 4 confirmed were regressions of the round-20 adoption rewrite |
 | 22 | 2 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); 2 of 3 were order-dependence left in the round-20/21 adoption design |
 | 23 | 2 | 5 | 4 | 0 (+1 deferred) | 0 | 2 reviewers (1 opus, 1 sonnet); insights change: NONE; all 4 in the adoption design |
+| 24 | 1 | 1 | 1 | 0 | 0 | 1 reviewer (opus); structure, changed-set, definite-link and cost fuzzing clean; 0 rejected, so not 'mostly false positives' |
