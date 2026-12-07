@@ -185,6 +185,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R21-03 | src/core/store.js adopt | STATE | regression of R20-01: cycle guard skipped for claimed candidates | spawner descends from a claimed child -> child detached, link refused, left parentless and flapping | fixed (guard for every candidate) | test/bughunt-r5-core.test.js |
 | R21-04 | src/core/store.js adopt | STATE | regression of R20-01: moved child not added to the changed set | page keeps showing the child under its old parent | fixed (changed.add on move) | test/bughunt-r5-core.test.js |
 | R21-05 | src/core/stats.js records | STATE | biggestCall / bestCacheHit on exact ties depend on Map order | rejected: tie only |
+| R22-01 | src/core/insights.js safeAlert | STATE | an alert withheld by a not-ready notifier still used up its key | restart while an agent loops -> the loop never alerts | fixed (key kept only when the alert went out; conflict window not started) | test/bughunt-r5-core.test.js |
+| R22-02 | src/core/store.js adopt | STATE | cycle guard read pre-pass links, two hints planned a mutual cycle | omp spawners A/B and child C in one batch -> C parentless, links flap on the next pass | fixed (ancestry checked against this pass's plan) | test/bughunt-r5-core.test.js |
+| R22-03 | src/core/store.js cwd | STATE | cwd = last event applied, used by the adoption tie-break | child that cds later, events read in ts order -> another session adopted | fixed (newest-ts cwd shown; start cwd compared) | test/bughunt-r5-core.test.js |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -218,3 +221,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 19 | 2 | 3 | 1 | 2 | 0 (R19-01 needs a local process to swap a transcript for a FIFO) | 2 reviewers (1 opus, 1 sonnet); first low-yield round |
 | 20 | 2 | 4 | 2 | 2 | 0 | 2 reviewers (1 opus, 1 sonnet); adversarial on round 19: NONE; rejected = exactly half, so not 'mostly false positives' |
 | 21 | 2 | 5 | 4 | 1 | 0 | 2 reviewers (1 opus, 1 sonnet); 3 of 4 confirmed were regressions of the round-20 adoption rewrite |
+| 22 | 2 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); 2 of 3 were order-dependence left in the round-20/21 adoption design |

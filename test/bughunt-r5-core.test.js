@@ -718,3 +718,40 @@ test('R22-01 insights: a stuck alert withheld during the initial scan (notifier 
   ins.observe({ sessionId: 's1', harness: 'claude', ts: t, type: 'tool', tool: { name: 'Bash', sig } });
   assert.equal(sent.filter((k) => k.startsWith('stuck:s1:')).length, 1, 'once only');
 });
+
+test('R22-02 adoption never plans a mutual cycle within one pass; result is the same batched or one by one', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const T = 1_700_000_000_000;
+  const evs = [
+    { type: 'message', sessionId: 'A', harness: 'omp', ts: T + 1000, text: 'a', key: 'Am', cwd: '/w' },
+    { type: 'spawn', sessionId: 'A', harness: 'omp', ts: T + 1400, key: 'h1', spawn: { harness: 'omp' } },
+    { type: 'message', sessionId: 'B', harness: 'omp', ts: T + 1500, text: 'b', key: 'Bm', cwd: '/w' },
+    { type: 'spawn', sessionId: 'B', harness: 'omp', ts: T + 1600, key: 'h2', spawn: { harness: 'omp' } },
+    { type: 'message', sessionId: 'C', harness: 'omp', ts: T + 1700, text: 'c', key: 'Cm', cwd: '/w' },
+  ];
+  const res = (st) => ['A', 'B', 'C'].map((i) => i + ':' + st.get(i).parentId).join(' ');
+  const a = createStore({ now: () => T + 60000 }); a.apply(evs);
+  const b = createStore({ now: () => T + 60000 }); for (const e of evs) b.apply([e]);
+  assert.equal(res(a), 'A:null B:A C:B');
+  assert.equal(res(b), res(a));
+  a.apply([{ type: 'message', sessionId: 'Z', harness: 'omp', ts: T + 9e6, text: 'z', key: 'Zm' }]);
+  assert.equal(res(a), 'A:null B:A C:B', 'stable after an unrelated pass');
+});
+
+test('R22-03 the cwd tie-break uses each session start cwd, not the last event read', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const T = 1_700_000_000_000;
+  const base = [{ type: 'message', sessionId: 'P', harness: 'claude', ts: T - 5000, text: 'p', key: 'Pm', cwd: '/w' },
+    { type: 'spawn', sessionId: 'P', harness: 'claude', ts: T, key: 'h', spawn: { harness: 'omp' } },
+    { type: 'message', sessionId: 'D', harness: 'omp', ts: T + 3000, text: 'd', key: 'Dm', cwd: '/w' }];
+  const c1 = { type: 'message', sessionId: 'C', harness: 'omp', ts: T + 1000, text: 'c', key: 'C1', cwd: '/w' };
+  const c2 = { type: 'message', sessionId: 'C', harness: 'omp', ts: T + 50000, text: 'c', key: 'C2', cwd: '/elsewhere' };
+  for (const ord of [[c1, c2], [c2, c1]]) {
+    const st = createStore({ now: () => T + 600000 });
+    st.apply(base);
+    for (const e of ord) st.apply([e]);
+    assert.equal(st.get('C').cwd, '/elsewhere', 'shown cwd is the newest event');
+    assert.equal(st.get('C').parentId, 'P');
+    assert.equal(st.get('D').parentId, null);
+  }
+});

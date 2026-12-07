@@ -303,6 +303,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
    * plus the children they claimed with an inferred link, moving a link when a better fit has appeared.
    * A hint whose child got a definite parent, or whose child is gone, is spent and leaves the list.
    */
+  const startCwd = (id) => meta.get(id)?.startCwd ?? sessions.get(id)?.cwd ?? null;
   function adopt(harnesses, changed) {
     for (const h of harnesses) {
       const list = spawns.get(h);
@@ -322,6 +323,14 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       list.sort((a, b) => a.ts - b.ts || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
       const taken = new Set();
       const plan = new Array(list.length).fill(null);
+      // Parent of x as this pass will leave it: planned links win; claimed children not (yet) planned are free.
+      const candIds = new Set(cands.map((c) => c.id));
+      const planned = new Map();
+      const parentAfter = (id) => (planned.has(id) ? planned.get(id) : candIds.has(id) && claimed.has(id) ? null : sessions.get(id)?.parentId ?? null);
+      const plannedAncestor = (anc, id) => {
+        for (let cur = id, n = 0; cur && n < 10000; cur = parentAfter(cur), n++) if (cur === anc) return true;
+        return false;
+      };
       for (let k = 0; k < list.length; k++) {
         const sp = list[k];
         // first candidate with startedAt >= sp.ts - 2 s (binary search)
@@ -334,22 +343,24 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         }
         // The earliest eligible candidate wins, except that one running in the spawner's cwd is preferred when
         // several fit. The cwd is only a tie-break: agents routinely `cd` elsewhere before launching a child.
-        const spCwd = sessions.get(sp.parentId)?.cwd ?? null;
+        const spCwd = sp.cwd ?? startCwd(sp.parentId);
         let pick = null;
         for (let i = lo; i < cands.length && cands[i].startedAt <= sp.ts + conf.spawnWindowMs; i++) {
           const c = cands[i];
           if (taken.has(c.id) || c.id === sp.parentId) continue;
           if (c.parentId !== null && c.parentId !== sp.parentId && !claimed.has(c.id)) continue;
-          if (isAncestor(c.id, sp.parentId)) continue; // never plan a cycle, claimed or not
+          if (plannedAncestor(c.id, sp.parentId)) continue; // never plan a cycle, counting this pass's own plan
           if (!pick) pick = c;
-          if (!spCwd || c.cwd === spCwd) {
-            if (c.cwd === spCwd) pick = c;
+          const cCwd = startCwd(c.id);
+          if (!spCwd || cCwd === spCwd) {
+            if (cCwd === spCwd) pick = c;
             break;
           }
         }
         if (pick) {
           taken.add(pick.id);
           plan[k] = pick;
+          planned.set(pick.id, sp.parentId);
         }
       }
       // Detach claims that moved first (linkParent never replaces an inferred link with another inferred one).
@@ -682,10 +693,18 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     }
     if (ts > s.lastActivityAt) (s.lastActivityAt = ts), changed.add(s.id);
 
-    if (ev.cwd && s.cwd !== ev.cwd) {
-      s.cwd = ev.cwd;
-      s.project = baseName(ev.cwd) || s.project;
-      changed.add(s.id);
+    if (ev.cwd) {
+      // Shown cwd = the newest event's; the start cwd (earliest event's) is what spawn adoption compares, so
+      // neither depends on the order a session's events arrive in.
+      if (validTs && ts < (m.startCwdTs ?? Infinity)) (m.startCwd = ev.cwd), (m.startCwdTs = ts);
+      if (!validTs || ts >= (m.cwdTs ?? -Infinity)) {
+        if (validTs) m.cwdTs = ts;
+        if (s.cwd !== ev.cwd) {
+          s.cwd = ev.cwd;
+          s.project = baseName(ev.cwd) || s.project;
+          changed.add(s.id);
+        }
+      }
     }
     linkParent(s, ev, changed);
     if (setModel(s, m, ev)) changed.add(s.id);
@@ -801,7 +820,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         if (spawnKeys.size > SPAWN_KEYS_MAX) spawnKeys.delete(spawnKeys.values().next().value);
         let list = spawns.get(h);
         if (!list) spawns.set(h, (list = []));
-        list.push({ key, ts, parentId: s.id });
+        list.push({ key, ts, parentId: s.id, ...(ev.cwd ? { cwd: ev.cwd } : {}) });
         if (list.length > SPAWN_MAX) list.splice(0, list.length - SPAWN_MAX); // oldest hints go first (their links stay)
         changed.adopt.add(h);
         break;
