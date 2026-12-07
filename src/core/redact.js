@@ -35,7 +35,8 @@ const SECRET_PATTERNS = [
   /\bhf_[A-Za-z]{30,}/g,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g,
-  /\b[0-9a-fA-F]{32,}\b/g,
+  // Alphanumeric bounds, not \b: '_' is a word character, so tok_<64 hex> / dop_v1_<hex> had no \b before the hex.
+  /(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])/g,
 ];
 const BASE64_RUN = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
 
@@ -49,7 +50,7 @@ function scrubBase64(s) {
 }
 
 /*
- * HTTP auth schemes: "Bearer <tok>" / "Basic <b64>". The label is kept ("Authorization: Bearer [redacted]").
+ * HTTP auth schemes: "Bearer <tok>" / "Basic <b64>" (and, in a header context only, Token/ApiKey/Api-Key/Key/Bot). The label is kept ("Authorization: Bearer [redacted]").
  *  - In a header context (right after an auth header name, "Authorization: ", or a curl-style `-H "`), any
  *    credential is scrubbed, whatever its case or shape.
  *  - Elsewhere the scheme word must be capitalised (Bearer/Basic) and the credential clearly token-shaped:
@@ -57,7 +58,7 @@ function scrubBase64(s) {
  *    "basic 404 handling", "Basic 2.0 notes", "Basic authentication is required" stays readable.
  *  Trade-off: a short unpadded credential outside a header context ("Bearer abc123") is not caught.
  */
-const AUTH_SCHEME = /\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{1,4096}=*)(?![A-Za-z0-9._~+/=-])/gi;
+const AUTH_SCHEME = /\b(Bearer|Basic|Token|ApiKey|Api-Key|Key|Bot)(\s+)([A-Za-z0-9._~+/-]{1,4096}=*)(?![A-Za-z0-9._~+/=-])/gi;
 const HEADER_BEFORE = /(?:authorization["']?[ \t]*[:=]|(?:^|[\s"'])(?:-H|--header))[ \t]*["']?$/i;
 const tokenShaped = (v) => (v.length >= 16 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) && /[A-Za-z0-9]{12}/.test(v)) || /^[A-Za-z0-9+/]{8,}={1,2}$/.test(v);
 

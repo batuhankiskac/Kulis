@@ -270,6 +270,17 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   let ready = false;
   /** In-memory log of Claude official readings (cached + live) for planning pace; never persisted. */
   const claudeLog = [];
+  /*
+   * Newest wins, but a stamp from the future (clock ran ahead, then was corrected) must not pin a reading until
+   * real time catches up: a current reading stamped more than a minute ahead loses to any non-future one, and a
+   * future-stamped candidate never replaces a non-future current reading.
+   */
+  const future = (t) => t > now() + 60_000;
+  const replaces = (next, cur, orEqual) => {
+    if (num(cur) === null) return true;
+    if (future(cur)) return !future(next) || (orEqual ? next >= cur : next > cur);
+    return !future(next) && (orEqual ? next >= cur : next > cur);
+  };
 
   // ---- persisted state (validated: it is our own file but still untrusted input) ----
   const st = { claude: { samples: { five_hour: [], seven_day: [] }, reading: null, tier: null, calibrated: [], rejected: null }, codex: { reading: null, recent: [] } };
@@ -351,7 +362,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
       if (rec.length > 200) rec.splice(0, rec.length - 200);
     }
     // Newest wins; an equal ts is the same moment seen twice (rollout re-read, live vs rollout): keep the first.
-    if (!st.codex.reading || reading.ts > st.codex.reading.ts) {
+    if (!st.codex.reading || replaces(reading.ts, st.codex.reading.ts, false)) {
       st.codex.reading = reading;
       return true;
     }
@@ -385,7 +396,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
       if (!Object.keys(windows).length) return false;
       syncClaudeAccount();
       const cur = st.claude.reading;
-      if (cur && atMs <= cur.fetchedAtMs) return false;
+      if (cur && !replaces(atMs, cur.fetchedAtMs, false)) return false;
       // The live endpoint has no per-surface breakdown: keep the last known Claude Code share of the weekly limit.
       const localShare = num(cur?.localShare) ?? 1;
       st.claude.reading = { fetchedAtMs: atMs, windows, localShare, origin: 'live' };
@@ -531,7 +542,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   function syncClaudeAccount() {
     const acct = (() => { try { return readClaudeAccount(); } catch { return null; } })();
     if (acct?.tier) st.claude.tier = acct.tier;
-    if (acct?.reading && (!st.claude.reading || acct.reading.fetchedAtMs >= st.claude.reading.fetchedAtMs)) st.claude.reading = acct.reading;
+    if (acct?.reading && (!st.claude.reading || replaces(acct.reading.fetchedAtMs, st.claude.reading.fetchedAtMs, true))) st.claude.reading = acct.reading;
     return acct;
   }
 
@@ -594,7 +605,9 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
         suspect = true;
       }
       if (usedPct !== null) {
-        usedPct = r1(Math.min(100, Math.max(0, usedPct)));
+        const raw = Math.min(100, Math.max(0, usedPct));
+        // 99.96 must not round to a "full" 100 (and a projection of full now): only a real 100 reads as full.
+        usedPct = raw < 100 ? Math.min(99.9, r1(raw)) : 100;
         anyPct = true;
       }
       if (estimated) anyEstimated = true;
