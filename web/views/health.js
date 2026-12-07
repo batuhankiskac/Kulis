@@ -61,7 +61,8 @@ export function createHealthView(root) {
       top.append(el('h3', '', `Kulis ${health.version ?? ''}${health.demo ? ' · demo mode' : ''}`));
       const pr = Math.max(0, Math.min(1, health.progress ?? 1));
       if (pr < 1) { top.append(el('div', '', `Indexing history… ${Math.round(pr * 100)}%`)); const p = el('div', 'progress'); const i = el('i'); i.style.width = pr * 100 + '%'; p.append(i); top.append(p); }
-      else top.append(el('div', 'sub', `Index ready · up for ${fmtDuration(health.uptimeMs)} · ${health.showPaths ? 'showing full paths' : 'paths hidden (project names only)'}`));
+      // uptimeMs is as of the last health frame (only re-sent on a change): advance it by the time since then.
+      else top.append(el('div', 'sub', `Index ready · up for ${fmtDuration(health.uptimeMs + (Number.isFinite(health.receivedAt) ? Math.max(0, Date.now() - health.receivedAt) : 0))} · ${health.showPaths ? 'showing full paths' : 'paths hidden (project names only)'}`));
       body.append(top);
       if (health.history?.state === 'unusable') {
         const hc = el('div', 'card');

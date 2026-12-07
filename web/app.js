@@ -271,7 +271,7 @@ function connect() {
         // whole gap would count as growth inside one 30 s window.
         prevCost.clear(); samples.length = 0;
         state.sessions = new Map((d.snapshot?.sessions ?? []).map((s) => [s.id, s]));
-        state.health = d.snapshot?.health ?? state.health; learnHarnesses(state.health?.adapters);
+        state.health = d.snapshot?.health ?? state.health; if (d.snapshot?.health) state.health.receivedAt = Date.now(); learnHarnesses(state.health?.adapters);
         state.demo = !!d.snapshot?.demo;
         document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
         stage.setSessions(state.sessions, { reset: true }); score.setSessions(state.sessions);
@@ -287,7 +287,7 @@ function connect() {
         break;
       }
       case 'stats': statsGen++; state.stats = d; break;
-      case 'health': state.health = d; learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') { refreshPricing(); refreshProviders(); } break;
+      case 'health': state.health = d; if (d && typeof d === 'object') d.receivedAt = Date.now(); learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') { refreshPricing(); refreshProviders(); } break;
       case 'limits': if (d && Array.isArray(d.providers)) { limitsGen++; state.limits = d; state.limitsLoaded = true; } break;
       // Every frame is an unnamed SSE message with its type inside; the Brain view refetches on its own.
       case 'vault': views.brain.onVaultEvent(d); return;

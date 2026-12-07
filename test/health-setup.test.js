@@ -133,3 +133,10 @@ test('AC13 real mode over an empty fake home: /api/setup returns the seven rows 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('R34-01 uptime advances between health frames (uptimeMs is as of when the frame arrived)', () => {
+  const root = new Node_('section');
+  const view = createHealthView(root);
+  view.update({ health: { adapters: [], uptimeMs: 2000, progress: 1, receivedAt: Date.now() - 3 * 3600_000 }, pricing: null, providers: null, status: null });
+  assert.match(root.textContent, /up for 3h/);
+});
