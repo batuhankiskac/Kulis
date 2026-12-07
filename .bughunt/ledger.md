@@ -241,6 +241,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R35-01 | src/adapters/omp.js discover | STATE | nested session id used only the last file name below the parent | <id>/0-Task.jsonl and <id>/0-Task/0-Task.jsonl -> merged into one session | fixed (id keeps the path below the parent dir) | test/bughunt-r25.test.js |
 | R35-02 | src/adapters/omp.js fork header | STATE | forked omp file would count copied entries again; header parentSession passed as a path | needs omp to copy parent entries on fork like pi | rejected (format unverified for omp; pi handled in R27-04/R30-04/R31-02) | - |
 | R35-03 | src/adapters/claude.js user records | CONTRACT | a user record with tool_result AND plain text takes the prompt path | interrupt marker in the same record as the rejected tool_result | rejected (Claude Code writes the interrupt marker as its own record) | - |
+| R36-01 | bin/kulis.js --port | BND | numArg accepted fractional and >65535 ports | `--port 99999` -> raw Node error, exit 1 instead of a flag error | fixed (whole number 0..65535, exit 2) | test/bughunt-r25.test.js |
+| R36-02 | src/app.js applyUsageEvent (incomplete R33-01) | STATE | stale check compared the raw ts with the store's clamped ts | clock >10 min ahead: far-future snapshot dropped by the store but applied to cost/stats | fixed (compare store.clampTs(ev.ts)) | test/bughunt-r33-app.test.js |
+| R36-03 | src/core/vault.js starved re-parse (edge of R34-02) | PERF | fit estimate from byte size, but the NFC body can be longer | note of U+1D160 chars near the budget edge -> re-read on every build | fixed (starved entry stores the length it needs) | test/bughunt-r25.test.js |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -288,3 +291,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 33 | 6 | 1 | 1 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); regression review of round 32 NONE (md pairing fuzzed equal to the old scan); low yield but 0 rejected, so not 'mostly false positives' |
 | 34 | 7 | 3 | 2 | 1 | 0 | 2 reviewers (sonnet); limits/health/stats/sessions views, vault state; low yield, 1 of 3 rejected: not 'mostly false positives' |
 | 35 | 2 | 3 | 1 | 2 | 0 | 2 reviewers (sonnet); claude + omp adapters; LOW-YIELD round 1 of 2 (1 confirmed, 0 critical, 2 of 3 rejected) |
+| 36 | 5 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); cli/demo/config + regression review; 3 confirmed (all low), so NOT low-yield: the count restarts |

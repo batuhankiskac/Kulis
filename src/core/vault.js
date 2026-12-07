@@ -621,7 +621,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     }
     const cached = parsed.get(rel);
     // A note that missed the search budget is parsed again once room has been freed (deleted/shrunk notes).
-    const starvedFits = cached?.starved && textChars + Math.min(st.size, SEARCH_NOTE_CHARS) * 2 <= SEARCH_BUDGET_CHARS;
+    const starvedFits = cached?.starved && textChars + cached.starved * 2 <= SEARCH_BUDGET_CHARS; // starved = the body length it needs
     if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.abs === f.abs && !cached.retry && !starvedFits) return cached;
     if (cached) dropParsed(rel);
     const entry = { abs: f.abs, size: st.size, mtimeMs: st.mtimeMs, birthMs: st.birthtimeMs, title: stripNoteExt(baseOf(rel)), links: [], aliases: [], private: true, text: null, fold: null }; // fail closed until privacy is determined
@@ -645,7 +645,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
           entry.text = body;
           entry.fold = foldText(body);
           textChars += body.length * 2;
-        } else entry.starved = true;
+        } else entry.starved = Math.max(1, body.length);
       } catch {
         /* unreadable or escaping note: keep a bare entry */
       }

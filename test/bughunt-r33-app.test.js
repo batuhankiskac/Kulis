@@ -30,3 +30,26 @@ test('R33-01 stats keep the newest snapshot of a message when an older one is re
     await cleanup();
   }
 });
+
+test('R36-02 a far-future replay the store clamps and drops does not reprice the session', async () => {
+  const S = 'bbbbbbbb-1111-2222-3333-444444444444';
+  const now = Date.now();
+  const iso = (o) => new Date(now + o).toISOString();
+  const mk = (t, out, u) => JSON.stringify({ type: 'assistant', sessionId: S, uuid: u, timestamp: iso(t), cwd: '/work/demo', message: { id: 'm2', model: 'claude-sonnet-4-5', usage: { input_tokens: 1000, output_tokens: out }, content: [{ type: 'text', text: 'x' }] } });
+  const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-work-demo/${S}.jsonl`]: [] } } });
+  const f = join(home, `.claude/projects/-work-demo/${S}.jsonl`);
+  writeFileSync(f, `${mk(5 * 60000, 500, 'a')}\n`);
+  const app = await startApp({ home, port: 0, notify: false });
+  try {
+    const cost = async () => JSON.parse(await get(app.port, '/api/snapshot')).sessions.find((x) => x.id === S)?.cost?.apiEquivalentUsd;
+    for (let i = 0; i < 40 && !(await cost()); i++) await new Promise((r) => setTimeout(r, 100));
+    const before = await cost();
+    assert.ok(before > 0);
+    writeFileSync(f, `${mk(5 * 60000, 500, 'a')}\n${mk(20 * 60000, 100, 'b')}\n`);
+    await new Promise((r) => setTimeout(r, 3500));
+    assert.equal(await cost(), before);
+  } finally {
+    await app.close();
+    await cleanup();
+  }
+});

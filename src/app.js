@@ -637,7 +637,8 @@ export async function startApp(opts = {}) {
     if (owner && owner !== ev.sessionId) return;
     // The store drops a stale replay (an older snapshot of the same message): so must cost, stats and limits.
     const keptTs = ev.key ? store.usageTs?.(ev.key) : null;
-    if (Number.isFinite(keptTs) && Number.isFinite(ev.ts) && ev.ts < keptTs) return;
+    // Compared as the store saw it: a far-future stamp is clamped there before its own stale check.
+    if (Number.isFinite(keptTs) && Number.isFinite(ev.ts) && (store.clampTs?.(ev.ts) ?? ev.ts) < keptTs) return;
     const s = store.get(ev.sessionId);
     const model = ev.model ?? s?.model ?? null;
     const provider = ev.provider ?? s?.provider ?? null;

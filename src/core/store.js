@@ -465,6 +465,8 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
   const usageOwner = (key) => usages.get(key)?.sessionId ?? null;
   /** Time of the record the store kept for a usage key (a replay older than it was dropped). */
   const usageTs = (key) => usages.get(key)?.ts ?? null;
+  /** An event time as applyOne stores it (far-future stamps clamped to now). */
+  const clampTs = (t) => (t > now() + MAX_SKEW_MS ? now() : t);
 
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
@@ -1147,6 +1149,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     usageRecords,
     usageOwner,
     usageTs,
+    clampTs,
     perfOf,
     onChange(fn) {
       listeners.add(fn);

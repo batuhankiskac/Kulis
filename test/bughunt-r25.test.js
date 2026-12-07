@@ -375,3 +375,27 @@ test('R36-01 kulis --port outside 0..65535 or fractional is a flag error (exit 2
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('R36-03 vault: a starved note whose body grows under NFC is not re-read on every build', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createVault, realFsSubset, SEARCH_BUDGET_CHARS, SEARCH_NOTE_CHARS } = await import('../src/core/vault.js');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'v36-'));
+  try {
+    const full = 'a'.repeat(SEARCH_NOTE_CHARS);
+    const nFull = Math.floor(SEARCH_BUDGET_CHARS / (2 * SEARCH_NOTE_CHARS)) - 1;
+    for (let i = 0; i < nFull; i++) fs.writeFileSync(path.join(d, `a${String(i).padStart(2, '0')}.md`), full);
+    fs.writeFileSync(path.join(d, 'b.md'), 'a'.repeat((2 * SEARCH_NOTE_CHARS - 10000) / 2));
+    let opens = 0;
+    const wfs = { ...realFsSubset, open: (p, ...a) => { if (String(p).endsWith('z.md')) opens++; return realFsSubset.open(p, ...a); } };
+    const v = createVault({ root: d, fs: wfs });
+    await v.search('a', { limit: 5 });
+    fs.writeFileSync(path.join(d, 'z.md'), '\u{1D160}'.repeat(1000));
+    v.invalidate('rescan');
+    await v.search('a', { limit: 5 });
+    const first = opens;
+    for (let k = 0; k < 3; k++) { v.invalidate('rescan'); await v.search('a', { limit: 5 }); }
+    assert.equal(opens, first);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
