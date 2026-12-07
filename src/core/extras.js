@@ -110,7 +110,8 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
       if (cr !== null) e.cacheRead = cr * 1e6;
       out.set(normId(m.id), e);
     }
-    return out;
+    // An empty or unusable catalog (schema change, bad response) is a failure: keep the old prices, back off.
+    return out.size ? out : null;
   }
 
   async function doRefresh() {

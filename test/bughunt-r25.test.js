@@ -196,3 +196,19 @@ test('R28-01 timeline: an unstarted pending tool (started:false) does not put th
     if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document;
   }
 });
+
+import { createOpenRouterPrices } from '../src/core/extras.js';
+
+test('R29-01 an OpenRouter catalog with no usable entries does not wipe the cached prices', async () => {
+  let t = 1e12;
+  let resp = { ok: true, json: { data: [{ id: 'anthropic/claude-x', pricing: { prompt: '0.000001', completion: '0.000002' } }] } };
+  const p = createOpenRouterPrices({ fetchJson: async () => resp, now: () => t });
+  await p.refresh();
+  assert.ok(p.lookup('claude-x', 'claude'));
+  for (const bad of [{ data: [] }, { data: [{ id: 'anthropic/claude-x', pricing: { prompt: { a: 1 }, completion: 2 } }] }]) {
+    t += 25 * 3600e3;
+    resp = { ok: true, json: bad };
+    await p.refresh();
+    assert.ok(p.lookup('claude-x', 'claude'), JSON.stringify(bad));
+  }
+});
