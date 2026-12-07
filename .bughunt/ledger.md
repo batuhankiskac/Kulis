@@ -219,6 +219,13 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R29-01 | src/core/extras.js parse | STATE | a 200 catalog with zero usable entries counted as success | OpenRouter returns data:[] or a changed pricing schema -> every fallback price wiped for a day, status ok | fixed (empty catalog is a failure: keep prices, back off) | test/bughunt-r25.test.js |
 | R29-02 | web/app.js refreshStats/refreshLimits | CONC | fetch answers applied without checking for a newer SSE frame | SSE stats/limits frame lands while the fetch is in flight -> older numbers shown until the next change | fixed (generation check) | test/bughunt-r25.test.js |
 | R29-03 | src/adapters/agy.js steps cursor | STATE | a response step with a terminal status other than 3 would block later steps | no such status seen in real data | rejected (speculative format) | - |
+| R30-01 | native/KulisWindow.swift start/terminationHandler | CONC/RES | a second start() while probing spawned a second server; any child's exit cleared state | Dock click within ~1 s of launch -> two servers, loser's exit shows "server stopped", winner untracked and left running after Quit | fixed (starting flag; only the tracked child's exit counts) | test/bughunt-r25.test.js (source) |
+| R30-02 | src/core/redact.js AUTH_SCHEME (regression of R25-04) | SEC | case-insensitive Token/Key/Bot consumed the next word outside headers | "the token Bearer <tok>" -> token no longer redacted | fixed (other schemes only after "Authorization:") | test/bughunt-r25.test.js |
+| R30-03 | src/core/redact.js HEADER_BEFORE + R25-04 | CONTRACT | `-H` header context plus token/key/bot scheme words | `grep -H token src/x.js` -> path redacted | fixed (same change) | test/bughunt-r25.test.js |
+| R30-04 | src/adapters/pi.js (incomplete R27-04) | STATE | copies re-keyed to the direct parent only | fork of a fork -> grandparent's usage counted twice | fixed (usage key = entry id + time, shared by every copy) | test/bughunt-r25.test.js |
+| R30-05 | native/KulisWindow.swift didFailProvisionalNavigation | RES | retry every 0.5 s with no backoff while a load keeps failing | server alive but not answering -> 2 Hz reloads until it recovers | deferred (localhost only, stops on recovery) | - |
+| R30-06 | native/KulisWindow.swift | STATE | child that never prints its URL leaves "Raising the curtain" forever | needs a server that starts but never logs its address | rejected (speculative) | - |
+| R30-07 | src/adapters/cline.js ui_messages | CONTRACT | `deleted_api_reqs` summaries ignored | checkpoint restore -> removed requests' usage missing on a cold read | deferred (emitting it double counts live-tailed sessions, whose original records the store keeps) | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -260,3 +267,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 27 | 12 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); adapters (amp/qwen/pi/droid/kilo/roo), 4 web views, auth fix adversarial |
 | 28 | 9 | 4 | 1 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); server SEC NONE; 1 deferred, so rejected = exactly half: not 'mostly false positives' |
 | 29 | 9 | 3 | 2 | 1 | 0 | 3 reviewers (sonnet); goose/gemini/copilot/codex/agy, web shell, extras/insights; first low-yield round (2 confirmed, 0 critical) but only 1 of 3 rejected, so not 'mostly false positives' |
+| 30 | 13 | 7 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); 3 of 4 confirmed were gaps in this session's own round-25/27 fixes (regression review pays) |

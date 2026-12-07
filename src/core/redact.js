@@ -50,7 +50,8 @@ function scrubBase64(s) {
 }
 
 /*
- * HTTP auth schemes: "Bearer <tok>" / "Basic <b64>" (and, in a header context only, Token/ApiKey/Api-Key/Key/Bot). The label is kept ("Authorization: Bearer [redacted]").
+ * HTTP auth schemes: "Bearer <tok>" / "Basic <b64>". Other schemes (Token/ApiKey/Api-Key/Key/Bot) only right after "Authorization:" (HEADER_AUTH):
+ *    as general words they would swallow a following "Bearer <tok>" and match `grep -H token <path>`. The label is kept ("Authorization: Bearer [redacted]").
  *  - In a header context (right after an auth header name, "Authorization: ", or a curl-style `-H "`), any
  *    credential is scrubbed, whatever its case or shape.
  *  - Elsewhere the scheme word must be capitalised (Bearer/Basic) and the credential clearly token-shaped:
@@ -58,11 +59,14 @@ function scrubBase64(s) {
  *    "basic 404 handling", "Basic 2.0 notes", "Basic authentication is required" stays readable.
  *  Trade-off: a short unpadded credential outside a header context ("Bearer abc123") is not caught.
  */
-const AUTH_SCHEME = /\b(Bearer|Basic|Token|ApiKey|Api-Key|Key|Bot)(\s+)([A-Za-z0-9._~+/-]{1,4096}=*)(?![A-Za-z0-9._~+/=-])/gi;
+const AUTH_SCHEME = /\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{1,4096}=*)(?![A-Za-z0-9._~+/=-])/gi;
 const HEADER_BEFORE = /(?:authorization["']?[ \t]*[:=]|(?:^|[\s"'])(?:-H|--header))[ \t]*["']?$/i;
 const tokenShaped = (v) => (v.length >= 16 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) && /[A-Za-z0-9]{12}/.test(v)) || /^[A-Za-z0-9+/]{8,}={1,2}$/.test(v);
 
+const HEADER_AUTH = /(authorization["']?[ \t]*[:=][ \t]*["']?)(Token|ApiKey|Api-Key|Key|Bot)([ \t]+)[A-Za-z0-9._~+/-]{1,4096}=*/gi;
+
 function scrubAuthSchemes(s) {
+  s = s.replace(HEADER_AUTH, (m, pre, label, ws) => `${pre}${label}${ws}[redacted]`);
   return s.replace(AUTH_SCHEME, (m, label, ws, cred, off) => {
     const header = HEADER_BEFORE.test(s.slice(Math.max(0, off - 40), off));
     if (!header && (!/^B(?:earer|asic)$/.test(label) || !tokenShaped(cred))) return m;

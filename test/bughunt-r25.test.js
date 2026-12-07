@@ -170,9 +170,24 @@ test('R27-04 a pi fork copies the parent entries: their usage counts once, owned
   for (const order of [[...eo, ...ef], [...ef, ...eo]]) {
     const st = createStore({ now: () => Date.parse('2026-01-02T00:00:00Z') });
     st.apply(order);
-    assert.equal(st.usageOwner('pi:ORIG:msg:a1'), 'ORIG');
-    assert.equal(st.usageOwner('pi:FORK:msg:b1'), 'FORK');
+    const k = (id, iso) => `pi:msg:${id}@${Date.parse(iso)}`;
+    assert.equal(st.usageOwner(k('a1', '2026-01-01T00:01:00Z')), 'ORIG');
+    assert.equal(st.usageOwner(k('b1', '2026-01-01T05:01:00Z')), 'FORK');
   }
+  // R30-03: a fork of the fork copies the copies; they still share the original's key.
+  const fork2 = [{ obj: { type: 'session', id: 'F2', timestamp: '2026-01-01T09:00:00Z', cwd: '/p', parentSession: '/x/2026_FORK.jsonl' }, offset: 0 }, mk('a1', '2026-01-01T00:01:00Z', 1), mk('b1', '2026-01-01T05:01:00Z', 2), mk('c1', '2026-01-01T09:01:00Z', 3)];
+  const e2 = pi.parse({ path: '/x/g.jsonl', kind: 'jsonl', sessionHint: 'F2' }, fork2, { fileState: {}, now: 0 });
+  const all = new Set([...eo, ...ef, ...e2].filter((e) => e.type === 'usage').map((e) => e.key));
+  assert.equal(all.size, 4, [...all].join(','));
+});
+
+test('R30-02 redact: other auth scheme words outside a header neither hide a Bearer token nor eat grep paths', () => {
+  const r = createRedactor({});
+  const tok = ['abc123def456', 'ghi789jkl'].join(''); // split: the repo guard flags literal bearer tokens
+  assert.equal(r.str(`send the token Bearer ${tok}`), 'send the token Bearer [redacted]');
+  assert.equal(r.str('the key Basic dXNlcjpwYXNzd29yZA== works'), 'the key Basic [redacted] works');
+  assert.equal(r.str('grep -H token src/auth/session.js'), 'grep -H token src/auth/session.js');
+  assert.equal(r.str('curl -H "Authorization: Token abcdef0123456789xyz"'), 'curl -H "Authorization: Token [redacted]"');
 });
 
 test('R28-01 timeline: an unstarted pending tool (started:false) does not put the axis at 1970', async () => {
