@@ -263,7 +263,7 @@ export function extractLinks(body) {
     let t = m[2].split('|')[0].split('#')[0].split('^')[0].replace(/\\$/, '').trim();
     if (t) out.push({ target: nfc(t), kind: m[1] ? 'embed' : 'wiki' });
   }
-  for (const m of text.matchAll(/!?\[[^[\]\n]{0,1000}\]\((<[^>\n]{1,2000}>|[^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\)/g)) {
+  for (const m of text.matchAll(/!?\[[^[\]\n]{0,1000}\]\((<[^<>\n]{1,2000}>|[^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\)/g)) {
     let href = m[1];
     if (href[0] === '<') href = href.slice(1, -1);
     if (!href || href[0] === '#' || href.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
@@ -315,7 +315,26 @@ export function buildCatalog(input) {
     const entries = extraAliases instanceof Map ? [...extraAliases] : Object.entries(extraAliases);
     for (const [a, rel] of entries) if (typeof rel === 'string') addAlias(a, nfc(rel));
   }
-  return { __catalog: true, paths, byKey, aliases };
+  return { __catalog: true, paths, byKey, aliases, suffix: new Map() };
+}
+
+/** Map of 'last k path segments' (lowercase, no note extension) -> first rel in candidate order. Built lazily. */
+function suffixIndex(cat, k) {
+  if (!cat.suffix) cat.suffix = new Map();
+  let idx = cat.suffix.get(k);
+  if (!idx) {
+    idx = new Map();
+    for (const list of cat.byKey.values()) {
+      for (const rel of list) {
+        const segs = stripNoteExt(rel).toLowerCase().split('/');
+        if (segs.length < k) continue;
+        const s = segs.slice(-k).join('/');
+        if (!idx.has(s)) idx.set(s, rel);
+      }
+    }
+    cat.suffix.set(k, idx);
+  }
+  return idx;
 }
 
 /**
@@ -343,8 +362,10 @@ export function resolveLink(target, fromRel, catalog, kind = 'wiki') {
   const cands = cat.byKey.get(key);
   if (cands && cands.length) {
     if (!t.includes('/')) return cands[0];
-    const tail = '/' + nfc(stripNoteExt(t)).toLowerCase();
-    const hit = cands.find((c) => ('/' + stripNoteExt(c).toLowerCase()).endsWith(tail));
+    // Same as the first candidate whose path ends with '/' + t, through a per-catalog index of the last k
+    // segments: a scan of every same-basename note per link was O(links x notes) (46 s at 20k index.md files).
+    const segs = nfc(stripNoteExt(t)).toLowerCase().split('/');
+    const hit = suffixIndex(cat, segs.length).get(segs.join('/'));
     if (hit) return hit;
   }
   return cat.aliases.get(t.toLowerCase()) ?? null;

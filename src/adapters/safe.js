@@ -75,7 +75,7 @@ export function isDeniedPath(p) {
 const EXACT_ID_ALLOWED = new Set(['claude-credentials', 'codex-auth']);
 /** Size caps for project-git reads: a `.git` pointer file / a HEAD file are tiny. */
 const GIT_FILE_MAX = 4096;
-const WORKTREE_NAME = /^[A-Za-z0-9._-]{1,128}$/;
+const WORKTREE_NAME = /^[A-Za-z0-9._+@,=-]{1,128}$/; // git keeps + @ , = in worktree names
 
 /** True for <dir>/.git, <dir>/.git/HEAD and <dir>/.git/worktrees/<name>/HEAD (absolute, lexical). */
 function isProjectGitPath(p) {

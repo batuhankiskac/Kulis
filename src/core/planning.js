@@ -158,8 +158,11 @@ export function createLimitAlerts({ alert = () => null, now = Date.now, state = 
           const crossed = ALERT_LEVELS.filter((l) => used >= l && !inst.fired.includes(l));
           if (crossed.length) {
             const top = crossed[crossed.length - 1];
+            // Build the text before recording the levels: an odd resetsAt (out of Date range) must not mark them
+            // fired without an alert.
+            const resetText = fin(w.resetsAt) !== null && Number.isFinite(new Date(reset).getTime()) ? `; resets ${new Date(reset).toISOString().slice(0, 16).replace('T', ' ')} UTC` : '';
+            const body = `${label} is ${estimated ? 'about ' : ''}${Math.round(used)}% used${estimated ? ' (estimated)' : ''}${resetText}.`;
             inst.fired.push(...crossed);
-            const body = `${label} is ${estimated ? 'about ' : ''}${Math.round(used)}% used${estimated ? ' (estimated)' : ''}${fin(w.resetsAt) !== null ? `; resets ${new Date(reset).toISOString().slice(0, 16).replace('T', ' ')} UTC` : ''}.`;
             fire(`limit:${k}:${top}`, `${label} at ${top}%${estimated ? ' (estimated)' : ''}`, body);
           }
         } catch { /* one odd window must not stop the others */ }

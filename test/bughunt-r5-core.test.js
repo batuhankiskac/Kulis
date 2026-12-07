@@ -404,3 +404,60 @@ test('R10-06 limits: usage older than the keep window is not appended to a cache
   const B = mk(); B.addUsage(old); B.markReady();
   assert.deepEqual(A.compute(T), B.compute(T));
 });
+
+test('R11-01 vault links: a pathed link over many same-basename notes resolves through an index (no O(links x notes) scan)', async () => {
+  const { resolveLink, buildCatalog } = await import('../src/core/vault.js');
+  const paths = []; for (let i = 0; i < 20000; i++) paths.push(`d${i}/index.md`);
+  paths.push('a/B/Index.md');
+  const cat = buildCatalog(paths);
+  const t0 = performance.now();
+  for (let i = 0; i < 2000; i++) assert.equal(resolveLink('zz/index', 'x.md', cat), null);
+  assert.ok(performance.now() - t0 < 1000, `${Math.round(performance.now() - t0)} ms`);
+  assert.equal(resolveLink('b/index', 'x.md', cat), 'a/B/Index.md');
+  assert.equal(resolveLink('d7/index', 'x.md', cat), 'd7/index.md');
+  assert.equal(resolveLink('d7/index.md', 'x.md', cat), 'd7/index.md');
+});
+
+test('R11-02 vault links: unterminated [x](< runs are linear', async () => {
+  const { extractLinks } = await import('../src/core/vault.js');
+  const t0 = performance.now();
+  extractLinks('[a](<'.repeat(200000));
+  extractLinks('![](<'.repeat(200000));
+  assert.ok(performance.now() - t0 < 400, `${Math.round(performance.now() - t0)} ms`);
+  assert.deepEqual(extractLinks('see [n](<my note.md>) and [m](other.md)').map((l) => l.target), ['my note.md', 'other.md']);
+});
+
+test('R11-03 limit alerts: an out-of-range resetsAt still alerts (levels not marked fired without one)', async () => {
+  const { createLimitAlerts } = await import('../src/core/planning.js');
+  const got = [];
+  const a = createLimitAlerts({ alert: (k, t) => got.push(t), now: () => 1e12 });
+  const pay = { providers: [{ id: 'claude', label: 'Claude', windows: [{ id: '5h', label: '5h', usedPct: 96, resetsAt: 1.7e12 + 1e22 }] }] };
+  a.observe(pay);
+  assert.equal(got.length, 1);
+});
+
+test('R11-04 pricing: dated o3 ids are priced like o3; distilled R1 is not priced as full R1', () => {
+  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  assert.equal(matchModel(table, 'o3-2025-04-16', 'openai')?.inputPerM, 2);
+  assert.equal(matchModel(table, 'openai/o3-2025-04-16')?.inputPerM, 2);
+  assert.notEqual(matchModel(table, 'o3-mini', 'openai')?.inputPerM, 2);
+  assert.equal(matchModel(table, 'o3-pro-2025-06-10', 'openai')?.inputPerM, 20);
+  assert.notEqual(matchModel(table, 'deepseek-r1-distill-llama-70b')?.inputPerM, 0.5);
+  assert.equal(matchModel(table, 'deepseek/deepseek-r1-0528')?.inputPerM, 0.5);
+});
+
+test('R11-05 project: a worktree named with + or @ (kept by git) still resolves its branch', async () => {
+  const { createProjectResolver } = await import('../src/core/project.js');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r11wt-'));
+  try {
+    const gd = path.join(base, 'repo', '.git');
+    fs.mkdirSync(path.join(gd, 'worktrees', 'wt+x@1'), { recursive: true });
+    fs.writeFileSync(path.join(gd, 'HEAD'), 'ref: refs/heads/main\n');
+    fs.writeFileSync(path.join(gd, 'worktrees', 'wt+x@1', 'HEAD'), 'ref: refs/heads/f3\n');
+    fs.mkdirSync(path.join(base, 'wt+x@1'));
+    fs.writeFileSync(path.join(base, 'wt+x@1', '.git'), `gitdir: ${path.join(gd, 'worktrees', 'wt+x@1')}\n`);
+    const r = createProjectResolver({ env: { home: os.homedir() } });
+    const p = r.resolveProject(path.join(base, 'wt+x@1'));
+    assert.equal(r.resolveBranch(p.root), 'f3');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
