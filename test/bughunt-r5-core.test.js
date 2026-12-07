@@ -623,3 +623,38 @@ test('R14-08 every percent display goes through roundPct (no real value shown as
   for (const p of ['web/app.js', 'web/views/sessions.js']) assert.doesNotMatch(src(p), /\$\{Math\.round\([\w.]*pct\)\}%/i, p);
   assert.doesNotMatch(src('native/KulisWindow.swift').replace(/func pctText.*/, ''), /Int\([\w$]+\.rounded\(\)\)\)%/, 'menu bar');
 });
+
+test('R20-01 spawn adoption does not depend on the order child sessions are read in', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const T0 = 1_700_000_000_000;
+  const sp = (ts, k) => ({ type: 'spawn', sessionId: 'P', harness: 'claude', ts, key: k, spawn: { harness: 'omp' }, cwd: '/w' });
+  const ses = (id, ts) => ({ type: 'message', sessionId: id, harness: 'omp', ts, text: 'go', key: id + ts, cwd: '/w' });
+  for (const order of [['Y', 'X'], ['X', 'Y']]) {
+    const st = createStore({ now: () => T0 + 60000 });
+    st.apply([sp(T0, 's1'), sp(T0 + 4000, 's2')]);
+    for (const id of order) st.apply([id === 'X' ? ses('X', T0 + 5000) : ses('Y', T0 + 1000)]);
+    assert.equal(st.get('X').parentId, 'P', order.join());
+    assert.equal(st.get('Y').parentId, 'P', order.join());
+    assert.deepEqual([...st.get('P').children].sort(), ['X', 'Y']);
+  }
+  for (const order of [['Y', 'X'], ['X', 'Y']]) {
+    const st = createStore({ now: () => T0 + 60000 });
+    st.apply([sp(T0, 's1')]);
+    for (const id of order) st.apply([id === 'X' ? ses('X', T0 + 5000) : ses('Y', T0 + 1000)]);
+    assert.equal(st.get('Y').parentId, 'P', 'earliest-started candidate wins: ' + order.join());
+    assert.equal(st.get('X').parentId, null, order.join());
+    assert.deepEqual(st.get('P').children, ['Y']);
+  }
+});
+
+test('R20-02 results for calls never seen pending do not grow the resolved-call set without bound', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const src = (await import('node:fs')).readFileSync(new URL('../src/core/store.js', import.meta.url), 'utf8');
+  const max = Number(/const DONE_CALLS_MAX = ([\d_]+)/.exec(src)[1].replace(/_/g, ''));
+  const st = createStore({ now: () => 1_700_000_100_000 });
+  const evs = [];
+  for (let i = 0; i < max + 50; i++) evs.push({ type: 'tool', sessionId: 'A', harness: 'claude', ts: 1_700_000_000_000 + i, key: 'A:r' + i, callId: 'c' + i, toolResult: true, tool: { name: 'bash', result: true } });
+  st.apply(evs);
+  assert.ok(st.get('A'));
+  assert.match(src, /m\.doneCalls\.add\(callKey\);[^\n]*\n\s*if \(m\.doneCalls\.size > DONE_CALLS_MAX\)/);
+});

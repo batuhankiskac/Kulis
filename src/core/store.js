@@ -294,22 +294,34 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
   }
 
   /**
-   * Match open spawn hints with parentless sessions of the spawned harness (see header: spawn adoption).
+   * Match spawn hints with parentless sessions of the spawned harness (see header: spawn adoption).
    * Greedy in time order: each hint (oldest first) takes the earliest unclaimed candidate in its window, so
    * two `omp -p` calls a few seconds apart pair with the two omp sessions in the same order. Candidates are
    * collected once per harness and sorted, so a pass costs O(candidates log candidates + hints * window).
-   * A claimed hint leaves the list (its key stays in spawnKeys, so a replay cannot re-adopt).
+   * The result must not depend on the order sessions were read in (a cold scan reads the newest file first):
+   * a claimed hint keeps its claim (sp.child) and every pass re-matches the hints over the parentless sessions
+   * plus the children they claimed with an inferred link, moving a link when a better fit has appeared.
+   * A hint whose child got a definite parent, or whose child is gone, is spent and leaves the list.
    */
   function adopt(harnesses, changed) {
     for (const h of harnesses) {
       const list = spawns.get(h);
       if (!list || !list.length) continue;
+      const held = (sp) => {
+        const c = sp.child ? sessions.get(sp.child) : null;
+        return c && c.parentId === sp.parentId && c.inferredParent ? c : null;
+      };
+      for (let k = list.length - 1; k >= 0; k--) if (list[k].child && !held(list[k])) list.splice(k, 1);
       const cands = [];
-      for (const s of sessions.values()) if (s.harness === h && s.parentId === null && s.startedAt > 0) cands.push(s);
+      const claimed = new Set(list.filter((sp) => sp.child).map((sp) => sp.child));
+      for (const s of sessions.values()) {
+        if (s.harness === h && s.startedAt > 0 && (s.parentId === null || claimed.has(s.id))) cands.push(s);
+      }
       if (!cands.length) continue;
-      cands.sort((a, b) => a.startedAt - b.startedAt);
-      list.sort((a, b) => a.ts - b.ts);
+      cands.sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      list.sort((a, b) => a.ts - b.ts || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
       const taken = new Set();
+      const plan = new Array(list.length).fill(null);
       for (let k = 0; k < list.length; k++) {
         const sp = list[k];
         // first candidate with startedAt >= sp.ts - 2 s (binary search)
@@ -326,7 +338,9 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         let pick = null;
         for (let i = lo; i < cands.length && cands[i].startedAt <= sp.ts + conf.spawnWindowMs; i++) {
           const c = cands[i];
-          if (taken.has(c.id) || c.parentId !== null || c.id === sp.parentId || isAncestor(c.id, sp.parentId)) continue;
+          if (taken.has(c.id) || c.id === sp.parentId) continue;
+          if (c.parentId !== null && c.parentId !== sp.parentId && !claimed.has(c.id)) continue;
+          if (c.parentId === null && isAncestor(c.id, sp.parentId)) continue;
           if (!pick) pick = c;
           if (!spCwd || c.cwd === spCwd) {
             if (c.cwd === spCwd) pick = c;
@@ -335,9 +349,36 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         }
         if (pick) {
           taken.add(pick.id);
-          linkParent(pick, { parentSessionId: sp.parentId, inferredParent: true }, changed);
-          list.splice(k--, 1);
+          plan[k] = pick;
         }
+      }
+      // Detach claims that moved first (linkParent never replaces an inferred link with another inferred one).
+      for (let k = 0; k < list.length; k++) {
+        const old = held(list[k]);
+        if (old && plan[k] !== old && !taken.has(old.id)) {
+          detachChild(old.parentId, old.id, changed);
+          old.parentId = null;
+          old.inferredParent = false;
+          changed.add(old.id);
+        }
+      }
+      for (let k = 0; k < list.length; k++) {
+        const sp = list[k];
+        const pick = plan[k];
+        if (!pick) {
+          sp.child = undefined;
+          continue;
+        }
+        if (pick.parentId !== sp.parentId) {
+          if (pick.parentId !== null) {
+            // claimed by another hint before this pass: move it
+            detachChild(pick.parentId, pick.id, changed);
+            pick.parentId = null;
+            pick.inferredParent = false;
+          }
+          linkParent(pick, { parentSessionId: sp.parentId, inferredParent: true }, changed);
+        }
+        sp.child = pick.parentId === sp.parentId ? pick.id : undefined;
       }
     }
   }
@@ -690,7 +731,10 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         if (tgt && ts >= tgt[1].ts) tgt[1].started = true;
       } else if (callKey !== ANON) {
         if (m.pend.has(callKey) && ts >= m.pend.get(callKey).ts) resolve(callKey);
-        else if (!m.pend.has(callKey)) m.doneCalls.add(callKey);
+        else if (!m.pend.has(callKey)) {
+          m.doneCalls.add(callKey); // a result whose call was never seen pending: same cap as resolve()
+          if (m.doneCalls.size > DONE_CALLS_MAX) m.doneCalls.delete(m.doneCalls.values().next().value);
+        }
       } else {
         const tgt = newest(ts);
         if (tgt) resolve(tgt[0]);
@@ -756,7 +800,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         let list = spawns.get(h);
         if (!list) spawns.set(h, (list = []));
         list.push({ key, ts, parentId: s.id });
-        if (list.length > SPAWN_MAX) list.splice(0, list.length - SPAWN_MAX); // oldest unclaimed hints go first
+        if (list.length > SPAWN_MAX) list.splice(0, list.length - SPAWN_MAX); // oldest hints go first (their links stay)
         changed.adopt.add(h);
         break;
       }

@@ -176,6 +176,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R19-01 | src/core/tailer.js:46, src/core/registry.js json refs | RES | same class as R18-03: blocking open before the type check | transcript replaced by a FIFO -> read never settles, every later scan queued behind it (dashboard frozen) | fixed (O_NONBLOCK open; json refs fstat-checked and capped) | test/bughunt-r18-tailer.test.js |
 | R19-02 | src/server.js flushPatch/broadcast | ERR | unserializable payload throws from a timer | rejected: every payload goes through out()/redaction, no realistic producer |
 | R19-03 | src/server.js SSE connect | RES | close listener registered after the snapshot await | rejected: bounded, heartbeat drops the client within 15 s |
+| R20-01 | src/core/store.js adopt | STATE | greedy spawn adoption depends on session read order | two omp spawns 4 s apart, later child read first (cold scan, newest first) -> earlier child left parentless, shown as a root needing input | fixed (claims kept and re-matched each pass; deterministic tie order) | test/bughunt-r5-core.test.js |
+| R20-02 | src/core/store.js:734 | RES | results for never-pending calls grow doneCalls without the cap | many orphan tool results -> unbounded per-session set | fixed (same cap as resolve) | test/bughunt-r5-core.test.js |
+| R20-03 | src/core/store.js ownsCopy | STATE | equal-ts copy owner decided by startedAt at collision, flips on replay | rejected: needs one session's events out of ts order around the collision (R16-06 family) |
+| R20-04 | src/core/store.js ANON pending | STATE | replaying only an id-less tool event re-creates a resolved pending call | rejected: partial replay only, status unaffected (R14-14 family) |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -207,3 +211,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 17 | 2 | 4 | 3 | 1 | 0 (R17-02/03: hidePrivate is a courtesy filter; R17-03 needs vault write access) | 2 reviewers (2 opus) |
 | 18 | 2 | 5 | 3 | 2 | 0 | 2 reviewers (2 opus); 2 of 3 confirmed were incomplete round-17 fixes |
 | 19 | 2 | 3 | 1 | 2 | 0 (R19-01 needs a local process to swap a transcript for a FIFO) | 2 reviewers (1 opus, 1 sonnet); first low-yield round |
+| 20 | 2 | 4 | 2 | 2 | 0 | 2 reviewers (1 opus, 1 sonnet); adversarial on round 19: NONE; rejected = exactly half, so not 'mostly false positives' |
