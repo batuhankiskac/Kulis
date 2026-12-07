@@ -65,6 +65,20 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R8-10 | web/views/health.js:125, sessions.js:246 | BND | null tokens throws; no startedAt shows Invalid Date | rejected: only from a malformed server / minor |
 | R8-11 | src/core/store.js:770 | STATE | a waiting child does not keep its parent running | rejected: README does not say it should |
 | R8-12 | web (partial flag) | CONTRACT | partial windows show no lower-bound marker | rejected: not a regression; drawer now marks it |
+| R9-01 | web/views/brain.js | STATE | seenRev never reset after a server restart (rev starts at 0 again) | server restart -> Brain view never refreshes until rev passes the old value | fixed (resync on hello) | test/brain-view.test.js |
+| R9-02 | src/core/registry.js:262 | STATE | sqlite signature recorded after a bounded batch | omp/agy db with > one batch of backlog -> rest unread until the db changes | fixed (sig kept unset while the cursor moves) | test/bughunt-r5-adapters.test.js |
+| R9-03 | src/core/registry.js:262 | STATE | a deleted and recreated db keeps the old cursor (inode may be reused) | db recreated -> new rows skipped until rowids pass the old mark | fixed (dev:ino:birthtime identity) | test/bughunt-r5-adapters.test.js |
+| R9-04 | web/lib/drawer.js:13, web/views/sessions.js:292 | CONTRACT | R8-01 fix checked the number before basis; server sends 0 for unpriced | real unpriced session -> drawer and detail still "$0.00" | fixed (basis first; detail shows unknown / '+') | test/bughunt-r6-web.test.js |
+| R9-05 | src/core/vault.js:80 | BND | R8-06 index scan stops when the value starts with '#' | `color: #f00 # note` -> comment kept in the value | fixed (scan from 1) | test/bughunt-r5-core.test.js |
+| R9-06 | src/adapters/safe.js:742 | BND | R8-09 env value pattern stops at '|' inside $(...) | `N=$(a|b) claude` -> spawn not detected | fixed (bounded $(...) alternative) | test/bughunt-r5-core.test.js |
+| R9-07 | src/core/limits.js:388 | PERF | every usage event discards the sorted series cache | 200k events in window -> ~190 ms event-loop block every 5 s tick during ingest | fixed (in-order append, hourly rebuild) | test/bughunt-r5-core.test.js |
+| R9-08 | src/core/stats.js:470, src/app.js:855 | PERF | 5 s tick runs full stats.compute and stringify even when nothing changed | 1000 days of history -> 20-230 ms per tick idle | fixed (memo per version+day) | full suite |
+| R9-09 | web/views/weekly.js:129 | CONTRACT | busiest hour on the weekly card is all-time | low: label only; deferred |
+| R9-10 | src/core/registry.js | RES | a.sqlite state never pruned, ss.off permanent | rejected: bounded by adapter count, a broken db stays off until restart by design |
+| R9-11 | src/adapters/agy.js | STATE | gens ordinal advances when gen_metadata rows are missing | deferred: not reproduced |
+| R9-12 | src/core/store.js | STATE | moveTs from an mtime fallback ts can hide a later stop | rejected: only ts-less corrupt records |
+| R9-13 | src/core/stats.js:859 | PERF | exportArchive O(buckets) every 10 min | rejected: 30-60 ms realistic, 10 min cadence |
+| R9-14 | src/core/doctor (Beyin check) | CONTRACT | shallow vault check | rejected: informational |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -72,7 +86,7 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | text clipped with .slice without a surrogate guard | 1 (search); notifier, safe.clip, format.js already guard | - |
 | injected-wrapper check on the joined text of several blocks | 3 (droid, claude, codex) | - |
 | unanchored version digits in pricing regexes | 4 (fable/mythos 5-2, opus/sonnet/haiku 5-5) | - |
-| unpriced (null) cost coerced to 0 in a display/aggregate path | 4 (stats windows/by, drawer, menu bar, summary doc) | - |
+| unpriced (null) cost coerced to 0 in a display/aggregate path | 6 (stats windows/by, drawer x2, session detail, menu bar, summary doc) | - |
 | regex with a run quantifier next to another over the same chars (quadratic on whitespace runs) | 4 (vault scalar, vault title, md blank run, SPAWN_RE) | test R8-05 timing bounds |
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 
@@ -83,3 +97,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 6 | 6 | 15 | 8 | 6 (+1 deferred) | 2 (R6-01, R6-04) | 6 reviewers (1 opus, 5 sonnet) |
 | 7 | 5 | 14 | 10 (incl. 2 class instances) | 3 | 1 (R7-01 data moved aside) | 5 reviewers (1 opus, 4 sonnet) |
 | 8 | 4 | 12 | 9 | 3 | 2 (R8-03 history loss on downgrade, R8-06 server freeze) | 4 reviewers (1 opus, 3 sonnet) |
+| 9 | 5 | 14 | 8 | 4 (+2 deferred) | 0 | 4 reviewers (1 opus, 3 sonnet) |
