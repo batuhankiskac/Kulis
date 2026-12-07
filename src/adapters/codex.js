@@ -49,6 +49,35 @@ const EST_MAX_GAP_MS = 10 * 60000;
 const EST_MIN_OUT = 20;
 const UUID_TAIL = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
+/*
+ * Codex also injects user-role messages that are markdown, not tags:
+ *  - "# AGENTS.md instructions[ for <dir>]" followed (after blank lines) by an <INSTRUCTIONS> block: dropped.
+ *  - "# Files mentioned|pasted by the user:" + "## <name>: <path>" entries + "## My request[ for Codex]:" and
+ *    then the user's real request (plus <image ...></image> placeholders): unwrapped to the request; dropped
+ *    when the request is empty.
+ * Both need their exact header AND the structure after it, so a real prompt that starts with '#'
+ * ("# TODO fix the build", pasted markdown, "# AGENTS.md instructions are ignored, why?") is kept as-is.
+ */
+const AGENTS_MD = /^# AGENTS\.md instructions(?: for [^\n]{0,1024})?\r?\n[ \t\r\n]{0,64}<INSTRUCTIONS>/;
+const FILES_PREAMBLE = /^# Files (?:mentioned|pasted) by the user:[ \t]*\r?\n/;
+const MY_REQUEST = /^## My request(?: for Codex)?:[ \t]*/m;
+const IMAGE_TAG = /<\/?image\b[^<>]{0,400}>/gi;
+
+/** The text a Codex user message shows as the prompt: null when it is injected, else the (unwrapped) text. */
+export function codexUserText(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (isInjectedWrapper(s) || AGENTS_MD.test(s)) return null;
+  if (FILES_PREAMBLE.test(s)) {
+    const m = MY_REQUEST.exec(s);
+    if (m) {
+      const req = s.slice(m.index + m[0].length).replace(IMAGE_TAG, '').trim();
+      return req && !isInjectedWrapper(req) ? req : null;
+    }
+  }
+  return raw;
+}
+
 const homeOf = (env) => (env && typeof env.home === 'string' ? env.home : null);
 const sessionsDir = (env) => (homeOf(env) ? path.join(homeOf(env), '.codex', 'sessions') : null);
 
@@ -324,8 +353,9 @@ const adapter = {
             if (ft !== null) events.push({ ...base, key: `${ID}:${sid}:err:${p.call_id}`, type: 'tool_error', callId: p.call_id, sig: errorSig((st.callNames && st.callNames.get(p.call_id)) || '', ft) });
           } else if (p.type === 'message' && (p.role === 'assistant' || p.role === 'user') && Array.isArray(p.content)) {
             const rawMsg = p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' ');
-            const text = clip(rawMsg, 160);
-            const injected = isInjectedWrapper(rawMsg);
+            const shown = p.role === 'user' ? codexUserText(rawMsg) : isInjectedWrapper(rawMsg) ? null : rawMsg;
+            const injected = shown === null;
+            const text = injected ? '' : clip(shown, 160);
             if (text && !injected && p.role === 'user') noteInput(st, ts);
             if (text && !injected) events.push({ ...base, key: `${ID}:${sid}:${p.role}:${seq}`, type: 'message', role: p.role, text });
           }

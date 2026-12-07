@@ -74,12 +74,14 @@ test('X7: leading braces that are not JSON are ordinary body text', async () => 
     'foo.md': '{foo} bar\n',
     'json.md': '{"private": true}\nsecret\n',
     'badjson.md': '---\n{not json\n---\nbody\n',
+    'almost.md': '{"private": true,}\nsecret\n',
   });
   const ids = (await v.index()).nodes.map((n) => n.id).sort();
   assert.ok(ids.includes('tpl.md'), ids.join());
   assert.ok(ids.includes('foo.md'), ids.join());
   assert.ok(!ids.includes('json.md'), 'real JSON frontmatter private still hidden');
   assert.ok(!ids.includes('badjson.md'), 'bad fenced frontmatter still hidden');
+  assert.ok(!ids.includes('almost.md'), 'a malformed JSON object block fails closed');
 });
 
 test('X8: a failed history write removes its tmp file', () => {

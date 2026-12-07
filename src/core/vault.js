@@ -190,7 +190,9 @@ function splitFrontmatter(input) {
         try {
           obj = JSON.parse(text.slice(0, end));
         } catch {
-          /* `{{title}} is a template`, `{foo} bar`: ordinary body text, not frontmatter */
+          /* `{{title}} is a template`, `{foo} bar`: ordinary body text, not frontmatter.
+             A block that was plainly meant as a JSON object (`{"private": true,}`) fails closed like a bad fenced block. */
+          if (/^\{\s*["']/.test(text)) return { data: null, rest: text, bad: true };
         }
         if (obj && typeof obj === 'object' && !Array.isArray(obj)) return { data: obj, rest: text.slice(end).replace(/^\r?\n/, '') };
       }

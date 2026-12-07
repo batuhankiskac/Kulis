@@ -3,7 +3,8 @@
  *
  * Maintainer notes (invariants):
  *  - Order inside str(): prefix-anchored secrets (sk-..., Bearer ..., GitHub tokens, AWS/Slack keys, JWTs,
- *    32+ hex), then $HOME -> "~", then username -> "user", then the base64 heuristic, then truncation.
+ *    32+ hex), then auth schemes, CLI flag values (scrubFlags) and NAME=value assignments, then $HOME -> "~",
+ *    then username -> "user", then the base64 heuristic, then truncation.
  *    The heuristic runs AFTER the path rewrites so a home prefix cannot inflate an ordinary path into a
  *    32+ char run.
  *  - Base64 heuristic (32+ chars of upper+lower+digit) -> "[redacted]". A run containing '/' is treated as
@@ -92,8 +93,10 @@ function scrubAuthSchemes(s) {
  *     name itself; otherwise scrubbed only when the value is secret-shaped (a digit or a symbol like
  *     @#!%+/), so prose ("The token: abcd efgh") and annotations (`password: string`, `api_key: SecretStr`)
  *     survive.
- *  Trade-off: an all-letter password after a loose operator (`password: hunter`) is not caught; long
- *  random ones still fall to the base64 heuristic. A tight value that happens to be a call (`pw=a(b`) is kept.
+ *  5. Exception to 4: on a YAML/INI-shaped line an all-letter value is scrubbed too (see configLineSecret).
+ *  Trade-off: an all-letter password after a loose operator mid-sentence (`the password: hunter is wrong`) is
+ *  not caught; long random ones still fall to the base64 heuristic. A tight value that happens to be a call
+ *  (`pw=a(b`) is kept.
  */
 const ASSIGN = /(?<![\w.$-])([A-Za-z0-9_.-]{1,128})(["']?)([ \t]*)(=|:)(?![=>:])([ \t]*)/g;
 const SECRET_WORDS = new Set(['password', 'passwd', 'pass', 'pwd', 'passphrase', 'secret', 'token', 'credential', 'credentials', 'apikey', 'secretkey', 'accesskey', 'privatekey', 'authkey']);
@@ -146,6 +149,40 @@ function keepLoose(v, name) {
   return !secretShaped(v);
 }
 
+/*
+ * Config-shaped lines (item: all-letter password after a loose operator). keepLoose() keeps an all-letter value
+ * because `password: string` / "The token: abcd" are code and prose. On a YAML/INI-shaped line, though, the
+ * value is scrubbed even when it is all letters: the key starts the line (indentation and a YAML "- " allowed),
+ * the value is a single 4-64 letter word that is the whole rest of the line, and it is not a keyword/type,
+ * a common status word (invalid, expired, ...), one of the key's own words (`token: Token`) or a camelCase
+ * identifier (`secret: secretValue`). Trade-off: a one-word status not in the list ("Token: stale") on its own
+ * line is redacted; an all-letter password mid-sentence ("the password: hunter is wrong") is not.
+ */
+const CONFIG_PROSE = new Set(['invalid', 'incorrect', 'expired', 'missing', 'wrong', 'changed', 'updated', 'set', 'saved', 'okay', 'valid',
+  'default', 'needed', 'accepted', 'rejected', 'revoked', 'generated', 'rotated', 'sensitive', 'secret', 'password', 'token', 'unknown',
+  'disabled', 'enabled', 'none', 'nothing', 'removed', 'deleted', 'pending', 'present', 'absent', 'stored', 'encrypted', 'example', 'todo', 'tbd']);
+const LINE_LOOK = 64;
+function atLineStart(s, i) {
+  const from = Math.max(0, i - LINE_LOOK);
+  const head = s.slice(from, i);
+  const nl = head.lastIndexOf('\n');
+  if (nl < 0 && from > 0) return false;
+  return /^[ \t]*(?:-[ \t]+)?$/.test(nl < 0 ? head : head.slice(nl + 1));
+}
+function atLineEnd(s, i) {
+  for (let k = i; k < s.length && k < i + LINE_LOOK; k++) {
+    if (s[k] === '\n') return true;
+    if (s[k] !== ' ' && s[k] !== '\t' && s[k] !== '\r') return false;
+  }
+  return i + LINE_LOOK >= s.length;
+}
+function configLineSecret(s, nameStart, name, v, vEnd) {
+  if (!/^[A-Za-z]{4,64}$/.test(v) || /[a-z][A-Z]/.test(v)) return false;
+  const low = v.toLowerCase();
+  if (RESERVED.has(low) || CONFIG_PROSE.has(low) || nameWords(name).includes(low) || low === name.toLowerCase()) return false;
+  return atLineStart(s, nameStart) && atLineEnd(s, vEnd);
+}
+
 const QUOTED_MAX = 256;
 const VALUE_STOP = /[\s"'`&;,<>)\]}]/;
 const TIGHT_STOP = /[\s"'`&;]/;
@@ -183,7 +220,7 @@ function scrubAssignments(s) {
     while (vEnd < s.length && vEnd - vStart < 512 && !stop.test(s[vEnd])) vEnd++;
     let v = s.slice(vStart, vEnd);
     if (tight) v = v.replace(TIGHT_TRAIL, '');
-    const keep = tight ? keepTight(v, name) : keepLoose(v, name);
+    const keep = tight ? keepTight(v, name) : keepLoose(v, name) && !configLineSecret(s, m.index, name, v, vStart + v.length);
     if (!keep) {
       out += s.slice(last, vStart) + '[redacted]';
       last = vStart + v.length;
@@ -193,10 +230,131 @@ function scrubAssignments(s) {
   return last === 0 ? s : out + s.slice(last);
 }
 
+/*
+ * Secrets passed as CLI flag values that are not NAME=value (those are scrubAssignments' job):
+ *  1. `-u`/`--user`/`--auth` USER:PASS (curl, httpie, ...): the PASS part. Kept: a reference ($PASS), uid:gid
+ *     digits, USER:USER, and any `-u` on a docker/podman/nerdctl/kubectl/sudo line (user:group, not a password).
+ *  2. Glued `-pVALUE` after a mysql... / mariadb... client word, up to the end of that command (| ; & newline).
+ *     A spaced `-p db` is mysql's prompt flag followed by the database and stays.
+ *  3. `sshpass [opts] -p VALUE` / `-pVALUE` (only sshpass's own -p, so `ssh -p 22` after it stays).
+ *  4. Space-separated `--NAME VALUE` where NAME is a secret name (rule of isSecretName: so `--password-file`,
+ *     `--token-limit`, `--max-tokens` are not) and not a negation/stdin/helper form (`--no-password`,
+ *     `--password-stdin`). Kept: a following flag (`--password --user x`), a reference, a keyword, a common
+ *     prose word (`the --token flag`, `--password option`), docker's `--secret id=...`.
+ * Every value is bounded (256 chars), each match starts behind a lookbehind, and the mysql scan skips the
+ * span it consumed, so the pass stays linear. Values that already start with [redacted] are left alone.
+ * Trade-off: `mysql --password mydb` (prompt + database) redacts the database name; a bare `-p` secret for
+ * any other client is not caught.
+ */
+const USER_FLAG = /(?<![\w-])(?:-u|--user|--auth)(?:[ \t]+|=)(["']?)([^\s:"'$`]{1,128}):(?!\/\/)/g;
+const USER_FLAG_SKIP = /(?:^|[\s;|&(])(?:docker|podman|nerdctl|kubectl|sudo|runuser|su)(?=\s)/;
+const MYSQL_CMD = /(?<![\w.-])(?:mysql|mariadb)[\w-]{0,32}(?![\w.-])/g;
+const GLUED_P = /(^|[ \t])-p(?!\[redacted\])("[^"\n]{1,256}"|'[^'\n]{1,256}'|[^\s"'`|;&]{1,256})/g;
+const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)("[^"\n]{1,256}"|'[^'\n]{1,256}'|[^\s"'`|;&]{1,256})/g;
+const LONG_FLAG = /(?<![\w-])--([A-Za-z][\w-]{0,63})([ \t]+)/g;
+const FLAG_SKIP_WORDS = new Set(['no', 'stdin', 'stdout', 'interactive', 'skip', 'disable', 'without', 'show', 'hide', 'change', 'update',
+  'command', 'cmd', 'helper', 'store', 'cache', 'manager', 'min', 'prompt']);
+const FLAG_PROSE = new Set(['option', 'options', 'flag', 'flags', 'argument', 'arguments', 'arg', 'args', 'parameter', 'param', 'switch',
+  'is', 'was', 'are', 'to', 'and', 'or', 'the', 'a', 'an', 'with', 'for', 'from', 'in', 'on', 'of', 'if', 'when', 'instead', 'value',
+  'values', 'also', 'must', 'should', 'can', 'will', 'not', 'as', 'that', 'which', 'here', 'there', 'then', 'only', 'field', 'variable',
+  'works', 'does', 'did', 'has', 'had', 'but', 'so', 'it', 'its', 'this']);
+
+// One flag value at `i`: a quoted literal (inner span) or a bare token. Returns [start, end] of the part to scrub.
+function flagValue(s, i) {
+  const q = s[i];
+  if (q === '"' || q === "'") {
+    let k = i + 1;
+    while (k < s.length && k - i <= 256 && s[k] !== q && s[k] !== '\n') k++;
+    return [i + 1, k];
+  }
+  let k = i;
+  while (k < s.length && k - i < 256 && !/[\s"'`&;|]/.test(s[k])) k++;
+  const v = s.slice(i, k).replace(TIGHT_TRAIL, '');
+  return [i, i + v.length];
+}
+
+function keepFlagValue(v) {
+  if (!v || v.startsWith('[redacted]') || v.startsWith('-') || isReference(v)) return true;
+  const low = v.toLowerCase();
+  return RESERVED.has(low) || TIGHT_LITERALS.has(low) || FLAG_PROSE.has(low) || /^(?:id|src|source|env|type|target)=/.test(v);
+}
+
+// Apply a sorted list of [start, end] spans: each becomes "[redacted]".
+function applySpans(s, spans) {
+  if (!spans.length) return s;
+  spans.sort((a, b) => a[0] - b[0]);
+  let out = '';
+  let last = 0;
+  for (const [a, b] of spans) {
+    if (a < last) continue;
+    out += s.slice(last, a) + '[redacted]';
+    last = b;
+  }
+  return out + s.slice(last);
+}
+
+function scrubFlags(s) {
+  if (!s.includes('-')) return s;
+  const spans = [];
+  USER_FLAG.lastIndex = 0;
+  for (let m; (m = USER_FLAG.exec(s)) !== null;) {
+    const [whole, q, user] = m;
+    const vStart = m.index + whole.length;
+    let vEnd = vStart;
+    if (q) while (vEnd < s.length && vEnd - vStart < 256 && s[vEnd] !== q && s[vEnd] !== '\n') vEnd++;
+    else while (vEnd < s.length && vEnd - vStart < 256 && !/[\s"'`]/.test(s[vEnd])) vEnd++;
+    const pass = s.slice(vStart, vEnd);
+    if (!pass || pass.startsWith('[redacted]') || isReference(pass) || pass === user || (/^\d+$/.test(user) && /^\d+$/.test(pass))) continue;
+    const from = Math.max(0, m.index - 256);
+    const head = s.slice(from, m.index);
+    if (USER_FLAG_SKIP.test(head.slice(head.lastIndexOf('\n') + 1))) continue;
+    spans.push([vStart, vEnd]);
+    USER_FLAG.lastIndex = Math.max(USER_FLAG.lastIndex, vEnd);
+  }
+  MYSQL_CMD.lastIndex = 0;
+  for (let m; (m = MYSQL_CMD.exec(s)) !== null;) {
+    const start = m.index + m[0].length;
+    let end = start;
+    while (end < s.length && end - start < 4096 && !/[|;&\n]/.test(s[end])) end++;
+    const seg = s.slice(start, end);
+    GLUED_P.lastIndex = 0;
+    for (let g; (g = GLUED_P.exec(seg)) !== null;) {
+      const val = g[2];
+      if (val.startsWith('$')) continue;
+      const vStart = start + g.index + g[1].length + 2;
+      if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - 1]);
+      else spans.push([vStart, vStart + val.length]);
+    }
+    MYSQL_CMD.lastIndex = Math.max(MYSQL_CMD.lastIndex, end);
+  }
+  SSHPASS.lastIndex = 0;
+  for (let m; (m = SSHPASS.exec(s)) !== null;) {
+    const val = m[2];
+    if (val.startsWith('[redacted]') || isReference(val)) continue;
+    const vStart = m.index + m[1].length;
+    if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - 1]);
+    else spans.push([vStart, vStart + val.length]);
+  }
+  LONG_FLAG.lastIndex = 0;
+  for (let m; (m = LONG_FLAG.exec(s)) !== null;) {
+    const name = m[1];
+    if (!isSecretName(name) || nameWords(name).some((w) => FLAG_SKIP_WORDS.has(w))) continue;
+    const vAt = m.index + m[0].length;
+    if (s.startsWith('[redacted]', vAt)) continue;
+    const [a, b] = flagValue(s, vAt);
+    const v = s.slice(a, b);
+    const quoted = a !== vAt;
+    if (quoted ? !v.trim() || v.startsWith('[redacted]') || isReference(v) : keepFlagValue(v)) continue;
+    spans.push([a, b]);
+    LONG_FLAG.lastIndex = Math.max(LONG_FLAG.lastIndex, b);
+  }
+  return applySpans(s, spans);
+}
+
 function scrubSecrets(s) {
   let out = s;
   for (const re of SECRET_PATTERNS) out = out.replace(re, (m, g1) => (typeof g1 === 'string' ? `${g1}[redacted]` : '[redacted]'));
-  return scrubAssignments(scrubAuthSchemes(out));
+  return scrubAssignments(scrubFlags(scrubAuthSchemes(out)));
 }
 
 export function createRedactor({ home, username, showPaths = false, maxSnippet = 160 } = {}) {
