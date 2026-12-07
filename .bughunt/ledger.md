@@ -180,6 +180,11 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R20-02 | src/core/store.js:734 | RES | results for never-pending calls grow doneCalls without the cap | many orphan tool results -> unbounded per-session set | fixed (same cap as resolve) | test/bughunt-r5-core.test.js |
 | R20-03 | src/core/store.js ownsCopy | STATE | equal-ts copy owner decided by startedAt at collision, flips on replay | rejected: needs one session's events out of ts order around the collision (R16-06 family) |
 | R20-04 | src/core/store.js ANON pending | STATE | replaying only an id-less tool event re-creates a resolved pending call | rejected: partial replay only, status unaffected (R14-14 family) |
+| R21-01 | src/core/stats.js projectAdd | STATE | removing a replaced call never undid its session or lastTs in the project cell | call re-keyed under a new session (resume/fork) or an older ts -> sessions 2 for one call, last active too new, also in the archive | fixed (per-session counts; lastTs recomputed lazily for dirty cells) | test/bughunt-r5-core.test.js |
+| R21-02 | src/core/store.js adopt / startedAt | STATE | regression of R20-01: a claimed child whose start moves earlier is never re-matched | child's earlier event arrives after adoption -> parent depends on arrival order | fixed (inferred children trigger a pass; window re-checked) | test/bughunt-r5-core.test.js |
+| R21-03 | src/core/store.js adopt | STATE | regression of R20-01: cycle guard skipped for claimed candidates | spawner descends from a claimed child -> child detached, link refused, left parentless and flapping | fixed (guard for every candidate) | test/bughunt-r5-core.test.js |
+| R21-04 | src/core/store.js adopt | STATE | regression of R20-01: moved child not added to the changed set | page keeps showing the child under its old parent | fixed (changed.add on move) | test/bughunt-r5-core.test.js |
+| R21-05 | src/core/stats.js records | STATE | biggestCall / bestCacheHit on exact ties depend on Map order | rejected: tie only |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -212,3 +217,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 18 | 2 | 5 | 3 | 2 | 0 | 2 reviewers (2 opus); 2 of 3 confirmed were incomplete round-17 fixes |
 | 19 | 2 | 3 | 1 | 2 | 0 (R19-01 needs a local process to swap a transcript for a FIFO) | 2 reviewers (1 opus, 1 sonnet); first low-yield round |
 | 20 | 2 | 4 | 2 | 2 | 0 | 2 reviewers (1 opus, 1 sonnet); adversarial on round 19: NONE; rejected = exactly half, so not 'mostly false positives' |
+| 21 | 2 | 5 | 4 | 1 | 0 | 2 reviewers (1 opus, 1 sonnet); 3 of 4 confirmed were regressions of the round-20 adoption rewrite |

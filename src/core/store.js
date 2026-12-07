@@ -340,7 +340,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
           const c = cands[i];
           if (taken.has(c.id) || c.id === sp.parentId) continue;
           if (c.parentId !== null && c.parentId !== sp.parentId && !claimed.has(c.id)) continue;
-          if (c.parentId === null && isAncestor(c.id, sp.parentId)) continue;
+          if (isAncestor(c.id, sp.parentId)) continue; // never plan a cycle, claimed or not
           if (!pick) pick = c;
           if (!spCwd || c.cwd === spCwd) {
             if (c.cwd === spCwd) pick = c;
@@ -375,6 +375,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
             detachChild(pick.parentId, pick.id, changed);
             pick.parentId = null;
             pick.inferredParent = false;
+            changed.add(pick.id);
           }
           linkParent(pick, { parentSessionId: sp.parentId, inferredParent: true }, changed);
         }
@@ -676,7 +677,8 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       s.startedAt = ts;
       m.startUnset = false;
       changed.add(s.id);
-      if (s.parentId === null) changed.adopt.add(s.harness);
+      // A parentless session, or one adopted by a spawn hint, may now fit another hint's window (or none).
+      if (s.parentId === null || s.inferredParent) changed.adopt.add(s.harness);
     }
     if (ts > s.lastActivityAt) (s.lastActivityAt = ts), changed.add(s.id);
 

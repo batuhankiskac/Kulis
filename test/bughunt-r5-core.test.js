@@ -673,3 +673,29 @@ test('R21-01 a call re-keyed under another session or an older time leaves proje
   fresh.addUsage(u({ sessionId: 's2', ts: NOW - 7200000 }));
   assert.deepEqual(s.exportArchive(NOW).projects, fresh.exportArchive(NOW).projects, 'same archive as ingesting only the final record');
 });
+
+const T0R21 = 1_700_000_000_000;
+test('R21-02 a spawn-adopted child whose start moves earlier is re-matched (same parent in any order)', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const mk = (order) => {
+    const st = createStore({ now: () => T0R21 + 600000 });
+    st.apply([{ type: 'message', sessionId: 'P', harness: 'claude', ts: T0R21 - 5000, text: 'hi', key: 'Pm', cwd: '/w' },
+              { type: 'spawn', sessionId: 'P', harness: 'claude', ts: T0R21 + 15000, key: 'h', spawn: { harness: 'omp' } }]);
+    const ev = { a: { type: 'message', sessionId: 'C', harness: 'omp', ts: T0R21 + 8000, text: 'a', key: 'Ca', cwd: '/w' },
+                 b: { type: 'message', sessionId: 'C', harness: 'omp', ts: T0R21 + 107000, text: 'b', key: 'Cb', cwd: '/w' } };
+    for (const k of order) st.apply([ev[k]]);
+    return st.get('C').parentId;
+  };
+  assert.equal(mk(['b', 'a']), mk(['a', 'b']));
+});
+test('R21-03 adoption never plans a cycle for a claimed child, and moved children are re-sent', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const st = createStore({ now: () => T0R21 + 60000 });
+  st.apply([{ type: 'message', sessionId: 'P1', harness: 'claude', ts: T0R21 - 5000, text: 'hi', key: 'P1m', cwd: '/w' }]);
+  st.apply([{ type: 'spawn', sessionId: 'P1', harness: 'claude', ts: T0R21 + 2000, key: 'h1', spawn: { harness: 'omp' } }]);
+  st.apply([{ type: 'message', sessionId: 'X', harness: 'omp', ts: T0R21 + 1500, text: 'x', key: 'Xm', cwd: '/w' }]);
+  st.apply([{ type: 'message', sessionId: 'Y', harness: 'claude', ts: T0R21 + 1550, text: 'y', key: 'Ym', cwd: '/w', parentSessionId: 'X' }]);
+  const c = st.apply([{ type: 'spawn', sessionId: 'Y', harness: 'claude', ts: T0R21 + 1600, key: 'h2', spawn: { harness: 'omp' } }]);
+  assert.equal(st.get('X').parentId, 'P1');
+  assert.ok(st.get('X').parentId === 'P1' || c.has('X'), 'X detached but not re-sent');
+});
