@@ -467,3 +467,26 @@ test('R41-08 wrap_up with an empty-string input still finishes the plan', async 
   const { normalizePlan } = await import('../src/adapters/kit.js');
   assert.deepEqual(normalizePlan('mcp__ccd_turn__wrap_up', ''), { source: 'tasks', op: 'finish' });
 });
+
+test('R42-04 workflow meta: comments inside a phase object do not hide or replace its title', async () => {
+  const { parseWorkflowMeta } = await import('../src/adapters/kit.js');
+  assert.deepEqual(parseWorkflowMeta("export const meta = { phases: [ { /* don't */ title: 'Alpha' }, { title: 'Beta' } ] }"), ['Alpha', 'Beta']);
+  assert.deepEqual(parseWorkflowMeta("export const meta = { phases: [ { /* title: 'old' */ title: 'New' } ] }"), ['New']);
+  assert.deepEqual(parseWorkflowMeta("export const meta = { phases: [ { // title: 'old'\n title: 'New' } ] }"), ['New']);
+});
+
+test('R42-06 apply_patch with CR-only line endings keeps paths apart', async () => {
+  const { parseApplyPatchFiles } = await import('../src/adapters/kit.js');
+  assert.deepEqual(parseApplyPatchFiles('*** Begin Patch\r*** Update File: a\r*** Add File: b\r', '/w'), ['/w/a', '/w/b']);
+});
+
+test('R42-07 codex: a repeated token_count with the same totals does not re-stamp the call', async () => {
+  const { default: codex } = await import('../src/adapters/codex.js');
+  const ref = { adapterId: 'codex', kind: 'jsonl', sessionHint: 'x', path: '/r/rollout-x.jsonl' };
+  const T = Date.parse('2026-12-01T10:00:00Z');
+  const tc = (dt, ord) => ({ obj: { timestamp: new Date(T + dt).toISOString(), ordinal: ord, type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 100, output_tokens: 50 }, total_token_usage: { total_tokens: 150 } } } }, offset: ord });
+  const ev = codex.parse(ref, [tc(10_000, 1), tc(3_000_000, 2)], { fileState: {}, stat: { mtimeMs: T + 3_000_000 } });
+  const use = ev.filter((e) => e.type === 'usage');
+  assert.equal(use.length, 1);
+  assert.equal(use[0].ts, T + 10_000);
+});

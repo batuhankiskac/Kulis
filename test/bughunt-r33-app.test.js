@@ -80,7 +80,7 @@ test('R40-01 a burst of toasts evicts the oldest non-permission toast, not an un
   }
 });
 
-test('R41-02 with five permission toasts up, a new toast shows and the oldest permission toast goes', async () => {
+test('R41-02/R42-05 with five permission toasts up, a finish is not shown and a new permission replaces the oldest', async () => {
   const el = () => {
     const n = { className: '', children: [], classList: { add() {}, remove() {} }, parent: null, body: '',
       setAttribute() {}, addEventListener() {}, append(...c) { for (const x of c) { x.parent = n; n.children.push(x); } },
@@ -99,11 +99,55 @@ test('R41-02 with five permission toasts up, a new toast shows and the oldest pe
     initToasts(host);
     for (let i = 0; i < 5; i++) toast({ title: 'perm' + i, body: '', kind: 'permission' });
     toast({ title: 'done', body: '', kind: 'finished' });
-    const titles = host.children.map((c) => c.children[0].textContent);
+    let titles = host.children.map((c) => c.children[0].textContent);
     assert.equal(host.children.length, 5);
-    assert.equal(titles[0], 'done');
-    assert.ok(!titles.includes('perm0'), 'the oldest permission toast is the one dropped');
+    assert.ok(!titles.includes('done'), 'R42-05: a finish never hides an unread permission request');
+    for (let i = 0; i < 5; i++) assert.ok(titles.includes('perm' + i));
+    toast({ title: 'perm5', body: '', kind: 'permission' });
+    titles = host.children.map((c) => c.children[0].textContent);
+    assert.equal(titles[0], 'perm5');
+    assert.ok(!titles.includes('perm0'), 'a newer permission request replaces the oldest one');
   } finally {
     globalThis.document = saved.document; globalThis.requestAnimationFrame = saved.raf; globalThis.setTimeout = saved.st;
+  }
+});
+
+test('R42-01 drawer summary marks spend and subagent count as lower bounds past the tree cap', async () => {
+  const { summaryModel, TREE_MAX } = await import('../web/lib/drawer.js');
+  const N = 500;
+  const kids = Array.from({ length: N }, (_, i) => 'k' + i);
+  const m = new Map([['root', { id: 'root', status: 'finished', children: kids, cost: { usd: 0 } }]]);
+  for (const k of kids) m.set(k, { id: k, status: 'finished', children: [], cost: { usd: 1 } });
+  const s = m.get('root');
+  const model = summaryModel(s, null, (id) => m.get(id), Date.now());
+  const spent = model.stats[1].value, subs = model.stats[3].value;
+  assert.ok(spent.endsWith('+'), `spent ${spent} must read as a lower bound`);
+  assert.equal(subs, `${TREE_MAX}+`);
+});
+
+test('R42-02 weekly card is stamped with the local date, not the UTC date', async () => {
+  const { drawCard } = await import('../web/views/weekly.js');
+  const texts = [];
+  const ctx = new Proxy({}, {
+    get: (t, k) => k === 'fillText' ? (s) => texts.push(String(s)) : k === 'measureText' ? (s) => ({ width: String(s).length * 8 }) : k in t ? t[k] : () => ({ addColorStop() {} }),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  const savedTZ = process.env.TZ;
+  process.env.TZ = 'America/Los_Angeles';
+  try {
+    drawCard({ width: 0, height: 0, getContext: () => ctx }, { windows: {}, byWindow: {} }, Date.parse('2026-12-08T07:30:00Z'));
+    assert.ok(texts.includes('2026-12-07'), String(texts));
+  } finally { if (savedTZ === undefined) delete process.env.TZ; else process.env.TZ = savedTZ; }
+});
+
+test('R42-03 the brain time label and the weekly PNG name use the local date', async () => {
+  const { fmtLocalDate } = await import('../web/lib/format.js');
+  const savedTZ = process.env.TZ;
+  process.env.TZ = 'America/Los_Angeles';
+  try { assert.equal(fmtLocalDate(Date.parse('2026-12-08T07:30:00Z')), '2026-12-07'); assert.equal(fmtLocalDate(NaN), ''); }
+  finally { if (savedTZ === undefined) delete process.env.TZ; else process.env.TZ = savedTZ; }
+  const fs = await import('node:fs');
+  for (const f of ['web/views/brain.js', 'web/views/stats.js', 'web/views/weekly.js']) {
+    assert.ok(!/toISOString\(\)\.slice\(0, 10\)/.test(fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8')), f);
   }
 });

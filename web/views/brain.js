@@ -12,7 +12,7 @@
 import { parse, render } from '../lib/md.js';
 import { createGraph, groupColor, FORCES } from '../lib/graph.js';
 import { cleanRanges } from '../lib/search.js';
-import { hColor, hLabel, fmtAgo } from '../lib/format.js';
+import { hColor, hLabel, fmtAgo, fmtLocalDate } from '../lib/format.js';
 import { savePng, shareName } from '../lib/share.js';
 
 const PAGE = 200;
@@ -515,7 +515,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     if (!panel.hidden) renderPanel();
   });
 
-  const day = (ms) => { const d = new Date(ms); return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : ''; };
+  const day = (ms) => fmtLocalDate(ms);
   function setTime(v) {
     const r = graph?.timeRange?.();
     if (!r || !(r[1] > r[0])) { timeLabel.textContent = 'This vault has no note dates.'; graph?.setTimeCut(null); return; }

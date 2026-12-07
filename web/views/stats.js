@@ -3,7 +3,7 @@
 // defensively (numbers or {in,out,..} token objects, arrays or keyed maps) so a small shape
 // change degrades to empty cards instead of a blank page. Read-only; text via textContent.
 import { el, barList, heatmap, donut, costChip } from '../lib/charts.js';
-import { fmtTokens, fmtUsd, fmtPct, hColor, hLabel } from '../lib/format.js';
+import { fmtTokens, fmtUsd, fmtPct, hColor, hLabel, fmtLocalDate } from '../lib/format.js';
 import { drawCard, cardBlob } from './weekly.js';
 
 const first = (o, ...ks) => { for (const k of ks) if (o && o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
@@ -57,7 +57,7 @@ export function createStatsView(root) {
     canvas.setAttribute('aria-label', 'Weekly summary card preview');
     drawCard(canvas, s);
     const actions = el('div', 'row weekly-actions');
-    const dl = el('a', 'icon-btn', 'Download PNG'); dl.download = `kulis-week-${new Date().toISOString().slice(0, 10)}.png`;
+    const dl = el('a', 'icon-btn', 'Download PNG'); dl.download = `kulis-week-${fmtLocalDate(Date.now())}.png`;
     const copy = el('button', 'icon-btn', 'Copy image'); copy.type = 'button';
     const status = el('span', 'sub', 'Counted on this machine. No project names or paths on the card.');
     const closeBtn = el('button', 'icon-btn', 'Close'); closeBtn.type = 'button'; closeBtn.addEventListener('click', closeCard);

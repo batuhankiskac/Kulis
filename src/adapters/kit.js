@@ -163,7 +163,7 @@ export function parseApplyPatchFiles(patchText, cwd) {
     if (typeof patchText !== 'string' || !patchText) return [];
     const out = [];
     // Greedy to end of line, trimmed in JS: a lazy `.+?\s*$` was quadratic on long inner whitespace (R41-04).
-    const re = /^\*\*\* (?:Update File|Add File|Delete File|Move to): ([^\n]*)$/gm;
+    const re = /^\*\*\* (?:Update File|Add File|Delete File|Move to): ([^\r\n]*)$/gm; // CR-only too (R42-06)
     let m;
     const text = patchText.slice(0, 1 << 20);
     while ((m = re.exec(text)) && out.length < MAX_FILES) {
@@ -374,6 +374,8 @@ function phaseTitle(el) {
   let depth = 0;
   for (; i < el.length; i++) {
     const c = el[i];
+    if (c === '/' && el[i + 1] === '*') { i = blockEnd(el, i); continue; } // comments inside the object (R42-04)
+    if (c === '/' && el[i + 1] === '/') { const nl = el.indexOf('\n', i); i = nl < 0 ? el.length : nl; continue; }
     if (c === '"' || c === "'" || c === '`') {
       const wasKey = depth === 1;
       const r = readString(el, i);

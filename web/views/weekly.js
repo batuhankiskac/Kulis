@@ -2,7 +2,7 @@
 // Invariants: built only from the already-fetched stats payload (no network); never draws project names,
 // paths, session titles or ids, because the card is meant to be posted publicly; every number is optional
 // and a missing one is drawn as a dash. Fonts are system serif/sans stacks, no external origins.
-import { fmtTokens, fmtUsd, fmtDuration, hColor, hLabel, shortModel } from '../lib/format.js';
+import { fmtTokens, fmtUsd, fmtDuration, hColor, hLabel, shortModel, fmtLocalDate } from '../lib/format.js';
 import { tokensOf, apiOf, unpricedOf } from './stats.js';
 import { roundPct } from '../lib/limits.js';
 
@@ -142,7 +142,7 @@ export function drawCard(canvas, stats, now = Date.now()) {
   // footer
   c.fillStyle = '#6a6382'; c.font = `400 13px ${SANS}`;
   c.fillText('Cost is API-equivalent: tokens priced at list rates, not a bill. Counted on this machine by Kulis, a read-only dashboard for AI coding agents.', 64, CARD_H - 44);
-  c.textAlign = 'right'; c.fillText(new Date(now).toISOString().slice(0, 10), CARD_W - 64, CARD_H - 44); c.textAlign = 'left';
+  c.textAlign = 'right'; c.fillText(fmtLocalDate(now), CARD_W - 64, CARD_H - 44); c.textAlign = 'left';
   return canvas;
 }
 

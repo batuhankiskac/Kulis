@@ -149,3 +149,11 @@ export function liveDecodeTps(sessions, now = Date.now()) {
   }
   return best;
 }
+
+/** YYYY-MM-DD in the viewer's time zone ('' for a bad time). toISOString would give the UTC date (R42-02/03). */
+export function fmtLocalDate(t) {
+  const d = new Date(t);
+  if (!Number.isFinite(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}

@@ -276,6 +276,15 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R41-08 | src/adapters/kit.js normalizePlan | BND | wrap_up with '' input returned null (plan stayed open) | confirmed, fixed: wrap_up checked before JSON parse; test R41-08 |
 | R41-09 | src/app.js runScan catch / watcher recursive retry | ERR/RES | ingest throw swallowed; recursive watch never retried after ENOSPC | rejected: no trigger; 3 s rescan covers (cf. R10-09) |
 
+| R42-01 | web/lib/drawer.js summaryModel | BND | Past TREE_MAX (200) the spent total and subagent count silently left sessions out (500 subagents read "$199.00", "200 subagents") | confirmed, fixed: '+' on spend when tree.hidden > 0, "200+" subagents; test R42-01 |
+| R42-02 | web/views/weekly.js card date | BND | Card stamped with the UTC date while its window is local (next day in the US evening) | confirmed, fixed: fmtLocalDate in web/lib/format.js; test R42-02. Class: R42-03 brain time label and weekly PNG filename fixed too (heatmap.js labels are UTC by design) |
+| R42-04 | src/adapters/kit.js phaseTitle | BND | Gap in R41-06: comments inside a phase object opened fake strings or supplied a commented-out title | confirmed, fixed: skip // and /* */ in the object scan; test R42-04 |
+| R42-05 | web/lib/toast.js eviction | STATE | R41-02 let a finish evict the oldest unread permission request | confirmed, fixed: with only permission toasts up, a non-permission toast is not shown; a newer permission replaces the oldest; test R41-02/R42-05 |
+| R42-06 | src/adapters/kit.js apply_patch regex | BND | Regression of R41-04: `[^\n]*` ran across CR-only line breaks, merging paths | confirmed, fixed: `[^\r\n]*`; test R42-06 |
+| R42-07 | src/adapters/codex.js token_count (no records) | CONTRACT | A token_count repeating the last totals re-stamped the call later and dropped its speed estimate | confirmed, fixed: skip when total_tokens equals the last emitted total; test R42-07 |
+| R42-08 | src/adapters/codex.js turn_aborted | CONTRACT | Interrupted turn emits no terminal stop, session reads running until idle | deferred: payload shape unverified; Claude has no interrupt handling either |
+| R42-09 | src/adapters/codex.js ordinal-based keys / format.js negative rounding / vibe batch-order note | BND | Non-unique ordinal collisions; fmtTokens(-1.5) "-1"; cross-batch order | rejected: hypothesis without repro / no negative token values shown / inherent to batch scope |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -329,3 +338,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 39 | 3 | 3 | 2 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R37/R38 regression review (1 gap), web lib NONE, opencode/vibe; only 1/3 rejected, so NOT low-yield: the count restarts |
 | 40 | 3 | 7 | 4 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R39 regression review (2 regressions of own fixes + 1 gap), charts/heatmap NONE, notifier/toast; NOT low-yield |
 | 41 | 3 | 10 | 8 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R40 regression review (3), kit.js (5 incl. ReDoS), perf/watcher NONE; NOT low-yield |
+| 42 | 3 | 11 | 7 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R41 regression review (3), drawer/format/weekly (3), codex/gemini (1); +1 deferred; NOT low-yield |

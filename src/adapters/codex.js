@@ -311,7 +311,10 @@ const adapter = {
             const last = p.info.last_token_usage;
             const tot = p.info.total_token_usage;
             const u = last && typeof last === 'object' ? last : null;
-            if (u && !st.hasRecords) {
+            const total = tot && Number.isFinite(tot.total_tokens) ? tot.total_tokens : null;
+            // A token_count repeating the last totals (a rate-limit refresh) is the same call again: keep the first (R42-07).
+            if (u && !st.hasRecords && !(total !== null && total === st.lastTotal)) {
+              if (total !== null) st.lastTotal = total;
               const cached = safeCount(u.cached_input_tokens);
               const key = `${ID}:${sid}:tok:${tot && tot.total_tokens !== undefined ? tot.total_tokens : seq}`;
               events.push({

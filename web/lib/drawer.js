@@ -140,8 +140,10 @@ export function summaryModel(s, detail, getSession, now) {
   const tree = costTree(s.id, getSession);
   const ownCost = costOf(s);
   const allCost = tree ? tree.total : ownCost;
-  const partialCost = tree ? tree.partial : s.cost?.partial === true && ownCost !== null;
+  // Past the tree cap the totals leave sessions out: both read as lower bounds (R42-01).
+  const partialCost = tree ? tree.partial || tree.hidden > 0 : s.cost?.partial === true && ownCost !== null;
   const subs = descendantCount(s.id, getSession);
+  const subsMore = subs >= TREE_MAX || (tree ? tree.hidden > 0 : false);
   const files = Array.isArray(detail?.files) ? detail.files.filter((f) => f && typeof f.path === 'string').map((f) => ({ name: shortName(f.path), edits: fin(f.edits) ? f.edits : 0, sub: fin(f.sub) ? f.sub : 0 })) : null;
   const filesMore = fin(detail?.filesMore) ? detail.filesMore : 0;
   const nFiles = files ? files.length + filesMore : null;
@@ -149,7 +151,7 @@ export function summaryModel(s, detail, getSession, now) {
     { value: dur, label: live ? 'running so far' : 'run time' },
     { value: allCost === null ? 'unpriced' : fmtUsd(allCost) + (partialCost ? '+' : ''), label: (live ? 'spent so far' : 'spent') + (subs ? ' incl. subagents' : '') + ' (API-equiv.)' },
     { value: nFiles === null ? '…' : String(nFiles), label: nFiles === 1 ? 'file edited' : 'files edited' },
-    { value: String(subs), label: subs === 1 ? 'subagent' : 'subagents' },
+    { value: String(subs) + (subsMore ? '+' : ''), label: subs === 1 && !subsMore ? 'subagent' : 'subagents' },
   ];
   return {
     live,
