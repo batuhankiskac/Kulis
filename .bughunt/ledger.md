@@ -212,6 +212,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R27-03 | src/core/claude-auth.js step 1/2 | ERR | a Keychain answer was taken as a CLI refresh of a held FILE login | macOS: Keychain locked at start, file login refreshed, Keychain unlocks -> rotated file token dropped silently, warning cleared | fixed (held file login kept with its warning; no Keychain refresh over it while usable). Residual: a file write-back cannot be verified while the Keychain answers reads | test/bughunt-r25.test.js |
 | R27-04 | src/adapters/pi.js | STATE | forked pi files copy parent entries under per-session keys | /fork -> parent's usage counted twice | fixed (pre-fork usage keeps the parent's key, marked copiedFrom). omp shares the format but its header link semantics are unverified: not changed | test/bughunt-r25.test.js |
 | R27-05 | src/adapters/droid.js | CONTRACT | cumulative settings totals stamped at the settings mtime | multi-day session -> all tokens at the last write | rejected (documented design: droid stores only cumulative totals) | - |
+| R28-01 | web/views/timeline.js | BND | pending tool start read as `started ?? since`, but `started` is a boolean | any session waiting on a tool result -> axis from 1970, "Waiting ... 20794d", no waiting note | fixed (since is the time) | test/bughunt-r25.test.js |
+| R28-02 | web/views/timeline.js | BND | HH:MM-only axis labels on multi-day sessions | 4-day session -> identical tick labels | rejected (cosmetic, not a defect in range) | - |
+| R28-03 | src/core/project.js resolveBranch | STATE | cached gitdir of a worktree re-added under a new name | branch null for up to the 5-min project cache | deferred (self-heals; rare) | - |
+| R28-04 | src/core/history.js status | STATE | issue kept after a successful save | health keeps "could not be read" | rejected (by design: the card says the old file was kept aside) | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -251,3 +255,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 25 | 4 | 7 | 7 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); limits, redact/search fresh areas + adopt adversarial |
 | 26 | 9 | 6 | 3 | 3 | 1 | 3 reviewers (1 opus, 2 sonnet); notifier/liveness/net/context NONE; auth CAS critical |
 | 27 | 12 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); adapters (amp/qwen/pi/droid/kilo/roo), 4 web views, auth fix adversarial |
+| 28 | 9 | 4 | 1 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); server SEC NONE; 1 deferred, so rejected = exactly half: not 'mostly false positives' |

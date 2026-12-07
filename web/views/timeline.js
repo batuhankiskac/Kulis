@@ -25,8 +25,8 @@ function axis(root, sc, top, bottom) {
 /** detail: {timeline, pendingTool, exited} from /api/session. s: the session from client state. */
 export function timelineChart(detail, s, now = Date.now()) {
   const events = cleanEvents(detail?.timeline);
-  const pend = detail?.pendingTool && Number.isFinite(detail.pendingTool.since ?? detail.pendingTool.started) ? detail.pendingTool : null;
-  const start = Math.min(events[0]?.ts ?? Infinity, s?.startedAt ?? Infinity, pend ? (pend.started ?? pend.since) : Infinity);
+  const pend = detail?.pendingTool && Number.isFinite(detail.pendingTool.since) ? detail.pendingTool : null;
+  const start = Math.min(events[0]?.ts ?? Infinity, s?.startedAt ?? Infinity, pend ? pend.since : Infinity);
   const live = s?.status !== 'finished' && !detail?.exited;
   const end = live ? now : Math.max(events[events.length - 1]?.ts ?? 0, s?.lastActivityAt ?? 0, start + 1000);
   const sc = timeScale(Number.isFinite(start) ? start : end - 60000, end, W - PADL - PADR);
@@ -56,7 +56,7 @@ export function timelineChart(detail, s, now = Date.now()) {
     root.append(m);
   }
   if (pend) {
-    const since = pend.started ?? pend.since;
+    const since = pend.since; // `started` is a boolean (the tool began running), not a time
     const x0 = X(since), cy = top + 2 * rowH + rowH / 2;
     const bar = svg('rect', { x: x0, y: cy - 4, width: Math.max(4, X(end) - x0), height: 8, class: 'tl-pending' });
     const ti = svg('title'); ti.textContent = `Waiting on ${pend.name ?? 'a tool'} for ${fmtDuration(now - since)}`; bar.append(ti);
@@ -77,7 +77,7 @@ export function timelineList(detail, now = Date.now(), n = 30) {
 
 export function pendingNote(detail, now = Date.now()) {
   const p = detail?.pendingTool;
-  const since = p?.started ?? p?.since;
+  const since = p?.since;
   if (!p || !Number.isFinite(since)) return null;
   return el('div', 'tl-pend-note', `Waiting on ${p.name ?? 'a tool'} for ${fmtDuration(now - since)}.`);
 }

@@ -174,3 +174,25 @@ test('R27-04 a pi fork copies the parent entries: their usage counts once, owned
     assert.equal(st.usageOwner('pi:FORK:msg:b1'), 'FORK');
   }
 });
+
+test('R28-01 timeline: an unstarted pending tool (started:false) does not put the axis at 1970', async () => {
+  class N {
+    constructor(t) { this.tag = t; this.attrs = {}; this.kids = []; this.dataset = {}; this.classList = { add() {} }; }
+    setAttribute(k, v) { this.attrs[k] = v; } append(...k) { this.kids.push(...k); }
+    set textContent(v) { this._t = v; } get textContent() { return this._t; }
+    addEventListener() {} replaceChildren() {}
+  }
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.document = { createElementNS: (n, t) => new N(t), createElement: (t) => new N(t), createTextNode: (t) => ({ t }) };
+  try {
+    const { timelineChart, pendingNote } = await import('../web/views/timeline.js');
+    const now = Date.UTC(2026, 11, 7, 12, 0, 0);
+    const detail = { timeline: [{ ts: now - 60000, type: 'tool', text: 'a' }], pendingTool: { name: 'Bash', since: now - 30000, started: false }, exited: false };
+    const r = timelineChart(detail, { startedAt: now - 120000, status: 'running' }, now);
+    const pb = r.kids.find((k) => k.attrs?.class === 'tl-pending');
+    assert.match(pb.kids[0].textContent, /for 30s/);
+    assert.match(pendingNote(detail, now)?.textContent ?? '', /Waiting on Bash for 30s/);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document;
+  }
+});
