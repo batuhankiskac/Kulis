@@ -128,3 +128,17 @@ test('R38-01 a broken vault.json with --vault keeps private notes hidden (fails 
     assert.equal(readVaultConfig({ overridePath: cfgPath, flag: vault }).hidePrivate, false, 'no file keeps the default');
   } finally { fsm.rmSync(d, { recursive: true, force: true }); }
 });
+
+test('R39-01 a vault.json that is not a regular file also keeps private notes hidden with --vault', async () => {
+  const { readVaultConfig } = await import('../src/core/config.js');
+  const fsm = await import('node:fs'); const osm = await import('node:os'); const pm = await import('node:path');
+  const d = fsm.mkdtempSync(pm.join(osm.tmpdir(), 'r39-')); const vault = pm.join(d, 'notes'); fsm.mkdirSync(vault);
+  const cfgPath = pm.join(d, 'vault.json');
+  try {
+    fsm.mkdirSync(cfgPath);
+    assert.equal(readVaultConfig({ overridePath: cfgPath, flag: vault }).hidePrivate, true);
+    fsm.rmdirSync(cfgPath);
+    fsm.symlinkSync(pm.join(d, 'gone.json'), cfgPath); // dangling link: treated like a missing file
+    assert.equal(readVaultConfig({ overridePath: cfgPath, flag: vault }).hidePrivate, false);
+  } finally { fsm.rmSync(d, { recursive: true, force: true }); }
+});

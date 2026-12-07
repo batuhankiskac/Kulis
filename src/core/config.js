@@ -47,10 +47,11 @@ function readFile(file) {
   let st;
   try {
     st = fs.statSync(file);
-  } catch {
-    return { reason: 'none' };
+  } catch (e) {
+    // Only a file that is not there counts as no config; anything else (EACCES, ELOOP) fails closed (R39-01).
+    return { reason: e?.code === 'ENOENT' || e?.code === 'ENOTDIR' ? 'none' : 'bad_json' };
   }
-  if (!st.isFile()) return { reason: 'none' };
+  if (!st.isFile()) return { reason: 'bad_json' };
   if (st.size > CONFIG_MAX_BYTES) return { reason: 'too_large' };
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));

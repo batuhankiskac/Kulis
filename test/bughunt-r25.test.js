@@ -399,3 +399,16 @@ test('R36-03 vault: a starved note whose body grows under NFC is not re-read on 
     fs.rmSync(d, { recursive: true, force: true });
   }
 });
+
+test('R39-02 vibe: a line appended later (no timestamps in messages.jsonl) takes the new mtime, not the first scan time', async () => {
+  const { default: vibe } = await import('../src/adapters/vibe.js');
+  const ref = { adapterId: 'vibe', kind: 'jsonl', sessionHint: 'abcd1234', path: '/x/messages.jsonl' };
+  const fileState = {};
+  const p = (recs, m, off) => vibe.parse(ref, recs.map((o, i) => ({ obj: o, offset: off + i })), { fileState, stat: { mtimeMs: m }, now: m });
+  const t1 = 1_000_000_000_000, t2 = t1 + 15 * 60_000;
+  p([{ role: 'user', content: 'hi', message_id: 'a' }], t1, 0);
+  const e2 = p([{ role: 'assistant', content: 'yo', message_id: 'b' }], t2, 1);
+  const msg = e2.filter((e) => e.type !== 'session');
+  assert.ok(msg.length > 0);
+  for (const e of msg) assert.equal(e.ts, t2);
+});

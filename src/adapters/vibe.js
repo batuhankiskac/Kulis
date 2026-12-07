@@ -142,7 +142,8 @@ const adapter = {
           continue;
         }
         st.recognized++;
-        const ts = toMs(o.timestamp ?? o.created_at ?? o.time) ?? st.lastTs ?? stamp;
+        // No timestamp: the file's mtime, but never earlier than the line before it (R39-02: a stale lastTs froze appended lines).
+        const ts = toMs(o.timestamp ?? o.created_at ?? o.time) ?? Math.max(st.lastTs ?? 0, stamp);
         st.lastTs = ts;
         const base = { harness: ID, sessionId: hint, ts };
         const idk = str(o.message_id) || str(o.id) || `o${rec.offset ?? 0}`;
