@@ -244,3 +244,34 @@ test('R30-01 native: a second start() while probing does not spawn a second serv
   assert.match(src, /starting = true\n\s+probe\(port: port\) \{ alive in\n\s+self\.starting = false/);
   assert.match(src, /if self\.quitting \|\| self\.child !== proc \{ return \}/);
 });
+
+test('R31-01 markdown: a note of near-miss brackets/links parses in linear time', async () => {
+  const { parse } = await import('../web/lib/md.js');
+  const hostile = ['['.repeat(1999) + ']', '![a](b', '[a]('];
+  for (const unit of hostile) {
+    const text = unit.repeat(Math.ceil(400_000 / unit.length));
+    const t0 = performance.now();
+    parse(text);
+    assert.ok(performance.now() - t0 < 1500, `${JSON.stringify(unit.slice(0, 8))} took ${Math.round(performance.now() - t0)} ms`);
+  }
+});
+
+test('R31-02 pi fork: copied compaction/usage entries share the original key too', () => {
+  const ent = (type, id, ts) => ({ obj: { type, id, timestamp: ts, usage: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0.01 } } }, offset: 1 });
+  const orig = [{ obj: { type: 'session', id: 'ORIG', timestamp: '2026-01-01T00:00:00Z', cwd: '/p' }, offset: 0 }, ent('compaction', 'c1', '2026-01-01T00:02:00Z')];
+  const fork = [{ obj: { type: 'session', id: 'FORK', timestamp: '2026-01-01T05:00:00Z', cwd: '/p', parentSession: '/x/2026_ORIG.jsonl' }, offset: 0 }, ent('compaction', 'c1', '2026-01-01T00:02:00Z')];
+  const ko = pi.parse({ path: '/x/o.jsonl', kind: 'jsonl', sessionHint: 'ORIG' }, orig, { fileState: {}, now: 0 }).filter((e) => e.type === 'usage').map((e) => e.key);
+  const kf = pi.parse({ path: '/x/f.jsonl', kind: 'jsonl', sessionHint: 'FORK' }, fork, { fileState: {}, now: 0 }).filter((e) => e.type === 'usage').map((e) => e.key);
+  assert.equal(ko.length, 1);
+  assert.deepEqual(kf, ko);
+});
+
+test('R31-03 redact: Token/ApiKey credentials in escaped JSON, Rails and PHP header forms', () => {
+  const r = createRedactor({});
+  const t = ['Zq8xLm', 'Pw3Rt7Kv2Nb'].join('');
+  assert.doesNotMatch(r.str(`{\\"Authorization\\": \\"Token ${t}\\"}`), new RegExp(t));
+  assert.doesNotMatch(r.str(`Authorization: Token token="${t}", nonce="x"`), new RegExp(t));
+  assert.doesNotMatch(r.str(`'Authorization' => 'Token ${t}'`), new RegExp(t));
+  assert.doesNotMatch(r.str(`"authorization":["Token ${t}"]`), new RegExp(t));
+  assert.doesNotMatch(r.str(`Authorization: ApiKey key=${t}`), new RegExp(t));
+});

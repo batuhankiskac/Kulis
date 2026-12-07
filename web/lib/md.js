@@ -16,7 +16,7 @@ const isAlnum = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 // Bound every look-ahead so a crafted note cannot make inline parsing quadratic.
 const MAX_SPAN = 2000;
 
-function findBracketEnd(s, i, cache) {
+function findBracketEnd(s, i, cache, budget) {
   // s[i] === '['; returns the index of the matching ']' or -1 (nesting aware, backslash aware).
   // A match needs a ']' inside the window; the next ']' is cached per string so a run of '[' costs O(1) each.
   if (cache) {
@@ -26,6 +26,7 @@ function findBracketEnd(s, i, cache) {
   let d = 0;
   const stop = Math.min(s.length, i + MAX_SPAN);
   for (let j = i; j < stop; j++) {
+    if (budget && --budget.left < 0) return -1;
     const c = s[j];
     if (c === '\\') { j++; continue; }
     if (c === '[') d++;
@@ -34,11 +35,12 @@ function findBracketEnd(s, i, cache) {
   return -1;
 }
 
-function parseDest(s, i) {
+function parseDest(s, i, budget) {
   // s[i] === '('; returns {href, end} (end = index after ')') or null.
   let d = 0;
   const stop = Math.min(s.length, i + MAX_SPAN);
   for (let j = i; j < stop; j++) {
+    if (budget && --budget.left < 0) return null;
     const c = s[j];
     if (c === '\\') { j++; continue; }
     if (c === '(') d++;
@@ -68,6 +70,9 @@ function parseInline(s, depth = 0) {
   // Once a search for a closing marker finds nothing, no later start can find one either: remember that.
   const miss = new Set();
   const bcache = { from: Infinity, pos: -1 };
+  // Each look-ahead is bounded by MAX_SPAN, but a run of near-misses would still rescan ~MAX_SPAN per start:
+  // a total budget linear in the text keeps a hostile note linear (once spent, brackets read as plain text).
+  const budget = { left: 16 * n + 20000 };
   const find = (m, from) => {
     if (miss.has(m)) return -1;
     const j = s.indexOf(m, from);
@@ -101,9 +106,9 @@ function parseInline(s, depth = 0) {
     if ((c === '!' && s[i + 1] === '[') || c === '[') {
       const isImg = c === '!';
       const open = isImg ? i + 1 : i;
-      const close = findBracketEnd(s, open, bcache);
+      const close = findBracketEnd(s, open, bcache, budget);
       if (close > 0 && s[close + 1] === '(') {
-        const dest = parseDest(s, close + 1);
+        const dest = parseDest(s, close + 1, budget);
         if (dest) {
           const label = s.slice(open + 1, close);
           flush();

@@ -63,7 +63,10 @@ const AUTH_SCHEME = /\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{1,4096}=*)(?![A-Za-
 const HEADER_BEFORE = /(?:authorization["']?[ \t]*[:=]|(?:^|[\s"'])(?:-H|--header))[ \t]*["']?$/i;
 const tokenShaped = (v) => (v.length >= 16 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) && /[A-Za-z0-9]{12}/.test(v)) || /^[A-Za-z0-9+/]{8,}={1,2}$/.test(v);
 
-const HEADER_AUTH = /(authorization["']?[ \t]*[:=][ \t]*["']?)(Token|ApiKey|Api-Key|Key|Bot)([ \t]+)[A-Za-z0-9._~+/-]{1,4096}=*/gi;
+// Name forms: Authorization: / "Authorization": / \"Authorization\": / 'Authorization' => / "authorization":[ ...
+// The credential is the rest of the header value: up to a newline, a quote or a backslash (escaped JSON), with
+// quoted parts kept inside (Rails `Token token="x", nonce="y"`).
+const HEADER_AUTH = /(authorization\\?["']?[ \t]*(?:=>|[:=])[ \t]*\[?[ \t]*\\?["']?)(Token|ApiKey|Api-Key|Key|Bot)([ \t]+)[^\r\n\\"']+(?:"[^"\r\n]*"[^\r\n\\"']*)*/gi;
 
 function scrubAuthSchemes(s) {
   s = s.replace(HEADER_AUTH, (m, pre, label, ws) => `${pre}${label}${ws}[redacted]`);

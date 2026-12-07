@@ -226,6 +226,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R30-05 | native/KulisWindow.swift didFailProvisionalNavigation | RES | retry every 0.5 s with no backoff while a load keeps failing | server alive but not answering -> 2 Hz reloads until it recovers | deferred (localhost only, stops on recovery) | - |
 | R30-06 | native/KulisWindow.swift | STATE | child that never prints its URL leaves "Raising the curtain" forever | needs a server that starts but never logs its address | rejected (speculative) | - |
 | R30-07 | src/adapters/cline.js ui_messages | CONTRACT | `deleted_api_reqs` summaries ignored | checkpoint restore -> removed requests' usage missing on a cold read | deferred (emitting it double counts live-tailed sessions, whose original records the store keeps) | - |
+| R31-01 | web/lib/md.js findBracketEnd/parseDest | PERF/BND | each look-ahead bounded by MAX_SPAN but not their sum | 1 MB note of near-miss brackets/links -> Brain tab frozen ~6 s | fixed (linear per-paragraph scan budget) | test/bughunt-r25.test.js |
+| R31-02 | src/adapters/pi.js (regression of R30-04) | STATE | only :msg: usage keys were made shared | fork copies compaction/branch_summary/usage entries -> counted twice again | fixed (every pi usage key = kind + entry id + time) | test/bughunt-r25.test.js |
+| R31-03 | src/core/redact.js HEADER_AUTH | SEC | credential stopped at '='; escaped-JSON / PHP / raw-header name forms not matched | `Token token="x"`, `\"Authorization\": \"Token x\"`, `'Authorization' => 'Token x'` -> secret kept | fixed (wider name forms, value to end of header value) | test/bughunt-r25.test.js |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -268,3 +271,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 28 | 9 | 4 | 1 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); server SEC NONE; 1 deferred, so rejected = exactly half: not 'mostly false positives' |
 | 29 | 9 | 3 | 2 | 1 | 0 | 3 reviewers (sonnet); goose/gemini/copilot/codex/agy, web shell, extras/insights; first low-yield round (2 confirmed, 0 critical) but only 1 of 3 rejected, so not 'mostly false positives' |
 | 30 | 13 | 7 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); 3 of 4 confirmed were gaps in this session's own round-25/27 fixes (regression review pays) |
+| 31 | 8 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); md.js + web lib, regression review of rounds 29-30 |

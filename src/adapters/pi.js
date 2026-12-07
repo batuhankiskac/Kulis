@@ -76,8 +76,9 @@ export default {
         const e = { ...ev, harness: ID, key: ev.key.replace(/^omp:/, `${ID}:`) };
         delete e.inferredParent; // pi's parentSession link is explicit
         if (e.type === 'usage' && typeof e.sessionId === 'string' && Number.isFinite(e.ts)) {
-          const own = `${ID}:${e.sessionId}:msg:`;
-          if (e.key.startsWith(own)) e.key = `${ID}:msg:${e.key.slice(own.length)}@${e.ts}`;
+          // Every usage kind (messages, compaction / branch_summary / usage entries), not only messages.
+          const own = `${ID}:${e.sessionId}:`;
+          if (e.key.startsWith(own)) e.key = `${ID}:${e.key.slice(own.length)}@${e.ts}`;
           if (Number.isFinite(forkTs) && e.ts < forkTs && e.sessionId !== parent) e.copiedFrom = parent;
         }
         return e;
