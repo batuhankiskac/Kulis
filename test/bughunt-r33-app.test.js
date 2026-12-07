@@ -1,0 +1,32 @@
+// R33-01: a stale replay (older snapshot of the same message) must not overwrite cost/stats/limits.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { startApp } from '../src/app.js';
+import { makeFakeHome } from './fixtures/make.js';
+
+const get = (port, p) => new Promise((res, rej) => http.get({ host: '127.0.0.1', port, path: p, headers: { Host: `127.0.0.1:${port}` }, setHost: false }, (r) => { let b = ''; r.on('data', (d) => (b += d)); r.on('end', () => res(b)); }).on('error', rej));
+
+test('R33-01 stats keep the newest snapshot of a message when an older one is replayed', async () => {
+  const S = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const now = Date.now();
+  const iso = (o) => new Date(now - 3600_000 + o).toISOString();
+  const mk = (t, out) => JSON.stringify({ type: 'assistant', sessionId: S, uuid: `u${t}`, timestamp: iso(t), cwd: '/work/demo', message: { id: 'm1', model: 'claude-sonnet-4-5', usage: { input_tokens: 1000, output_tokens: out }, content: [{ type: 'text', text: 'x' }] } });
+  const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-work-demo/${S}.jsonl`]: [] } } });
+  const f = join(home, `.claude/projects/-work-demo/${S}.jsonl`);
+  writeFileSync(f, `${mk(60000, 500)}\n`);
+  const app = await startApp({ home, port: 0, notify: false });
+  try {
+    const out = async () => JSON.parse(await get(app.port, '/api/stats')).windows.today.tokens.out;
+    for (let i = 0; i < 40 && (await out()) !== 500; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await out(), 500);
+    writeFileSync(f, `${mk(60000, 500)}\n${mk(0, 100)}\n`);
+    await new Promise((r) => setTimeout(r, 3500));
+    assert.equal(await out(), 500);
+  } finally {
+    await app.close();
+    await cleanup();
+  }
+});

@@ -463,6 +463,8 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
 
   /** The session that owns a usage key (copies of one message in several sessions are counted once). */
   const usageOwner = (key) => usages.get(key)?.sessionId ?? null;
+  /** Time of the record the store kept for a usage key (a replay older than it was dropped). */
+  const usageTs = (key) => usages.get(key)?.ts ?? null;
 
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
@@ -1144,6 +1146,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     snapshot,
     usageRecords,
     usageOwner,
+    usageTs,
     perfOf,
     onChange(fn) {
       listeners.add(fn);
