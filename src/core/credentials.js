@@ -56,6 +56,8 @@ export const MAX_SECURITY_LINE = 4032;
 const SECURITY_WRITE_TIMEOUT_MS = 10_000;
 const SKEW_MS = 30_000;
 const MAX_FILE_BYTES = 256 * 1024;
+// Reading back must accept every document a write accepts (`security -w` prints binary items as hex: 2x).
+const KEYCHAIN_MAX_BUFFER = MAX_FILE_BYTES * 2 + 1024;
 
 /** Lazily promisified default so tests that inject execFileImpl never touch child_process. */
 let defaultExec = null;
@@ -152,7 +154,7 @@ export async function readClaudeCredentials({ platform = process.platform, execF
       let text = null;
       try {
         if (typeof execFileImpl !== 'function') execFileImpl = runDefaultExec;
-        text = asText(await execFileImpl(SECURITY, ['find-generic-password', '-s', 'Claude Code-credentials', '-w'], { timeout: 3000, maxBuffer: 65536 }));
+        text = asText(await execFileImpl(SECURITY, ['find-generic-password', '-s', 'Claude Code-credentials', '-w'], { timeout: 3000, maxBuffer: KEYCHAIN_MAX_BUFFER }));
       } catch {
         text = null; // no Keychain item / access refused: fall through to the credentials file
       }

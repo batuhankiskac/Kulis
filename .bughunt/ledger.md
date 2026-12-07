@@ -201,6 +201,12 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R25-05 | src/core/search.js + app.js out() | CONTRACT | 400-char snippets clipped to 160 by the API redactor, ranges not adjusted | hit after char 160 -> snippet without the term, range past its end | fixed (160-char window around the first hit, ranges relative) | test/bughunt-r25.test.js, test/search.test.js |
 | R25-06 | src/core/store.js spawn hints | STATE | hint cap evicted by arrival order before the pass | >300 hints in a cold scan (newest first) -> newest children orphaned; tree depends on read order | fixed (cap after the pass, oldest by ts) | test/bughunt-r25.test.js |
 | R25-07 | src/core/store.js cwd | STATE | cwd from an event without a valid ts changed the tie-break silently | link moved on the next unrelated apply (no fixpoint) | fixed (re-match when the fallback cwd changes) | test/bughunt-r25.test.js |
+| R26-01 | src/core/planning.js | BND | Math.floor of a decimal dollar quotient | 0.3 / 0.1 = 2.9999999999999996 -> typicalSessions one short | fixed (epsilon) | test/bughunt-r25.test.js |
+| R26-02 | src/core/claude-auth.js CAS | ERR | CAS treated another store's refresh token as a concurrent CLI refresh | macOS: Keychain read fails right after the POST, a stale file answers -> rotated refresh token dropped, user logged out (critical) | fixed (a different store at CAS keeps the new login in memory) | test/bughunt-r25.test.js |
+| R26-03 | src/core/credentials.js | ERR/CONTRACT | Keychain read maxBuffer 64 KiB, writes accept 256 KiB | login document over 64 KiB -> Keychain ignored, stale file used and refreshed (wrong store) | fixed (read buffer covers MAX_FILE_BYTES, hex x2) | test/bughunt-r25.test.js, test/credentials.test.js |
+| R26-04 | src/core/planning.js | BND | negative usedPct -> remainingPct over 100 | not reachable: limits clamp Claude %, Codex % comes from the server 0..100 | rejected (unreachable) | - |
+| R26-05 | src/core/pricing.js | CONTRACT | NaN/string token fields priced as 0 | adapters emit finite numbers only | rejected (unreachable) | - |
+| R26-06 | pricing/pricing.json | BND | patterns would match unreleased ids (gpt-5.5-mini, grok-4.30, opus-4.10) | ids do not exist | rejected (speculative) | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -238,3 +244,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 23 | 2 | 5 | 4 | 0 (+1 deferred) | 0 | 2 reviewers (1 opus, 1 sonnet); insights change: NONE; all 4 in the adoption design |
 | 24 | 1 | 1 | 1 | 0 | 0 | 1 reviewer (opus); structure, changed-set, definite-link and cost fuzzing clean; 0 rejected, so not 'mostly false positives' |
 | 25 | 4 | 7 | 7 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); limits, redact/search fresh areas + adopt adversarial |
+| 26 | 9 | 6 | 3 | 3 | 1 | 3 reviewers (1 opus, 2 sonnet); notifier/liveness/net/context NONE; auth CAS critical |

@@ -94,3 +94,39 @@ test('R26-01 typicalSessions is not floored one short by float division', () => 
   assert.equal(p.remainingUsd, 0.3);
   assert.equal(p.typicalSessions, 3);
 });
+
+import { createClaudeAuth } from '../src/core/claude-auth.js';
+import { readClaudeCredentials } from '../src/core/credentials.js';
+
+test('R26-02 a file answer at the CAS read (Keychain blip) does not drop the rotated refresh token', async () => {
+  const HH = 3600e3, T1 = 1_800_000_000_000;
+  const kc = { claudeAiOauth: { accessToken: 'kc-access-0000', refreshToken: 'kc-refresh-RT0', expiresAt: T1 - 240 * HH, scopes: ['user:inference'] } };
+  const file = { claudeAiOauth: { accessToken: 'file-access-000', refreshToken: 'file-refresh-OLD', expiresAt: T1 - 48 * HH } };
+  let reads = 0;
+  const store = {
+    async read() { reads++; return reads === 3 ? { source: 'file', doc: file } : { source: 'keychain', doc: kc }; },
+    async write() { return false; },
+    fitsWrite: () => true,
+  };
+  const used = new Set();
+  const fetchJson = async (u, o) => {
+    const rt = o.json.refresh_token;
+    if (used.has(rt)) return { ok: false, kind: 'http', status: 400 };
+    used.add(rt);
+    return { ok: true, status: 200, json: { access_token: 'new-access-111', refresh_token: 'kc-refresh-RT1', expires_in: 28800 } };
+  };
+  const a = createClaudeAuth({ now: () => T1, store, fetchJson, refresh: true });
+  assert.equal((await a.getToken())?.token, 'new-access-111');
+  assert.equal((await a.getToken())?.token, 'new-access-111');
+  assert.notEqual(a.status().reason, 'invalid_grant');
+});
+
+test('R26-03 a Keychain document a write accepts (over 64 KiB) can be read back', async () => {
+  const doc = JSON.stringify({ claudeAiOauth: { accessToken: 'kc-tok-12345678' }, mcpOAuth: { pad: 'x'.repeat(70_000) } });
+  const execFileImpl = async (cmd, args, opts) => {
+    if (doc.length + 1 > opts.maxBuffer) throw new Error('maxBuffer exceeded');
+    return { stdout: `${doc}\n` };
+  };
+  const r = await readClaudeCredentials({ platform: 'darwin', execFileImpl, readFile: async () => null, guard: () => {}, home: '/nonexistent' });
+  assert.equal(r?.source, 'keychain');
+});

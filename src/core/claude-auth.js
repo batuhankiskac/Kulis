@@ -274,7 +274,9 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     // 3) Compare-and-swap: write only if the store still holds the refresh token state we started from.
     const basisFp = mem ? mem.storeFp : fp(cur.f.refreshToken);
     const cas = await readStore();
-    if (!cas || !cas.f) {
+    // A different store answering (Keychain read failed, file fallback) says nothing about the store we refreshed:
+    // its other refresh token is not a concurrent CLI refresh, and yielding to it would drop the rotated token.
+    if (!cas || !cas.f || cas.source !== cur.source) {
       keepInMemory(nc, basisFp, t1, 1, cur.source);
       return hand(nc);
     }
