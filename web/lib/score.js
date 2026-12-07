@@ -161,11 +161,18 @@ export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = 
 export function scoreTicks(tStart, tEnd, offsetMs = 0) {
   const span = tEnd - tStart;
   if (!(span > 0)) return [];
-  const off = ok(offsetMs) ? offsetMs : 0;
+  // offsetMs may be a function of time (the view passes the local offset per instant) so a window that crosses a DST
+  // change still lands every tick on a round local hour.
+  const offAt = typeof offsetMs === 'function' ? (t) => { const o = offsetMs(t); return ok(o) ? o : 0; } : () => (ok(offsetMs) ? offsetMs : 0);
   const steps = [5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000, 3_600_000, 7_200_000, 14_400_000, 21_600_000];
   const step = steps.find((s) => span / s <= 6) ?? steps[steps.length - 1];
   const out = [];
-  for (let t = Math.ceil((tStart + off) / step) * step - off; t <= tEnd && out.length < 12; t += step) out.push(t);
+  for (let L = Math.ceil((tStart + offAt(tStart)) / step) * step; out.length < 12; L += step) {
+    const g = L - offAt(L - offAt(tStart));
+    const t = L - offAt(g); // local tick L -> UTC with the offset in force at that instant
+    if (t > tEnd) break;
+    if (t >= tStart && (!out.length || t > out[out.length - 1])) out.push(t);
+  }
   return out;
 }
 

@@ -173,7 +173,7 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
     size();
     const now = clockNow();
     const still = reduced();
-    layout = layoutScore({ sessions, log, coarse, now, tEnd: now - panMs, windowMs, W, H, offset: stick ? Number.MAX_SAFE_INTEGER : rowOffset, tzOffsetMs: -new Date(now).getTimezoneOffset() * 60_000 });
+    layout = layoutScore({ sessions, log, coarse, now, tEnd: now - panMs, windowMs, W, H, offset: stick ? Number.MAX_SAFE_INTEGER : rowOffset, tzOffsetMs: (t) => -new Date(t).getTimezoneOffset() * 60_000 });
     const L = layout;
     rowOffset = L.offset;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

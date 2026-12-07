@@ -80,3 +80,16 @@ test('R9-04 drawer: a server-shaped unpriced session (apiEquivalentUsd 0, basis 
   assert.equal(t.rows.find((r) => r.id === 'b').own, null);
   assert.equal(t.partial, true);
 });
+
+test('R10-01 score axis: ticks stay on round local hours across a DST change', async () => {
+  const { scoreTicks } = await import('../web/lib/score.js');
+  const H = 3600e3;
+  const change = Date.UTC(2026, 10, 1, 6); // New York fall-back: -4 h before, -5 h after
+  const off = (t) => (t < change ? -4 * H : -5 * H);
+  const ticks = scoreTicks(change - 9 * H, change + 15 * H, off);
+  const local = ticks.map((t) => new Date(t + off(t)).getUTCHours());
+  assert.ok(ticks.length >= 4);
+  assert.ok(local.every((h) => h % 4 === 0), `local hours ${local}`);
+  // a plain number still works as before
+  assert.deepEqual(scoreTicks(0, 4 * H, 0), [0, H, 2 * H, 3 * H, 4 * H]);
+});
