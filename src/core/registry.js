@@ -271,15 +271,16 @@ export function createRegistry(
         const birth = main.birthtimeMs > 0 && main.birthtimeMs !== main.ctimeMs ? main.birthtimeMs : 0;
         if (ss.ino !== undefined && (id !== ss.ino || (birth && ss.birth && birth !== ss.birth))) {
           ss.cursor = null;
-          // The new file's rowids start over: its event keys get a generation suffix so they add to the old
-          // file's records instead of replacing them (stats, limits and costs replace by key).
+          // The new file's rowids start over. The generation goes to the adapter, which adds it only to keys built
+          // from rowids (omp usage rows), so those add to the old file's records instead of replacing them; keys
+          // that are running totals or stable ids must keep replacing (a db copied in place keeps its rows).
           ss.gen = (ss.gen ?? 0) + 1;
         }
         ss.ino = id;
         if (birth) ss.birth = birth;
         const open = openSqlite || (await defaultOpenSqlite());
         db = open(p);
-        const res = ad.sqlite.read(db, ss.cursor, { path: p }) || {};
+        const res = ad.sqlite.read(db, ss.cursor, { path: p, gen: ss.gen ?? 0 }) || {};
         const next = res.cursor ?? ss.cursor;
         // Adapters read a bounded batch per call. While the cursor still moves there may be a backlog beyond it:
         // leave the signature unrecorded so the next scan reads on even if the file does not change again.
@@ -290,7 +291,6 @@ export function createRegistry(
         const events = Array.isArray(res.events) ? res.events : [];
         for (const ev of events) {
           if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
-          if (ev && ss.gen && typeof ev.key === 'string') ev.key += `#g${ss.gen}`;
         }
         out.push(...events);
       } catch (e) {

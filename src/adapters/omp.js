@@ -322,7 +322,7 @@ const adapter = {
      * @param {{rowid?:number}|null} cursor
      * @returns {{events:object[], cursor:{rowid:number}}}
      */
-    read(db, cursor) {
+    read(db, cursor, { gen = 0 } = {}) {
       const next = { rowid: (cursor && Number(cursor.rowid)) || 0 };
       const events = [];
       try {
@@ -343,7 +343,7 @@ const adapter = {
             // Per-call schema: usage events under the internal '@omp-db' pseudo-session so they never
             // double count the same calls already read from the session JSONL.
             events.push({
-              key: `${ID}:db:usage:${r._rowid}`,
+              key: `${ID}:db:usage:${r._rowid}${gen ? `#g${gen}` : ''}`, // gen: the db was recreated, rowids restarted
               harness: ID,
               sessionId: '@omp-db',
               ts: toMs(r.timestamp) ?? toMs(r.created_at) ?? Date.now(),

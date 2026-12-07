@@ -93,3 +93,21 @@ test('R10-01 score axis: ticks stay on round local hours across a DST change', a
   // a plain number still works as before
   assert.deepEqual(scoreTicks(0, 4 * H, 0), [0, H, 2 * H, 3 * H, 4 * H]);
 });
+
+test('R11-06 score axis: a window inside the repeated fall-back hour keeps all its ticks', async () => {
+  const { scoreTicks } = await import('../web/lib/score.js');
+  const H = 3600e3, M = 60e3;
+  const change = Date.UTC(2026, 10, 1, 6); // 02:00 EDT -> 01:00 EST
+  const off = (t) => (t < change ? -4 * H : -5 * H);
+  const ticks = scoreTicks(change - 10 * M, change + 20 * M, off); // 01:50 EDT .. 01:20 EST
+  assert.equal(ticks.length, 7);
+  for (let i = 1; i < ticks.length; i++) assert.equal(ticks[i] - ticks[i - 1], 5 * M);
+  const two = scoreTicks(change - 30 * M, change + 90 * M, off); // 01:30 EDT .. 02:30 EST, 30 min steps
+  assert.deepEqual(two.map((t, i) => (i ? t - two[i - 1] : 0)).slice(1), [30 * M, 30 * M, 30 * M, 30 * M]);
+  // spring-forward: no tick in the skipped hour, no duplicates
+  const sp = Date.UTC(2026, 2, 8, 7); // 02:00 EST -> 03:00 EDT
+  const off2 = (t) => (t < sp ? -5 * H : -4 * H);
+  const s2 = scoreTicks(sp - 3 * H, sp + 3 * H, off2);
+  assert.ok(s2.every((t) => new Date(t + off2(t)).getUTCHours() % 1 === 0 && new Date(t + off2(t)).getUTCHours() !== 2));
+  assert.equal(new Set(s2).size, s2.length);
+});

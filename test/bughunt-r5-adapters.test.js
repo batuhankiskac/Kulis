@@ -170,3 +170,24 @@ test('R10-07/08 registry: a recreated db adds to the old records (no key reuse);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('R11-08 registry: a db replaced by a copy keeps running-total keys (no generation suffix outside rowid keys)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r11g-'));
+  try {
+    const p = path.join(dir, 'x.db');
+    const db = new DatabaseSync(p); db.exec('create table t(v integer)'); db.exec('insert into t values (1)'); db.close();
+    const gens = [];
+    const ad = {
+      id: 'fake', roots: () => [], detect: () => ({ state: 'ok' }), discover: () => [], parse: () => [],
+      sqlite: { path: () => p, read: (_db, cur, o) => { gens.push(o.gen); return { cursor: { n: (cur?.n ?? 0) }, events: [{ key: 'fake:s1:agg', sessionId: 's1', harness: 'fake', ts: Date.now(), type: 'usage', tokens: { in: 1000 } }] }; } },
+    };
+    const reg = createRegistry([ad], { env: {}, tailer: {}, guard: () => {}, openSqlite: (f) => new DatabaseSync(f, { readOnly: true }) });
+    const keys = new Set();
+    for (const e of await reg.scan()) keys.add(e.key);
+    fs.copyFileSync(p, p + '.tmp'); fs.rmSync(p); fs.renameSync(p + '.tmp', p);
+    fs.utimesSync(p, new Date(), new Date(Date.now() + 5000));
+    for (const e of await reg.scan()) keys.add(e.key);
+    assert.deepEqual([...keys], ['fake:s1:agg']);
+    assert.equal(gens.length, 2);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -461,3 +461,14 @@ test('R11-05 project: a worktree named with + or @ (kept by git) still resolves 
     assert.equal(r.resolveBranch(p.root), 'f3');
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test('R11-07 vault walk: reaching the note cap exactly with only empty folders left is not truncated', async () => {
+  const { createVault } = await import('../src/core/vault.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r11t-'));
+  try {
+    fs.writeFileSync(path.join(root, 'a.md'), '# a\n'); fs.writeFileSync(path.join(root, 'b.md'), '# b\n'); fs.mkdirSync(path.join(root, 'empty'));
+    assert.equal((await createVault({ root, maxFiles: 2 }).index()).truncated, false);
+    fs.writeFileSync(path.join(root, 'empty', 'c.md'), '# c\n');
+    assert.equal((await createVault({ root, maxFiles: 2 }).index()).truncated, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

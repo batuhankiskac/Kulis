@@ -491,7 +491,11 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     let listed = 0;
     const maxListed = Math.max(1000, maxFiles * 10);
     while (queue.length) {
-      if (count >= maxFiles || listed >= maxListed) { trunc = true; break; }
+      // Past the note cap the walk goes on only until a note is actually skipped (that sets `trunc`), so a cap
+      // reached exactly is not reported as truncated; the listing budget bounds it either way and can hide notes
+      // in the folders not listed, so it marks the walk truncated.
+      if (count >= maxFiles && trunc) break;
+      if (listed >= maxListed) { trunc = true; break; }
       const batch = queue.splice(0, WALK_CONCURRENCY);
       const nextDirs = [];
       await Promise.all(batch.map(async (dir) => {

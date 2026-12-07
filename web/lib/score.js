@@ -166,13 +166,19 @@ export function scoreTicks(tStart, tEnd, offsetMs = 0) {
   const offAt = typeof offsetMs === 'function' ? (t) => { const o = offsetMs(t); return ok(o) ? o : 0; } : () => (ok(offsetMs) ? offsetMs : 0);
   const steps = [5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000, 3_600_000, 7_200_000, 14_400_000, 21_600_000];
   const step = steps.find((s) => span / s <= 6) ?? steps[steps.length - 1];
-  const out = [];
-  for (let L = Math.ceil((tStart + offAt(tStart)) / step) * step; out.length < 12; L += step) {
-    const g = L - offAt(L - offAt(tStart));
-    const t = L - offAt(g); // local tick L -> UTC with the offset in force at that instant
-    if (t > tEnd) break;
-    if (t >= tStart && (!out.length || t > out[out.length - 1])) out.push(t);
+  // Every local round time L in the window, converted with each offset in force inside it (at most two: one
+  // change per window). A conversion counts only if that offset is really in force at the result, so a repeated
+  // hour (fall-back) gets both of its ticks and a skipped hour (spring-forward) none.
+  const o1 = offAt(tStart);
+  const o2 = offAt(tEnd);
+  const set = new Set();
+  for (let L = Math.ceil((tStart + Math.min(o1, o2)) / step) * step; L <= tEnd + Math.max(o1, o2) && set.size < 24; L += step) {
+    for (const o of o1 === o2 ? [o1] : [o1, o2]) {
+      const t = L - o;
+      if (t >= tStart && t <= tEnd && offAt(t) === o) set.add(t);
+    }
   }
+  const out = [...set].sort((a, b) => a - b).slice(0, 12);
   return out;
 }
 
