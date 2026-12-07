@@ -234,3 +234,41 @@ test('R27-01 files not listed (only a count) are not reported as "no file edits"
     if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document;
   }
 });
+
+test('R49-02: a note edited through a symlinked vault spelling is still matched (private hidden, public linked)', { timeout: 30000 }, async () => {
+  const { symlinkSync } = await import('node:fs');
+  const base = mkdtempSync(join(tmpdir(), 'kulis-card-sym-'));
+  const vreal = join(base, 'cloud', 'Vault');
+  mkdirSync(vreal, { recursive: true });
+  writeFileSync(join(vreal, 'diary-secret.md'), '---\nprivate: true\n---\nx\n');
+  writeFileSync(join(vreal, 'plan.md'), '# Plan\n');
+  symlinkSync(vreal, join(base, 'Beyin'));
+  const root = realpathSync(vreal);
+  const link = join(base, 'Beyin');
+  const sid = 'dddddddd-1111-4222-8333-444444444444';
+  const t0 = Date.now() - 120000;
+  const lines = [
+    claudeUser({ sid, ts: t0, cwd: '/srv/proj' }),
+    claudeToolUse({ sid, toolId: 't1', id: 'm1', ts: t0 + 1000, cwd: '/srv/proj', name: 'Write', input: { file_path: join(link, 'diary-secret.md'), content: 'x' } }),
+    claudeToolUse({ sid, toolId: 't2', id: 'm2', ts: t0 + 2000, cwd: '/srv/proj', name: 'Write', input: { file_path: join(link, 'plan.md'), content: 'x' } }),
+    claudeToolUse({ sid, toolId: 't3', id: 'm3', ts: t0 + 3000, cwd: '/srv/proj', input: { file_path: '/srv/proj/a.js', old_string: 'a', new_string: 'b' } }),
+  ];
+  const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-srv-proj/${sid}.jsonl`]: lines } } });
+  writeFileSync(join(base, 'vault.json'), JSON.stringify({ path: link, hidePrivate: true }));
+  const app = await startApp({ home, port: 0, notify: false, vaultConfigPath: join(base, 'vault.json') });
+  try {
+    let d = null;
+    for (let i = 0; i < 40; i++) {
+      const r = await getJson(app.port, `/api/session?id=${sid}`);
+      if (r.status === 200) { d = JSON.parse(r.body); if ((d.files?.length ?? 0) + (d.filesMore ?? 0) >= 3) break; }
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    assert.ok(d, 'session detail served');
+    assert.ok(!JSON.stringify(d.files).includes('diary-secret'), 'private note not named: ' + JSON.stringify(d.files));
+    assert.deepEqual(d.vaultNotes, [{ path: 'plan.md', edits: 1 }]);
+  } finally {
+    await app.close();
+    await cleanup();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

@@ -43,7 +43,8 @@
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, basename } from 'node:path';
+import { realpath } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 
 import defaultAdapters from './adapters/index.js';
@@ -323,7 +324,22 @@ export async function startApp(opts = {}) {
       f.stuckLast = insights.lastStuck(id);
       f.vaultNotes = [];
       const root = demo ? DEMO_VAULT_ROOT : vaultRootPath;
-      const inVault = root ? merged.files.map((x) => ({ x, rel: vaultRel(x.path, root) })).filter((v) => v.rel) : [];
+      // The root is stored as its realpath; a note edited through a symlinked spelling of the vault is matched through
+      // its own realpath (or its folder's, when the file is gone), so private notes stay hidden either way.
+      const relOf = async (p) => {
+        const r = vaultRel(p, root);
+        if (r || demo || typeof p !== 'string' || !/\.(md|markdown)$/i.test(p)) return r;
+        try {
+          return vaultRel(await realpath(p), root);
+        } catch {
+          try {
+            return vaultRel(join(await realpath(dirname(p)), basename(p)), root);
+          } catch {
+            return null;
+          }
+        }
+      };
+      const inVault = root ? (await Promise.all(merged.files.map(async (x) => ({ x, rel: await relOf(x.path) })))).filter((v) => v.rel) : [];
       // A note that is not in the visible vault index (private and hidden, or filtered out) is not named at all.
       const hiddenNotes = new Set();
       if (inVault.length && vault) {

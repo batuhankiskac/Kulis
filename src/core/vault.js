@@ -505,6 +505,10 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     }
     if (real === null) throw new VaultError('not_found');
     if (real !== base && !real.startsWith(base.endsWith(path.sep) ? base : base + path.sep)) throw new VaultError('bad_path');
+    // The target, not only the requested name, must be of the requested kind: an image-named symlink to a note would
+    // otherwise serve the note's text (private or not) through /api/vault/file.
+    const rk = NOTE_EXT.has(extOf(real)) ? 'note' : IMAGE_TYPES[extOf(real)] ? 'image' : null;
+    if (rk !== kind) throw new VaultError('bad_path');
     const inside = path.relative(base, real).split(path.sep);
     if (inside.some((seg) => seg.startsWith('.'))) throw new VaultError('bad_path');
     let st;

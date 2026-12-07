@@ -553,3 +553,20 @@ test('R48-03: deepseek pro rule does not catch prover or other ids merely contai
   for (const id of ['deepseek/deepseek-prover-v2', 'deepseek-coder-v2-processed']) assert.notEqual(matchModelR48(table, id)?.inputPerM, 1.32, id);
   for (const id of ['deepseek-v4-pro', 'deepseek-ai/deepseek-v4-1-pro-1017', 'deepseek/deepseek-v4-pro']) assert.equal(matchModelR48(table, id)?.inputPerM, 1.32, id);
 });
+
+test('R49-01: an image-named symlink to a note (private or not) is not served as an image', async () => {
+  const fsm = await import('node:fs');
+  const { join: j } = await import('node:path');
+  const { tmpdir: td } = await import('node:os');
+  const { createVault: cv } = await import('../src/core/vault.js');
+  const root = fsm.realpathSync(fsm.mkdtempSync(j(td(), 'kulis-r49-')));
+  try {
+    fsm.writeFileSync(j(root, 'secret.md'), '---\nprivate: true\n---\nTOP SECRET\n');
+    fsm.writeFileSync(j(root, 'real.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    fsm.symlinkSync('secret.md', j(root, 'pic.png'));
+    fsm.symlinkSync('real.png', j(root, 'alias.png'));
+    const v = cv({ root, hidePrivate: true });
+    await assert.rejects(v.file('pic.png'));
+    assert.equal((await v.file('alias.png')).type, 'image/png', 'a png symlink to a png still works');
+  } finally { fsm.rmSync(root, { recursive: true, force: true }); }
+});

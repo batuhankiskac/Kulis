@@ -321,6 +321,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R48-04 | pricing/pricing.json gpt-5.2-codex | CONTRACT | Entry shadowed by the earlier /gpt-5\.2(?!-pro)/ rule, so it could never match (same price today) | confirmed, fixed: dead entry removed |
 | R48-05 | setup/install.sh:124 re-run | ERR | Re-run may abort under set -e when marketplace/plugin already present | deferred: unverified (no claude CLI here) |
 | R48-06 | pricing/pricing.json 5.5/fable cache-read ratios | CONTRACT | Cache read 5%/2.5% of input vs 10% elsewhere | rejected: no stated ratio rule; plausibly list price, not internal inconsistency |
+| R49-01 | src/core/vault.js safeResolve | SEC | Kind came from the requested name only: an image-named symlink inside the vault (pic.png -> secret.md) served a private note's text through /api/vault/file | confirmed, fixed: the realpath target's extension must be of the same kind; test R49-01 |
+| R49-02 | src/app.js drawerFacts / session-facts vaultRel | SEC | Root is stored as its realpath; a private note edited through a symlinked vault spelling did not match, so the drawer named it | confirmed, fixed: match unmatched .md paths through their realpath (or their folder's); test R49-02 |
+| R49-03 | src/core/vault.js locate / insights.editsOf | STATE | Same cause as R49-02: /api/vault/sessions misses edits made through a symlinked vault spelling (public notes only; no leak) | deferred with R11-12 (path identity) |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -382,3 +385,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 46 | 3 | 4 | 2 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R45 regression review NONE, server/vault routes SEC NONE, tailer/vault-search (2); <3 confirmed, nothing critical, but rejections exactly half (not over half): NOT low-yield by the strict rule |
 | 47 | 3 | 7 | 4 | 2 | 0 | 3 reviewers (3 sonnet); R46 regression review NONE, extras (3), insights (1 + 1 deferred); NOT low-yield |
 | 48 | 3 | 6 | 4 | 1 | 0 | 3 reviewers; extras regression (1), setup scripts (1 + 1 deferred), pricing data (2 + 1 rejected); NOT low-yield |
+| 49 | 4 | 3 | 2 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R48 regression NONE, kilo/opencode/qwen NONE, vault routes SEC (2 + 1 deferred); fewer than 3 confirmed but 0 of 3 rejected, so NOT low-yield |
