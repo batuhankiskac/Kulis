@@ -187,6 +187,7 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | regex with a run quantifier next to another over the same chars (quadratic on whitespace runs) | 4 (vault scalar, vault title, md blank run, SPAWN_RE) | test R8-05 timing bounds |
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 | wall-clock deadline/stamp trusted after a clock step back | 11 (live-limits, OpenRouter x2, status x2, notifier, registry x2, project lru, claude-auth x2); deadlines now carry set-at | tests R12-07, R12-04, R13-01..03, R13-10 |
+| blocking open of an agent-writable path before the type check (FIFO swapped in) | 3 (vault readChecked, tailer, registry json refs) | tests R18-03, R19-01; remaining sync reads are the user's own config files (config, pricing, context, limits, history) |
 
 ## Yield
 | round | units | findings | confirmed | rejected | critical | approx cost |
