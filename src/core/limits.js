@@ -307,8 +307,23 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   function addUsage(u) {
     if (!u || !Number.isFinite(u.ts)) return;
     const key = u.key ?? `anon:${u.ts}:${Math.random()}`;
-    usage.set(key, { ts: u.ts, groups: groupsOf(u.harness, u.provider), provider: norm(u.provider), api: Number.isFinite(u.apiEquivalentUsd) && u.apiEquivalentUsd > 0 ? u.apiEquivalentUsd : 0 });
-    version++;
+    const rec = { ts: u.ts, groups: groupsOf(u.harness, u.provider), provider: norm(u.provider), api: Number.isFinite(u.apiEquivalentUsd) && u.apiEquivalentUsd > 0 ? u.apiEquivalentUsd : 0 };
+    const replaced = usage.has(key);
+    usage.set(key, rec);
+    // A new call in time order extends the cached series; anything else (a replaced key, an older ts) rebuilds them.
+    // Rebuilding on every event made compute() O(n log n) over 35 days of usage on each 5 s tick during ingest.
+    if (replaced || sortedCache.version !== version || !appendCached(rec)) version++;
+  }
+  function appendCached(rec) {
+    const hit = [];
+    for (const g of rec.groups) {
+      const c = sortedCache.by.get(g);
+      if (!c) continue;
+      if (c.ts.length && rec.ts < c.ts[c.ts.length - 1]) return false;
+      hit.push(c);
+    }
+    for (const c of hit) { c.ts.push(rec.ts); c.pre.push(c.pre[c.pre.length - 1] + rec.api); }
+    return true;
   }
 
   /** A `limits` event payload from an adapter (currently codex). Keeps the newest reading by ts. */
@@ -386,10 +401,12 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
 
   /** Counted usage of one group, sorted by ts, with prefix sums for O(log n) range queries. */
   function series(group) {
-    if (sortedCache.version !== version) {
+    // Rebuilt when the data changed out of order, and hourly so old usage is still pruned while calls only append.
+    if (sortedCache.version !== version || !(Math.abs(now() - sortedCache.at) < 3600e3)) {
       const cutoff = now() - KEEP_USAGE_MS;
       for (const [k, u] of usage) if (u.ts < cutoff) usage.delete(k);
-      sortedCache = { version, by: new Map() };
+      version++;
+      sortedCache = { version, at: now(), by: new Map() };
     }
     let s = sortedCache.by.get(group);
     if (!s) {
@@ -397,8 +414,8 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
       for (const u of usage.values()) if (u.groups.includes(group)) xs.push(u);
       xs.sort((a, b) => a.ts - b.ts);
       const ts = xs.map((x) => x.ts);
-      const pre = new Float64Array(xs.length + 1);
-      for (let i = 0; i < xs.length; i++) pre[i + 1] = pre[i] + xs[i].api;
+      const pre = [0];
+      for (let i = 0; i < xs.length; i++) pre.push(pre[i] + xs[i].api);
       s = { ts, pre };
       sortedCache.by.set(group, s);
     }

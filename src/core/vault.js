@@ -77,7 +77,7 @@ function scalar(raw) {
   if (v[0] === '"' || v[0] === "'") return unquote(v);
   // Strip a ' # comment' with an index scan: /\s+#.*$/ is quadratic on a long whitespace run (frontmatter is note text).
   let cut = -1;
-  for (let k = v.indexOf('#'); k > 0; k = v.indexOf('#', k + 1)) {
+  for (let k = v.indexOf('#', 1); k > 0; k = v.indexOf('#', k + 1)) {
     if (/\s/.test(v[k - 1])) { cut = k; break; }
   }
   const bare = cut >= 0 ? v.slice(0, cut).trimEnd() : v;

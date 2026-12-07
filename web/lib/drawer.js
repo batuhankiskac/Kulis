@@ -10,7 +10,8 @@ import { stuckText, needsUser, attentionSentence } from './attention.js';
 export const TREE_MAX = 200;
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 /** A session's API-equivalent cost, or null when it is unpriced (unknown, never $0). */
-const costOf = (s) => (fin(s?.cost?.apiEquivalentUsd) ? Math.max(0, s.cost.apiEquivalentUsd) : s?.cost?.basis === 'unpriced' ? null : 0);
+// basis first: the server sends apiEquivalentUsd 0 (a number) for an unpriced-only session.
+const costOf = (s) => (s?.cost?.basis === 'unpriced' ? null : fin(s?.cost?.apiEquivalentUsd) ? Math.max(0, s.cost.apiEquivalentUsd) : 0);
 
 /** Last path segment ('' for nothing). */
 export function shortName(p) {

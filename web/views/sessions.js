@@ -289,7 +289,7 @@ export function createDrawer(root, { getSession, select }) {
     const c = s.cost ?? {};
     const cost = el('div', 'card');
     cost.append(el('h3', '', 'Cost'));
-    const r1 = el('div', 'row'); r1.append(el('span', 'sub', 'API-equivalent'), el('b', 'num', fmtUsd(c.apiEquivalentUsd)));
+    const r1 = el('div', 'row'); r1.append(el('span', 'sub', 'API-equivalent'), el('b', 'num', c.basis === 'unpriced' ? 'unknown' : fmtUsd(c.apiEquivalentUsd) + (c.partial ? '+' : '')));
     const r2 = el('div', 'row'); r2.append(el('span', 'sub', 'Actually billed'), el('b', 'num', c.billedUsd == null ? 'unknown' : fmtUsd(c.billedUsd)));
     cost.append(r1, r2, el('div', 'note', c.basis === 'notional' ? 'Free or flat-rate provider: nothing was billed. API-equivalent is what these tokens would cost at list prices.' : c.basis === 'unpriced' ? 'This model is missing from pricing.json, so its cost is unknown (not zero).' : 'Billed costs come from paid providers only.'));
     root.append(cost);

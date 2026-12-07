@@ -287,3 +287,45 @@ test('R8-05 PERF: long whitespace runs in frontmatter, headings, list blank line
   assert.ok(timed(() => parseMd('- a\n' + '\n'.repeat(40_000) + '  b\n')) < 1000, 'md list blank run');
   assert.ok(timed(() => spawnedHarnesses('; x=y'.repeat(4000))) < 100, 'spawn wrapper regex');
 });
+
+test('R9-05 vault frontmatter: a value starting with # still drops a trailing comment', async () => {
+  const { parseFrontmatter } = await import('../src/core/vault.js');
+  const r = parseFrontmatter('---\ncolor: #ff0000 # brand red\ntitle: Foo # note\n---\nbody');
+  const fm = r.fm ?? r.data ?? r;
+  assert.equal(fm.title, 'Foo');
+  assert.equal(fm.color, '#ff0000');
+});
+
+test('R9-06 spawn detection: an env assignment whose $(...) value holds a pipe still finds the agent', async () => {
+  const { spawnedHarnesses } = await import('../src/adapters/safe.js');
+  assert.deepEqual(spawnedHarnesses('REV=$(git log|head) claude -p "fix it"'), ['claude']);
+  assert.deepEqual(spawnedHarnesses('N=$(nproc;echo) codex exec "x"'), ['codex']);
+  assert.deepEqual(spawnedHarnesses('REV=abc claude -p "fix it"'), ['claude']);
+  const t0 = performance.now();
+  spawnedHarnesses('A=' + '$('.repeat(5000) + ' claude');
+  spawnedHarnesses('A=$(' + 'x'.repeat(20000));
+  assert.ok(performance.now() - t0 < 500);
+});
+
+test('R9-07 limits: in-order usage extends the cached series (no full rebuild per event) and stays equal to a fresh build', () => {
+  const T = Date.UTC(2026, 5, 1, 12);
+  const cfg = { providers: { claude: { usage: [{ harness: 'claude' }] }, codex: { usage: [{ harness: 'codex' }] } } };
+  const mk = () => createLimits({ now: () => T, config: cfg, dataSince: T - 40 * 86400e3 });
+  const evs = [];
+  for (let i = 0; i < 60000; i++) evs.push({ key: 'k' + i, ts: T - 30 * 86400e3 + i * 40e3, harness: i % 3 ? 'claude' : 'codex', provider: 'x', apiEquivalentUsd: (i % 7) / 10 });
+  const A = mk();
+  for (const e of evs.slice(0, 59000)) A.addUsage(e);
+  A.markReady(); A.compute(T);
+  const t0 = performance.now();
+  for (const e of evs.slice(59000)) { A.addUsage(e); A.compute(T); }
+  const per = (performance.now() - t0) / 1000;
+  // out of order and a replaced key still give the right totals
+  A.addUsage({ key: 'old', ts: T - 5 * 86400e3, harness: 'claude', provider: 'x', apiEquivalentUsd: 3 });
+  A.addUsage({ key: 'k59999', ts: evs[59999].ts, harness: 'claude', provider: 'x', apiEquivalentUsd: 9 });
+  const B = mk();
+  for (const e of evs) B.addUsage(e.key === 'k59999' ? { ...e, harness: 'claude', apiEquivalentUsd: 9 } : e);
+  B.addUsage({ key: 'old', ts: T - 5 * 86400e3, harness: 'claude', provider: 'x', apiEquivalentUsd: 3 });
+  B.markReady();
+  assert.deepEqual(A.compute(T), B.compute(T));
+  assert.ok(per < 5, `compute after one in-order event took ${per.toFixed(1)} ms`);
+});

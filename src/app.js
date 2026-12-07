@@ -847,13 +847,18 @@ export async function startApp(opts = {}) {
 
   // ---- timers ------------------------------------------------------------------
   let lastStats = '';
+  let lastStatsRef = null;
   let lastHealth = '';
   let lastLimits = '';
   timers.push(setInterval(() => { if (closed) return; tickOnce(false); if (!ready) bus.emit('health', healthView()); }, 1000));
   timers.push(setInterval(() => {
     if (closed) return;
-    const s = JSON.stringify(stats.compute(Date.now()));
-    if (s !== lastStats) { lastStats = s; bus.emit('stats', api.stats()); }
+    const sv = stats.compute(Date.now());
+    if (sv !== lastStatsRef) {
+      lastStatsRef = sv; // memoized per (version, day): stringify only when it was recomputed
+      const s = JSON.stringify(sv);
+      if (s !== lastStats) { lastStats = s; bus.emit('stats', api.stats()); }
+    }
     const h = JSON.stringify({ ...healthView(), uptimeMs: 0, serverTime: 0 });
     if (h !== lastHealth) { lastHealth = h; bus.emit('health', healthView()); }
     try {

@@ -67,3 +67,16 @@ test('R8-01 drawer: unpriced sessions are never shown as $0; a mixed subtree tot
   const U = { a: { ...S.a, children: ['b'] }, b: S.b };
   assert.equal(summaryModel(U.a, null, (id) => U[id], 0).stats[1].value, 'unpriced');
 });
+
+test('R9-04 drawer: a server-shaped unpriced session (apiEquivalentUsd 0, basis unpriced) is unpriced, not $0', async () => {
+  const { costTree, summaryModel } = await import('../web/lib/drawer.js');
+  const U = { apiEquivalentUsd: 0, billedUsd: null, basis: 'unpriced', partial: false };
+  const S = {
+    a: { id: 'a', status: 'finished', children: ['b'], cost: { apiEquivalentUsd: 2, billedUsd: null, basis: 'notional', partial: false } },
+    b: { id: 'b', status: 'finished', children: [], cost: U },
+  };
+  assert.equal(summaryModel(S.b, null, (id) => S[id], 0).stats[1].value, 'unpriced');
+  const t = costTree('a', (id) => S[id]);
+  assert.equal(t.rows.find((r) => r.id === 'b').own, null);
+  assert.equal(t.partial, true);
+});

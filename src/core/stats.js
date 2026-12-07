@@ -467,8 +467,20 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     return metric(old) > metric(live) ? old : live;
   }
 
+  /**
+   * The result depends on `at` only through its day, so it is memoized per (version, day): the server's 5 s tick
+   * and the summary poll no longer rescan every bucket of all history while nothing changed. Callers must treat
+   * the returned object as read-only.
+   */
+  let computeMemo = { version: -1, today: NaN, value: null };
   function compute(at = now()) {
     const today = dayOf(at);
+    if (computeMemo.version === version && computeMemo.today === today) return computeMemo.value;
+    const value = computeFresh(at, today);
+    computeMemo = { version, today, value };
+    return value;
+  }
+  function computeFresh(at, today) {
     const eff = effective();
     const spans = { today: 1, d7: 7, d30: 30 };
     const windows = {};
