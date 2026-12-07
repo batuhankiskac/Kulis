@@ -651,11 +651,14 @@ export const MAX_FUTURE_MS = 31 * 24 * 3600e3;
  * future (beyond `maxAheadMs` from now). The default leaves room for clock skew and for legitimately
  * future values such as Codex's weekly limit `resets_at`; callers fall back (`toMs(x) ?? st.lastTs ?? stamp`).
  */
+const SQL_NAIVE = /^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d(\.\d+)?)?$/;
+
 export function toMs(v, maxAheadMs = MAX_FUTURE_MS) {
   let t = null;
   if (typeof v === 'number' && Number.isFinite(v)) t = v < 1e11 ? Math.round(v * 1000) : v;
   else if (typeof v === 'string' && v) {
-    const p = Date.parse(v);
+    // SQLite's datetime('now') text ("2026-01-01 10:00:00[.sss]", no zone) is UTC; Date.parse reads it as local.
+    const p = Date.parse(SQL_NAIVE.test(v) ? v.replace(' ', 'T') + 'Z' : v);
     t = Number.isNaN(p) ? null : p;
   }
   if (t === null) return null;

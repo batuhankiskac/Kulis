@@ -21,7 +21,7 @@
  * Claude estimate (the cached reading is refreshed rarely, often days old):
  *  - Weight = API-equivalent USD of local usage that counts toward the plan (config `usage` match, default:
  *    harness claude). Whenever a NEW official reading is seen (by fetchedAtMs) and the local data covers its
- *    window, one calibration sample per window is taken: usdPerPct = localUsd(window start .. fetchedAt) /
+ *    window, one calibration sample per window instance is kept (the latest reading of it): usdPerPct = localUsd(window start .. fetchedAt) /
  *    (utilization * localShare). localShare is the Claude Code share of the weekly limit from the reading's
  *    seven_day_breakdown (claude_code percent_of_limit / utilization), else 1: usage from other surfaces
  *    (chat, other machines) is not on this disk and must not inflate the USD per 1%. Samples below 3% are
@@ -57,6 +57,7 @@ const PLAN_WINDOW_MS = 2 * HOUR; // pace for planning looks at the last 2 h of s
 const INSTANCE_TOL_MS = 2 * MIN; // resets_at of the same window instance never differs by more than this
 const MIN_CAL_PCT = 3;
 const MAX_SAMPLES = 12;
+const SAME_INSTANCE_MS = 10 * 60000; // resets_at of one window instance may jitter between readings
 const KEEP_USAGE_MS = 35 * DAY;
 const r1 = (x) => Math.round(x * 10) / 10;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -277,7 +278,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     if (c && typeof c === 'object') {
       for (const w of ['five_hour', 'seven_day']) {
         const xs = Array.isArray(c.samples?.[w]) ? c.samples[w] : [];
-        st.claude.samples[w] = xs.filter((x) => x && num(x.at) && num(x.usdPerPct) > 0).map((x) => ({ at: x.at, usdPerPct: x.usdPerPct, tier: typeof x.tier === 'string' ? x.tier : null })).slice(-MAX_SAMPLES);
+        st.claude.samples[w] = xs.filter((x) => x && num(x.at) && num(x.usdPerPct) > 0).map((x) => ({ at: x.at, usdPerPct: x.usdPerPct, tier: typeof x.tier === 'string' ? x.tier : null, ...(num(x.resetsAt) ? { resetsAt: x.resetsAt } : {}) })).slice(-MAX_SAMPLES);
       }
       if (c.reading && num(c.reading.fetchedAtMs)) st.claude.reading = c.reading;
       if (typeof c.tier === 'string') st.claude.tier = c.tier;
@@ -476,7 +477,13 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     }
     for (const [wid, usdPerPctV] of Object.entries(cand)) {
       const xs = st.claude.samples[wid];
-      xs.push({ at: reading.fetchedAtMs, usdPerPct: usdPerPctV, tier });
+      // One sample per window instance: live polling reads the same window every few minutes, and a dozen
+      // correlated samples of one instance would evict every earlier window from the median. The latest
+      // reading of an instance replaces the earlier one (more usage in it, less noise).
+      const resetsAt = reading.windows[wid].resetsAt;
+      const same = xs.findIndex((x) => num(x.resetsAt) && Math.abs(x.resetsAt - resetsAt) <= SAME_INSTANCE_MS);
+      if (same >= 0) xs.splice(same, 1);
+      xs.push({ at: reading.fetchedAtMs, usdPerPct: usdPerPctV, tier, resetsAt });
       xs.sort((x, y) => x.at - y.at);
       if (xs.length > MAX_SAMPLES) xs.splice(0, xs.length - MAX_SAMPLES);
     }

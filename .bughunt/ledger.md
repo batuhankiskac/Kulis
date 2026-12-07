@@ -19,11 +19,23 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 ## Findings
 | id | file:line | cat | defect (one line) | trigger -> wrong result | status | test / fix ref |
 |---|---|---|---|---|---|---|
+| R5-01 | src/core/extras.js:194 | STATE | price cache loaded with a future/negative fetchedAt exports fetchedAt null | clock skew -> next restart drops every cached OpenRouter price | fixed | test/bughunt-r5-core.test.js |
+| R5-02 | src/adapters/agy.js:125 | BND | steps cursor defaults to 0, but steps.idx (rowid) can be 0 | idx 0 response in flight on first scan -> its usage is never read | fixed | test/bughunt-r5-adapters.test.js |
+| R5-03 | src/core/claude-auth.js:118 | ERR/SEC | a Keychain read failure falls back to an old credentials file and is taken as "CLI refreshed" | macOS Keychain blip during refresh -> rotated refresh token dropped, user logged out (critical) | fixed | test/bughunt-r5-core.test.js R5-03a/b |
+| R5-04 | src/core/limits.js:478 | STATE | live polling adds a calibration sample every 5 min, evicting all earlier windows | 1 h of live polls -> 12 correlated samples of one window, history gone | fixed | test/bughunt-r5-core.test.js |
+| R5-05 | src/adapters/goose.js:127, safe.js toMs | BND | naive SQLite datetime text parsed as local time | non-UTC machine -> ledger usage shifted by the UTC offset | fixed (class) | test/bughunt-r5-adapters.test.js |
+| R5-06 | src/core/extras.js:208 | SEC | status text clipped before redaction | rejected: public status page text, no secret reachable |
+| R5-07 | src/core/perf.js:183 | BND | histValid accepts bins 24..63 that histQuantile ignores | rejected: only from a hand-corrupted archive, ignoring is safe |
+| R5-08 | src/server.js serveStatic | CONTRACT | `/%2fa.js` and `//host/a.js` serve a web/ file | rejected: stays inside web/, harmless |
+| R5-09 | src/core/limits.js:679 | BND | codex usedPct outside 0..100 not clamped for rollout readings | rejected: not shown reachable from real rollouts |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
+| naive SQL datetime text read with Date.parse (local time) | 2 (goose ledger, every toMs caller via safe.js) | toMs normalises it; test R5-05 class |
+| rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 
 ## Yield
 | round | units | findings | confirmed | rejected | critical | approx cost |
 |---|---|---|---|---|---|---|
+| 5 | 6 | 9 | 5 | 4 | 1 (R5-03) | 6 reviewers (2 opus, 4 sonnet) |

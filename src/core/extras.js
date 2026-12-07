@@ -191,7 +191,9 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
     } catch {
       /* partial export is fine */
     }
-    return { fetchedAt, prices };
+    // A cache whose stamp was rejected on load still carries prices: export 0 ("refresh now") rather than null,
+    // which loadCached would refuse after the next restart.
+    return { fetchedAt: fetchedAt ?? 0, prices };
   }
 
   return { refresh, lookup, exportCache, status: () => ({ state, fetchedAt }) };

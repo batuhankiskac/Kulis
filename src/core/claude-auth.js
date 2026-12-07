@@ -57,6 +57,8 @@ const GROWTH_CHARS = 600;
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const okTok = (t) => typeof t === 'string' && t.length >= 8 && t.length <= 4096 && !/[\s\0]/.test(t);
 /** Non-reversible short fingerprint, so blocked / compared refresh tokens are not kept in clear. */
+/** How long after a Keychain answer a credentials-file answer is distrusted (see readStore). */
+const KEYCHAIN_STICKY_MS = 60 * 60 * 1000;
 const fp = (s) => (typeof s === 'string' && s ? createHash('sha256').update(s).digest('hex').slice(0, 24) : null);
 
 /**
@@ -107,11 +109,17 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
   /** A refreshed login that could not be written back: {fields..., storeFp, failures, nextWriteAt}. Memory only. */
   let mem = null;
   let inflight = null;
+  /** When the Keychain last answered. A file answer soon after is a Keychain read failure falling back to an old
+   * credentials file (locked Keychain, timeout), not a newer login: it is treated as an unreadable store, so a
+   * rotated or unpersisted login is never dropped in favour of the stale file. */
+  let keychainAt = -Infinity;
 
   const readStore = async () => {
     try {
       const r = await store.read();
       if (!r || (r.source !== 'keychain' && r.source !== 'file')) return null;
+      if (r.source === 'keychain') keychainAt = now();
+      else if (now() - keychainAt < KEYCHAIN_STICKY_MS) return null;
       return { source: r.source, doc: r.doc, f: claudeOauthFields(r.doc) };
     } catch {
       return null;

@@ -122,13 +122,14 @@ const sqliteSource = {
   },
   /** @param {{step?:number, n?:number}|null} cursor step = last completed steps.idx, n = model-response steps consumed */
   read(db, cursor, { path: dbPath } = {}) {
-    const cur = { step: Number(cursor && cursor.step) || 0, n: Number(cursor && cursor.n) || 0, parent: cursor ? cursor.parent : undefined };
-    const hadStep = cursor && cursor.step !== undefined;
+    // step starts at -1 (nothing read): steps.idx is the rowid and can be 0, so a 0 cursor would skip that row.
+    const step0 = cursor && cursor.step !== undefined ? Number(cursor.step) : -1;
+    const cur = { step: Number.isFinite(step0) ? step0 : -1, n: Number(cursor && cursor.n) || 0, parent: cursor ? cursor.parent : undefined };
     const events = [];
     const cid = path.basename(dbPath || '', '.db');
     const dbMtime = mtimeOf(dbPath || '') ?? 0; // fallback timestamp: never Date.now(), which would fake live activity
     try {
-      const rows = safeSelect(db, 'steps', ['idx', 'step_type', 'status', 'metadata'], { afterRowid: hadStep ? cur.step : -1, limit: 500, adapterId: ID });
+      const rows = safeSelect(db, 'steps', ['idx', 'step_type', 'status', 'metadata'], { afterRowid: cur.step, limit: 500, adapterId: ID });
       const resp = [];
       let stop = false;
       let lastDone = cur.step;

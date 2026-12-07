@@ -124,7 +124,7 @@ export default {
               if (!str(r.session_id)) continue;
               const rc = safeCost(r.cost);
               events.push({
-                harness: ID, sessionId: r.session_id, ts: toMs(r.created_timestamp) ?? Date.now(), key: `${ID}:${r.session_id}:ledger:${r._rowid}`, type: 'usage',
+                harness: ID, sessionId: r.session_id, ts: utcMs(r.created_timestamp) ?? Date.now(), key: `${ID}:${r.session_id}:ledger:${r._rowid}`, type: 'usage',
                 ...(str(r.model) ? { model: r.model } : {}),
                 tokens: { in: safeCount(r.input_tokens), out: safeCount(r.output_tokens), cacheRead: safeCount(r.cache_read_tokens), cacheWrite: safeCount(r.cache_write_tokens) },
                 ...(rc !== undefined ? { reportedCost: rc } : {}),
