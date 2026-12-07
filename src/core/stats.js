@@ -197,12 +197,30 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   const MAX_LAST_USAGE = 20000;
   const pcKey = (r) => `${r.day}|${r.harness}|${r.projectKey}|${r.branch}`;
 
-  function projectAdd(rec, sign) {
+  /** Cells whose newest call was replaced by an older one: lastTs is recomputed (one pass) before it is read. */
+  const lastDirty = new Set();
+  function settleProjects() {
+    if (!lastDirty.size) return;
+    const fresh = new Map();
+    for (const r of calls.values()) {
+      if (!r.projectKey) continue;
+      const k = pcKey(r);
+      if (lastDirty.has(k) && r.ts > (fresh.get(k) ?? 0)) fresh.set(k, r.ts);
+    }
+    for (const k of lastDirty) {
+      const c = pcells.get(k);
+      if (c) c.lastTs = fresh.get(k) ?? 0;
+    }
+    lastDirty.clear();
+  }
+
+  /** `by`: the record replacing `rec` (same key), when removing. */
+  function projectAdd(rec, sign, by = null) {
     if (!rec.projectKey) return;
     const ck = pcKey(rec);
     let c = pcells.get(ck);
     if (!c) {
-      c = { day: rec.day, harness: rec.harness, pk: rec.projectKey, name: rec.projectName, branch: rec.branch, tokens: 0, api: 0, priced: 0, unpriced: 0, calls: 0, activeMs: 0, lastTs: 0, sess: new Set() };
+      c = { day: rec.day, harness: rec.harness, pk: rec.projectKey, name: rec.projectName, branch: rec.branch, tokens: 0, api: 0, priced: 0, unpriced: 0, calls: 0, activeMs: 0, lastTs: 0, sess: new Set(), sc: new Map() };
       pcells.set(ck, c);
     }
     c.calls += sign;
@@ -212,9 +230,21 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     else c.unpriced += sign;
     if (sign > 0) {
       if (rec.ts > c.lastTs) c.lastTs = rec.ts;
-      if (rec.sessionId) c.sess.add(rec.sessionId);
+      if (rec.sessionId) {
+        c.sess.add(rec.sessionId);
+        c.sc.set(rec.sessionId, (c.sc.get(rec.sessionId) ?? 0) + 1);
+      }
+    } else {
+      // Undo what this call contributed: a call re-keyed under another session (resume, fork) must not count both.
+      if (rec.sessionId && c.sc.has(rec.sessionId)) {
+        const n = c.sc.get(rec.sessionId) - 1;
+        if (n > 0) c.sc.set(rec.sessionId, n);
+        else (c.sc.delete(rec.sessionId), c.sess.delete(rec.sessionId));
+      }
+      const kept = by && pcKey(by) === ck && by.ts >= rec.ts;
+      if (!kept && rec.ts >= c.lastTs && c.calls > 0) lastDirty.add(ck);
     }
-    if (c.calls <= 0) pcells.delete(ck);
+    if (c.calls <= 0) (pcells.delete(ck), lastDirty.delete(ck));
   }
 
   /** activeMs: credit the gap since the session's previous usage event (once per new key). */
@@ -274,7 +304,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     cellAdd(rec, 1);
     // Add before removing the old record so a same-cell re-add keeps its activeMs and session set.
     projectAdd(rec, 1);
-    if (old) projectAdd(old, -1);
+    if (old) projectAdd(old, -1, rec);
     if (!old) projectActive(rec);
     if (old && old.err) recomputeLastError(cellKey(old));
     version++;
@@ -805,6 +835,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
    * Same upper day bound as windows.* (future-dated usage is ignored).
    */
   function projects(range = '30d', at = now()) {
+    settleProjects();
     const eff = effective();
     const today = dayOf(at);
     const span = rangeDays[range];
@@ -880,6 +911,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
 
   /** The merged (effective) cells and best-ever records, in loadArchive()'s format. Newest maxDays days only. */
   function exportArchive(at = now(), maxDays = 1100) {
+    settleProjects();
     const eff = effective();
     const today = dayOf(at);
     const days = {};

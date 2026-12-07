@@ -658,3 +658,18 @@ test('R20-02 results for calls never seen pending do not grow the resolved-call 
   assert.ok(st.get('A'));
   assert.match(src, /m\.doneCalls\.add\(callKey\);[^\n]*\n\s*if \(m\.doneCalls\.size > DONE_CALLS_MAX\)/);
 });
+
+test('R21-01 a call re-keyed under another session or an older time leaves project sessions and last active consistent', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const NOW = Date.UTC(2025, 5, 15, 12);
+  const u = (o) => ({ key: 'k', ts: NOW - 3600000, harness: 'h', provider: 'p', model: 'm', tokens: { input: 10, output: 0 }, apiEquivalentUsd: 1, projectKey: 'a#1', branch: 'main', sessionId: 's1', ...o });
+  const s = createStats({ now: () => NOW, tzOffsetMin: 0 });
+  s.addUsage(u({}));
+  s.addUsage(u({ sessionId: 's2', ts: NOW - 7200000 }));
+  const p = s.projects('all', NOW)[0];
+  assert.equal(p.sessions, 1);
+  assert.equal(p.lastTs, NOW - 7200000);
+  const fresh = createStats({ now: () => NOW, tzOffsetMin: 0 });
+  fresh.addUsage(u({ sessionId: 's2', ts: NOW - 7200000 }));
+  assert.deepEqual(s.exportArchive(NOW).projects, fresh.exportArchive(NOW).projects, 'same archive as ingesting only the final record');
+});
