@@ -235,7 +235,7 @@ test('R27-01 files not listed (only a count) are not reported as "no file edits"
   }
 });
 
-test('R49-02: a note edited through a symlinked vault spelling is still matched (private hidden, public linked)', { timeout: 30000 }, async () => {
+test('R49-02/R51-01: a private note edited through a symlinked vault spelling is never named (no I/O, no cap)', { timeout: 30000 }, async () => {
   const { symlinkSync } = await import('node:fs');
   const base = mkdtempSync(join(tmpdir(), 'kulis-card-sym-'));
   const vreal = join(base, 'cloud', 'Vault');
@@ -265,7 +265,7 @@ test('R49-02: a note edited through a symlinked vault spelling is still matched 
     }
     assert.ok(d, 'session detail served');
     assert.ok(!JSON.stringify(d.files).includes('diary-secret'), 'private note not named: ' + JSON.stringify(d.files));
-    assert.deepEqual(d.vaultNotes, [{ path: 'plan.md', edits: 1 }]);
+    assert.ok(JSON.stringify(d.files).includes('plan.md'), 'a public note is still listed as a file');
   } finally {
     await app.close();
     await cleanup();

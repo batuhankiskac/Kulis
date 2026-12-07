@@ -67,7 +67,6 @@ export function computeStatus(input, now, cfg = {}) {
   return status;
 }
 
-/** Existence probe for a pid. EPERM => exists but owned by someone else => alive. */
 /**
  * Per-session liveness hints from registry entries. One session can have several entries (a resumed session, or a
  * stale file left by a crashed CLI next to the live one): a live pid wins over a dead one, and among equals the newest
@@ -88,6 +87,7 @@ export function mergeHints(list, alive = pidAlive) {
   return out;
 }
 
+/** Existence probe for a pid. EPERM => exists but owned by someone else => alive. */
 export function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {

@@ -330,6 +330,11 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R50-04 | src/app.js drawerFacts relOf | STATE | Regression of R49-02: realpath of the file itself followed a file symlink, so hide/show depended on the spelling | confirmed by reading, fixed with R50-03 (folder-only realpath) |
 | R50-05 | src/core/liveness.js registry status + reused pid | STATE | A stale busy registry file whose pid was reused keeps a dead session running | deferred: needs pid reuse; would need updatedAt age rules |
 | R50-06 | web/lib/drawer.js costOf / attention.js reason maps | BND | Missing cost reads $0; prototype-key reason renders function text | rejected: server always sends cost (costView), reason is a closed server-side set |
+| R51-01 | src/app.js drawerFacts relOf | SEC | Regression of R50-03: a capped (>16 new folders) or timed-out lookup returned "not in vault", so a private note edited through a symlinked vault spelling was named on the first poll | confirmed (repro), fixed: relOf removed; I/O-free fail-closed rule: an unplaced .md path whose basename is that of a hidden note is not named (vault.hiddenNames()); test R49-02/R51-01 |
+| R51-02 | src/app.js drawerFacts dirReal cache | SEC | Regression of R50-03: a failed folder lookup was cached as null for the process lifetime, keeping a private note named after its folder appeared | confirmed (repro), fixed with R51-01 (cache removed) |
+| R51-03 | src/app.js drawerFacts relOf | RES | Regression of R50-03: one stuck realpath per folder on a hung mount, up to 16 per request, could still fill the libuv pool | confirmed by reading, fixed with R51-01 (no I/O in drawerFacts); public notes edited via a symlinked spelling are no longer linked (with R49-03, deferred) |
+| R51-04 | src/core/liveness.js doc comment | CONTRACT | pidAlive doc comment ended up above mergeHints | fixed (comment moved) |
+| R51-05 | web/lib/charts.js negative input; web/views/brain.js Back to bare #brain; sound/progress nits | BND | Negative chart values break scales; Back keeps the old note; fractional totals | rejected: no caller feeds negatives / server sends integers; Back behaviour is cosmetic and below reviewer's own 25% bar |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -393,3 +398,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 48 | 3 | 6 | 4 | 1 | 0 | 3 reviewers; extras regression (1), setup scripts (1 + 1 deferred), pricing data (2 + 1 rejected); NOT low-yield |
 | 49 | 4 | 3 | 2 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R48 regression NONE, kilo/opencode/qwen NONE, vault routes SEC (2 + 1 deferred); fewer than 3 confirmed but 0 of 3 rejected, so NOT low-yield |
 | 50 | 4 | 7 | 4 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R49 regression (3), liveness (1 + 1 deferred), attention/drawer-cards (2 rejected); NOT low-yield |
+| 51 | 6 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R50 regression (3 + comment nit), nav/progress/sound NONE, charts/vault-demo NONE; all 4 confirmed are regressions of R50; NOT low-yield |

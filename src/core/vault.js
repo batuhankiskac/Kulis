@@ -671,12 +671,15 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       await parseNote(rel, found.get(rel));
     });
     let hidden = 0;
+    const hiddenNames = new Set();
     const visible = [];
     for (const rel of noteRels) {
       const e = parsed.get(rel);
       if (!e) continue;
-      if (hidePrivate && e.private) hidden++;
-      else visible.push(rel);
+      if (hidePrivate && e.private) {
+        hidden++;
+        hiddenNames.add(baseOf(rel).toLowerCase());
+      } else visible.push(rel);
     }
     const images = [...found].filter(([, f]) => f.kind === 'image').map(([rel]) => rel).sort(cmpPath);
     const catalog = buildCatalog([...visible.map((rel) => ({ rel, aliases: parsed.get(rel).aliases })), ...images]);
@@ -749,7 +752,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     for (const d of dirMap.values()) d.dirs.sort((a, b) => a.name.localeCompare(b.name));
     truncated = trunc;
     return {
-      tree: treeRoot, nodes, groups, edges, fwd, back, hidden, images: images.length, visibleSet,
+      tree: treeRoot, nodes, groups, edges, fwd, back, hidden, hiddenNames, images: images.length, visibleSet,
       folders: dirMap.size - 1, truncated: trunc,
     };
   }
@@ -816,6 +819,10 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         truncated: s.truncated,
         rev,
       };
+    },
+    /** Lower-case basenames of hidden (private) notes: lets callers fail closed on a path they cannot place. Never sent. */
+    async hiddenNames() {
+      return (await ensure()).hiddenNames;
     },
     async index() {
       const s = await ensure();
