@@ -101,7 +101,7 @@ export function createNotifier({
         seen.set(key, true);
         while (seen.size > maxSeen) seen.delete(seen.keys().next().value);
         const t = now();
-        nativeTimes = nativeTimes.filter((x) => t - x < windowMs);
+        nativeTimes = nativeTimes.filter((x) => t - x < windowMs && x <= t); // x > t: the clock stepped back
         if (nativeTimes.length < maxNative) {
           nativeTimes.push(t);
           deliver(title, body);
@@ -115,7 +115,9 @@ export function createNotifier({
       const out = [];
       if (!Array.isArray(transitions)) return out;
       const t = now();
-      nativeTimes = nativeTimes.filter((x) => t - x < windowMs);
+      nativeTimes = nativeTimes.filter((x) => t - x < windowMs && x <= t); // x > t: the clock stepped back
+      if (subAt > t) subAt = -Infinity;
+      if (batchAt > t) batchAt = -Infinity;
       const overflow = [];
       const subs = [];
       for (const tr of transitions) {

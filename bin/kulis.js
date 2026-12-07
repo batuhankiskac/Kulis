@@ -46,6 +46,9 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const [flag, inline] = argv[i].split(/=(.*)/s);
     const val = () => (inline !== undefined ? inline : argv[++i]);
+    if (inline !== undefined && ['--no-notify', '--demo', '--show-paths', '-h', '--help'].includes(flag)) {
+      console.error(`kulis: ${flag} takes no value`); process.exit(2);
+    }
     switch (flag) {
       case '--port': o.port = numArg(flag, val()); break;
       case '--idle-ms': o.idleMs = numArg(flag, val()); break;
@@ -69,7 +72,21 @@ function parse(argv) {
 const { command, flags, ...opts } = parse(process.argv.slice(2));
 
 async function serve({ announce = true } = {}) {
-  const app = await startApp({
+  // Signals are handled from the start: startApp resolves only after the initial scan, and a quit during indexing
+  // must still close the app (watchers, history save) instead of hitting Node's default handler. A second signal
+  // while waiting quits at once.
+  let app = null;
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) process.exit(130);
+    stopping = true;
+    if (!app) { console.error('kulis: finishing the initial scan before quitting (press Ctrl+C again to quit now)'); return; }
+    await app.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  app = await startApp({
     ...opts,
     onListening: (port) => {
       // native/KulisWindow.swift reads this line to find the port: keep the URL form stable.
@@ -80,9 +97,7 @@ async function serve({ announce = true } = {}) {
     console.error(e.code === 'EADDRINUSE' ? `kulis: port ${opts.port ?? 4317} is already in use (try --port)` : `kulis: ${e.message}`);
     process.exit(1);
   });
-  const stop = async () => { await app.close(); process.exit(0); };
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
+  if (stopping) { await app.close(); process.exit(0); }
   return app;
 }
 

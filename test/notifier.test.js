@@ -215,3 +215,16 @@ test('a finish with midTurn is a warning "stopped mid-turn"', () => {
   assert.equal(o.level, 'warn');
   assert.match(o.title, /mid-turn/);
 });
+
+test('R12-04 notifier: a clock stepped back does not keep the native slots or batches blocked', async () => {
+  const { createNotifier } = await import('../src/core/notifier.js');
+  let t = 1e12;
+  const sent = [];
+  const n = createNotifier({ now: () => t, platform: 'darwin', send: (a) => sent.push(a) });
+  n.markReady();
+  const fin = (id) => ({ id, to: 'finished', from: 'running', isRoot: true, lastActivityAt: t });
+  n.observe([fin('a'), fin('b'), fin('c')]);
+  t -= 3600e3; t += 60000;
+  const o = n.observe([fin('d')]);
+  assert.ok(o.some((x) => x.id !== undefined && !String(x.id).startsWith('batch') && x.native !== false), JSON.stringify(o));
+});

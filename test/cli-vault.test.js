@@ -37,3 +37,26 @@ test('AC20: the native window treats --vault as needing its own server', () => {
   assert.ok(m, 'wantsOwn present');
   assert.match(m[0], /--vault/);
 });
+
+test('R12-05 cli: flags that take no value refuse an inline value', () => {
+  const r = run(['serve', '--demo=false', '--port', '0']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /takes no value/);
+});
+
+test('R12-06 cli: SIGTERM right after the listening line still closes the app (exit 0)', async () => {
+  const { spawn } = await import('node:child_process');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const home = mkdtempSync(join(tmpdir(), 'kulis-r12-'));
+  try {
+    const p = spawn(process.execPath, [bin, 'serve', '--port', '0', '--no-notify'], { env: { ...process.env, HOME: home } });
+    let out = '';
+    const code = await new Promise((resolve) => {
+      p.stdout.on('data', (d) => { out += d; if (/listening on/.test(out)) p.kill('SIGTERM'); });
+      p.on('exit', (c, sig) => resolve(c ?? sig));
+      setTimeout(() => { p.kill('SIGKILL'); }, 20000);
+    });
+    assert.equal(code, 0);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

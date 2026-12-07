@@ -183,7 +183,10 @@ export function createLiveLimits({ now = Date.now, fetchJson, readClaudeToken, r
     const s = st[provider];
     if (!s || !on[provider]) return Promise.resolve();
     if (s.inflight) return s.inflight;
-    if (now() < s.nextAt) return Promise.resolve();
+    // A deadline further ahead than any interval this module sets (1 h backoff, Retry-After capped at a day) was
+    // set while the clock ran ahead and has since stepped back: it is due now, not in weeks.
+    const wait = s.nextAt - now();
+    if (wait > 0 && wait <= Math.max(MAX_BACKOFF_MS, 86_400_000)) return Promise.resolve();
     s.inflight = run(provider)
       .catch(() => {
         s.failures += 1;

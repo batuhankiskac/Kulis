@@ -134,9 +134,10 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
     try {
       if (inflight) return await inflight;
       const t = now();
-      if (t < nextAt) {
+      // nextAt is at most a day ahead; further means the clock stepped back since it was set: due now.
+      if (t < nextAt && nextAt - t <= DAY) {
         // failures > 0 means nextAt is a failure backoff: it must not be bypassed.
-        if (!(partial && missed && failures === 0 && t - lastEarlyAt >= EARLY_REFRESH_MS)) return;
+        if (!(partial && missed && failures === 0 && (t - lastEarlyAt >= EARLY_REFRESH_MS || lastEarlyAt > t))) return;
         lastEarlyAt = t;
       }
       missed = false;
@@ -244,7 +245,8 @@ export function createProviderStatus({ fetchJson, now = Date.now, redact = (s) =
       if (inflight.has(provider)) return await inflight.get(provider);
       const hit = cache.get(provider);
       if (hit && t >= hit.fetchedAt && t - hit.fetchedAt < STATUS_CACHE_MS) return; // fresh cache: no fetch
-      if (t - (lastTry.get(provider) ?? -Infinity) < STATUS_MIN_INTERVAL_MS) return;
+      const lt = lastTry.get(provider) ?? -Infinity;
+      if (lt <= t && t - lt < STATUS_MIN_INTERVAL_MS) return; // lt > t: the clock stepped back, try again
       lastTry.set(provider, t);
       const p = doFetch(provider).finally(() => inflight.delete(provider));
       inflight.set(provider, p);
@@ -258,7 +260,7 @@ export function createProviderStatus({ fetchJson, now = Date.now, redact = (s) =
     const out = {};
     const t = now();
     for (const [p, v] of cache) {
-      if (t - v.fetchedAt > STATUS_CACHE_MS) continue;
+      if (t - v.fetchedAt > STATUS_CACHE_MS || v.fetchedAt > t + 60_000) continue; // future: clock stepped back
       out[p] = { ...v, incidents: v.incidents.map((i) => ({ ...i })) };
     }
     return out;

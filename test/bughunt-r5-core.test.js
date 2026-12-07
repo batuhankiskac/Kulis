@@ -97,7 +97,7 @@ test('R6-03 conflict alerts: a conflict that straddles a 10-minute clock boundar
   const MIN = 60000;
   const base = Date.parse('2026-03-01T10:00:00Z');
   const alerts = [];
-  const ins = createInsights({ now: () => base + 30 * MIN, alert: (k) => alerts.push(k) });
+  const ins = createInsights({ now: () => base + 22 * MIN, alert: (k) => alerts.push(k) });
   const ed = (sid, ts) => ins.observe({ key: `${sid}:${ts}`, harness: 'claude', sessionId: sid, ts, type: 'tool', tool: { name: 'Edit', summary: '', sig: `e${ts}`, files: ['/x/f.js'] } });
   ed('A', base + 9 * MIN); ed('B', base + 9.5 * MIN); ed('A', base + 10.5 * MIN); ed('B', base + 11 * MIN);
   assert.equal(new Set(alerts).size, 1);
@@ -471,4 +471,26 @@ test('R11-07 vault walk: reaching the note cap exactly with only empty folders l
     fs.writeFileSync(path.join(root, 'empty', 'c.md'), '# c\n');
     assert.equal((await createVault({ root, maxFiles: 2 }).index()).truncated, true);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('R12-07 network polls: a clock stepped back weeks does not freeze live limits, prices or status', async () => {
+  const { createLiveLimits } = await import('../src/core/live-limits.js');
+  const { createProviderStatus, createOpenRouterPrices } = await import('../src/core/extras.js');
+  const H = 3600e3, D = 24 * H;
+  let t = Date.UTC(2026, 11, 7, 12) + 30 * D;
+  const now = () => t;
+  const calls = { live: 0, status: 0, or: 0 };
+  const fj = async (url) => {
+    if (url.includes('oauth/usage')) { calls.live++; return { ok: true, status: 200, json: { five_hour: { utilization: 10, resets_at: new Date(t + H).toISOString() } } }; }
+    if (url.includes('status')) { calls.status++; return { ok: true, status: 200, json: { status: { indicator: 'major', description: 'x' }, incidents: [{ name: 'old' }] } }; }
+    calls.or++; return { ok: true, status: 200, json: { data: [{ id: 'x/y', pricing: { prompt: '0.000001', completion: '0.000002' } }] } };
+  };
+  const ll = createLiveLimits({ now, fetchJson: fj, readClaudeToken: () => ({ token: 'tok' }), readCodexToken: () => null, enabled: { claude: true }, onReading: () => {} });
+  const ps = createProviderStatus({ fetchJson: fj, now });
+  const or = createOpenRouterPrices({ fetchJson: fj, now });
+  await ll.poll('claude'); await ps.maybeFetch('anthropic', 5); await or.refresh();
+  t -= 30 * D;
+  assert.equal(ps.get().anthropic, undefined, 'a status fetched "in the future" is not shown');
+  for (let i = 0; i < 10; i++) { t += 60e3; await ll.poll('claude'); await ps.maybeFetch('anthropic', 5); await or.refresh(); }
+  assert.ok(calls.live >= 2 && calls.status >= 2 && calls.or >= 2, JSON.stringify(calls));
 });
