@@ -11,6 +11,7 @@
 import { el } from '../lib/charts.js';
 import { fmtTokens, fmtUsd } from '../lib/format.js';
 import { METRICS, RANGES, DEFAULT_DAYS, WEEKDAYS, buildHeat, level, hourTicks, formatValue, cellLines } from '../lib/heatmap.js';
+import { roundPct } from '../lib/limits.js';
 
 const fmt = { fmtTokens, fmtUsd };
 
@@ -74,12 +75,15 @@ export function createHeatmapView(root, { fetchJson }) {
     card.append(el('div', 'section-title', title));
     if (!rows.length) { card.append(el('div', 'empty', 'Nothing in this range.')); return card; }
     const top = rows[0].value || 1;
+    // Share of what this card lists: the other-axis list ignores the active filter, so grid.total (the selection)
+    // is not its whole.
+    const sum = rows.reduce((t, r) => t + (r.value > 0 ? r.value : 0), 0);
     const ul = el('ul', 'hm-bars');
     for (const r of rows.slice(0, 8)) {
       const li = el('li');
       const bar = el('i'); bar.style.width = `${Math.max(2, Math.round((r.value / top) * 100))}%`;
       const name = el('span', 't', r.name); name.title = r.name;
-      li.append(name, el('b', '', formatValue(metric, r.value, fmt)), el('span', 'hm-pct', grid.total > 0 ? `${Math.round((r.value / grid.total) * 100)}%` : ''), bar);
+      li.append(name, el('b', '', formatValue(metric, r.value, fmt)), el('span', 'hm-pct', sum > 0 ? `${roundPct((r.value / sum) * 100)}%` : ''), bar);
       ul.append(li);
     }
     card.append(ul);

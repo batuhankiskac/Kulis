@@ -149,10 +149,20 @@ export function findChromium(platform = process.platform, exists = existsSync) {
  * Fallback window for platforms without the bundle: a browser window with no tabs or address bar.
  * Resolves true when a window was opened. The caller keeps the server running.
  */
-export async function openBrowserWindow(url) {
-  const chromium = findChromium();
+export async function openBrowserWindow(url, { chromium = findChromium() } = {}) {
   if (!chromium) return false;
-  const child = execFileCb(chromium, [`--app=${url}`, '--new-window'], () => {});
-  child.unref?.();
-  return true;
+  // True only once the browser process has started: a path that exists but cannot run (EACCES, a dangling
+  // wrapper, removed since the check) must fall back to the "open it in a browser" line.
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = execFileCb(chromium, [`--app=${url}`, '--new-window'], () => {});
+    } catch {
+      resolve(false);
+      return;
+    }
+    child.once('spawn', () => resolve(true));
+    child.once('error', () => resolve(false));
+    child.unref?.();
+  });
 }

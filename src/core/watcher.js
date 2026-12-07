@@ -13,7 +13,7 @@
  * - Read-only: fs.watch does not modify or lock watched directories.
  * - onHint exceptions are swallowed (a buggy consumer must not kill the watcher).
  */
-import { watch, existsSync } from 'node:fs';
+import { watch, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 export function createWatcher({ roots = [], coalesceMs = 150, rescanMs = 3000, onHint } = {}) {
@@ -23,6 +23,7 @@ export function createWatcher({ roots = [], coalesceMs = 150, rescanMs = 3000, o
   let rescanTimer = null;
   /** @type {Map<string, import('node:fs').FSWatcher>} */
   const handles = new Map();
+  const inodes = new Map();
   let pending = new Set();
   let pendingRescan = false;
 
@@ -59,9 +60,29 @@ export function createWatcher({ roots = [], coalesceMs = 150, rescanMs = 3000, o
     schedule();
   }
 
+  const inoOf = (root) => {
+    try {
+      return statSync(root).ino;
+    } catch {
+      return null;
+    }
+  };
+  function drop(root) {
+    const h = handles.get(root);
+    handles.delete(root);
+    inodes.delete(root);
+    try {
+      h?.close();
+    } catch {
+      /* ignore */
+    }
+  }
   function attach(root) {
+    // A watched root that was deleted (or deleted and recreated) leaves a dead handle: drop it and watch afresh.
+    if (handles.has(root) && inoOf(root) !== inodes.get(root)) drop(root);
     if (handles.has(root) || stopped) return;
-    if (!existsSync(root)) return;
+    const ino = inoOf(root);
+    if (ino === null) return;
     let h;
     try {
       h = watch(root, { recursive: true, persistent: false }, (_ev, filename) => onEvent(root, filename));
@@ -78,9 +99,10 @@ export function createWatcher({ roots = [], coalesceMs = 150, rescanMs = 3000, o
       } catch {
         /* ignore */
       }
-      handles.delete(root);
+      if (handles.get(root) === h) { handles.delete(root); inodes.delete(root); }
     });
     handles.set(root, h);
+    inodes.set(root, ino);
   }
 
   return {
@@ -110,6 +132,7 @@ export function createWatcher({ roots = [], coalesceMs = 150, rescanMs = 3000, o
         }
       }
       handles.clear();
+      inodes.clear();
       pending = new Set();
       pendingRescan = false;
     },

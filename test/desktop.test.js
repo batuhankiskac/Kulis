@@ -54,3 +54,9 @@ test('desktop: findChromium returns the first installed browser or null', () => 
   assert.equal(findChromium('linux', () => false), null);
   assert.equal(findChromium('plan9', () => true), null);
 });
+
+test('R15-02 openBrowserWindow resolves false when the browser cannot be started', async () => {
+  const { openBrowserWindow } = await import('../src/desktop.js');
+  assert.equal(await openBrowserWindow('http://127.0.0.1:1', { chromium: '/nonexistent/kulis-chromium' }), false);
+  assert.equal(await openBrowserWindow('http://127.0.0.1:1', { chromium: null }), false);
+});

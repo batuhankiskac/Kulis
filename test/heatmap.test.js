@@ -198,3 +198,15 @@ test('view: failed fetch shows a message, never throws', async () => {
   assert.match(root.textContent, /not available/);
   v.hide();
 });
+
+test('R15-03 view: breakdown shares stay within 100% when a project is selected', async () => {
+  const root = new Node_('section');
+  const v = createHeatmapView(root, { fetchJson: async () => PAYLOAD });
+  v.show(); await tick(); await tick();
+  const sel = root.all((n) => n.tag === 'select')[0];
+  sel.value = 'alpha'; sel.listeners.change();
+  const pcts = root.all((n) => n.className === 'hm-pct').map((n) => n.textContent.trim()).filter(Boolean);
+  assert.ok(pcts.length >= 2, String(pcts));
+  for (const p of pcts) assert.ok(/^(<1|>99|\d+)%$/.test(p) && (parseInt(p.replace(/\D/g, ''), 10) <= 100), p);
+  v.hide();
+});
