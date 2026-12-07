@@ -90,6 +90,21 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R10-09 | src/core/vault-watch.js:267 | RES | recursive watch adds inotify watches under .git/node_modules; ENOSPC falls back to root only | huge repo vault -> startup block, live updates lost in subfolders | partly fixed (ignore option); ENOSPC fallback not reproduced |
 | R10-10 | src/adapters/safe.js toMs | BND | toMs accepts 0/negative | rejected: no realistic source |
 | R10-11 | src/adapters/copilot.js | STATE | outByModel not reset on tailer reset | rejected: not reproduced |
+| R11-01 | src/core/vault.js:337 | PERF | pathed link resolution scans every same-basename note | 20k index.md notes with broken pathed links -> 46 s build (critical: server freeze) | fixed (lazy suffix index) | test/bughunt-r5-core.test.js |
+| R11-02 | src/core/vault.js:266 | PERF | markdown link regex `<[^>]{1,2000}>` rescans per start | 1 MB note of '[a](<' -> 1-1.8 s per parse | fixed (stop at '<') | test/bughunt-r5-core.test.js |
+| R11-03 | src/core/planning.js:161 | ERR | levels marked fired before the alert text (Date may throw) | out-of-range resetsAt at 96% -> no alert ever for that window | fixed | test/bughunt-r5-core.test.js |
+| R11-04 | pricing/pricing.json:113,244 | CONTRACT | o3 entry rejects dated ids; distilled R1 priced as R1 | o3-2025-04-16 unpriced; r1-distill-70b overpriced | fixed | test/bughunt-r5-core.test.js |
+| R11-05 | src/adapters/safe.js:78 | BND | worktree name guard rejects + @ , = that git keeps | worktree "wt+x@1" -> no branch | fixed | test/bughunt-r5-core.test.js |
+| R11-06 | setup/install.sh:91 | ERR | a user's own team.js symlink passes as ours and is repointed | user's link lost without backup (data loss) | fixed (back up any link not to our target) | setup/test.sh |
+| R11-07 | setup/install.sh:20 | ERR | relative CLAUDE_CONFIG_DIR gives a dangling relative link | install prints Done with a broken workflow link | fixed (absolutize) | setup/test.sh |
+| R11-08 | setup/install.sh:40 | ERR | --with-memory "" silently skips the memory step | scripted empty vault var -> Done without Beyin | fixed (refused) | setup/test.sh |
+| R11-09 | web/lib/score.js:171 | BND | R10-01 fix drops ticks in the repeated fall-back hour | 30 min window over fall-back -> 2 ticks instead of 7 | fixed (both offsets, kept where in force) | test/bughunt-r6-web.test.js |
+| R11-10 | src/core/registry.js:293 | STATE | R10-07 suffix applied to every sqlite key | db copied in place -> running totals doubled | fixed (gen passed to adapter, omp rowid keys only) | test/bughunt-r5-adapters.test.js |
+| R11-11 | src/core/vault.js:473 | CONTRACT | R10-03 marks truncated when the cap is reached exactly | Brain shows truncated banner with every note listed | fixed | test/bughunt-r5-core.test.js |
+| R11-12 | src/core/project.js:442 | STATE | deleted worktree attributed to the enclosing repo; symlinked path gets another key | deferred: needs a design decision on project identity (realpath cost, history keys) |
+| R11-13 | src/core/vault-search.js:103 | PERF | multi-term scan near the 24 MB budget ~170 ms | rejected: adversarial only, bounded |
+| R11-14 | src/core/vault.js:269 | RES | link list per note not capped | rejected: needs huge link-farm notes |
+| R11-15 | setup/doctor.sh:17 | ERR | pipefail + grep -q SIGPIPE race | rejected: racy, needs large output |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -110,3 +125,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 8 | 4 | 12 | 9 | 3 | 2 (R8-03 history loss on downgrade, R8-06 server freeze) | 4 reviewers (1 opus, 3 sonnet) |
 | 9 | 5 | 14 | 8 | 4 (+2 deferred) | 0 | 4 reviewers (1 opus, 3 sonnet) |
 | 10 | 6 | 17 | 10 | 2 (+1 partly) | 1 (R10-02 server freeze) | 5 reviewers (2 opus, 3 sonnet) |
+| 11 | 7 | 18 | 11 | 4 (+1 deferred) | 2 (R11-01 freeze, R11-06 data loss) | 5 reviewers (2 opus, 3 sonnet) |
