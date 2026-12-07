@@ -21,6 +21,11 @@
  * - A missing file resolves to an empty result (and drops its state).
  */
 import { open } from 'node:fs/promises';
+import { constants as fsc } from 'node:fs';
+
+// O_NONBLOCK: a transcript swapped for a FIFO must not block open() (and with it every later scan) before the
+// isFile() check can refuse it. No effect on regular files.
+const OPEN_FLAGS = fsc.O_RDONLY | (fsc.O_NONBLOCK ?? 0);
 
 const EMPTY = Buffer.alloc(0);
 const MISSING_CODES = new Set(['ENOENT', 'ENOTDIR', 'EISDIR']);
@@ -43,7 +48,7 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
     if (guard) guard(path);
     let fh;
     try {
-      fh = await open(path, 'r');
+      fh = await open(path, OPEN_FLAGS);
     } catch (e) {
       if (e && MISSING_CODES.has(e.code)) {
         states.delete(path);

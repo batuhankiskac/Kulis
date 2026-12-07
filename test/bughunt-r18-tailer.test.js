@@ -39,3 +39,18 @@ test('R18-01 an in-place rewrite landing between the tail check and the chunk re
   const seen = [...r2.records, ...r3.records].map((r) => r.obj.k);
   assert.ok(seen.includes('b1') && seen.includes('b2'), `rewritten file's first records never emitted: got ${seen}`);
 });
+
+test('R19-01 a transcript swapped for a FIFO does not block the tailer (registry json refs use the same non-blocking open)', { skip: process.platform === 'win32', timeout: 5000 }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'r19-'));
+  const fifo = join(dir, 'x.jsonl');
+  execFileSync('mkfifo', [fifo]);
+  try {
+    const r = await createTailer({}).read(fifo);
+    assert.deepEqual(r.records, []);
+  } finally {
+    try { fs.closeSync(fs.openSync(fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK)); } catch { /* no blocked reader */ }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

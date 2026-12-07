@@ -27,8 +27,8 @@
  * - liveHints() reads small registry json files via a size-capped reader that honours `guard`.
  * - No network, never writes to agent directories.
  */
-import { stat, readFile } from 'node:fs/promises';
-import { readFileSync, statSync } from 'node:fs';
+import { stat, open } from 'node:fs/promises';
+import { readFileSync, statSync, constants as fsc } from 'node:fs';
 import { isBusyError } from '../adapters/safe.js';
 
 const DAY = 86_400_000;
@@ -45,6 +45,26 @@ function errMsg(e) {
 async function defaultOpenSqlite() {
   const { DatabaseSync } = await import('node:sqlite');
   return (p) => new DatabaseSync(p, { readOnly: true });
+}
+
+/** Whole-file read of a regular file, capped; a FIFO (or anything else) swapped in after discovery never blocks. */
+async function readJsonCapped(p) {
+  const fh = await open(p, fsc.O_RDONLY | (fsc.O_NONBLOCK ?? 0));
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) throw new Error('not a file');
+    if (st.size > MAX_JSON_BYTES) throw new Error('too large');
+    const buf = Buffer.alloc(st.size);
+    let off = 0;
+    while (off < buf.length) {
+      const { bytesRead } = await fh.read(buf, off, buf.length - off, off);
+      if (!bytesRead) break;
+      off += bytesRead;
+    }
+    return buf.toString('utf8', 0, off);
+  } finally {
+    await fh.close().catch(() => {});
+  }
 }
 
 export function createRegistry(
@@ -211,7 +231,7 @@ export function createRegistry(
       try {
         if (guard) guard(ref.path);
         if (st.size > MAX_JSON_BYTES) throw new Error('too large');
-        records = [{ obj: JSON.parse(await readFile(ref.path, 'utf8')), offset: 0 }];
+        records = [{ obj: JSON.parse(await readJsonCapped(ref.path)), offset: 0 }];
       } catch (e) {
         if (e && e.code === 'KULIS_DENIED') {
           a.files.delete(ref.path);

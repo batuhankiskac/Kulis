@@ -173,6 +173,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R18-03 | src/core/vault.js readChecked | RES | open() blocks on a FIFO before the type check | note swapped for a FIFO -> threadpool thread blocked forever (4 = server fs frozen) | fixed (O_NONBLOCK) | test/vault-guard.test.js |
 | R18-04 | src/core/tailer.js states | CONC | two adapters discovering the same file split its offset | rejected: needs overlapping roots by configuration (PI_CODING_AGENT_DIR=~/.omp/agent) |
 | R18-05 | src/core/registry.js json refs | RES | 32 MiB cap checked on the plan-time size | rejected: low impact, file must grow past the cap between stat and read |
+| R19-01 | src/core/tailer.js:46, src/core/registry.js json refs | RES | same class as R18-03: blocking open before the type check | transcript replaced by a FIFO -> read never settles, every later scan queued behind it (dashboard frozen) | fixed (O_NONBLOCK open; json refs fstat-checked and capped) | test/bughunt-r18-tailer.test.js |
+| R19-02 | src/server.js flushPatch/broadcast | ERR | unserializable payload throws from a timer | rejected: every payload goes through out()/redaction, no realistic producer |
+| R19-03 | src/server.js SSE connect | RES | close listener registered after the snapshot await | rejected: bounded, heartbeat drops the client within 15 s |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -202,3 +205,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 16 | 3 | 8 | 5 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); fresh areas: 2 of 4 findings real, 3 of 5 confirmed bugs were regressions of round-15 fixes |
 | 17 | 2 | 4 | 3 | 1 | 0 (R17-02/03: hidePrivate is a courtesy filter; R17-03 needs vault write access) | 2 reviewers (2 opus) |
 | 18 | 2 | 5 | 3 | 2 | 0 | 2 reviewers (2 opus); 2 of 3 confirmed were incomplete round-17 fixes |
+| 19 | 2 | 3 | 1 | 2 | 0 (R19-01 needs a local process to swap a transcript for a FIFO) | 2 reviewers (1 opus, 1 sonnet); first low-yield round |
