@@ -296,4 +296,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 34 | 7 | 3 | 2 | 1 | 0 | 2 reviewers (sonnet); limits/health/stats/sessions views, vault state; low yield, 1 of 3 rejected: not 'mostly false positives' |
 | 35 | 2 | 3 | 1 | 2 | 0 | 2 reviewers (sonnet); claude + omp adapters; LOW-YIELD round 1 of 2 (1 confirmed, 0 critical, 2 of 3 rejected) |
 | 36 | 5 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); cli/demo/config + regression review; 3 confirmed (all low), so NOT low-yield: the count restarts |
-| 37 | regression review of R36 + brain view/graph | 3 | 1 | 1 | 0 | 2 reviewers (1 opus, 1 sonnet); regression review NONE; +1 deferred; stopped at the user's request |
+| 37 | 2 | 3 | 1 | 1 | 0 | 2 reviewers (1 opus, 1 sonnet); R36 regression review NONE; brain view/graph; +1 deferred; stopped at the user's request |
