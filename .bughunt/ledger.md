@@ -164,6 +164,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R16-06 | src/core/store.js ownsCopy | STATE | derivation learned after the collision is not re-applied | rejected: needs F ingested in pieces before its older source; whole-file orders correct |
 | R16-07 | web/views/brain.js showNote | STATE | note outside a truncated index loses blip protection | rejected: minor (shows "not available" on a blip) |
 | R16-08 | web/lib/charts.js, web/views/timeline.js | BND | negative series, spread over >120k rows, parent NaN axis | rejected: no real producer sends these |
+| R17-01 | src/desktop.js openBrowserWindow | CONTRACT | regression of R16-05: detached browser survives Ctrl+C | kulis then Ctrl+C -> --app window left on a dead server | fixed (not detached) | test/desktop.test.js |
+| R17-02 | src/core/vault.js search/locate | SEC | note made private shows its new text in search during the rebuild | private: true added, search while rebuilding -> snippet of the private text | fixed (parsed entry's private flag checked) | test/vault-guard.test.js |
+| R17-03 | src/core/vault.js note/file/parseNote | SEC | path checked, then read again by name | dir or file swapped for a symlink after the check -> file outside the vault served, size cap bypassed | fixed (open O_NOFOLLOW, fstat dev/ino must match, capped read) | test/vault-guard.test.js |
+| R17-04 | src/app.js refreshSetup | STATE | in-flight promise could be cleared before it is assigned on a sync throw | rejected: no sync throw reachable; hardened anyway (await before the try) |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -191,3 +195,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 14 | 5 | 14 | 12 | 1 (+1 deferred) | 1 (R14-07 restart moves spend to forks, regression of R13-05) | 5 reviewers (2 opus, 3 sonnet) |
 | 15 | 5 | 12 | 8 | 3 (+1 deferred) | 0 | 5 reviewers (1 opus, 4 sonnet); 2 of 4 fresh-area reviewers found nothing |
 | 16 | 3 | 8 | 5 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); fresh areas: 2 of 4 findings real, 3 of 5 confirmed bugs were regressions of round-15 fixes |
+| 17 | 2 | 4 | 3 | 1 | 0 (R17-02/03: hidePrivate is a courtesy filter; R17-03 needs vault write access) | 2 reviewers (2 opus) |

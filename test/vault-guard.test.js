@@ -146,7 +146,7 @@ test('AC3: no truncation when within caps', async () => {
 test('AC3: notes are cached by mtime+size; only a changed note is re-read', async () => {
   const t = mk({ 'a.md': 'alpha', 'b.md': 'beta', 'c.md': 'gamma' });
   let reads = 0;
-  const fs = { ...fsp, readFile: (...a) => { reads++; return fsp.readFile(...a); } };
+  const fs = { ...fsp, readFile: (...a) => { reads++; return fsp.readFile(...a); }, open: (...a) => { reads++; return fsp.open(...a); } };
   const v = createVault({ root: t.root, fs });
   await v.index();
   const first = reads;
@@ -234,4 +234,52 @@ test('AC5: hidePrivate hides every private marker from tree, nodes, edges, backl
   assert.deepEqual(pub.backlinks, ['f.md']);
   assert.ok(!JSON.stringify(idx).includes('private'));
   t.done();
+});
+
+test('R17-02 a note made private is not found by search while the rebuild that hides it runs', async () => {
+  const { createVault } = await import('../src/core/vault.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-v17-'));
+  try {
+    for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(root, `n${String(i).padStart(3, '0')}.md`), `# n${i}\nfiller\n`);
+    fs.writeFileSync(path.join(root, 'd.md'), '# Diary\npublic text\n');
+    const v = createVault({ root, hidePrivate: true });
+    assert.deepEqual((await v.search('diary')).results.map((r) => r.id), ['d.md']);
+    fs.writeFileSync(path.join(root, 'd.md'), '---\nprivate: true\n---\n# Diary\nbank pin hunter2 secretword\n');
+    v.invalidate([path.join(root, 'd.md')]);
+    let done = false;
+    const building = v.index().then(() => { done = true; });
+    while (!done) {
+      assert.equal((await v.search('secretword')).results.length, 0, 'private text leaked during the rebuild');
+      await new Promise((ok) => setImmediate(ok));
+    }
+    await building;
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('R17-03 a note swapped for a symlink out of the vault after the path check is not read', async () => {
+  const { createVault, realFsSubset } = await import('../src/core/vault.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-v17t-'));
+  const root = path.join(base, 'vault'); fs.mkdirSync(path.join(root, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'secret.md'), 'OUTSIDE SECRET');
+  fs.writeFileSync(path.join(root, 'sub', 'a.md'), '# a\n');
+  // Stand-in for another process winning the race: swap right after the guard's lstat.
+  const wrapped = { ...realFsSubset, async lstat(p) {
+    const st = await realFsSubset.lstat(p);
+    if (p.endsWith(path.join('sub', 'a.md'))) {
+      fs.renameSync(path.join(root, 'sub'), path.join(root, 'sub-old'));
+      fs.mkdirSync(path.join(root, 'sub'));
+      fs.symlinkSync(path.join(base, 'secret.md'), path.join(root, 'sub', 'a.md'));
+    }
+    return st;
+  } };
+  try {
+    const v = createVault({ root, fs: wrapped });
+    await assert.rejects(v.note('sub/a.md'), (e) => e.code === 'not_found');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });

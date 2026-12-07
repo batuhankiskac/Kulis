@@ -163,7 +163,8 @@ export async function openBrowserWindow(url, { chromium = findChromium(), settle
     const timer = setTimeout(() => finish(true), settleMs);
     timer.unref?.();
     try {
-      child = spawnCb(chromium, [`--app=${url}`, '--new-window'], { stdio: 'ignore', detached: process.platform !== 'win32' });
+      // Not detached: Ctrl+C in the terminal closes the window along with the server.
+      child = spawnCb(chromium, [`--app=${url}`, '--new-window'], { stdio: 'ignore' });
     } catch {
       finish(false);
       return;

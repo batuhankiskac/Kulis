@@ -74,3 +74,9 @@ test('R16-04 openBrowserWindow: a browser that exits at once with an error is no
     assert.equal(await openBrowserWindow('http://127.0.0.1:1', { chromium: good, settleMs: 300 }), true);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
+
+test('R17-01 openBrowserWindow keeps the browser in the terminal process group (Ctrl+C closes it)', { skip: process.platform === 'win32' }, async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../src/desktop.js', import.meta.url), 'utf8');
+  const fn = src.slice(src.indexOf('export async function openBrowserWindow'));
+  assert.doesNotMatch(fn.slice(0, fn.indexOf('\n}\n')), /detached:\s*(true|process)/);
+});

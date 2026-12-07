@@ -24,11 +24,12 @@
  * NFC basename match (ties: shortest path, then alphabetical); else a frontmatter alias; else unresolved
  * and dropped. Graph edges are directed (source -> target) and de-duplicated per direction; forward links and backlinks stay directed.
  */
-import { readFile, readdir, stat, lstat, realpath } from 'node:fs/promises';
+import { readFile, readdir, stat, lstat, realpath, open } from 'node:fs/promises';
+import { constants as fsc } from 'node:fs';
 import path from 'node:path';
 import { foldText, searchNotes } from './vault-search.js';
 
-export const realFsSubset = { readFile, readdir, stat, lstat, realpath };
+export const realFsSubset = { readFile, readdir, stat, lstat, realpath, open };
 
 const NOTE_EXT = new Set(['.md', '.markdown']);
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -514,7 +515,31 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     }
     if (!st.isFile()) throw new VaultError('bad_path');
     if (st.size > (kind === 'note' ? MAX_NOTE_BYTES : MAX_IMAGE_BYTES)) throw new VaultError('too_large');
-    return { abs: real, rel: n, kind, size: st.size, mtimeMs: st.mtimeMs };
+    return { abs: real, rel: n, kind, size: st.size, mtimeMs: st.mtimeMs, dev: st.dev, ino: st.ino };
+  }
+
+  /** Read the file safeResolve checked, not whatever the path names by now: a directory or the file swapped for a
+   * symlink after the check must not lead outside the vault (or past the size cap). Falls back to a plain read only
+   * for an injected fs without open(). */
+  async function readChecked(info) {
+    const cap = info.kind === 'note' ? MAX_NOTE_BYTES : MAX_IMAGE_BYTES;
+    if (typeof fs.open !== 'function') return fs.readFile(info.abs);
+    const fh = await fs.open(info.abs, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0));
+    try {
+      const st = await fh.stat();
+      if (!st.isFile() || (info.ino !== undefined && (st.ino !== info.ino || st.dev !== info.dev))) throw new VaultError('not_found');
+      if (st.size > cap) throw new VaultError('too_large');
+      const buf = Buffer.alloc(st.size);
+      let off = 0;
+      while (off < buf.length) {
+        const { bytesRead } = await fh.read(buf, off, buf.length - off, off);
+        if (!bytesRead) break;
+        off += bytesRead;
+      }
+      return off === buf.length ? buf : buf.subarray(0, off);
+    } finally {
+      await fh.close().catch(() => {});
+    }
   }
 
   async function walk() {
@@ -602,7 +627,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         const info = await safeResolve(rel);
         let text;
         try {
-          text = (await fs.readFile(info.abs)).toString('utf8');
+          text = (await readChecked(info)).toString('utf8');
         } catch (e) {
           entry.retry = true; // transient (EMFILE, EBUSY): hidden for now, read again on the next scan
           throw e;
@@ -790,9 +815,9 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       if (info.kind !== 'note') throw new VaultError('bad_path');
       let text;
       try {
-        text = (await fs.readFile(info.abs)).toString('utf8');
-      } catch {
-        throw new VaultError('not_found');
+        text = (await readChecked(info)).toString('utf8');
+      } catch (e) {
+        throw e instanceof VaultError ? e : new VaultError('not_found');
       }
       const { data, rest, bad } = splitFrontmatter(text);
       if (hidePrivate && (bad || isPrivate(data))) throw new VaultError('not_found');
@@ -814,6 +839,9 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       for (const nd of s.nodes) {
         const e = parsed.get(nd.id);
         if (!e) continue;
+        // During a rebuild the old snapshot is served while parsed entries already hold the new bodies: a note made
+        // private since the snapshot must not show its new text.
+        if (hidePrivate && e.private) continue;
         if (typeof e.fold !== 'string') partial++;
         notes.push({ id: nd.id, title: nd.t, text: e.text, fold: e.fold, mtimeMs: e.mtimeMs });
       }
@@ -825,7 +853,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       const info = await safeResolve(rel);
       if (info.kind !== 'note') throw new VaultError('bad_path');
       const s = await ensure();
-      if (!s.visibleSet.has(info.rel)) throw new VaultError('not_found');
+      if (!s.visibleSet.has(info.rel) || (hidePrivate && parsed.get(info.rel)?.private)) throw new VaultError('not_found');
       const segs = info.rel.split('/');
       const out = new Set([path.join(root, ...segs), path.join(root, ...info.rel.normalize('NFD').split('/')), info.abs]);
       const known = files.get(info.rel);
@@ -838,9 +866,9 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       if (info.kind !== 'image') throw new VaultError('bad_path');
       let bytes;
       try {
-        bytes = await fs.readFile(info.abs);
-      } catch {
-        throw new VaultError('not_found');
+        bytes = await readChecked(info);
+      } catch (e) {
+        throw e instanceof VaultError ? e : new VaultError('not_found');
       }
       return { bytes, type: IMAGE_TYPES[extOf(info.rel)] };
     },
