@@ -84,7 +84,7 @@ const PERF_RING_MAX = 24;
 const ERRORS_RECENT_MAX = 5;
 /** A live tok/s reading older than this is no longer "live". */
 const LIVE_TPS_MS = 60_000;
-/** Unclaimed spawn hints kept per harness. */
+/** Spawn hints kept per harness (the oldest by ts are dropped after the pass; links they made stay). */
 const SPAWN_MAX = 300;
 /** Event timestamps this far ahead of the store clock are clamped to it. */
 const MAX_SKEW_MS = 10 * 60_000;
@@ -749,6 +749,8 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       if (!validTs || ts >= (m.cwdTs ?? -Infinity)) {
         if (validTs) m.cwdTs = ts;
         if (s.cwd !== ev.cwd) {
+          // With no timestamped cwd yet, the shown cwd stands in for the start cwd in the tie-break: re-match.
+          if (m.startCwd == null) for (const h of spawns.keys()) changed.adopt.add(h);
           s.cwd = ev.cwd;
           s.project = baseName(ev.cwd) || s.project;
           changed.add(s.id);
@@ -870,7 +872,6 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         let list = spawns.get(h);
         if (!list) spawns.set(h, (list = []));
         list.push({ key, ts, parentId: s.id, ...(ev.cwd ? { cwd: ev.cwd } : {}) });
-        if (list.length > SPAWN_MAX) list.splice(0, list.length - SPAWN_MAX); // oldest hints go first (their links stay)
         changed.adopt.add(h);
         break;
       }
@@ -903,7 +904,16 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     const changed = new Set();
     changed.adopt = new Set(); // harnesses whose spawn hints / new roots need a matching pass
     if (Array.isArray(events)) for (const ev of events) applyOne(ev, changed);
-    if (changed.adopt.size) adoptAll(changed.adopt, changed);
+    if (changed.adopt.size) {
+      adoptAll(changed.adopt, changed);
+      // Cap after the pass and by ts, not arrival: a cold scan reads the newest file first, so evicting on push
+      // would drop the newest hints before they were ever matched (and make the tree depend on read order).
+      for (const list of spawns.values()) {
+        if (list.length <= SPAWN_MAX) continue;
+        list.sort((a, b) => a.ts - b.ts || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+        list.splice(0, list.length - SPAWN_MAX);
+      }
+    }
     delete changed.adopt;
     enforceTimelineCap();
     emit(changed);

@@ -53,3 +53,36 @@ test('R25-05 search snippets fit the API clip and keep the hit visible with matc
   const [a, b] = o.ranges[0];
   assert.equal(o.snippet.slice(a, b), 'needle');
 });
+
+import { createStore } from '../src/core/store.js';
+
+test('R25-06 more than SPAWN_MAX hints in one scan: no child is orphaned, in either read order', () => {
+  const T0 = 1_700_000_000_000, N = 310, evs = [];
+  for (let i = 0; i < N; i++) {
+    const t = T0 + i * 600_000;
+    evs.push({ type: 'message', sessionId: `C${i}`, harness: 'claude', ts: t, text: 'x', key: `c${i}`, cwd: '/p' });
+    evs.push({ type: 'spawn', sessionId: `C${i}`, harness: 'claude', ts: t + 1000, key: `h${i}`, spawn: { harness: 'omp' }, cwd: '/p' });
+    evs.push({ type: 'message', sessionId: `O${i}`, harness: 'omp', ts: t + 3000, text: 'y', key: `o${i}`, cwd: '/p' });
+  }
+  for (const order of [evs, [...evs].reverse()]) {
+    const st = createStore({ now: () => T0 + N * 600_000 });
+    st.apply(order);
+    for (let i = 0; i < N; i++) assert.equal(st.get(`O${i}`).parentId, `C${i}`, `O${i}`);
+  }
+});
+
+test('R25-07 a cwd learned without a valid ts re-matches at once, not on the next unrelated apply', () => {
+  const T0 = 1_700_000_000_000;
+  const st = createStore({ now: () => T0 + 600_000 });
+  st.apply([
+    { type: 'message', sessionId: 'P', harness: 'claude', ts: T0, text: 'x', key: 'p', cwd: '/a' },
+    { type: 'spawn', sessionId: 'P', harness: 'claude', ts: T0 + 1000, key: 'h', spawn: { harness: 'omp' } },
+    { type: 'message', sessionId: 'O1', harness: 'omp', ts: T0 + 2000, text: 'x', key: 'o1', cwd: '/b' },
+    { type: 'message', sessionId: 'O2', harness: 'omp', ts: T0 + 3000, text: 'x', key: 'o2' },
+  ]);
+  st.apply([{ type: 'message', sessionId: 'O2', harness: 'omp', ts: NaN, text: 'y', key: 'o2b', cwd: '/a' }]);
+  const before = [st.get('O1').parentId, st.get('O2').parentId];
+  const ch = st.apply([{ type: 'message', sessionId: 'X', harness: 'codex', ts: T0 + 9e6, text: 'z', key: 'x' }]);
+  assert.deepEqual([st.get('O1').parentId, st.get('O2').parentId], before);
+  assert.deepEqual([...ch], ['X']);
+});

@@ -194,6 +194,13 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R23-04 | src/core/store.js linkParent | STATE | a definite link refused because an inferred link would close a cycle | guessed link made first -> the real (definite) parent link lost | fixed (the inferred link on the path is dropped instead) | fuzz (r23a/fuzz3) |
 | R23-05 | src/core/store.js adopt | STATE | residual order dependence with random definite links among same-harness spawners | deferred: exotic (definite links to arbitrary sessions); tree stays consistent, no cycles; without definite links the fuzzer finds none |
 | R24-01 | src/core/store.js adopt | STATE | passes ran per harness; cross-harness claims treated as fixed links | claude runs omp and omp runs claude close together -> tree depends on read order, settles only after unrelated passes | fixed (one global plan over all harnesses, re-derived each pass) | test/bughunt-r5-core.test.js |
+| R25-01 | src/core/limits.js | STATE | newest-wins compared against a reading stamped in the future | clock ran ahead, reading persisted, clock corrected -> every newer live/file/codex reading rejected for days, stale % shown as live | fixed (a future-stamped current reading loses to any non-future one; a future candidate never replaces a non-future one) | test/bughunt-r25.test.js |
+| R25-02 | src/core/limits.js | BND | usedPct rounded to 0.1 before the full check | window at 99.96% -> shows 100 and projection "full now" | fixed (below 100 caps at 99.9) | test/bughunt-r25.test.js |
+| R25-03 | src/core/redact.js | SEC | hex-run rule bounded by \b, and '_' is a word char | tok_<64 hex>, dop_v1_<hex> left unredacted | fixed (alphanumeric lookarounds) | test/bughunt-r25.test.js |
+| R25-04 | src/core/redact.js | SEC | header scrubbing only knew Bearer/Basic | Authorization: Token/ApiKey <secret> left unredacted | fixed (Token/ApiKey/Api-Key/Key/Bot in header context) | test/bughunt-r25.test.js |
+| R25-05 | src/core/search.js + app.js out() | CONTRACT | 400-char snippets clipped to 160 by the API redactor, ranges not adjusted | hit after char 160 -> snippet without the term, range past its end | fixed (160-char window around the first hit, ranges relative) | test/bughunt-r25.test.js, test/search.test.js |
+| R25-06 | src/core/store.js spawn hints | STATE | hint cap evicted by arrival order before the pass | >300 hints in a cold scan (newest first) -> newest children orphaned; tree depends on read order | fixed (cap after the pass, oldest by ts) | test/bughunt-r25.test.js |
+| R25-07 | src/core/store.js cwd | STATE | cwd from an event without a valid ts changed the tie-break silently | link moved on the next unrelated apply (no fixpoint) | fixed (re-match when the fallback cwd changes) | test/bughunt-r25.test.js |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -230,3 +237,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 22 | 2 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); 2 of 3 were order-dependence left in the round-20/21 adoption design |
 | 23 | 2 | 5 | 4 | 0 (+1 deferred) | 0 | 2 reviewers (1 opus, 1 sonnet); insights change: NONE; all 4 in the adoption design |
 | 24 | 1 | 1 | 1 | 0 | 0 | 1 reviewer (opus); structure, changed-set, definite-link and cost fuzzing clean; 0 rejected, so not 'mostly false positives' |
+| 25 | 4 | 7 | 7 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); limits, redact/search fresh areas + adopt adversarial |
