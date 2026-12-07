@@ -229,6 +229,11 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R31-01 | web/lib/md.js findBracketEnd/parseDest | PERF/BND | each look-ahead bounded by MAX_SPAN but not their sum | 1 MB note of near-miss brackets/links -> Brain tab frozen ~6 s | fixed (linear per-paragraph scan budget) | test/bughunt-r25.test.js |
 | R31-02 | src/adapters/pi.js (regression of R30-04) | STATE | only :msg: usage keys were made shared | fork copies compaction/branch_summary/usage entries -> counted twice again | fixed (every pi usage key = kind + entry id + time) | test/bughunt-r25.test.js |
 | R31-03 | src/core/redact.js HEADER_AUTH | SEC | credential stopped at '='; escaped-JSON / PHP / raw-header name forms not matched | `Token token="x"`, `\"Authorization\": \"Token x\"`, `'Authorization' => 'Token x'` -> secret kept | fixed (wider name forms, value to end of header value) | test/bughunt-r25.test.js |
+| R32-01 | src/app.js runScan | RES/STATE | every watcher hint appended a scan to a promise chain | scan slower than the 3 s rescan tick (cold scan, slow disk) -> queue grows without bound, dashboard lags | fixed (one scan at a time; pending requests merged, full rescan supersedes) | test/bughunt-r25.test.js (source) |
+| R32-02 | src/core/registry.js plan (absent) | RES | absent adapter kept a.files and tailer state | agent data dir deleted then recreated with an unchanged file -> never re-read | fixed (forget every file) | test/bughunt-r25.test.js |
+| R32-03 | src/core/redact.js HEADER_AUTH (regression of R31-03) | PERF | two adjacent optional space runs | "authorization:" + 100k spaces -> 5 s | fixed (one optional '[' group) | test/bughunt-r25.test.js |
+| R32-04 | src/core/redact.js HEADER_AUTH (regression of R31-03) | CONTRACT | quoted-part group paired quotes across later JSON keys | minified JSON / requests.post(...) line -> following keys and arguments deleted | fixed (quoted part only after '=', value stops at , ;) | test/bughunt-r25.test.js |
+| R32-05 | web/lib/md.js (regression of R31-01) | CONTRACT | flat scan budget ran out on prose with unmatched '[' | half-open intervals + links -> half the links rendered as text | fixed (budget replaced by one-pass bracket/paren pairing: linear, no cut-off) | test/bughunt-r25.test.js |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -272,3 +277,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 29 | 9 | 3 | 2 | 1 | 0 | 3 reviewers (sonnet); goose/gemini/copilot/codex/agy, web shell, extras/insights; first low-yield round (2 confirmed, 0 critical) but only 1 of 3 rejected, so not 'mostly false positives' |
 | 30 | 13 | 7 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); 3 of 4 confirmed were gaps in this session's own round-25/27 fixes (regression review pays) |
 | 31 | 8 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); md.js + web lib, regression review of rounds 29-30 |
+| 32 | 6 | 5 | 5 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); registry/watcher + regression review of round 31 (3 of 5 were my round-31 fixes) |

@@ -303,3 +303,23 @@ test('R32-01 app scans: one at a time, later requests merge into one follow-up',
   assert.match(src, /if \(!running\) scanChain = pump\(\);/);
   assert.match(src, /if \(paths\) for \(const p of paths\) pendingPaths\.add\(p\); else pendingAll = true;/);
 });
+
+test('R32-03 HEADER_AUTH stays linear on a long run of spaces after "authorization:"', () => {
+  const r = createRedactor({});
+  const t0 = performance.now();
+  r.str(`authorization:${' '.repeat(100_000)}x`, 200_000);
+  assert.ok(performance.now() - t0 < 500, `${Math.round(performance.now() - t0)} ms`);
+});
+
+test('R32-04 HEADER_AUTH does not swallow the rest of a JSON line or call', () => {
+  const r = createRedactor({});
+  assert.equal(r.str('{"headers":{"Authorization":"Bot abc","User-Agent":"x"},"content":"hello world"}', 400), '{"headers":{"Authorization":"Bot [redacted]","User-Agent":"x"},"content":"hello world"}');
+  assert.match(r.str('requests.post(url, headers={"Authorization": "Token abc"}, json={"title": "Fix bug"})', 400), /json=\{"title": "Fix bug"\}/);
+});
+
+test('R32-05 markdown: unmatched "[" in prose (half-open intervals) does not cost later links', async () => {
+  const { parse } = await import('../web/lib/md.js');
+  const count = (t) => { let c = 0; const walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') { if (x.t === 'link') c++; Object.values(x).forEach(walk); } }; walk(t); return c; };
+  const p = Array.from({ length: 200 }, (_, i) => `for x in [${i}, ${i + 1}) we use [ref](https://e.com/${i}) here`).join(' ');
+  assert.equal(count(parse(p)), 200);
+});

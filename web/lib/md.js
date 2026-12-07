@@ -16,49 +16,40 @@ const isAlnum = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 // Bound every look-ahead so a crafted note cannot make inline parsing quadratic.
 const MAX_SPAN = 2000;
 
-function findBracketEnd(s, i, cache, budget) {
-  // s[i] === '['; returns the index of the matching ']' or -1 (nesting aware, backslash aware).
-  // A match needs a ']' inside the window; the next ']' is cached per string so a run of '[' costs O(1) each.
-  if (cache) {
-    if (!(i >= cache.from && (cache.pos === -1 || cache.pos >= i))) { cache.from = i; cache.pos = s.indexOf(']', i); }
-    if (cache.pos === -1 || cache.pos >= i + MAX_SPAN) return -1;
-  }
-  let d = 0;
-  const stop = Math.min(s.length, i + MAX_SPAN);
-  for (let j = i; j < stop; j++) {
-    if (budget && --budget.left < 0) return -1;
+/**
+ * Matching close for every open bracket of `s`, in ONE pass (stack, backslash aware): the same partner a
+ * forward depth scan from the open would find, so a run of near-misses costs O(n) in total, not O(n * span).
+ */
+function pairsOf(s, open, close) {
+  const out = new Map();
+  const stack = [];
+  for (let j = 0; j < s.length; j++) {
     const c = s[j];
     if (c === '\\') { j++; continue; }
-    if (c === '[') d++;
-    else if (c === ']') { d--; if (d === 0) return j; }
+    if (c === open) stack.push(j);
+    else if (c === close && stack.length) out.set(stack.pop(), j);
   }
-  return -1;
+  return out;
 }
 
-function parseDest(s, i, budget) {
+function findBracketEnd(i, pairs) {
+  // s[i] === '['; the matching ']' inside the window, or -1.
+  const j = pairs.get(i);
+  return j !== undefined && j < i + MAX_SPAN ? j : -1;
+}
+
+function parseDest(s, i, pairs) {
   // s[i] === '('; returns {href, end} (end = index after ')') or null.
-  let d = 0;
-  const stop = Math.min(s.length, i + MAX_SPAN);
-  for (let j = i; j < stop; j++) {
-    if (budget && --budget.left < 0) return null;
-    const c = s[j];
-    if (c === '\\') { j++; continue; }
-    if (c === '(') d++;
-    else if (c === ')') {
-      d--;
-      if (d === 0) {
-        let raw = s.slice(i + 1, j).trim();
-        if (raw.startsWith('<')) { const e = raw.indexOf('>'); if (e > 0) raw = raw.slice(1, e); }
-        else {
-          // Strip an optional quoted title; otherwise keep the whole text (spaces in paths are tolerated).
-          const t = /\s+("[^"]*"|'[^']*')$/.exec(raw);
-          if (t) raw = raw.slice(0, t.index).trim();
-        }
-        return { href: raw, end: j + 1 };
-      }
-    }
+  const j = pairs.get(i);
+  if (j === undefined || j >= i + MAX_SPAN) return null;
+  let raw = s.slice(i + 1, j).trim();
+  if (raw.startsWith('<')) { const e = raw.indexOf('>'); if (e > 0) raw = raw.slice(1, e); }
+  else {
+    // Strip an optional quoted title; otherwise keep the whole text (spaces in paths are tolerated).
+    const t = /\s+("[^"]*"|'[^']*')$/.exec(raw);
+    if (t) raw = raw.slice(0, t.index).trim();
   }
-  return null;
+  return { href: raw, end: j + 1 };
 }
 
 function parseInline(s, depth = 0) {
@@ -69,10 +60,7 @@ function parseInline(s, depth = 0) {
   let i = 0;
   // Once a search for a closing marker finds nothing, no later start can find one either: remember that.
   const miss = new Set();
-  const bcache = { from: Infinity, pos: -1 };
-  // Each look-ahead is bounded by MAX_SPAN, but a run of near-misses would still rescan ~MAX_SPAN per start:
-  // a total budget linear in the text keeps a hostile note linear (once spent, brackets read as plain text).
-  const budget = { left: 16 * n + 20000 };
+  let brackets = null, parens = null; // computed on first use
   const find = (m, from) => {
     if (miss.has(m)) return -1;
     const j = s.indexOf(m, from);
@@ -106,9 +94,9 @@ function parseInline(s, depth = 0) {
     if ((c === '!' && s[i + 1] === '[') || c === '[') {
       const isImg = c === '!';
       const open = isImg ? i + 1 : i;
-      const close = findBracketEnd(s, open, bcache, budget);
+      const close = findBracketEnd(open, brackets ??= pairsOf(s, '[', ']'));
       if (close > 0 && s[close + 1] === '(') {
-        const dest = parseDest(s, close + 1, budget);
+        const dest = parseDest(s, close + 1, parens ??= pairsOf(s, '(', ')'));
         if (dest) {
           const label = s.slice(open + 1, close);
           flush();
