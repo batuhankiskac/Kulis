@@ -11,7 +11,9 @@
  *   (the trailing partial line). `carry` is kept as bytes internally so a multibyte
  *   character split across reads is never corrupted; state().carry exposes it as a string.
  * - A partial last line is emitted only after its newline arrives (exactly once).
- * - Truncation (size < offset) or inode change => offset 0, carry dropped, result.reset=true.
+ * - Truncation (size < offset) or inode change => offset 0, carry dropped, result.reset=true. A file rewritten in
+ *   place (same inode) that regrew past the old offset is caught by `tail`: the last bytes consumed are compared
+ *   with what the file now holds at that position, and a mismatch is a reset too.
  *   Replayed records are harmless because event keys are deterministic (store replaces by key).
  * - Lines longer than `maxLine` are skipped (never buffered beyond maxLine) and counted in badLines.
  * - record.offset = byte offset of the START of the line (useful for deterministic keys).
@@ -22,6 +24,16 @@ import { open } from 'node:fs/promises';
 
 const EMPTY = Buffer.alloc(0);
 const MISSING_CODES = new Set(['ENOENT', 'ENOTDIR', 'EISDIR']);
+const TAIL = 32;
+
+/** True when the file still holds, just before s.offset, the bytes we consumed there last time. */
+async function sameTail(fh, s) {
+  const n = s.tail.length;
+  if (!n || s.offset < n) return true;
+  const b = Buffer.alloc(n);
+  const { bytesRead } = await fh.read(b, 0, n, s.offset - n);
+  return bytesRead === n && b.equals(s.tail);
+}
 
 export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = {}) {
   /** @type {Map<string, {ino:number,size:number,offset:number,carry:Buffer,badLines:number,skipping:boolean}>} */
@@ -45,13 +57,14 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
       let s = states.get(path);
       let reset = false;
       if (!s) {
-        s = { ino: st.ino, size: 0, offset: 0, carry: EMPTY, badLines: 0, skipping: false };
+        s = { ino: st.ino, size: 0, offset: 0, carry: EMPTY, badLines: 0, skipping: false, tail: EMPTY };
         states.set(path, s);
-      } else if (st.ino !== s.ino || st.size < s.offset) {
+      } else if (st.ino !== s.ino || st.size < s.offset || !(await sameTail(fh, s))) {
         s.ino = st.ino;
         s.offset = 0;
         s.carry = EMPTY;
         s.skipping = false;
+        s.tail = EMPTY;
         reset = true;
       }
       s.size = st.size;
@@ -61,6 +74,7 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
       const end = st.size;
       let pos = s.offset;
       let pending = s.carry;
+      let tail = s.tail;
       const buf = Buffer.allocUnsafe(Math.max(1, Math.min(maxChunk, Math.max(1, end - pos))));
 
       const handleLine = (data, a, b, off) => {
@@ -88,6 +102,7 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
         pos += bytesRead;
         const chunk = buf.subarray(0, bytesRead);
         const data = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+        tail = Buffer.concat([tail, chunk]).subarray(-TAIL); // the last bytes of the file read so far (copied)
         const base = pos - data.length; // file offset of data[0]
         let start = 0;
         if (s.skipping) {
@@ -118,6 +133,7 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
       }
       s.offset = pos;
       s.carry = pending;
+      s.tail = Buffer.from(tail);
       s.badLines += bad;
       return { records, badLines: bad, reset };
     } finally {

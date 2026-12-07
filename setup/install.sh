@@ -86,7 +86,14 @@ echo "== Team workflow"
 # Plugins cannot ship saved workflows, so the script is linked from the
 # marketplace checkout; updating the marketplace updates the workflow too.
 run mkdir -p "$CLAUDE_HOME/workflows"
-run ln -sf "$CLAUDE_HOME/plugins/marketplaces/batuhan-skills/workflows/team.js" "$CLAUDE_HOME/workflows/team.js"
+TEAM_LINK="$CLAUDE_HOME/workflows/team.js"
+# A team.js the user wrote (not our link) is moved aside, never silently replaced.
+if [ -e "$TEAM_LINK" ] && [ ! -L "$TEAM_LINK" ]; then
+  TEAM_BAK="$TEAM_LINK.bak.$(date +%Y%m%d%H%M%S)"
+  echo "note: keeping your existing team.js as $TEAM_BAK"
+  run mv "$TEAM_LINK" "$TEAM_BAK"
+fi
+run ln -sfn "$CLAUDE_HOME/plugins/marketplaces/batuhan-skills/workflows/team.js" "$TEAM_LINK"
 
 if [ -n "$MEMORY_VAULT" ]; then
   echo "== Beyin memory ($BEYIN_TAG)"

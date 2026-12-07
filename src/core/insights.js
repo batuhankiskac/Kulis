@@ -212,16 +212,20 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
       const [a, b] = sid < e.sid ? [sid, e.sid] : [e.sid, sid];
       const pk = `${a}|${b}|${file}`;
       const cur = pairs.get(pk);
+      // One alert per pair, file and window, measured from the last alert (a fixed clock bucket would alert twice
+      // for a conflict that straddles a bucket boundary).
+      let alertAt;
       if (cur) {
         if (ts > cur.lastTs) cur.lastTs = ts;
+        if (ts - cur.alertAt >= CONFLICT_WINDOW_MS) alertAt = cur.alertAt = ts;
         pairs.delete(pk); // refresh recency for the MAX_PAIRS cap
         pairs.set(pk, cur);
       } else {
-        pairs.set(pk, { a, b, path: file, lastTs: Math.max(ts, e.ts) });
+        alertAt = ts;
+        pairs.set(pk, { a, b, path: file, lastTs: Math.max(ts, e.ts), alertAt: ts });
         if (pairs.size > MAX_PAIRS) pairs.delete(pairs.keys().next().value);
       }
-      const bucket = Math.floor(ts / CONFLICT_WINDOW_MS);
-      safeAlert(`conflict:${a}|${b}|${pathTag(file)}:${bucket}`, 'Edit conflict', `${label(a)} and ${label(b)} both edited ${shorten(file)}`);
+      if (alertAt !== undefined) safeAlert(`conflict:${a}|${b}|${pathTag(file)}:${alertAt}`, 'Edit conflict', `${label(a)} and ${label(b)} both edited ${shorten(file)}`);
       addFrame({ ts, sid, harness, kind: 'conflict', cat: 'conflict', peer: e.sid, path: file });
     }
     // Keep every edit (not just the latest per session): an out-of-order older edit of the other session must still

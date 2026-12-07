@@ -25,6 +25,11 @@ check "real run installs the plugin" 'grep -q "^claude plugin install my-skills@
 check "real run links the team workflow" '[ -L "$tmp/home/.claude/workflows/team.js" ]'
 check "optional parts stay off by default" '! grep -q "^git " "$tmp/calls.log" && [ ! -e "$tmp/home/.local/share/kulis-setup" ]'
 
+# R5/R6: a user's own team.js is kept as a backup, never silently replaced by the link
+rm -f "$tmp/home/.claude/workflows/team.js"; echo "MY WORKFLOW" > "$tmp/home/.claude/workflows/team.js"
+runi >/dev/null
+check "an existing team.js is backed up before linking" 'grep -qx "MY WORKFLOW" "$tmp"/home/.claude/workflows/team.js.bak* && [ -L "$tmp/home/.claude/workflows/team.js" ]'
+
 check "relative vault path is refused" '! runi --with-memory rel/vault >/dev/null 2>&1'
 check "unknown option is refused" '! runi --nope >/dev/null 2>&1'
 

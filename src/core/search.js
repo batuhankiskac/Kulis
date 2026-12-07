@@ -74,7 +74,7 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
   }
 
   function push(sid, harness, project, ts, kind, raw) {
-    const text = scrub(String(raw)).slice(0, CLIP);
+    const text = scrub(String(raw)).slice(0, CLIP).replace(/[\uD800-\uDBFF]$/, ''); // never half a surrogate pair
     if (!text.trim()) return;
     const e = { sid, harness, project, ts, kind, text, lower: fold(text), dead: false };
     queue.push(e);

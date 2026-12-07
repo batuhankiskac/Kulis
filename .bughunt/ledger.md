@@ -28,14 +28,29 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R5-07 | src/core/perf.js:183 | BND | histValid accepts bins 24..63 that histQuantile ignores | rejected: only from a hand-corrupted archive, ignoring is safe |
 | R5-08 | src/server.js serveStatic | CONTRACT | `/%2fa.js` and `//host/a.js` serve a web/ file | rejected: stays inside web/, harmless |
 | R5-09 | src/core/limits.js:679 | BND | codex usedPct outside 0..100 not clamped for rollout readings | rejected: not shown reachable from real rollouts |
+| R6-01 | setup/install.sh:75 | ERR | `ln -sf` replaces a user's own ~/.claude/workflows/team.js | existing custom team.js -> silently overwritten, "Done" (data loss) | fixed | setup/test.sh check |
+| R6-02 | src/core/tailer.js:50 | CONC | same-inode rewrite that regrew past the old offset read as an append | transcript rewritten in place -> first records lost | fixed (32-byte tail fingerprint) | test/bughunt-r5-core.test.js |
+| R6-03 | src/core/insights.js:223 | STATE | conflict alert key uses a fixed 10-min clock bucket | conflict straddling a boundary -> two alerts a minute apart | fixed (window from last alert) | test/bughunt-r5-core.test.js |
+| R6-04 | src/core/claude-auth.js:121 | STATE/ERR | R5-03 fix expired after 1 h | Keychain locked > 1 h with an unpersisted login -> stale file wins, rotated token lost (critical) | fixed (file never replaces a Keychain mem login) | test/bughunt-r5-core.test.js |
+| R6-05 | web/stage.js:696 | RES | fxQueue/particles fill while the stage is stopped (default Score view) | tab on Score for days -> unbounded queue, burst of stale sheets on return | fixed | test/bughunt-r6-web.test.js |
+| R6-06 | web/app.js:262 | STATE | hello snapshot keeps prevCost/samples | SSE reconnect -> outage growth counted as one burn sample (spike) | fixed | test/bughunt-r6-web.test.js |
+| R6-07 | web/app.js:150 | STATE | EventSource CLOSED after an HTTP error never retries | server restart answering non-200 -> "reconnecting" forever | fixed | test/bughunt-r6-web.test.js |
+| R6-08 | src/core/search.js:77 | BND | snippet clipped mid surrogate pair | emoji at char 400 -> lone surrogate in API payload | fixed | test/bughunt-r5-core.test.js |
+| R6-09 | src/core/store.js:126 | RES | sessions/meta/usages never evicted in a long-running process | weeks of uptime -> memory grows with every message | deferred: eviction changes stats inputs (usageRecords), needs a design decision |
+| R6-10 | src/core/store.js:213 | RES | parked children of a never-seen parent stay forever | rejected: bounded by session count, see R6-09 |
+| R6-11 | src/core/search.js:23 | BND | Greek final sigma folds differently in query vs text | rejected: cosmetic, whole-word queries match |
+| R6-12 | src/core/credentials.js:189 | ERR | Keychain account from $USER only | rejected: CLI account derivation not verified |
+| R6-13 | codex.js/vibe.js/opencode.js | BND | fork replay / dual usage sources / NULL session_id | rejected: not shown in real data |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
 | naive SQL datetime text read with Date.parse (local time) | 2 (goose ledger, every toMs caller via safe.js) | toMs normalises it; test R5-05 class |
+| text clipped with .slice without a surrogate guard | 1 (search); notifier, safe.clip, format.js already guard | - |
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 
 ## Yield
 | round | units | findings | confirmed | rejected | critical | approx cost |
 |---|---|---|---|---|---|---|
 | 5 | 6 | 9 | 5 | 4 | 1 (R5-03) | 6 reviewers (2 opus, 4 sonnet) |
+| 6 | 6 | 15 | 8 | 6 (+1 deferred) | 2 (R6-01, R6-04) | 6 reviewers (1 opus, 5 sonnet) |

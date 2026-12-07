@@ -65,3 +65,75 @@ test('R5-04 live polling keeps one calibration sample per window instance, so ol
   assert.ok(xs.length <= 2, `expected one sample per instance, got ${xs.length}`);
   assert.ok(xs.some((x) => x.at < T0), 'the earlier window instance keeps its sample');
 });
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createTailer } from '../src/core/tailer.js';
+
+test('R6-02 tailer: a file rewritten in place that regrew past the old offset is re-read from the start', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r6-'));
+  try {
+    const p = path.join(dir, 'x.jsonl');
+    fs.writeFileSync(p, '{"a":1}\n{"a":2}\n');
+    const t = createTailer();
+    assert.equal((await t.read(p)).records.length, 2);
+    fs.truncateSync(p, 0);
+    fs.writeFileSync(p, '{"b":1}\n{"b":2}\n{"b":3}\n{"b":4}\n');
+    const r = await t.read(p);
+    assert.equal(r.reset, true);
+    assert.deepEqual(r.records.map((x) => x.obj.b), [1, 2, 3, 4]);
+    // a plain append after that is still incremental
+    fs.appendFileSync(p, '{"b":5}\n');
+    const r2 = await t.read(p);
+    assert.equal(r2.reset, false);
+    assert.deepEqual(r2.records.map((x) => x.obj.b), [5]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+import { createInsights } from '../src/core/insights.js';
+
+test('R6-03 conflict alerts: a conflict that straddles a 10-minute clock boundary alerts once, and again only after a window', () => {
+  const MIN = 60000;
+  const base = Date.parse('2026-03-01T10:00:00Z');
+  const alerts = [];
+  const ins = createInsights({ now: () => base + 30 * MIN, alert: (k) => alerts.push(k) });
+  const ed = (sid, ts) => ins.observe({ key: `${sid}:${ts}`, harness: 'claude', sessionId: sid, ts, type: 'tool', tool: { name: 'Edit', summary: '', sig: `e${ts}`, files: ['/x/f.js'] } });
+  ed('A', base + 9 * MIN); ed('B', base + 9.5 * MIN); ed('A', base + 10.5 * MIN); ed('B', base + 11 * MIN);
+  assert.equal(new Set(alerts).size, 1);
+  ed('A', base + 21 * MIN); ed('B', base + 21.5 * MIN);
+  assert.equal(new Set(alerts).size, 2, 'a conflict still going on a window later alerts again');
+});
+
+test('R6-04 an unpersisted Keychain login is kept, and the stale file token never posted, when the Keychain stays locked over an hour', async () => {
+  const kc = kcDoc('oldaccess-AAAAAAAA', 'refresh-A-12341234', T - 1000);
+  let t = T;
+  let locked = false;
+  const posted = [];
+  const store = {
+    read: async () => (locked ? { source: 'file', doc: stale } : { source: 'keychain', doc: kc }),
+    write: async (src) => src === 'file' || !locked,
+  };
+  const fetchJson = async (u, o) => { posted.push(o.json.refresh_token); return { ok: true, status: 200, json: { access_token: `acc-${posted.length}-BBBBBBBB`, refresh_token: `refresh-${posted.length}-B5678567`, expires_in: 3 * 3600 } }; };
+  const a = createClaudeAuth({ now: () => t, store, fetchJson, refresh: true });
+  // the refresh succeeds, then the Keychain locks before the compare-and-swap read
+  let n = 0;
+  const read0 = store.read;
+  store.read = async () => (++n === 3 ? (locked = true, read0()) : read0());
+  assert.equal((await a.getToken())?.token, 'acc-1-BBBBBBBB');
+  store.read = read0;
+  t = T + 61 * 60e3;
+  assert.equal((await a.getToken())?.token, 'acc-1-BBBBBBBB', 'memory login still served');
+  assert.ok(!posted.includes('refresh-Z-99999999'));
+  assert.ok(a.status().warning, 'the write-back warning stays visible');
+});
+
+import { createSearch } from '../src/core/search.js';
+
+test('R6-08 search: the stored snippet never ends in half a surrogate pair', () => {
+  const s = createSearch();
+  s.index({ key: 'k', harness: 'claude', sessionId: 'a', ts: 1, type: 'message', role: 'user', text: 'x'.repeat(399) + '😀tail' }, { harness: 'claude', project: 'p' });
+  const r = s.query('xxx');
+  assert.equal(r.results.length, 1);
+  assert.ok(r.results[0].snippet.isWellFormed(), 'snippet is well-formed UTF-16');
+});

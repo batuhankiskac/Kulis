@@ -253,13 +253,21 @@ function setLive(on) {
 function connect() {
   const es = new EventSource('/api/events');
   es.onopen = () => setLive(true);
-  es.onerror = () => setLive(false); // EventSource retries by itself; next 'hello' resyncs everything.
+  // EventSource retries by itself after a dropped connection (next 'hello' resyncs everything), but gives up for
+  // good (CLOSED) when the server answers with an HTTP error, e.g. while it restarts: reconnect then by hand.
+  es.onerror = () => {
+    setLive(false);
+    if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 3000); }
+  };
   es.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (!m || m.v !== 1) return;
     const d = m.data;
     switch (m.type) {
       case 'hello':
+        // A (re)connect snapshot carries whatever accrued while disconnected: re-baseline the burn meter, or that
+        // whole gap would count as growth inside one 30 s window.
+        prevCost.clear(); samples.length = 0;
         state.sessions = new Map((d.snapshot?.sessions ?? []).map((s) => [s.id, s]));
         state.health = d.snapshot?.health ?? state.health; learnHarnesses(state.health?.adapters);
         state.demo = !!d.snapshot?.demo;

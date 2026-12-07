@@ -693,7 +693,9 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
       if (replay.active) continue; // keep the story baseline current, but draw nothing from live events while replaying
       for (const ev of events) {
         if (ticker.push(ev, now)) tickerDirty = true;
-        if (ev.kind === 'spawn' || (ev.kind === 'finish' && ev.parent)) fxQueue.push({ ...ev, at: now });
+        // Only while the stage animates: stopped (another view, hidden tab) nothing drains the queue, and a burst of
+        // stale sheets would play on return.
+        if (running && (ev.kind === 'spawn' || (ev.kind === 'finish' && ev.parent))) fxQueue.push({ ...ev, at: now });
       }
       const e = ents.get(s.id);
       if (!e) continue;
@@ -702,7 +704,7 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
       e.lastTok = t;
       // One note per new activity item (newest 3 at most), shaped and coloured by tool category.
       const fresh = (s.activity ?? []).filter((a) => a.ts > e.lastAct).sort((a, b) => a.ts - b.ts).slice(-3);
-      for (const a of fresh) emitNote(e, parseActivity(a).cat);
+      if (running) for (const a of fresh) emitNote(e, parseActivity(a).cat);
       if (fresh.length) e.lastAct = fresh[fresh.length - 1].ts;
     }
   }
@@ -1160,7 +1162,7 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     running = true; lastT = performance.now();
     raf = requestAnimationFrame(loop);
   }
-  function stop() { running = false; cancelAnimationFrame(raf); }
+  function stop() { running = false; cancelAnimationFrame(raf); fxQueue.length = 0; }
   // Pause when the tab is hidden: no CPU/GPU burn, and dt is re-based on resume.
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (canvas.offsetParent) start(); });
 
@@ -1303,6 +1305,8 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     replaying: () => replay.active, goLive,
     /** Last layoutStage() result (read-only; for debugging and visual checks). */
     layout: () => lastLayout,
+    /** Queued sheet/return effects (read-only; for tests). */
+    pendingFx: () => fxQueue.length,
     counts: () => ({ shown: [...ents.values()].filter((e) => e.state === 'active').length, hidden: hiddenCount }),
   };
 }

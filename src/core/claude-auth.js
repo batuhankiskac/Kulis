@@ -119,7 +119,9 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
       const r = await store.read();
       if (!r || (r.source !== 'keychain' && r.source !== 'file')) return null;
       if (r.source === 'keychain') keychainAt = now();
-      else if (now() - keychainAt < KEYCHAIN_STICKY_MS) return null;
+      // While an unpersisted login that came from the Keychain is held, a file answer never replaces it, however
+      // long the Keychain stays locked (the lock is usually why the write-back failed in the first place).
+      else if (now() - keychainAt < KEYCHAIN_STICKY_MS || (mem && mem.src === 'keychain')) return null;
       return { source: r.source, doc: r.doc, f: claudeOauthFields(r.doc) };
     } catch {
       return null;
@@ -142,8 +144,8 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     return !!after && !!after.f && after.f.accessToken === nc.accessToken;
   }
 
-  function keepInMemory(nc, storeFp, t, failures) {
-    mem = { ...nc, storeFp, failures, nextWriteAt: t + Math.min(WRITE_RETRY_START_MS * 2 ** Math.max(0, failures - 1), BACKOFF_MAX_MS) };
+  function keepInMemory(nc, storeFp, t, failures, src = nc.src) {
+    mem = { ...nc, storeFp, src, failures, nextWriteAt: t + Math.min(WRITE_RETRY_START_MS * 2 ** Math.max(0, failures - 1), BACKOFF_MAX_MS) };
     st.tokenState = 'write_failed';
     st.warning = true;
     st.reason = 'write_retry';
@@ -261,7 +263,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     const basisFp = mem ? mem.storeFp : fp(cur.f.refreshToken);
     const cas = await readStore();
     if (!cas || !cas.f) {
-      keepInMemory(nc, basisFp, t1, 1);
+      keepInMemory(nc, basisFp, t1, 1, cur.source);
       return hand(nc);
     }
     if (fp(cas.f.refreshToken) !== basisFp) {
@@ -281,7 +283,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
       st.reason = null;
       return hand(nc);
     }
-    keepInMemory(nc, basisFp, t1, 1);
+    keepInMemory(nc, basisFp, t1, 1, cur.source);
     return hand(nc);
   }
 
