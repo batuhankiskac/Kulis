@@ -220,3 +220,54 @@ test('AC10 destroy stops frames and is safe to repeat', () => {
     assert.doesNotThrow(() => g.destroy());
   } finally { restore(); }
 });
+
+test('layout: a pinned node stays where it is held while neighbours follow, and unpin releases it', () => {
+  const L = createLayout({ n: 3, edges: [[0, 1], [1, 2]], seed: 3 });
+  while (L.step(50));
+  const before = Math.hypot(L.x[1] - 500, L.y[1] - 500);
+  L.pin(0, 500, 500); L.reheat(1);
+  while (L.step(50));
+  assert.equal(L.x[0], 500); assert.equal(L.y[0], 500);
+  assert.ok(Math.hypot(L.x[1] - 500, L.y[1] - 500) < before, 'the neighbour was pulled toward the pinned node');
+  L.unpin(); L.reheat(1);
+  while (L.step(50));
+  assert.ok(Math.hypot(L.x[0] - 500, L.y[0] - 500) > 1, 'released node moves again');
+  assert.doesNotThrow(() => { L.pin(-1, 0, 0); L.pin(99, 0, 0); L.pin(0, NaN, 0); });
+});
+
+test('renderer: ambient keeps floating after settling, but not under reduced motion or after destroy', () => {
+  const e = env(); const { g, restore } = mount(e, { ambient: true });
+  try {
+    e.frames(2000);
+    assert.equal(e.queue.length, 1, 'a settled ambient graph keeps one frame pending');
+    g.destroy(); e.frames(50);
+    assert.equal(e.queue.length, 0);
+  } finally { restore(); }
+  const e2 = env(); const m2 = mount(e2, { ambient: true, reducedMotion: true });
+  try { e2.frames(50); assert.equal(e2.queue.length, 0, 'reduced motion never floats'); } finally { m2.restore(); }
+});
+
+test('renderer: dragging a node moves it instead of panning, and does not open the note', () => {
+  const e = env(); let opened = 0;
+  const { restore } = mount(e, { onOpen: () => { opened++; } });
+  try {
+    e.frames();
+    const fills = () => { e.log.length = 0; e.fire(['mousemove'], { clientX: 1, clientY: 1 }); e.frames(); return e.log.length; };
+    fills();
+    // Find a node on screen by probing for the pointer cursor.
+    let hit = null;
+    for (let px = 0; px < 400 && !hit; px += 4) for (let py = 0; py < 300 && !hit; py += 4) {
+      e.fire(['mousemove'], { clientX: px, clientY: py });
+      if (e.canvas.style.cursor === 'pointer') hit = [px, py];
+    }
+    assert.ok(hit, 'found a node under the pointer');
+    e.fire(['mousedown'], { clientX: hit[0], clientY: hit[1] });
+    e.fire(['mousemove'], { clientX: hit[0] + 40, clientY: hit[1] + 30 });
+    assert.ok(e.queue.length > 0, 'the drag reheats the layout');
+    e.fire(['mouseup'], { clientX: hit[0] + 40, clientY: hit[1] + 30 });
+    e.fire(['click'], { clientX: hit[0] + 40, clientY: hit[1] + 30 });
+    e.frames();
+    assert.equal(opened, 0, 'a drag is not a click');
+    assert.equal(e.queue.length, 0, 'settles again after the drag');
+  } finally { restore(); }
+});

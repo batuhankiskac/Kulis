@@ -1,8 +1,10 @@
 // lib/graph.js - force-directed note graph drawn on a canvas.
 // Invariants: the layout core is pure (typed arrays, no DOM) and runs a Barnes-Hut quadtree so ~3000
 // nodes stay cheap; the renderer asks for animation frames only while the layout is hot, otherwise a
-// single frame per interaction. Under prefers-reduced-motion the layout settles synchronously and is
-// drawn once. Only titles/ids already fetched from the vault index are drawn; nothing leaves the page.
+// single frame per interaction. With `ambient: true` the settled graph keeps floating gently, but only
+// while the canvas is on screen and the page is visible. Under prefers-reduced-motion the layout settles
+// synchronously, is drawn once and never floats. Only titles/ids already fetched from the vault index
+// are drawn; nothing leaves the page.
 // Side effects: canvas drawing and listeners on the given canvas only.
 
 const PALETTE = ['#f08a5d', '#7aa2ff', '#4fe3b0', '#ffd166', '#c58bff', '#ff6b7d', '#5fd1e0', '#b5e86a', '#ff9fd0', '#e0b27a', '#8fa0ff', '#9aa3b2'];
@@ -21,7 +23,7 @@ export function createLayout({ n = 0, edges = [], seed = 1 } = {}) {
   const x = new Float32Array(n), y = new Float32Array(n);
   const vx = new Float32Array(n), vy = new Float32Array(n);
   const rand = rng(seed);
-  const R = Math.sqrt(n) * 14 + 10;
+  const R = Math.sqrt(n) * 5 + 10; // starts tight, then blooms outward
   for (let i = 0; i < n; i++) { const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * R; x[i] = Math.cos(a) * r; y[i] = Math.sin(a) * r; }
   const ea = [], eb = [];
   const deg = new Uint32Array(n);
@@ -81,8 +83,10 @@ export function createLayout({ n = 0, edges = [], seed = 1 } = {}) {
     }
   }
 
-  const L = { alpha: 1, version: 0 };
-  const ALPHA_MIN = 0.02, DECAY = 0.985, THETA2 = 0.81, REP = 30, LINK = 34, GRAV = 0.012, DAMP = 0.62;
+  const L = { alpha: 1, version: 0, pin: -1, px: 0, py: 0 };
+  // Repulsion falls off as 1/d, so gravity sets the overall radius (~sqrt(n * REP / GRAV)) and keeps
+  // unlinked notes in a ring close to the clusters instead of far out.
+  const ALPHA_MIN = 0.02, DECAY = 0.985, THETA2 = 0.81, REP = 20, LINK = 30, GRAV = 0.06, DAMP = 0.62;
 
   function iterate() {
     if (n === 0) { L.alpha = 0; return; }
@@ -133,6 +137,7 @@ export function createLayout({ n = 0, edges = [], seed = 1 } = {}) {
       if (ay > MAXV) ay = MAXV; else if (ay < -MAXV) ay = -MAXV;
       vx[i] = ax; vy[i] = ay; x[i] += ax; y[i] += ay;
     }
+    if (L.pin >= 0) { x[L.pin] = L.px; y[L.pin] = L.py; vx[L.pin] = 0; vy[L.pin] = 0; }
     L.alpha *= DECAY;
     L.version++;
   }
@@ -143,13 +148,20 @@ export function createLayout({ n = 0, edges = [], seed = 1 } = {}) {
     get version() { return L.version; },
     get hot() { return L.alpha > ALPHA_MIN; },
     degree: deg,
-    step(budgetMs = 8) {
+    step(budgetMs = 8, maxIter = Infinity) {
       if (L.alpha <= ALPHA_MIN) return false;
       const t0 = now();
-      do { iterate(); } while (L.alpha > ALPHA_MIN && now() - t0 < budgetMs);
+      let it = 0;
+      do { iterate(); it++; } while (L.alpha > ALPHA_MIN && it < maxIter && now() - t0 < budgetMs);
       return L.alpha > ALPHA_MIN;
     },
     reheat(a = 0.5) { L.alpha = Math.max(L.alpha, a); },
+    /** Holds node i at (px, py) while the rest of the layout keeps reacting; unpin() lets it go. */
+    pin(i, px, py) {
+      if (!(i >= 0 && i < n) || !Number.isFinite(px) || !Number.isFinite(py)) return;
+      L.pin = i; L.px = px; L.py = py; x[i] = px; y[i] = py; vx[i] = 0; vy[i] = 0; L.version++;
+    },
+    unpin() { L.pin = -1; },
   };
 }
 
@@ -190,7 +202,7 @@ export function createGrid(layout, cell = 24) {
 const nfc = (s) => String(s ?? '').normalize('NFC').toLowerCase();
 
 /** Canvas renderer. See the module header for the frame policy. */
-export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpen = () => {}, reducedMotion, raf = globalThis.requestAnimationFrame?.bind(globalThis) } = {}) {
+export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpen = () => {}, reducedMotion, ambient = false, raf = globalThis.requestAnimationFrame?.bind(globalThis) } = {}) {
   let data = { nodes, edges, groups };
   let layout = createLayout({ n: 0 });
   let grid = createGrid(layout, 24);
@@ -202,6 +214,10 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   let hover = -1;
   let view = { k: 1, tx: 0, ty: 0 };
   let destroyed = false, scheduled = false, dirty = false;
+  let drag = null;                      // { px, py, tx, ty, node } while the pointer is down
+  let autoFit = true;                   // follow the layout until the user pans or zooms
+  let ph = new Float32Array(0);         // per-node float phase and speed (ambient motion)
+  const FLOAT = 2.4, FLOAT_MAX = 4000;  // world units; above FLOAT_MAX nodes the graph stays still when settled
   let w = 300, h = 200, dpr = 1;
   const ctx = canvas.getContext?.('2d') ?? null;
   const reduced = () => (typeof reducedMotion === 'boolean' ? reducedMotion : !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
@@ -216,16 +232,27 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   }
   const toWorld = (sx, sy) => [(sx - view.tx) / view.k, (sy - view.ty) / view.k];
 
-  function fit() {
+  const onScreen = () => (canvas.offsetParent === undefined || canvas.offsetParent !== null) && !globalThis.document?.hidden;
+  const floating = () => ambient && !!raf && layout.n > 0 && layout.n <= FLOAT_MAX && !reduced() && onScreen();
+
+  function fitTarget() {
     const { x, y, n } = layout;
-    if (!n) return;
+    if (!n) return null;
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
     for (let i = 0; i < n; i++) { if (visible && !visible[i]) continue; if (x[i] < a) a = x[i]; if (x[i] > c) c = x[i]; if (y[i] < b) b = y[i]; if (y[i] > d) d = y[i]; }
-    if (!Number.isFinite(a)) return;
+    if (!Number.isFinite(a)) return null;
     size();
     const pad = 30;
-    const k = Math.min((w - pad * 2) / Math.max(c - a, 40), (h - pad * 2) / Math.max(d - b, 40), 3);
-    view = { k: Math.max(0.05, k), tx: w / 2 - ((a + c) / 2) * k, ty: h / 2 - ((b + d) / 2) * k };
+    const k = Math.max(0.05, Math.min((w - pad * 2) / Math.max(c - a, 40), (h - pad * 2) / Math.max(d - b, 40), 3));
+    return { k, tx: w / 2 - ((a + c) / 2) * k, ty: h / 2 - ((b + d) / 2) * k };
+  }
+  function fit() { const t = fitTarget(); if (t) view = t; }
+  // While the layout is still moving, glide toward the fitted view instead of jumping to it.
+  function follow() {
+    const t = fitTarget();
+    if (!t) return;
+    const e = 0.14;
+    view = { k: view.k + (t.k - view.k) * e, tx: view.tx + (t.tx - view.tx) * e, ty: view.ty + (t.ty - view.ty) * e };
   }
 
   function draw() {
@@ -239,7 +266,9 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     const { k, tx, ty } = view;
     const focus = hover >= 0 ? hover : hl;
     const nb = focus >= 0 ? new Set([focus, ...adj[focus]]) : null;
-    const sx = (i) => x[i] * k + tx, sy = (i) => y[i] * k + ty;
+    const fl = floating() ? now() / 1000 : -1;
+    const sx = fl < 0 ? (i) => x[i] * k + tx : (i) => (x[i] + Math.sin(fl * ph[i * 3 + 2] + ph[i * 3]) * FLOAT) * k + tx;
+    const sy = fl < 0 ? (i) => y[i] * k + ty : (i) => (y[i] + Math.cos(fl * ph[i * 3 + 2] * 0.83 + ph[i * 3 + 1]) * FLOAT) * k + ty;
     const dimmed = (i) => (nb && !nb.has(i)) || (match && !match[i]);
     // Edges: three batches (dim, normal, highlighted), culled when both ends are off the same side.
     const E = data.edges;
@@ -301,9 +330,10 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     scheduled = false;
     if (destroyed) return;
     let hot = false;
-    if (layout.hot && !reduced()) hot = layout.step(8);
+    // A couple of iterations per frame on ordinary vaults so the settling is visible; big ones use the time budget.
+    if (layout.hot && !reduced()) { hot = layout.step(8, layout.n <= 1500 ? 2 : Infinity); if (autoFit && !drag) follow(); }
     draw();
-    if (hot) request();
+    if (hot || floating()) request();
   }
   function request() {
     if (destroyed || scheduled) return;
@@ -319,11 +349,14 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     idIndex = new Map(); data.nodes.forEach((nd, i) => idIndex.set(nd.id, i));
     adj = Array.from({ length: data.nodes.length }, () => []);
     for (const e of data.edges) { if (adj[e[0]] && adj[e[1]]) { adj[e[0]].push(e[1]); adj[e[1]].push(e[0]); } }
-    match = null; visible = null; hl = -1; hover = -1;
-    if (reduced()) {
+    match = null; visible = null; hl = -1; hover = -1; autoFit = true; drag = null;
+    ph = new Float32Array(data.nodes.length * 3);
+    const pr = rng(data.nodes.length + 11);
+    for (let i = 0; i < data.nodes.length; i++) { ph[i * 3] = pr() * 6.283; ph[i * 3 + 1] = pr() * 6.283; ph[i * 3 + 2] = 0.55 + pr() * 0.75; }
+    if (reduced() || !raf) {
       const t0 = now();
       while (layout.step(50) && now() - t0 < 1500);
-    } else layout.step(30); // time-sliced warm-up: a first slice now, the rest over frames
+    } else layout.step(4, 2); // the rest settles over animation frames
     fit();
     invalidate();
   }
@@ -355,7 +388,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   }
 
   // ---- interaction
-  let drag = null, moved = false, lastOpen = 0;
+  let moved = false, lastOpen = 0;
   const pos = (e) => {
     const r = canvas.getBoundingClientRect?.() ?? { left: 0, top: 0 };
     return [(e.clientX ?? 0) - r.left, (e.clientY ?? 0) - r.top];
@@ -365,12 +398,20 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     const i = grid.hit(wx, wy, 10 / view.k);
     return i >= 0 && (!visible || visible[i]) ? i : -1;
   }
-  const onDown = (e) => { const [px, py] = pos(e); drag = { px, py, tx: view.tx, ty: view.ty }; moved = false; };
+  const onDown = (e) => { const [px, py] = pos(e); drag = { px, py, tx: view.tx, ty: view.ty, node: pick(px, py) }; moved = false; };
   const onMove = (e) => {
     const [px, py] = pos(e);
     if (drag) {
       const dx = px - drag.px, dy = py - drag.py;
-      if (moved || Math.abs(dx) + Math.abs(dy) > 4) { moved = true; view.tx = drag.tx + dx; view.ty = drag.ty + dy; invalidate(); }
+      if (moved || Math.abs(dx) + Math.abs(dy) > 4) {
+        moved = true;
+        if (drag.node >= 0 && !reduced()) {
+          // Dragging a node: it follows the pointer and its neighbours are pulled along.
+          const [wx, wy] = toWorld(px, py);
+          layout.pin(drag.node, wx, wy); layout.reheat(0.3);
+        } else { autoFit = false; view.tx = drag.tx + dx; view.ty = drag.ty + dy; }
+        invalidate();
+      }
       return;
     }
     const i = pick(px, py);
@@ -382,10 +423,13 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   };
   const onUp = (e) => {
     const was = drag; drag = null;
-    if (was && !moved) { const [px, py] = pos(e); open(px, py); }
+    if (!was) return;
+    layout.unpin();
+    if (!moved) { const [px, py] = pos(e); open(px, py); }
+    else if (was.node >= 0) { lastOpen = now(); invalidate(); } // a drag is not a click
   };
   const onClick = (e) => { if (now() - lastOpen < 400) return; const [px, py] = pos(e); open(px, py); };
-  const onLeave = () => { drag = null; if (hover !== -1) { hover = -1; invalidate(); } };
+  const onLeave = () => { drag = null; layout.unpin(); if (hover !== -1) { hover = -1; invalidate(); } };
   const onWheel = (e) => {
     e.preventDefault?.();
     const [px, py] = pos(e);
@@ -393,6 +437,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     const k = Math.min(8, Math.max(0.05, view.k * f));
     const r = k / view.k;
     view = { k, tx: px - (px - view.tx) * r, ty: py - (py - view.ty) * r };
+    autoFit = false;
     invalidate();
   };
   const L = (t, f, o) => canvas.addEventListener?.(t, f, o);
@@ -401,17 +446,20 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   L('click', onClick); L('wheel', onWheel, { passive: false });
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => invalidate()) : null;
   ro?.observe?.(canvas);
+  const onVis = () => invalidate(); // floating pauses while the page is hidden; pick it up again
+  globalThis.document?.addEventListener?.('visibilitychange', onVis);
 
   build(data);
 
   return {
     setFilter, setHighlight, setData: build, focus, local,
     resize() { invalidate(); },
-    fit() { fit(); invalidate(); },
+    fit() { autoFit = true; fit(); invalidate(); },
     destroy() {
       destroyed = true;
       for (const [t, f] of [['pointerdown', onDown], ['pointermove', onMove], ['pointerup', onUp], ['pointerleave', onLeave], ['mousedown', onDown], ['mousemove', onMove], ['mouseup', onUp], ['mouseleave', onLeave], ['click', onClick], ['wheel', onWheel]]) canvas.removeEventListener?.(t, f);
       ro?.disconnect?.();
+      globalThis.document?.removeEventListener?.('visibilitychange', onVis);
     },
   };
 }

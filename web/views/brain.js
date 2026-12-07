@@ -259,7 +259,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {} } = {}) {
     wrap.hidden = false; empty.hidden = true;
     buildCatalog(); showMeta(); renderTree();
     if (!graph) {
-      graph = createGraph(canvas, { nodes: ix.nodes, edges: ix.edges, groups: ix.groups, onOpen: (id) => goto(id) });
+      graph = createGraph(canvas, { nodes: ix.nodes, edges: ix.edges, groups: ix.groups, ambient: true, onOpen: (id) => goto(id) });
     } else graph.setData(ix);
     if (filter) graph.setFilter(filter);
     if (current) { graph.setHighlight(current); if (localOn) graph.local(current); }
