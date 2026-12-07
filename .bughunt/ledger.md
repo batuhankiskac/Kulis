@@ -324,6 +324,12 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R49-01 | src/core/vault.js safeResolve | SEC | Kind came from the requested name only: an image-named symlink inside the vault (pic.png -> secret.md) served a private note's text through /api/vault/file | confirmed, fixed: the realpath target's extension must be of the same kind; test R49-01 |
 | R49-02 | src/app.js drawerFacts / session-facts vaultRel | SEC | Root is stored as its realpath; a private note edited through a symlinked vault spelling did not match, so the drawer named it | confirmed, fixed: match unmatched .md paths through their realpath (or their folder's); test R49-02 |
 | R49-03 | src/core/vault.js locate / insights.editsOf | STATE | Same cause as R49-02: /api/vault/sessions misses edits made through a symlinked vault spelling (public notes only; no leak) | deferred with R11-12 (path identity) |
+| R50-01 | src/app.js tickOnce hints | STATE | Registry hints went into a Map by sessionId, last-read wins: a stale dead-pid file for a resumed session could mark the live, waiting session finished | confirmed (repro), fixed: liveness.mergeHints (live pid wins, then newest updatedAt); test R50-01 |
+| R50-02 | src/core/vault.js walk | CONTRACT | Regression of R49-01: the walk still listed symlinks whose target is another kind (todo.md -> todo.txt, pic.png -> note.md), which now always fail to open | confirmed, fixed: same kind check in the walk; test R50-02 |
+| R50-03 | src/app.js drawerFacts relOf | RES | Regression of R49-02: realpath on every non-vault .md path, unbounded, on each 4 s drawer poll; a hung network mount could tie up the libuv pool (class R8-06) | confirmed by reading, fixed: realpath of the folder only, cached per process as a promise, <=16 new folders per request, 512 total, 500 ms race |
+| R50-04 | src/app.js drawerFacts relOf | STATE | Regression of R49-02: realpath of the file itself followed a file symlink, so hide/show depended on the spelling | confirmed by reading, fixed with R50-03 (folder-only realpath) |
+| R50-05 | src/core/liveness.js registry status + reused pid | STATE | A stale busy registry file whose pid was reused keeps a dead session running | deferred: needs pid reuse; would need updatedAt age rules |
+| R50-06 | web/lib/drawer.js costOf / attention.js reason maps | BND | Missing cost reads $0; prototype-key reason renders function text | rejected: server always sends cost (costView), reason is a closed server-side set |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -386,3 +392,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 47 | 3 | 7 | 4 | 2 | 0 | 3 reviewers (3 sonnet); R46 regression review NONE, extras (3), insights (1 + 1 deferred); NOT low-yield |
 | 48 | 3 | 6 | 4 | 1 | 0 | 3 reviewers; extras regression (1), setup scripts (1 + 1 deferred), pricing data (2 + 1 rejected); NOT low-yield |
 | 49 | 4 | 3 | 2 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R48 regression NONE, kilo/opencode/qwen NONE, vault routes SEC (2 + 1 deferred); fewer than 3 confirmed but 0 of 3 rejected, so NOT low-yield |
+| 50 | 4 | 7 | 4 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R49 regression (3), liveness (1 + 1 deferred), attention/drawer-cards (2 rejected); NOT low-yield |

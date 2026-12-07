@@ -316,6 +316,9 @@ export async function startApp(opts = {}) {
    * Drawer summary fields for /api/session: edited files of the session and its subagents (shortened paths),
    * the newest stuck episode and the edited files that are notes of the current vault index (vault-relative paths).
    */
+  const dirReal = new Map();
+  const DIR_REAL_NEW = 16;
+  const DIR_REAL_MAX = 512;
   async function drawerFacts(id) {
     const f = {};
     try {
@@ -325,19 +328,24 @@ export async function startApp(opts = {}) {
       f.vaultNotes = [];
       const root = demo ? DEMO_VAULT_ROOT : vaultRootPath;
       // The root is stored as its realpath; a note edited through a symlinked spelling of the vault is matched through
-      // its own realpath (or its folder's, when the file is gone), so private notes stay hidden either way.
+      // its folder's realpath (only the folder: the file's own symlink must not change the decision), so private notes
+      // stay hidden either way. Folder lookups are cached per process (as a promise, so polls never stack them), at most
+      // DIR_REAL_NEW new folders per request and DIR_REAL_MAX in all, so a hung network mount costs one stuck lookup.
+      let fresh = 0;
       const relOf = async (p) => {
         const r = vaultRel(p, root);
         if (r || demo || typeof p !== 'string' || !/\.(md|markdown)$/i.test(p)) return r;
-        try {
-          return vaultRel(await realpath(p), root);
-        } catch {
-          try {
-            return vaultRel(join(await realpath(dirname(p)), basename(p)), root);
-          } catch {
-            return null;
-          }
+        const d = dirname(p);
+        let pr = dirReal.get(d);
+        if (!pr) {
+          if (fresh >= DIR_REAL_NEW) return null;
+          fresh++;
+          if (dirReal.size >= DIR_REAL_MAX) dirReal.clear();
+          pr = realpath(d).catch(() => null);
+          dirReal.set(d, pr);
         }
+        const real = await Promise.race([pr, new Promise((res) => setTimeout(res, 500, null).unref?.())]);
+        return real ? vaultRel(join(real, basename(p)), root) : null;
       };
       const inVault = root ? (await Promise.all(merged.files.map(async (x) => ({ x, rel: await relOf(x.path) })))).filter((v) => v.rel) : [];
       // A note that is not in the visible vault index (private and hidden, or filtered out) is not named at all.

@@ -592,6 +592,10 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
               const base = await realRoot();
               const real = await fs.realpath(abs);
               if (real !== base && !real.startsWith(base.endsWith(path.sep) ? base : base + path.sep)) continue;
+              // Same rule as safeResolve: a symlink whose target is of another kind (todo.md -> todo.txt,
+              // pic.png -> note.md) can never be read, so it is not listed either.
+              const rk = NOTE_EXT.has(extOf(real)) ? 'note' : IMAGE_TYPES[extOf(real)] ? 'image' : null;
+              if (rk !== (NOTE_EXT.has(ext) ? 'note' : 'image')) continue;
             } catch {
               continue;
             }

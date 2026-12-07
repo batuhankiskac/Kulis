@@ -570,3 +570,21 @@ test('R49-01: an image-named symlink to a note (private or not) is not served as
     assert.equal((await v.file('alias.png')).type, 'image/png', 'a png symlink to a png still works');
   } finally { fsm.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('R50-02: the index walk does not list symlinks whose target is of another kind', async () => {
+  const fsm = await import('node:fs');
+  const { join: j } = await import('node:path');
+  const { tmpdir: td } = await import('node:os');
+  const { createVault: cv } = await import('../src/core/vault.js');
+  const root = fsm.realpathSync(fsm.mkdtempSync(j(td(), 'kulis-r50-')));
+  try {
+    fsm.writeFileSync(j(root, 'todo.txt'), 'x');
+    fsm.writeFileSync(j(root, 'other.md'), '# o\n[[todo]]\n');
+    fsm.symlinkSync('todo.txt', j(root, 'todo.md'));
+    fsm.symlinkSync('other.md', j(root, 'pic.png'));
+    fsm.symlinkSync('other.md', j(root, 'alias.md'));
+    const v = cv({ root });
+    const ids = (await v.index()).nodes.map((n) => n.id).sort();
+    assert.deepEqual(ids, ['alias.md', 'other.md']);
+  } finally { fsm.rmSync(root, { recursive: true, force: true }); }
+});
