@@ -200,6 +200,8 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       return;
     }
     if (s.parentId !== null && !(s.inferredParent && !inferred)) return; // keep the first definite parent
+    // Never close a cycle (A child of B, B child of A): each would keep the other "running" forever.
+    if (isAncestor(s.id, pid)) return;
     if (s.parentId !== null) detachChild(s.parentId, s.id, changed);
     s.parentId = pid;
     s.inferredParent = inferred;

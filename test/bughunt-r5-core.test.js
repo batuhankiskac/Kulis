@@ -581,3 +581,38 @@ test('R13-10 live limits: a clock stepped back by less than a day does not freez
   for (let m = 0; m < 10; m++) { t += 60000; await ll.poll('claude'); }
   assert.ok(calls >= 2, `calls ${calls}`);
 });
+
+test('R14-01 stats: a richer archive day without project/model cells keeps the live ones', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const D = 86400000;
+  const t0 = Date.UTC(2026, 5, 10, 12, 0, 0);
+  const s = createStats({ now: () => t0 + D, tzOffsetMin: 0 });
+  s.addUsage({ key: 'x', ts: t0, harness: 'claude', provider: 'p', model: 'm', projectKey: 'P', projectName: 'P', sessionId: 'a', tokens: { in: 5 }, apiEquivalentUsd: 1 });
+  s.loadArchive({ days: { '2026-06-10': { claude: { calls: 3, tokens: 100, roots: 1, agents: 1, buckets: [[12, 'p', 'm', 'P', 100, 0, 0, 0, 3, 0, 3]] } } } });
+  assert.equal(s.projects('all', t0 + D).length, 1);
+  assert.ok(s.compare('d30', t0 + D).length >= 1);
+});
+
+test('R14-02 stats archive: a real project named other on branch other is folded into the overflow, not lost', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const D = 86400000;
+  const t0 = Date.UTC(2026, 5, 10, 12, 0, 0);
+  const s = createStats({ now: () => t0 + D, tzOffsetMin: 0 });
+  let total = 0;
+  for (let i = 0; i < 70; i++) { total += 1000 - i; s.addUsage({ key: 'k' + i, ts: t0, harness: 'claude', provider: 'p', model: 'm', projectKey: i === 0 ? 'other' : 'p' + i, projectName: 'x', branch: i === 0 ? 'other' : 'b', sessionId: 's' + i, tokens: { in: 1000 - i }, apiEquivalentUsd: 1 }); }
+  const cells = s.exportArchive(t0 + D).projects['2026-06-10'];
+  const sum = Object.values(cells).reduce((a, c) => a + c.t, 0);
+  assert.equal(sum, total);
+});
+
+test('R14-03 store: mutually referencing parents do not pin both sessions at running', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const T0 = 1_800_000_000_000;
+  let t = T0;
+  const st = createStore({ now: () => t });
+  const ev = (id, p) => ({ type: 'message', sessionId: id, harness: 'claude', ts: T0, text: 'x', parentSessionId: p });
+  st.apply([ev('A', 'B'), ev('B', 'A')]);
+  for (let i = 0; i < 6 * 720; i++) { t += 5000; st.tick(t); }
+  assert.notEqual(st.get('A').status, 'running');
+  assert.notEqual(st.get('B').status, 'running');
+});

@@ -358,12 +358,16 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       counts.set(k, { day: a.day, harness: a.harness, roots: a.roots, agents: a.agents, calls: a.calls, tokens: a.tokens });
     }
     settleLastErrors();
+    // A richer archive day replaces the live model/project cells only when it has such cells: an archive written
+    // without those sections (older release) would otherwise blank the day in Projects and Compare.
+    const archModels = new Set([...fromArchive].filter((k) => archive.get(k).models.length));
+    const archProjects = new Set([...fromArchive].filter((k) => archive.get(k).projects.length));
     const effModels = [];
-    for (const c of mcells.values()) if (!fromArchive.has(`${c.day}|${c.harness}`)) effModels.push(c);
-    for (const k of fromArchive) for (const c of archive.get(k).models) effModels.push(c);
+    for (const c of mcells.values()) if (!archModels.has(`${c.day}|${c.harness}`)) effModels.push(c);
+    for (const k of archModels) for (const c of archive.get(k).models) effModels.push(c);
     const effProjects = [];
-    for (const c of pcells.values()) if (!fromArchive.has(`${c.day}|${c.harness}`)) effProjects.push(c);
-    for (const k of fromArchive) for (const c of archive.get(k).projects) effProjects.push(c);
+    for (const c of pcells.values()) if (!archProjects.has(`${c.day}|${c.harness}`)) effProjects.push(c);
+    for (const k of archProjects) for (const c of archive.get(k).projects) effProjects.push(c);
     effCache = { version, buckets: effBuckets, counts, undated, fromArchive, models: effModels, projects: effProjects };
     return effCache;
   }
@@ -785,7 +789,14 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       const p = packProject(c);
       o.t += p.t; o.u = r9(o.u + p.u); o.pc += p.pc; o.uc += p.uc; o.s += p.s; o.a += p.a; o.lt = Math.max(o.lt, p.lt);
     }
-    for (const [h, o] of fold) out[`${h}|other|other`] = o;
+    for (const [h, o] of fold) {
+      // A kept real project named 'other' on branch 'other' has the overflow's key: fold it in rather than lose it
+      // (the same rule as the activity view, where a real 'other' joins the overflow bucket).
+      const k = `${h}|other|other`;
+      const cur = out[k];
+      if (cur) { o.t += cur.t; o.u = r9(o.u + cur.u); o.pc += cur.pc; o.uc += cur.uc; o.s += cur.s; o.a += cur.a; o.lt = Math.max(o.lt, cur.lt); }
+      out[k] = o;
+    }
     return out;
   }
 

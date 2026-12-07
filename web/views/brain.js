@@ -286,7 +286,8 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   function noteMessage(text) {
     mainEl.replaceChildren(el('div', 'brain-placeholder sub', text));
   }
-  async function showNote(rel) {
+  /** refresh: a live update of the note already shown (keep the scroll position; a failed fetch keeps it shown). */
+  async function showNote(rel, { refresh = false } = {}) {
     const my = ++token;
     current = rel;
     openAncestors(rel);
@@ -297,7 +298,13 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     let note;
     try { note = await fetchJson('/api/vault/note?path=' + enc(rel)); } catch { note = null; }
     if (my !== token) return;
-    if (!note || typeof note.body !== 'string') { noteMessage('This note is not available.'); return; }
+    if (!note || typeof note.body !== 'string') {
+      // A blip during a live refresh must not replace what is on screen; the next event or a reopen retries.
+      if (refresh && mainEl.querySelector?.('.brain-md')) return;
+      noteMessage('This note is not available.');
+      return;
+    }
+    const keepScroll = refresh ? mainEl.scrollTop : 0;
     const head = el('header', 'brain-nhead');
     head.append(el('h2', '', note.title || rel.split('/').pop()), el('div', 'sub mono', note.path ?? rel));
     const fm = note.frontmatter && typeof note.frontmatter === 'object' ? Object.entries(note.frontmatter) : [];
@@ -325,7 +332,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     if (!back.length) bl.append(el('div', 'sub', 'No other note links here.'));
     for (const b of back.slice(0, 100)) bl.append(link(b, titles.get(b) ?? b, 'brain-item'));
     mainEl.append(bl);
-    if (mainEl.scrollTop) mainEl.scrollTop = 0;
+    if (mainEl.scrollTop !== keepScroll) mainEl.scrollTop = keepScroll; // top on navigation, kept on a live refresh
     const w = await writersP;
     if (my !== token || !w || !Array.isArray(w.sessions)) return;
     mainEl.append(writersSection(w.sessions));
@@ -449,7 +456,12 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   function renderLegend() {
     legend.replaceChildren();
     const groups = index?.groups ?? [];
-    if (groups.length < 2) return;
+    if (groups.length < 2) {
+      // The legend (the only way to show a hidden folder again) is not drawn: a saved hidden folder must not keep
+      // hiding the whole graph.
+      if (groupsOff.size && groups.every((g) => groupsOff.has(g))) { groupsOff.clear(); savePrefs(); graph?.setGroupsOff(groupsOff); }
+      return;
+    }
     const counts = new Array(groups.length).fill(0);
     for (const nd of index.nodes ?? []) counts[(nd.g ?? 0) | 0]++;
     groups.forEach((name, g) => {
@@ -601,10 +613,11 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
      * forget the rev seen so far (or every later event would be dropped as old) and reload what is shown. */
     resync() {
       seenRev = -1;
-      if (!index) return;
+      // No index yet (no vault configured, or the server was down): the restarted server may have one now.
+      if (!index) { if (visible) refresh(); return; }
       refresh().then(() => {
         if (filter.trim().length >= 2) runTextSearch();
-        if (current && index) return showNote(current);
+        if (current && index) return showNote(current, { refresh: true });
         return null;
       });
     },
@@ -615,7 +628,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
       if (!status?.connected) { if (visible) refresh(); return; }
       refresh().then(() => {
         if (filter.trim().length >= 2) runTextSearch();
-        if (current && index) return showNote(current);
+        if (current && index) return showNote(current, { refresh: true });
         return null;
       });
     },

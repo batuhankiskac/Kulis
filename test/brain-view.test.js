@@ -519,3 +519,53 @@ test('R9-01 after a server restart (SSE hello -> resync) vault events with a res
     assert.equal(n(/^\/api\/vault\/index$/), idx0 + 1, 'event after the restart is applied');
   } finally { s.restore(); }
 });
+
+test('R14-04 resync with no index (vault unconfigured or server down at load) loads again while visible', async () => {
+  const s = setup({ vault: { connected: false, reason: 'none' } });
+  try {
+    await s.view.show(); await flush();
+    assert.ok(!s.calls.includes('/api/vault/index'));
+    s.state.vault = { connected: true, name: 'v', root: 'v', hidePrivate: false };
+    s.view.resync(); await flush();
+    assert.ok(s.calls.includes('/api/vault/index'), 'the restarted server is asked for its index');
+  } finally { s.restore(); }
+});
+
+test('R14-05 a live refresh keeps the note scroll position; a failed refetch keeps the note shown', async () => {
+  let fail = false;
+  const s = setup({ api: async () => undefined, note: (rel) => { if (fail) throw new Error('503'); return makeNote(rel); } });
+  try {
+    await s.view.show('Projects/Alpha note.md'); await flush();
+    const main = walkEls(s.root).find((e) => /brain-note/.test(e.className));
+    main.scrollTop = 500;
+    await s.view.onVaultEvent({ rev: 9 }); await flush();
+    assert.equal(main.scrollTop, 500, 'scroll kept on a live refresh');
+    fail = true;
+    await s.view.onVaultEvent({ rev: 10 }); await flush();
+    assert.match(s.root.textContent, /UNIQUE-BODY-MARKER/, 'note body kept after a blip');
+    assert.doesNotMatch(s.root.textContent, /not available/);
+    fail = false;
+    await s.view.show('Projects/Zulu note.md'); await flush();
+    assert.equal(main.scrollTop, 0, 'navigation still starts at the top');
+  } finally { s.restore(); }
+});
+
+test('R14-06 a hidden folder is un-hidden when the legend disappears (single group left)', async () => {
+  const store = {};
+  const storage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+  const s = setup({ storage });
+  try {
+    await s.view.show(); await flush();
+    const legBtns = () => walkEls(s.root).filter((e) => /brain-leg\b/.test(e.className));
+    legBtns()[1].dispatch('click');
+    assert.deepEqual(JSON.parse(store['kulis.brain.graph']).off, ['Projects']);
+    const ix = makeIndex();
+    const keep = ix.nodes.filter((n) => n.g === 1);
+    ix.nodes = keep.map((n) => ({ ...n, g: 0 })); ix.groups = ['Projects']; ix.edges = [];
+    ix.tree = { name: 'demo-vault', path: '', dirs: [{ name: 'Projects', path: 'Projects', dirs: [], notes: keep.map((n) => n.id), images: [] }], notes: [], images: [] };
+    s.state.index = ix;
+    await s.view.onVaultEvent({ rev: 3 }); await flush();
+    assert.equal(legBtns().length, 0);
+    assert.deepEqual(JSON.parse(store['kulis.brain.graph']).off, [], 'nothing left hidden with no control to undo it');
+  } finally { s.restore(); }
+});
