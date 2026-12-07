@@ -358,3 +358,20 @@ test('R35-01 omp: nested subagent files at different depths are different sessio
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('R36-01 kulis --port outside 0..65535 or fractional is a flag error (exit 2)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'kulis-r36-'));
+  try {
+    for (const p of ['99999', '1.5']) {
+      const r = spawnSync(process.execPath, [new URL('../bin/kulis.js', import.meta.url).pathname, 'serve', '--port', p], { env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 10000 });
+      assert.equal(r.status, 2, `${p}: ${r.stderr}`);
+      assert.match(r.stderr, /--port needs a whole number/);
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

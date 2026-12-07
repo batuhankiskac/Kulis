@@ -50,7 +50,11 @@ function parse(argv) {
       console.error(`kulis: ${flag} takes no value`); process.exit(2);
     }
     switch (flag) {
-      case '--port': o.port = numArg(flag, val()); break;
+      case '--port': {
+        o.port = numArg(flag, val());
+        if (!Number.isInteger(o.port) || o.port > 65535) { console.error('kulis: --port needs a whole number from 0 to 65535'); process.exit(2); }
+        break;
+      }
       case '--idle-ms': o.idleMs = numArg(flag, val()); break;
       case '--finish-ms': o.finishMs = numArg(flag, val()); break;
       case '--no-notify': o.notify = false; break;
