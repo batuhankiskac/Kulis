@@ -411,3 +411,24 @@ test('R44-03 a touch tap (pointer events then compat mouse events) opens the not
     assert.equal(opened.length, 1, String(opened));
   } finally { restore(); }
 });
+
+test('R45-04 a quick second tap on another node still opens it', () => {
+  const e = env(); const opened = [];
+  const { restore } = mount(e, { onOpen: (id) => opened.push(id) });
+  try {
+    e.frames();
+    const hits = [];
+    for (let px = 0; px < 400; px += 4) for (let py = 0; py < 300; py += 4) {
+      e.fire(['mousemove'], { clientX: px, clientY: py });
+      if (e.canvas.style.cursor === 'pointer') hits.push([px, py]);
+    }
+    const tap = ([x, y]) => { const at = { clientX: x, clientY: y }; e.fire(['pointerdown'], at); e.fire(['pointerup'], at); e.fire(['mousedown'], at); e.fire(['mouseup'], at); e.fire(['click'], at); };
+    for (const h of hits) {
+      const before = opened.length;
+      tap(h);
+      assert.equal(opened.length, before + 1, 'each tap opens exactly once');
+      if (new Set(opened).size > 1) break;
+    }
+    assert.ok(new Set(opened).size > 1, `opened ${opened}`);
+  } finally { restore(); }
+});

@@ -207,3 +207,44 @@ test('R43-03 demo history: no calendar day of the always-active stretch is skipp
     }
   } finally { if (savedTZ === undefined) delete process.env.TZ; else process.env.TZ = savedTZ; }
 });
+
+const scoreHarness = async () => {
+  const { createScore } = await import('../web/views/score.js');
+  const calls = []; const ls = {}; const strokes = [];
+  const ctx = new Proxy({}, { get: (t, k) => k === 'measureText' ? () => ({ width: 10 }) : k === 'stroke' ? () => strokes.push(t.strokeStyle) : (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+  const cv = { getContext: () => ctx, clientWidth: 800, clientHeight: 400, width: 0, height: 0, style: {}, addEventListener: (k, f) => { (ls[k] ||= []).push(f); }, ownerDocument: null, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  const clock = { now: 1e12 }; const tl = [];
+  const sc = createScore({ canvas: cv, fetchJson: async (u) => { calls.push(u); return u.startsWith('/api/session') ? { timeline: tl } : null; }, reducedMotion: true, clockNow: () => clock.now });
+  const mk = (act) => new Map([['a', { id: 'a', startedAt: clock.now - 600000, lastActivityAt: clock.now, status: 'running', harness: 'claude', activity: act, title: 't' }]]);
+  const ev = (ts, i) => ({ ts, type: 'tool', text: 'Read f' + i, key: 'k' + i });
+  return { sc, calls, ls, strokes, clock, tl, mk, ev };
+};
+
+test('R45-02 score: a reconnect (hello reset) re-fetches session timelines the snapshot cannot hold', async () => {
+  const { sc, calls, clock, tl, mk, ev } = await scoreHarness();
+  const fetches = () => calls.filter((c) => c.startsWith('/api/session')).length;
+  sc.start();
+  sc.setSessions(mk([ev(clock.now - 1000, 0)]));
+  await new Promise((r) => setTimeout(r, 1200));
+  const before = fetches();
+  clock.now += 120000;
+  const all = [...Array(30)].map((_, i) => ev(clock.now - 110000 + i * 3000, i + 1));
+  tl.push(...all);
+  sc.setSessions(mk(all.slice(-8)), { reset: true });
+  await new Promise((r) => setTimeout(r, 1200));
+  sc.stop();
+  assert.ok(fetches() > before, 'timeline fetched again after the reconnect');
+  assert.ok(sc.layout.notes.filter((n) => !n.ev.coarse).length >= 30);
+});
+
+test('R45-03 score: the hovered note keeps its ring across redraws', async () => {
+  const { sc, ls, strokes, clock, mk, ev } = await scoreHarness();
+  sc.start();
+  sc.setSessions(mk([ev(clock.now - 60000, 0)]));
+  const n = sc.layout.notes.find((x) => !x.ev.coarse);
+  for (const f of ls.mousemove ?? ls.pointermove ?? []) f({ clientX: n.x, clientY: n.y });
+  strokes.length = 0;
+  sc.resize(); sc.setSessions(mk([ev(clock.now - 60000, 0)]));
+  sc.stop();
+  assert.ok(strokes.includes('#ffffff'), 'hover ring drawn after a redraw');
+});

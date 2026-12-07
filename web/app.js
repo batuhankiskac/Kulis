@@ -274,7 +274,7 @@ function connect() {
         state.health = d.snapshot?.health ?? state.health; if (d.snapshot?.health) state.health.receivedAt = Date.now(); learnHarnesses(state.health?.adapters);
         state.demo = !!d.snapshot?.demo;
         document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
-        stage.setSessions(state.sessions, { reset: true }); score.setSessions(state.sessions);
+        stage.setSessions(state.sessions, { reset: true }); score.setSessions(state.sessions, { reset: true });
         views.brain.resync?.();
         refreshStats(); refreshPricing(); refreshLimits(); refreshModels30(); setLive(true);
         break;

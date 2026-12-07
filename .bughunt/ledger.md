@@ -297,6 +297,14 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R44-05 | src/adapters/claude.js cost-state / server_tool_use | CONTRACT | Calls with no assistant record (side calls) and web search/fetch fees are not counted (~4% on a real session) | deferred: needs reconciliation against cost-state without double counting; server tool counts never observed non-zero |
 | R44-06 | web/lib/graph.js focus() on a hidden node; setData after destroy | STATE | Recentres on a hidden node (blank view); wasted layout after destroy | deferred (low impact) / rejected (wasted work only) |
 
+| R45-01 | src/adapters/safe.js toMs | BND | Digit-only strings went to Date.parse: epoch strings dropped, "5"/"12" became 2001 dates | confirmed, fixed: digit-only strings take the numeric (s/ms) branch; test R45-01 |
+| R45-02 | web/views/score.js fetched / app.js hello | STATE | Timelines fetched once and never again: after an SSE gap the snapshot's 8 activity items left a hole in the score | confirmed, fixed: setSessions({reset}) clears done fetches; hello passes reset; test R45-02 |
+| R45-03 | web/views/score.js hover | STATE | hover held a note object from an old layout, so the hover ring lasted one frame | confirmed, fixed: re-resolve hover against each new layout; test R45-03 |
+| R45-04 | web/lib/graph.js onUp guard | STATE | Regression of R44-03: a quick tap on another node within 400 ms (or after a drag) was dropped | confirmed, fixed: only the compat mouseup after a pointerup is skipped; test R45-04 |
+| R45-05 | src/core/pricing.js 1h cache fallback | CONTRACT | Regression of R44-04: 2x-input fallback also hit entries with no cache-write price (GLM/Kimi/DeepSeek via Claude Code) | confirmed, fixed: 2x only when the entry has its own cacheWritePerM; test R45-05 |
+| R45-06 | web/views/score.js recorder on hide | RES | An 8 s recording keeps running after the view is hidden, saving a frozen clip | deferred (low impact) |
+| R45-07 | src/adapters/safe.js µs/ns epochs, safeCount radix, clip n | BND | 1.7e15/1.7e18 dropped; "0x10" counts 16; clip(s,0) returns "…" | rejected: no source emits these / no caller passes such n |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -353,3 +361,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 42 | 3 | 11 | 7 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R41 regression review (3), drawer/format/weekly (3), codex/gemini (1); +1 deferred; NOT low-yield |
 | 43 | 3 | 5 | 3 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R42 regression review NONE, demo (2), models/projects/heatmap (1); 3 confirmed (all low): NOT low-yield |
 | 44 | 3 | 8 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); stage.js (2), claude adapter vs real transcript (1 + 1 deferred), graph.js (1 + 1 deferred); NOT low-yield |
+| 45 | 3 | 9 | 5 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R43/R44 regression review (2), score view (2 + 1 deferred), safe.js (1); NOT low-yield |

@@ -514,3 +514,10 @@ test('R45-01 toMs reads digit-only strings as epoch seconds/ms, not as odd calen
   assert.equal(toMs('5'), 5000);
   assert.equal(toMs('2026-12-01T10:00:00Z'), Date.parse('2026-12-01T10:00:00Z'));
 });
+
+test('R45-05 one-hour cache writes on an entry without its own cache-write price stay at the input price', async () => {
+  const { priceUsage } = await import('../src/core/pricing.js');
+  const table = { providers: {}, models: [{ _re: /^glm/, _providers: null, inputPerM: 1.4, outputPerM: 4.4 }, { _re: /^opus/, _providers: null, inputPerM: 4, outputPerM: 20, cacheWritePerM: 5 }] };
+  assert.equal(priceUsage(table, { model: 'glm-5.1', tokens: { cacheWrite: 1e6, cacheWrite1h: 1e6 } }).apiEquivalentUsd, 1.4);
+  assert.equal(priceUsage(table, { model: 'opus', tokens: { cacheWrite: 1e6, cacheWrite1h: 1e6 } }).apiEquivalentUsd, 8);
+});

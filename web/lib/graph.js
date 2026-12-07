@@ -610,7 +610,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   function setFloat(v) { floatAmt = Number.isFinite(v) ? Math.min(3, Math.max(0, v)) : 1; invalidate(); }
 
   // ---- interaction
-  let moved = false, lastOpen = -Infinity; // not 0: a clock that starts near 0 would swallow the first tap
+  let moved = false, lastOpen = -Infinity, lastPointerUp = -Infinity; // not 0: a clock that starts near 0 would swallow the first tap
   const pos = (e) => {
     const r = canvas.getBoundingClientRect?.() ?? { left: 0, top: 0 };
     return [(e.clientX ?? 0) - r.left, (e.clientY ?? 0) - r.top];
@@ -646,8 +646,11 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     const was = drag; drag = null;
     if (!was) return;
     layout.unpin();
-    // A tap fires pointerup and then a compat mouseup: open once (R44-03, same guard as onClick).
-    if (!moved) { if (now() - lastOpen < 400) return; const [px, py] = pos(e); open(px, py); }
+    // A tap fires pointerup and then a compat mouseup: skip only that mouseup (R44-03), so a quick tap on
+    // another node still opens it (R45-04).
+    if (e?.type === 'pointerup') lastPointerUp = now();
+    else if (e?.type === 'mouseup' && now() - lastPointerUp < 400) return;
+    if (!moved) { const [px, py] = pos(e); open(px, py); }
     else if (was.node >= 0) { lastOpen = now(); invalidate(); } // a drag is not a click
   };
   const onClick = (e) => { if (now() - lastOpen < 400) return; const [px, py] = pos(e); open(px, py); };

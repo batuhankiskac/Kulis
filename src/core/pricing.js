@@ -148,7 +148,8 @@ export function priceUsage(table, { model, provider, tokens, reportedCost } = {}
         n(tout) * entry.outputPerM +
         n(t.cacheRead) * (rate(entry.cacheReadPerM) ?? inP) +
         (cw - cw1h) * (rate(entry.cacheWritePerM) ?? inP) +
-        cw1h * (rate(entry.cacheWrite1hPerM) ?? 2 * inP)) /
+        // 2x input only for an entry with its own (Anthropic-style) cache-write price; otherwise no 1h surcharge (R45-05).
+        cw1h * (rate(entry.cacheWrite1hPerM) ?? (rate(entry.cacheWritePerM) !== null ? 2 * inP : inP))) /
       1e6;
   }
   if (billing === 'free') return { apiEquivalentUsd: api, billedUsd: 0, basis: entry ? 'notional' : 'unpriced' };
