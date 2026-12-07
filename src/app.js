@@ -53,7 +53,7 @@ import { createRegistry } from './core/registry.js';
 import { createWatcher } from './core/watcher.js';
 import { createTailer } from './core/tailer.js';
 import { createStore, PSEUDO_SESSION } from './core/store.js';
-import { pidAlive } from './core/liveness.js';
+import { mergeHints } from './core/liveness.js';
 import { loadPricing, createPricer } from './core/pricing.js';
 import { createNotifier } from './core/notifier.js';
 import { createStats } from './core/stats.js';
@@ -739,10 +739,11 @@ export async function startApp(opts = {}) {
   function tickOnce(silent = false, offsetMs = 0) {
     let hints = demoHints;
     if (registry) {
-      hints = new Map();
       try {
-        for (const h of registry.liveHints() ?? []) hints.set(h.sessionId, { pidAlive: pidAlive(h.pid), registryStatus: h.registryStatus });
-      } catch { /* hints are optional */ }
+        hints = mergeHints(registry.liveHints());
+      } catch {
+        hints = new Map(); /* hints are optional */
+      }
     }
     const transitions = store.tick(Date.now() + offsetMs, hints) ?? [];
     for (const t of transitions) dirty.add(t.id);

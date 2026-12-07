@@ -68,6 +68,26 @@ export function computeStatus(input, now, cfg = {}) {
 }
 
 /** Existence probe for a pid. EPERM => exists but owned by someone else => alive. */
+/**
+ * Per-session liveness hints from registry entries. One session can have several entries (a resumed session, or a
+ * stale file left by a crashed CLI next to the live one): a live pid wins over a dead one, and among equals the newest
+ * updatedAt wins, so readdir order never decides whether a session is shown finished.
+ */
+export function mergeHints(list, alive = pidAlive) {
+  const out = new Map();
+  const rank = (h) => (h.pidAlive === true ? 2 : h.pidAlive === null ? 1 : 0);
+  for (const h of list ?? []) {
+    if (!h || !h.sessionId) continue;
+    const cand = { pidAlive: alive(h.pid), registryStatus: h.registryStatus, updatedAt: h.updatedAt };
+    const prev = out.get(h.sessionId);
+    if (!prev || rank(cand) > rank(prev) || (rank(cand) === rank(prev) && (Number(cand.updatedAt) || 0) > (Number(prev.updatedAt) || 0))) {
+      out.set(h.sessionId, cand);
+    }
+  }
+  for (const v of out.values()) delete v.updatedAt;
+  return out;
+}
+
 export function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
