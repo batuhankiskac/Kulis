@@ -29,7 +29,7 @@ export function createHeatmapView(root, { fetchJson }) {
     }
     return seg;
   };
-  const rangeSeg = segOf(RANGES, days, (k) => { days = k; data = null; draw(); refetch(); });
+  const rangeSeg = segOf(RANGES, days, (k) => { days = k; data = null; failed = false; draw(); refetch(); }); // R43-01: no stale failure
   const metricSeg = segOf(METRICS, metric, (k) => { metric = k; draw(); });
   head.append(rangeSeg, metricSeg);
   const filters = el('div', 'hm-filters');

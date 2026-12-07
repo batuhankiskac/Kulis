@@ -285,6 +285,11 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R42-08 | src/adapters/codex.js turn_aborted | CONTRACT | Interrupted turn emits no terminal stop, session reads running until idle | deferred: payload shape unverified; Claude has no interrupt handling either |
 | R42-09 | src/adapters/codex.js ordinal-based keys / format.js negative rounding / vibe batch-order note | BND | Non-unique ordinal collisions; fmtTokens(-1.5) "-1"; cross-batch order | rejected: hypothesis without repro / no negative token values shown / inherent to batch scope |
 
+| R43-01 | web/views/heatmap.js range switch | STATE | After a failed refresh (data kept), switching range showed "not available from this server" while the new request loaded | confirmed, fixed: range click clears failed; test R43-01 |
+| R43-02 | src/demo.js limits() | CONTRACT | Codex 5-hour/weekly and Claude weekly resetsAt were fixed offsets from start, so a long-running demo showed resets in the past | confirmed, fixed: all windows roll forward; test R43-02 |
+| R43-03 | src/demo.js genHistory | BND | Days stepped back in 24 h units then snapped to midnight: across DST a calendar day was skipped or repeated, breaking the always-active stretch | confirmed, fixed: calendar setDate stepping; test R43-03 |
+| R43-04 | web/views/projects.js collapsed set; demo just-after-midnight empty today | STATE/BND | Collapse kept for projects that left and came back; today empty right after midnight | rejected: intended persistence / expected (sessions are before now) |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -339,3 +344,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 40 | 3 | 7 | 4 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R39 regression review (2 regressions of own fixes + 1 gap), charts/heatmap NONE, notifier/toast; NOT low-yield |
 | 41 | 3 | 10 | 8 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R40 regression review (3), kit.js (5 incl. ReDoS), perf/watcher NONE; NOT low-yield |
 | 42 | 3 | 11 | 7 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R41 regression review (3), drawer/format/weekly (3), codex/gemini (1); +1 deferred; NOT low-yield |
+| 43 | 3 | 5 | 3 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R42 regression review NONE, demo (2), models/projects/heatmap (1); 3 confirmed (all low): NOT low-yield |

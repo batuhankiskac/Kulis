@@ -151,3 +151,59 @@ test('R42-03 the brain time label and the weekly PNG name use the local date', a
     assert.ok(!/toISOString\(\)\.slice\(0, 10\)/.test(fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8')), f);
   }
 });
+
+test('R43-01 heatmap: switching range after a failed refresh shows Loading, not "not available"', async () => {
+  class N {
+    constructor(t) { this.tag = t; this.children = []; this.style = { setProperty() {} }; this._t = ''; this.className = ''; this.l = {}; this.hidden = false; }
+    get classList() { return { toggle() {}, add() {} }; }
+    append(...c) { for (const x of c) this.children.push(typeof x === 'string' ? Object.assign(new N('#t'), { _t: x }) : x); }
+    replaceChildren(...c) { this.children = []; this.append(...c); }
+    setAttribute() {} addEventListener(t, f) { this.l[t] = f; }
+    getBoundingClientRect() { return { left: 0, top: 0, width: 800, bottom: 20 }; }
+    set textContent(v) { this._t = String(v); this.children = []; }
+    get textContent() { return this._t + this.children.map((c) => c.textContent).join(' '); }
+    all(p, o = []) { if (p(this)) o.push(this); for (const c of this.children) c.all?.(p, o); return o; }
+  }
+  const saved = globalThis.document;
+  globalThis.document = { createElement: (t) => new N(t), createElementNS: (_, t) => new N(t), createTextNode: (t) => Object.assign(new N('#t'), { _t: t }) };
+  try {
+    const { createHeatmapView } = await import('../web/views/heatmap.js');
+    const P = { days: 28, from: '2025-06-12', projects: ['a'], models: ['m'], rows: [[1, 9, 0, 0, 100, 1, 1]] };
+    let n = 0;
+    const tick = () => new Promise((r) => setImmediate(r));
+    const root = new N('s');
+    const v = createHeatmapView(root, { fetchJson: async () => { n++; return n === 2 ? null : n === 3 ? new Promise(() => {}) : P; } });
+    v.show(); await tick(); await tick();
+    v.hide(); v.show(); await tick(); await tick();
+    root.all((x) => x.tag === 'button')[0].l.click();
+    const msg = root.all((x) => x.className === 'empty').map((x) => x.textContent);
+    assert.deepEqual(msg, ['Loading…']);
+  } finally { globalThis.document = saved; }
+});
+
+test('R43-02 demo limits: every reset time stays in the future however long the demo runs', async () => {
+  const { createDemo } = await import('../src/demo.js');
+  const t0 = Date.UTC(2026, 0, 31, 12);
+  const d = createDemo({ now: () => t0 });
+  for (const dt of [0, 4 * 3600e3, 6 * 86400e3, 40 * 86400e3]) {
+    const at = t0 + dt;
+    for (const p of d.limits(at).providers) for (const w of p.windows) {
+      if (Number.isFinite(w.resetsAt)) assert.ok(w.resetsAt > at, `${p.id}/${w.id} resets ${(w.resetsAt - at) / 3600e3}h from now at +${dt / 3600e3}h`);
+    }
+  }
+});
+
+test('R43-03 demo history: no calendar day of the always-active stretch is skipped across a DST change', async () => {
+  const { createDemo } = await import('../src/demo.js');
+  const savedTZ = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    const t0 = new Date(2026, 2, 10, 0, 30).getTime(); // just after midnight; spring forward was Sun Mar 8
+    const h = createDemo({ now: () => t0 }).history();
+    const days = new Set(h.filter((e) => e.type === 'session' && !e.parentSessionId).map((e) => new Date(e.ts).toDateString()));
+    for (let i = 1; i <= 8; i++) {
+      const d = new Date(2026, 2, 10 - i).toDateString();
+      assert.ok(days.has(d), `${d} has no demo sessions`);
+    }
+  } finally { if (savedTZ === undefined) delete process.env.TZ; else process.env.TZ = savedTZ; }
+});
