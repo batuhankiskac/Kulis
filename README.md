@@ -24,6 +24,11 @@ You just watch, which is half the fun.
   backstage shelf.
 * **Sessions.** A collapsible tree of orchestrators and subagents with model, current activity,
   duration, tokens and cost, plus a detail drawer.
+* **Session summary.** The drawer opens on a card that reads "so far" while a session runs and as totals once it
+  finished: run time, cost including its subagents, the files it and its subagents edited (short names, edit counts),
+  how many subagents it started and where it got stuck, if it did. A "Cost by subagent" tree shows each subagent's own
+  cost, its subtree total and its share of the whole, and Markdown notes it edited in your Brain vault are listed as
+  links that open the note in the Brain view.
 * **Cost, honestly labelled.** Costs are computed from a bundled, editable pricing table. A solid
   green **Billed** chip is real spend. A dashed amber **API-equiv.** chip is notional: free
   providers such as NVIDIA NIM (and flat-rate subscriptions) still show tokens and what they would

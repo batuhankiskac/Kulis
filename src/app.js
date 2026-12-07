@@ -34,6 +34,8 @@
  *    attribution (core/project.js) rides the same usage path into stats; absolute project roots stay in this
  *    closure and never reach a payload. Conflict / stuck / limit alerts go through notifier.alert (never before
  *    markReady) and the 'notify' bus.
+ *  - /api/session drawer facts (drawerFacts below) shorten every edited-file path with redactor.path; the only paths
+ *    kept with structure are vault-relative note paths, and only for notes present in the current vault index.
  *  - OpenRouter prices are a pricing FALLBACK only (pricer option); usage that was unpriced when it arrived is
  *    re-priced (replace-by-key) when a refresh later makes its model priceable.
  * Side effects: starts an HTTP server on 127.0.0.1, fs watchers + timers (all released by close()).
@@ -66,6 +68,7 @@ import { createLiveLimits } from './core/live-limits.js';
 import { createOpenRouterPrices, createProviderStatus } from './core/extras.js';
 import { createProjectResolver } from './core/project.js';
 import { createInsights } from './core/insights.js';
+import { vaultRel, descendants, mergeFiles } from './core/session-facts.js';
 import { createSearch } from './core/search.js';
 import { createLimitAlerts, medianSessionUsd } from './core/planning.js';
 import { readSetup, demoSetup } from './core/setup-status.js';
@@ -78,6 +81,7 @@ import { demoVaultFs, DEMO_VAULT_ROOT } from './core/vault-demo.js';
 import { createServer, API_VERSION } from './server.js';
 
 const SEARCH_TEXT_MAX = 400; // = search.js CLIP
+const DRAWER_FILES_MAX = 40; // edited files / vault notes listed per /api/session
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO = join(here, '..');
@@ -307,6 +311,28 @@ export async function startApp(opts = {}) {
     } catch { /* insights are best effort */ }
     return f;
   }
+  /**
+   * Drawer summary fields for /api/session: edited files of the session and its subagents (shortened paths),
+   * the newest stuck episode and the edited files that are notes of the current vault index (vault-relative paths).
+   */
+  async function drawerFacts(id) {
+    const f = {};
+    try {
+      const kids = descendants(id, (x) => store.get(x));
+      const merged = mergeFiles(insights.files(id), kids.map((k) => insights.files(k)));
+      f.files = merged.files.slice(0, DRAWER_FILES_MAX).map((x) => ({ path: redactor.path(x.path), edits: x.edits, sub: x.sub, lastTs: x.lastTs }));
+      f.filesMore = Math.max(0, merged.files.length - f.files.length) + merged.dropped;
+      f.stuckLast = insights.lastStuck(id);
+      f.vaultNotes = [];
+      const root = demo ? DEMO_VAULT_ROOT : vaultRootPath;
+      const rels = root ? merged.files.map((x) => ({ rel: vaultRel(x.path, root), edits: x.edits })).filter((x) => x.rel && redactor.str(x.rel) === x.rel) : [];
+      if (rels.length && vault) {
+        const ids = new Set((await vault.index()).nodes.map((n) => n.id));
+        f.vaultNotes = rels.filter((x) => ids.has(x.rel)).slice(0, DRAWER_FILES_MAX).map((x) => ({ path: x.rel, edits: x.edits }));
+      }
+    } catch { /* drawer facts are best effort */ }
+    return f;
+  }
   function sessionView(s) {
     return out({
       ...perfFields(s),
@@ -468,11 +494,12 @@ export async function startApp(opts = {}) {
       });
     },
     /** Detail for one session, or null (server -> 404). */
-    session: (id) => {
+    session: async (id) => {
       const d = typeof id === 'string' && id ? store.detail(id) : null;
       if (!d) return null;
       const p = store.perfOf(id);
-      return out({ ...d, errors: p ? p.errors : { count: 0, recent: [] } });
+      const facts = await drawerFacts(id);
+      return out({ ...d, errors: p ? p.errors : { count: 0, recent: [] }, ...facts });
     },
     /** Model comparison + provider health for '?window=today|7d|30d' (anything else: 7d). */
     models: (window) => {
