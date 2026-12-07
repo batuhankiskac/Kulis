@@ -13,6 +13,7 @@ import { parse, render } from '../lib/md.js';
 import { createGraph, groupColor, FORCES } from '../lib/graph.js';
 import { cleanRanges } from '../lib/search.js';
 import { hColor, hLabel, fmtAgo } from '../lib/format.js';
+import { savePng, shareName } from '../lib/share.js';
 
 const PAGE = 200;
 const PREFS_KEY = 'kulis.brain.graph';
@@ -107,7 +108,9 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   const press = (b, on) => { b.setAttribute('aria-pressed', String(on)); b.setAttribute('class', 'brain-btn' + (on ? ' on' : '')); };
   const timeBtn = btn('Timeline', false), forceBtn = btn('Forces', false);
   const localBtn = btn('Local graph', false), fitBtn = btn('Fit'), wideBtn = btn('Expand', false);
-  gbar.append(timeBtn, forceBtn, localBtn, fitBtn, wideBtn);
+  const shotBtn = btn('Save image');
+  shotBtn.setAttribute('title', 'Save the graph as a PNG without note names');
+  gbar.append(timeBtn, forceBtn, localBtn, fitBtn, wideBtn, shotBtn);
   const legend = el('div', 'brain-legend');
   legend.setAttribute('aria-label', 'Folders shown in the graph');
   const panel = el('div', 'brain-panel');
@@ -575,6 +578,13 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     if (localOn && graph?.fit) graph.fit();
   });
   fitBtn.addEventListener('click', () => graph?.fit?.());
+  // Shareable frame: the graph drawn without note names, saved locally.
+  shotBtn.addEventListener('click', async () => {
+    if (!graph?.withoutLabels) return;
+    const ok = await graph.withoutLabels(() => savePng(canvas, shareName('brain', 'png'))).catch(() => false);
+    shotBtn.textContent = ok ? 'Saved' : 'Not supported here';
+    setTimeout(() => { shotBtn.textContent = 'Save image'; }, 1800);
+  });
 
   return {
     async show(arg) {

@@ -247,6 +247,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   let hover = -1;
   let fade = 0, fadeFocus = -1; // 0..1 strength of the neighbourhood highlight, and the node it is for
   const pulses = new Map();     // node index -> frames since it started flashing
+  let labelsOff = false;      // true only while a shareable frame is captured
   const pulseTags = new Map();  // node index -> {color, label} of the writer, while that node flashes
   let forces = { ...FORCES };
   let floatAmt = 1;
@@ -389,7 +390,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
           ctx.globalAlpha = (1 - u) * (1 - t) * 0.9;
           ctx.beginPath(); ctx.arc(X, Y, r + 4 + u * 30, 0, Math.PI * 2); ctx.stroke();
         }
-        if (tag?.label) {
+        if (tag?.label && !labelsOff) {
           // Name of the agent that wrote the note, above the node, fading with the flash.
           ctx.globalAlpha = Math.min(1, 1.6 * (1 - t));
           ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
@@ -407,7 +408,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     let drawn = 0;
     const taken = new Set(), done = new Set();
     const label = (i, a) => {
-      if (done.has(i) || !shown(i)) return;
+      if (labelsOff || done.has(i) || !shown(i)) return;
       const t = data.nodes[i]?.t; if (!t) return;
       const X = sx(i), Y = sy(i);
       if (X < 0 || Y < 0 || X > w || Y > h) return;
@@ -597,6 +598,11 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     kick(0.5);
     invalidate();
   }
+  /** Draws one frame without any note or writer names, runs `fn` (e.g. a PNG export), then restores the names. */
+  async function withoutLabels(fn) {
+    labelsOff = true;
+    try { draw(); return await fn(); } finally { labelsOff = false; invalidate(); }
+  }
   function setFloat(v) { floatAmt = Number.isFinite(v) ? Math.min(3, Math.max(0, v)) : 1; invalidate(); }
 
   // ---- interaction
@@ -663,7 +669,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   build(data);
 
   return {
-    setFilter, setHighlight, setData: build, focus, local, pulse, setGroupsOff, setTimeCut, timeRange, setForces, setFloat,
+    setFilter, setHighlight, setData: build, focus, local, pulse, setGroupsOff, setTimeCut, timeRange, setForces, setFloat, withoutLabels,
     get forces() { return { ...forces }; },
     resize() { if (autoFit) fit(); invalidate(); },
     fit() { autoFit = true; fit(); invalidate(); },

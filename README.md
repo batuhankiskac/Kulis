@@ -110,7 +110,7 @@ You just watch, which is half the fun.
   you is a band. Pick 1 minute to 24 hours, drag to look back through the last day, click a line to open the
   session. Recent dots are exact; older stretches are filled from the replay ring (kind of work per time step).
   More agents than fit are reached with the mouse wheel. Save image / Record 8 s save the view with agent names,
-  projects and file names hidden, as a local PNG or WebM.
+  projects and file names hidden, as a local PNG or WebM. The Brain graph has the same Save image button (no note names).
   The older theatre view is one click away (Stage) and the choice is remembered.
 * **Activity heat map.** Insights > Activity lays the last 7 to 90 days out as local days by hour of day, coloured by
   tokens or API-equivalent cost, with hover numbers, a project and a model filter and per-project / per-model

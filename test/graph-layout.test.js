@@ -356,3 +356,23 @@ test('renderer: setFilter also lights up content-search ids, and a tagged flash 
   e.ctx.fillText = real;
   g.destroy();
 });
+
+test('renderer: withoutLabels draws a frame with no note names for the callback, then the names come back', async () => {
+  const e = env();
+  const g = createGraph(e.canvas, { ...G(['a', 'b', 'c'], [[0, 1]]), reducedMotion: true, raf: e.raf });
+  e.frames();
+  const texts = [];
+  e.ctx.fillText = (t) => texts.push(t);
+  g.resize(); e.frames();
+  assert.ok(texts.length > 0, 'names are normally drawn');
+  texts.length = 0;
+  let during = -1;
+  assert.equal(await g.withoutLabels(async () => { during = texts.length; return 'done'; }), 'done');
+  assert.equal(during, 0, 'the captured frame has no text');
+  e.frames();
+  assert.ok(texts.length > 0, 'names are back afterwards');
+  await assert.rejects(g.withoutLabels(async () => { throw new Error('x'); }));
+  texts.length = 0; g.resize(); e.frames();
+  assert.ok(texts.length > 0, 'a failed capture does not leave the names hidden');
+  g.destroy();
+});
