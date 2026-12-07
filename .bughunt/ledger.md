@@ -53,6 +53,18 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R7-09 | src/core/vault.js:362 | BND | heading regex strips a trailing # with no space | `# C#` titled "C" | fixed | test/bughunt-r5-core.test.js |
 | R7-10 | src/core/stats.js:93 | BND | tz offset fixed at start | rejected: DST shift until restart, low impact |
 | R7-11 | src/core/vault-watch.js:49 | STATE | debounce has no max wait; watcher error not restarted | rejected: not reproduced |
+| R8-01 | web/lib/drawer.js:15 | CONTRACT | costOf turns unpriced into 0 | unpriced session -> drawer "$0.00 spent", cost tree $0.00 | fixed (null, partial "+") | test/bughunt-r6-web.test.js |
+| R8-02 | src/core/store.js:632 | STATE | a replayed older end_turn passes ts >= stopTs | stop at T, user reply at T+100, replay of T -> "your turn" again | fixed (moveTs) | test/bughunt-r5-core.test.js |
+| R8-03 | src/core/stats.js:870 | CONTRACT | R7-04 wrote 12-field bucket rows | downgrade -> older release drops every row, next save wipes hourly cost history (critical) | fixed (rows stay 11, priced in separate bp array) | test/bughunt-r5-core.test.js R7-04 |
+| R8-04 | pricing/pricing.json:76-81 | CONTRACT | dotted 5.x ids fall through to other entries | claude-haiku-5.5 priced 10x too high | fixed ([-.]) | test/bughunt-r5-core.test.js |
+| R8-05 | native/KulisWindow.swift:365 | CONTRACT | menu bar reads today null as 0 | unpriced-only day -> "$0.00 today" | fixed (shows unpriced; PROTOCOL updated) | - (Swift, not built here) |
+| R8-06 | src/core/vault.js:79 | PERF | /\s+#.*$/ on frontmatter scalars is quadratic | note with a 100k whitespace run -> 3.8-6 s event-loop block per scan (critical: server freeze) | fixed (index scan) | test/bughunt-r5-core.test.js R8-05 |
+| R8-07 | src/core/vault.js:362 | PERF | heading regex quadratic (also the R7-09 version) | "# a"+80k spaces+"x" -> 4.9 s | fixed (linear scan) | R8-05 |
+| R8-08 | web/lib/md.js:241 | PERF | blank-line lookahead re-scans the run per line | list item + 40k blank lines -> 3.5 s tab freeze | fixed (cached next non-blank) | R8-05 |
+| R8-09 | src/adapters/safe.js:742 | PERF | SPAWN_RE `\w+=\S+` swallows `;` | '; x=y' x 4000 -> 260 ms per shell call | fixed | R8-05 |
+| R8-10 | web/views/health.js:125, sessions.js:246 | BND | null tokens throws; no startedAt shows Invalid Date | rejected: only from a malformed server / minor |
+| R8-11 | src/core/store.js:770 | STATE | a waiting child does not keep its parent running | rejected: README does not say it should |
+| R8-12 | web (partial flag) | CONTRACT | partial windows show no lower-bound marker | rejected: not a regression; drawer now marks it |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -60,6 +72,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | text clipped with .slice without a surrogate guard | 1 (search); notifier, safe.clip, format.js already guard | - |
 | injected-wrapper check on the joined text of several blocks | 3 (droid, claude, codex) | - |
 | unanchored version digits in pricing regexes | 4 (fable/mythos 5-2, opus/sonnet/haiku 5-5) | - |
+| unpriced (null) cost coerced to 0 in a display/aggregate path | 4 (stats windows/by, drawer, menu bar, summary doc) | - |
+| regex with a run quantifier next to another over the same chars (quadratic on whitespace runs) | 4 (vault scalar, vault title, md blank run, SPAWN_RE) | test R8-05 timing bounds |
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 
 ## Yield
@@ -68,3 +82,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 5 | 6 | 9 | 5 | 4 | 1 (R5-03) | 6 reviewers (2 opus, 4 sonnet) |
 | 6 | 6 | 15 | 8 | 6 (+1 deferred) | 2 (R6-01, R6-04) | 6 reviewers (1 opus, 5 sonnet) |
 | 7 | 5 | 14 | 10 (incl. 2 class instances) | 3 | 1 (R7-01 data moved aside) | 5 reviewers (1 opus, 4 sonnet) |
+| 8 | 4 | 12 | 9 | 3 | 2 (R8-03 history loss on downgrade, R8-06 server freeze) | 4 reviewers (1 opus, 3 sonnet) |

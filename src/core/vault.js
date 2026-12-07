@@ -75,7 +75,12 @@ function unquote(v) {
 function scalar(raw) {
   const v = raw.trim();
   if (v[0] === '"' || v[0] === "'") return unquote(v);
-  const bare = v.replace(/\s+#.*$/, '');
+  // Strip a ' # comment' with an index scan: /\s+#.*$/ is quadratic on a long whitespace run (frontmatter is note text).
+  let cut = -1;
+  for (let k = v.indexOf('#'); k > 0; k = v.indexOf('#', k + 1)) {
+    if (/\s/.test(v[k - 1])) { cut = k; break; }
+  }
+  const bare = cut >= 0 ? v.slice(0, cut).trimEnd() : v;
   if (bare === 'true') return true;
   if (bare === 'false') return false;
   if (bare === 'null' || bare === '~' || bare === '') return null;
@@ -359,8 +364,16 @@ function titleFrom(fm, rest, rel) {
       fence = f[1];
       continue;
     }
-    const h = line.match(/^#\s+(.+?)(?:\s+#+)?\s*$/); // a closing # run needs a space before it ("# C#" keeps its #)
-    if (h) return h[1].slice(0, 200);
+    // Linear scan (a regex with a lazy group and trailing \s runs is quadratic on a long whitespace run). A closing
+    // # run is stripped only when a space precedes it ("# C#" keeps its #).
+    const h = /^#\s+/.exec(line);
+    if (h) {
+      let t = line.slice(h[0].length).trimEnd();
+      let k = t.length;
+      while (k > 0 && t[k - 1] === '#') k--;
+      if (k > 0 && k < t.length && /\s/.test(t[k - 1])) t = t.slice(0, k).trimEnd();
+      if (t) return t.slice(0, 200);
+    }
   }
   return stripNoteExt(baseOf(rel));
 }

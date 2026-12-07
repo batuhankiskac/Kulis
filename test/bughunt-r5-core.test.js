@@ -262,3 +262,28 @@ test('R8-04 pricing: dotted 5.x ids get the same rate as dashed ones', () => {
     assert.deepEqual(matchModel(table, dotted, 'anthropic'), matchModel(table, dashed, 'anthropic'), dotted);
   }
 });
+
+import { parseFrontmatter } from '../src/core/vault.js';
+import { spawnedHarnesses } from '../src/adapters/safe.js';
+import { parse as parseMd } from '../web/lib/md.js';
+
+const timed = (fn) => { const t0 = performance.now(); fn(); return performance.now() - t0; };
+
+test('R8-05 PERF: long whitespace runs in frontmatter, headings, list blank lines and shell wrappers stay linear', async () => {
+  const N = 100_000;
+  assert.ok(timed(() => parseFrontmatter('---\ntitle: x' + ' '.repeat(N) + 'y\n---\nbody')) < 500, 'frontmatter scalar');
+  assert.deepEqual(parseFrontmatter('---\na: b # note\nc: "d # e"\nd: C#\n---\n'), { a: 'b', c: 'd # e', d: 'C#' });
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r8p-'));
+  try {
+    const root = path.join(base, 'v');
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'h.md'), '# a' + ' '.repeat(N) + 'x\n');
+    let idx;
+    const t0 = performance.now();
+    idx = await createVault({ root: fs.realpathSync(root) }).index();
+    assert.ok(performance.now() - t0 < 1500, 'heading title');
+    assert.ok(idx.nodes[0].t.startsWith('a'));
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+  assert.ok(timed(() => parseMd('- a\n' + '\n'.repeat(40_000) + '  b\n')) < 1000, 'md list blank run');
+  assert.ok(timed(() => spawnedHarnesses('; x=y'.repeat(4000))) < 100, 'spawn wrapper regex');
+});

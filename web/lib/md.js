@@ -237,12 +237,15 @@ function parseBlocks(lines, depth) {
         const t = /^\[([ xX])\]\s+(.*)$/.exec(first);
         if (t) { task = t[1] !== ' '; first = t[2]; }
         const childLines = [];
+        let nextNb = -1;
         i++;
         while (i < lines.length) {
           const l = lines[i];
           if (!l.trim()) {
             // A blank line continues the item only when the next non-blank line is indented deeper.
-            let j = i + 1; while (j < lines.length && !lines[j].trim()) j++;
+            // nextNb caches the end of this blank run: re-scanning it from every blank line is quadratic.
+            if (nextNb <= i) { nextNb = i + 1; while (nextNb < lines.length && !lines[nextNb].trim()) nextNb++; }
+            const j = nextNb;
             if (j < lines.length && lines[j].replace(/\t/g, '    ').search(/\S/) > base) { childLines.push(''); i++; continue; }
             break;
           }
