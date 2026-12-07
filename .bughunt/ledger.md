@@ -105,6 +105,19 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R11-13 | src/core/vault-search.js:103 | PERF | multi-term scan near the 24 MB budget ~170 ms | rejected: adversarial only, bounded |
 | R11-14 | src/core/vault.js:269 | RES | link list per note not capped | rejected: needs huge link-farm notes |
 | R11-15 | setup/doctor.sh:17 | ERR | pipefail + grep -q SIGPIPE race | rejected: racy, needs large output |
+| R12-01 | src/core/insights.js:190,228 | STATE | alerts raised for activity hours old | late-found transcript after ready -> "stuck"/"conflict" toast for work that ended 5 h ago | fixed (no alert past 15 min) | test/insights.test.js |
+| R12-02 | src/core/insights.js:287 | BND | far-future ts pins maxTs | one ts +20 days -> replay ring emptied, later frames rejected until restart | fixed (cap now + 6 h) | test/insights.test.js |
+| R12-03 | src/core/insights.js:191 | STATE | stuck alert key lacks the reason | error and repeat episodes with the same since -> second never alerts | fixed | test/insights.test.js |
+| R12-04 | src/core/notifier.js:104,162,172 | STATE | rate stamps assume a monotonic clock | clock stepped back -> native notifications batched for ~1 h | fixed | test/notifier.test.js |
+| R12-05 | src/core/live-limits.js:186, extras.js:137,247,261 | STATE | throttle deadlines set while the clock ran ahead never expire | clock stepped back 30 days -> no live limits, prices or status for 30 days; old incident shown | fixed (class: 4 instances) | test/bughunt-r5-core.test.js |
+| R12-06 | bin/kulis.js:69 | ERR | signal handlers registered after the initial scan | quit during indexing -> killed, no history save | fixed | test/cli-vault.test.js |
+| R12-07 | bin/kulis.js:53 | CONTRACT | --demo=false etc. accepted as true | demo mode on '--demo=false' | fixed (refused) | test/cli-vault.test.js |
+| R12-08 | src/core/vault.js:322 | PERF | R11-01 suffix index built per link depth over the whole vault | link farm of 700 depths, 20k notes -> 4 s per build (critical: server freeze) | fixed (bounded by deepest note path) | test/bughunt-r5-core.test.js |
+| R12-09 | src/adapters/omp.js:346 | STATE | R11-10 still counts a copied db twice | db restored from a copy -> omp costs doubled | fixed (rowid + timestamp keys) | test/bughunt-r5-adapters.test.js |
+| R12-10 | src/core/vault.js:266 | CONTRACT | R11-02 regex drops <...> targets holding '<' | renderer shows the link, graph/backlinks miss it | fixed (cached-position scan) | test/bughunt-r5-core.test.js |
+| R12-11 | pricing/pricing.json:244 | CONTRACT | more R1 distill ids priced as full R1 | deepseek-r1-0528-qwen3-8b, ollama :8b overpriced | fixed | test/bughunt-r5-core.test.js |
+| R12-12 | web/views/sessions.js | PERF | "All" filter does not limit children per root | rejected: _sig skip keeps it cheap, unusual trigger |
+| R12-13 | src/core/extras.js | ERR | OpenRouter 429 ignores Retry-After; catalog may exceed 2 MB cap | rejected: own 15 min backoff; size unverified without network |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -116,6 +129,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | regex with a run quantifier next to another over the same chars (quadratic on whitespace runs) | 4 (vault scalar, vault title, md blank run, SPAWN_RE) | test R8-05 timing bounds |
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 
+| wall-clock deadline/stamp trusted after a clock step back | 6 (live-limits, OpenRouter x2, status x2, notifier) | test R12-07, R12-04 |
+
 ## Yield
 | round | units | findings | confirmed | rejected | critical | approx cost |
 |---|---|---|---|---|---|---|
@@ -126,3 +141,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 9 | 5 | 14 | 8 | 4 (+2 deferred) | 0 | 4 reviewers (1 opus, 3 sonnet) |
 | 10 | 6 | 17 | 10 | 2 (+1 partly) | 1 (R10-02 server freeze) | 5 reviewers (2 opus, 3 sonnet) |
 | 11 | 7 | 18 | 11 | 4 (+1 deferred) | 2 (R11-01 freeze, R11-06 data loss) | 5 reviewers (2 opus, 3 sonnet) |
+| 12 | 5 | 15 | 11 | 2 | 1 (R12-08 freeze, regression of R11-01) | 5 reviewers (2 opus, 3 sonnet) |
