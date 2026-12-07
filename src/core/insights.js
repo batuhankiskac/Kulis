@@ -100,7 +100,7 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
 
   // ---------------------------------------------------------------- replay ring
   function evictOld() {
-    const floor = Math.floor((maxTs - DAY_MS) / BUCKET_MS);
+    const floor = Math.floor((Math.min(maxTs, now()) - DAY_MS) / BUCKET_MS);
     for (const [b, m] of ring) {
       if (b < floor) {
         frameCount -= m.size;
@@ -119,7 +119,7 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
 
   /** Inserts/merges one frame; returns the stored frame (or null when too old). Order-independent merge. */
   function addFrame(f) {
-    if (f.ts < maxTs - DAY_MS) return null;
+    if (f.ts < Math.min(maxTs, now()) - DAY_MS) return null; // a skewed-ahead maxTs must not shorten the ring
     const b = Math.floor(f.ts / BUCKET_MS);
     let m = ring.get(b);
     if (!m) ring.set(b, (m = new Map()));
@@ -193,12 +193,14 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     if (ts - base >= STUCK.burnMs && st.calls >= STUCK.minCalls) st.burn = st.burn || { reason: 'burn', since: base };
   }
 
-  function raise(sid, st, info) {
-    if (now() - st.lastTs > ALERT_MAX_AGE_MS) return;
+  /** Returns false when the alert was withheld (old activity): the caller may raise it again later. */
+  function raise(sid, st, info, ts) {
+    if (now() - ts > ALERT_MAX_AGE_MS) return false;
     // The reason is part of the key: a repeat and an error episode can start at the same ts.
     const key = `stuck:${sid}:${info.reason}:${info.since}`;
     const why = info.reason === 'repeat' ? 'repeating the same tool call' : info.reason === 'error' ? 'hitting the same error' : 'burning tokens without edits or new tool calls';
     safeAlert(key, 'Agent may be stuck', `${label(sid)} is ${why}.`);
+    return true;
   }
 
   function current(st) {
@@ -223,17 +225,19 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
       // One alert per pair, file and window, measured from the last alert (a fixed clock bucket would alert twice
       // for a conflict that straddles a bucket boundary).
       let alertAt;
+      // An old (replayed) conflict raises no alert and does not start the alert window either.
+      const fresh = now() - ts <= ALERT_MAX_AGE_MS;
       if (cur) {
         if (ts > cur.lastTs) cur.lastTs = ts;
-        if (ts - cur.alertAt >= CONFLICT_WINDOW_MS) alertAt = cur.alertAt = ts;
+        if (fresh && ts - cur.alertAt >= CONFLICT_WINDOW_MS) alertAt = cur.alertAt = ts;
         pairs.delete(pk); // refresh recency for the MAX_PAIRS cap
         pairs.set(pk, cur);
       } else {
-        alertAt = ts;
-        pairs.set(pk, { a, b, path: file, lastTs: Math.max(ts, e.ts), alertAt: ts });
+        if (fresh) alertAt = ts;
+        pairs.set(pk, { a, b, path: file, lastTs: Math.max(ts, e.ts), alertAt: fresh ? ts : -Infinity });
         if (pairs.size > MAX_PAIRS) pairs.delete(pairs.keys().next().value);
       }
-      if (alertAt !== undefined && now() - ts <= ALERT_MAX_AGE_MS) safeAlert(`conflict:${a}|${b}|${pathTag(file)}:${alertAt}`, 'Edit conflict', `${label(a)} and ${label(b)} both edited ${shorten(file)}`);
+      if (alertAt !== undefined) safeAlert(`conflict:${a}|${b}|${pathTag(file)}:${alertAt}`, 'Edit conflict', `${label(a)} and ${label(b)} both edited ${shorten(file)}`);
       addFrame({ ts, sid, harness, kind: 'conflict', cat: 'conflict', peer: e.sid, path: file });
     }
     // Keep every edit (not just the latest per session): an out-of-order older edit of the other session must still
@@ -392,10 +396,7 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
           st.eps++;
         } else if (ts > st.ep.until) st.ep.until = ts;
         const key = `${cur.reason}:${cur.since}`;
-        if (st.alertedKey !== key) {
-          st.alertedKey = key;
-          raise(sid, st, cur);
-        }
+        if (st.alertedKey !== key && raise(sid, st, cur, ts)) st.alertedKey = key;
       }
     } catch {
       /* observe must never throw into ingest */

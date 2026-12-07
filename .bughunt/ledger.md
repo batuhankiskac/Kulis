@@ -118,6 +118,18 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R12-11 | pricing/pricing.json:244 | CONTRACT | more R1 distill ids priced as full R1 | deepseek-r1-0528-qwen3-8b, ollama :8b overpriced | fixed | test/bughunt-r5-core.test.js |
 | R12-12 | web/views/sessions.js | PERF | "All" filter does not limit children per root | rejected: _sig skip keeps it cheap, unusual trigger |
 | R12-13 | src/core/extras.js | ERR | OpenRouter 429 ignores Retry-After; catalog may exceed 2 MB cap | rejected: own 15 min backoff; size unverified without network |
+| R13-01 | src/core/registry.js:97,255,338 | STATE | adapter/sqlite backoff deadlines trusted after a clock step back | NTP steps back 1 h -> adapter skipped and "degraded" for ~1 h | fixed (horizon 8 x backoff) | test/bughunt-r5-adapters.test.js |
+| R13-02 | src/core/project.js:36 | STATE | lru TTL age negative after a clock step back | branch switch not picked up for the size of the step | fixed (negative age expires) | test/bughunt-r5-adapters.test.js |
+| R13-03 | src/core/claude-auth.js:223,186 | STATE | refresh/write-back backoff trusted after a clock step back | expired token not renewed for step + backoff | fixed (horizon and set-at check) | test/bughunt-r5-core.test.js |
+| R13-04 | web/lib/format.js:12,23,56, web/lib/limits.js:12,111, web/views/limits.js:27 | CONTRACT | display rounding contradicts data | $0.00004 -> "$0.0000"; 99.6% -> "100%"; 0.4% left -> "0% left"; 999.6 -> "1000" | fixed (<$0.0001, <1%, >99%) | test/bughunt-r6-web.test.js |
+| R13-05 | src/core/store.js:375 | STATE | a forked transcript's copied usage replaces the original's record | fork parsed after the original -> original loses its spend to the fork | fixed (first owner keeps an equal-ts copy) | test/bughunt-r5-adapters.test.js |
+| R13-06 | src/adapters/claude.js:393 | CONTRACT | compaction continuation summary read as a user prompt | after /compact -> fake user turn, session flips to running | fixed (isCompactSummary skipped) | test/bughunt-r5-adapters.test.js |
+| R13-07 | src/core/vault.js:279 | PERF | R12-10 reruns the tail regex per start before the same '>' | 500 starts + '>' + 1 MB whitespace -> 640-830 ms per parse | fixed (tail result cached per '>') | test/bughunt-r5-core.test.js |
+| R13-08 | src/core/insights.js:196,236 | STATE | R12-01 age check on session lastTs and key used up while suppressed | loop already running when found never alerts; replayed old episode alerts if session has a new event | fixed (age of the triggering event; key kept only when raised) | test/bughunt-r5-core.test.js |
+| R13-09 | src/core/live-limits.js:188, extras.js:138, claude-auth.js | STATE | R12-05 horizon only catches steps over a day | clock back 20 h -> no live limits for 19 h | fixed (deadline set-at later than now = due) | test/bughunt-r5-core.test.js |
+| R13-10 | src/core/insights.js:97,116 | BND | R12-02 cap still moves maxTs 6 h ahead, shortening the ring | one +20 d event -> last 18-23 h dropped from replay | fixed (ring relative to min(maxTs, now)) | test/bughunt-r5-core.test.js |
+| R13-11 | src/core/registry.js processItem | STATE | adapter fileState survives a tailer reset | rejected: no wrong output shown with same-key replays |
+| R13-12 | src/core/search.js:178 | CONTRACT | double scrub drifts snippet for a 3-char username inside "user" | rejected: contrived |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -125,10 +137,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | text clipped with .slice without a surrogate guard | 2 (search snippet, vault query); notifier, safe.clip, format.js already guard | - |
 | injected-wrapper check on the joined text of several blocks | 3 (droid, claude, codex) | - |
 | unanchored version digits in pricing regexes | 4 (fable/mythos 5-2, opus/sonnet/haiku 5-5) | - |
-| unpriced (null) cost coerced to 0 in a display/aggregate path | 6 (stats windows/by, drawer x2, session detail, menu bar, summary doc) | - |
+| unpriced (null) cost coerced to 0, or a real value rounded to 0/100, in a display path | 10 (fmtUsd, fmtPct, limits used/remaining, stats windows/by, drawer x2, session detail, menu bar, summary doc) | - |
 | regex with a run quantifier next to another over the same chars (quadratic on whitespace runs) | 4 (vault scalar, vault title, md blank run, SPAWN_RE) | test R8-05 timing bounds |
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
-| wall-clock deadline/stamp trusted after a clock step back | 6 (live-limits, OpenRouter x2, status x2, notifier) | test R12-07, R12-04 |
+| wall-clock deadline/stamp trusted after a clock step back | 11 (live-limits, OpenRouter x2, status x2, notifier, registry x2, project lru, claude-auth x2); deadlines now carry set-at | tests R12-07, R12-04, R13-01..03, R13-10 |
 
 ## Yield
 | round | units | findings | confirmed | rejected | critical | approx cost |
@@ -141,3 +153,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 10 | 6 | 17 | 10 | 2 (+1 partly) | 1 (R10-02 server freeze) | 5 reviewers (2 opus, 3 sonnet) |
 | 11 | 7 | 18 | 11 | 4 (+1 deferred) | 2 (R11-01 freeze, R11-06 data loss) | 5 reviewers (2 opus, 3 sonnet) |
 | 12 | 5 | 15 | 11 | 2 | 1 (R12-08 freeze, regression of R11-01) | 5 reviewers (2 opus, 3 sonnet) |
+| 13 | 5 | 20 | 16 | 2 | 0 (R13-07 was a 0.8 s parse, below freeze level) | 5 reviewers (1 opus, 4 sonnet) |

@@ -53,6 +53,7 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
   let catalog = new Map();
   let fetchedAt = null;
   let nextAt = 0;
+  let nextSetAt = 0; // when nextAt was set: later than now means the clock stepped back
   let failures = 0;
   let inflight = null;
   let state = 'idle';
@@ -82,6 +83,7 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
       if (c.fetchedAt >= 0 && c.fetchedAt <= t) {
         fetchedAt = c.fetchedAt;
         nextAt = c.fetchedAt + DAY;
+        nextSetAt = c.fetchedAt;
       }
       state = 'ok';
       partial = catalog.size > 0;
@@ -119,13 +121,15 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
       catalog = parsed;
       fetchedAt = now();
       nextAt = fetchedAt + DAY;
+      nextSetAt = fetchedAt;
       failures = 0;
       state = 'ok';
       partial = false;
       missed = false;
     } catch {
       failures++;
-      nextAt = now() + Math.min(15 * MIN * 2 ** (failures - 1), DAY);
+      nextSetAt = now();
+      nextAt = nextSetAt + Math.min(15 * MIN * 2 ** (failures - 1), DAY);
       state = 'backoff';
     }
   }
@@ -135,7 +139,7 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
       if (inflight) return await inflight;
       const t = now();
       // nextAt is at most a day ahead; further means the clock stepped back since it was set: due now.
-      if (t < nextAt && nextAt - t <= DAY) {
+      if (t < nextAt && nextAt - t <= DAY && !(nextSetAt > t)) {
         // failures > 0 means nextAt is a failure backoff: it must not be bypassed.
         if (!(partial && missed && failures === 0 && (t - lastEarlyAt >= EARLY_REFRESH_MS || lastEarlyAt > t))) return;
         lastEarlyAt = t;

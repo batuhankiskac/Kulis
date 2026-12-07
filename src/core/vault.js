@@ -271,16 +271,19 @@ export function extractLinks(body) {
   const plain = /([^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\)/y;
   let gt = -1;
   let nl = -1;
+  let tailAt = -1; // the '>' position the tail result below belongs to
+  let tailEnd = -1; // end of the matched tail, or -1 when it did not match
   for (let m = re.exec(text); m; m = re.exec(text)) {
     let href = m[2];
     if (m[1]) {
       const pos = re.lastIndex;
       if (gt < pos) { gt = text.indexOf('>', pos); if (gt < 0) gt = Infinity; }
       if (nl < pos) { nl = text.indexOf('\n', pos); if (nl < 0) nl = Infinity; }
-      tail.lastIndex = gt + 1;
-      if (gt < nl && gt - pos >= 1 && gt - pos <= 2000 && tail.test(text)) {
+      // Every start before the same '>' would rerun the tail regex over the same text: remember its result.
+      if (gt !== tailAt && gt < nl) { tailAt = gt; tail.lastIndex = gt + 1; tailEnd = tail.test(text) ? tail.lastIndex : -1; }
+      if (gt < nl && gt - pos >= 1 && gt - pos <= 2000 && tailEnd >= 0) {
         href = text.slice(pos, gt);
-        re.lastIndex = tail.lastIndex;
+        re.lastIndex = tailEnd;
       } else {
         // not an angle target: like the old regex, try the plain form starting at the '<'
         plain.lastIndex = pos - 1;

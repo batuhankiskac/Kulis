@@ -103,7 +103,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
   /** Refresh token fingerprint refused with 400/401; cleared implicitly when the stored token changes. */
   let blockedFp = null;
   /** Exponential backoff for soft refresh failures, scoped to one refresh token. */
-  const back = { fp: null, failures: 0, nextAt: 0 };
+  const back = { fp: null, failures: 0, nextAt: 0, setAt: 0 };
   /** Fingerprint of the access token we obtained last (to report 'refreshed' while it is the stored one). */
   let refreshedFp = null;
   /** A refreshed login that could not be written back: {fields..., storeFp, failures, nextWriteAt}. Memory only. */
@@ -155,7 +155,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
   }
 
   function keepInMemory(nc, storeFp, t, failures, src = nc.src) {
-    mem = { ...nc, storeFp, src, failures, nextWriteAt: t + Math.min(WRITE_RETRY_START_MS * 2 ** Math.max(0, failures - 1), BACKOFF_MAX_MS) };
+    mem = { ...nc, storeFp, src, failures, writeSetAt: t, nextWriteAt: t + Math.min(WRITE_RETRY_START_MS * 2 ** Math.max(0, failures - 1), BACKOFF_MAX_MS) };
     st.tokenState = 'write_failed';
     st.warning = true;
     st.reason = 'write_retry';
@@ -183,7 +183,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
         mem = null;
         st.warning = false;
       } else {
-        if (t >= mem.nextWriteAt || mem.nextWriteAt - t > BACKOFF_MAX_MS) {
+        if (t >= mem.nextWriteAt || mem.nextWriteAt - t > BACKOFF_MAX_MS || mem.writeSetAt > t) {
           if (await writeBack(cur, mem)) {
             const f = { accessToken: mem.accessToken, expiresAt: mem.expiresAt };
             mem = null;
@@ -221,7 +221,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     if (blockedFp && blockedFp === effFp) return gate('invalid_grant', 'refresh_failed');
     if (back.fp !== effFp) { back.fp = effFp; back.failures = 0; back.nextAt = 0; }
     // A deadline further ahead than any backoff (6 h, or a Retry-After up to a day) means the clock stepped back.
-    if (t < back.nextAt && back.nextAt - t <= Math.max(BACKOFF_MAX_MS, 86_400_000)) return gate('backoff', 'refresh_failed');
+    if (t < back.nextAt && back.nextAt - t <= Math.max(BACKOFF_MAX_MS, 86_400_000) && !(back.setAt > t)) return gate('backoff', 'refresh_failed');
     if (typeof store.fitsWrite === 'function' && !store.fitsWrite(cur.source, mergeCredentials(cur.doc, eff), GROWTH_CHARS)) return gate('too_large');
 
     // 2) Re-read right before the POST: the CLI may have refreshed meanwhile.
@@ -260,6 +260,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
       }
       back.failures += 1;
       const ra = isNum(res?.retryAfterS) && res.retryAfterS > 0 ? res.retryAfterS * 1000 : 0;
+      back.setAt = t1;
       back.nextAt = t1 + Math.max(Math.min(BACKOFF_START_MS * 2 ** (back.failures - 1), BACKOFF_MAX_MS), ra);
       if (!mem) st.tokenState = 'refresh_failed';
       st.reason = 'backoff';

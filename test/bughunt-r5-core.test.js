@@ -533,3 +533,51 @@ test('R13-03 claude auth: a refresh backoff set before a clock step back does no
   assert.equal(calls, 2, 'refresh retried');
   assert.equal(r?.token, 'newaccess-BBBBBBBB');
 });
+
+test('R13-07 vault links: many [](< starts before one > followed by a long whitespace run stay linear', async () => {
+  const { extractLinks } = await import('../src/core/vault.js');
+  const t0 = performance.now();
+  extractLinks('[](<'.repeat(500) + '>' + ' '.repeat(1e6) + 'x');
+  extractLinks('[](<'.repeat(500) + '>' + '\n'.repeat(1e6) + 'x');
+  assert.ok(performance.now() - t0 < 300, `${Math.round(performance.now() - t0)} ms`);
+  assert.deepEqual(extractLinks('[a](<x y.md>) [b](<x y.md> "t")').map((l) => l.target), ['x y.md', 'x y.md']);
+});
+
+test('R13-08 insights: a loop already running when found still alerts on live events; an old replayed episode does not', async () => {
+  const { createInsights } = await import('../src/core/insights.js');
+  const NOW = 1_800_000_000_000;
+  let t = NOW;
+  const alerts = [];
+  const ins = createInsights({ now: () => t, alert: (k) => alerts.push(k) });
+  const sig = 'Bash:npm test';
+  for (let m = 40; m >= 0; m -= 2) ins.observe({ sessionId: 's1', harness: 'claude', ts: NOW - m * 60000, type: 'tool', tool: { name: 'Bash', sig } });
+  for (let k = 1; k <= 5; k++) { t = NOW + k * 60000; ins.observe({ sessionId: 's1', harness: 'claude', ts: t, type: 'tool', tool: { name: 'Bash', sig } }); }
+  assert.ok(alerts.some((k) => k.startsWith('stuck:s1:')), JSON.stringify(alerts));
+  alerts.length = 0; t = NOW;
+  ins.observe({ sessionId: 's2', harness: 'claude', ts: NOW, type: 'message', role: 'assistant' });
+  for (let m = 0; m < 6; m++) ins.observe({ sessionId: 's2', harness: 'claude', ts: NOW - 5 * 3600e3 + m * 1000, type: 'tool', tool: { name: 'Bash', sig: 'Bash:ls' } });
+  assert.deepEqual(alerts, []);
+});
+
+test('R13-09 insights: one far-future event does not shorten the 24 h replay ring', async () => {
+  const { createInsights } = await import('../src/core/insights.js');
+  const NOW = 1_800_000_000_000;
+  const ins = createInsights({ now: () => NOW });
+  for (let h = 23; h >= 0; h--) ins.observe({ sessionId: 's' + h, harness: 'claude', ts: NOW - h * 3600e3, type: 'message', role: 'user' });
+  const before = JSON.stringify(ins.replay(NOW - 24 * 3600e3, NOW, 3600e3));
+  ins.observe({ sessionId: 'bad', harness: 'x', ts: NOW + 20 * 86400e3, type: 'message', role: 'user' });
+  assert.ok(JSON.stringify(ins.replay(NOW - 24 * 3600e3, NOW, 3600e3)).includes('"s23"'));
+  assert.ok(before.includes('"s23"'));
+});
+
+test('R13-10 live limits: a clock stepped back by less than a day does not freeze polling', async () => {
+  const { createLiveLimits } = await import('../src/core/live-limits.js');
+  let t = 1_800_000_000_000;
+  let calls = 0;
+  const ll = createLiveLimits({ now: () => t, enabled: { claude: true }, readClaudeToken: async () => ({ token: 'x' }),
+    fetchJson: async () => { calls++; return { ok: true, json: { five_hour: { utilization: 10, resets_at: new Date(t + 3600e3).toISOString() } } }; } });
+  await ll.poll('claude');
+  t -= 20 * 3600e3;
+  for (let m = 0; m < 10; m++) { t += 60000; await ll.poll('claude'); }
+  assert.ok(calls >= 2, `calls ${calls}`);
+});
