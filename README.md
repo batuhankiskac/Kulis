@@ -88,6 +88,10 @@ You just watch, which is half the fun.
   the vault on a canvas (pan, zoom, hover to light up neighbours, click to open, a search box, colours by
   top-level folder) that stays smooth with thousands of notes. It updates live when files change. The vault is
   chosen by configuration only (`--vault <path>` or `vault.json`, see Configuration), never from the browser.
+* **Brain search and note authors.** The Brain search box also searches inside note text: matches are listed with
+  a short highlighted snippet and light up in the graph; clearing the box restores the view. An open note lists the
+  agent sessions that recently edited it (harness, title, when; a click opens the session), and a live write shows
+  the writing agent's harness colour and name on the graph flash. Only edits made through file-edit tools are known.
 * **Setup status.** The Health tab has a Setup section: whether the skills plugin is installed (and its version),
   whether the team workflow link resolves, which optional helper CLIs (`agy`, `omp`, `ffmpeg`) are on `PATH`,
   whether Node meets the `>= 24` requirement and whether a notes vault is connected. Each row is ok, missing or
@@ -257,7 +261,7 @@ which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Ove
   file to forget the history.
 * **The notes vault (Brain).** Only when you configure one (`--vault` or `vault.json`; never in `--demo`). Kulis
   walks that folder read-only and serves Markdown notes and images from it to your own browser on loopback, through
-  four dedicated endpoints. Every path is checked after `realpath` to stay inside the vault; dot-files and
+  six dedicated endpoints. Every path is checked after `realpath` to stay inside the vault; dot-files and
   dot-folders, SVG and any other extension, links leaving the vault, notes over 1 MB, images over 8 MB, and anything
   past 20,000 files or 12 levels are never read. Note text goes nowhere else: it is not sent off the machine, not
   written to `history.json`, not part of notifications, logs, `/api/snapshot` or any event-stream payload (the

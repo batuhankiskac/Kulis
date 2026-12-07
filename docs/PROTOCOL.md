@@ -41,6 +41,8 @@ characters and projects are shown by folder name unless the server runs with `--
 | `GET /api/vault/index` | `{tree, nodes: [{id, t, g, d, m, c}], groups, edges: [[i, j]], truncated, rev}`: folder tree and link graph of the vault (`m` last change, `c` first seen, both ms); **404** without a vault |
 | `GET /api/vault/note?path=<rel>` | `{path, title, frontmatter, body, links, backlinks}` for one note; **400** for a bad path, **404** unknown or filtered, **413** over 1 MB |
 | `GET /api/vault/file?path=<rel>` | Raw bytes of one vault image with a fixed image content type; same status codes |
+| `GET /api/vault/search?q=<text>&limit=<n>` | `{q, results: [{id, t, snippet, ranges, n, inTitle}], total, truncated, partial, rev}`: content search over note titles, paths and body text (see Vault); **404** without a vault |
+| `GET /api/vault/sessions?path=<rel>` | `{path, sessions: [{id, harness, title, project, ts, n}]}`: agent sessions that recently edited this note, newest first (see Vault); same path rules and status codes as `/api/vault/note` |
 | `GET /api/events` | Server-Sent Events stream, described below |
 
 ### Session
@@ -302,6 +304,23 @@ Read-only access to one configured Markdown notes vault (`--vault` or `vault.jso
 * `/api/vault/note`: `frontmatter` holds clipped scalar values only; `body` is the whole note text; `links` and
   `backlinks` are relative paths. With `"hidePrivate": true`, private notes are absent everywhere and answer 404;
   `hidden` in `/api/vault` is only a count.
+* `/api/vault/search`: `q` is clipped to 200 characters and split on whitespace (at most 8 terms, case-insensitive,
+  Unicode NFC; Turkish `İ` matches `i`); a note matches when every term occurs in its title, path or body (frontmatter
+  is not searched). Fewer than 2 characters return no results. `limit` is 1 to 100 (default 50); `total` counts all
+  matching notes and `truncated` says more exist. Ranking: more terms in the title or path, then more body
+  occurrences (`n`, capped at 99), then the newest note. `snippet` is about 160 characters of plain text around the
+  first body hit (whitespace collapsed, `…` marks cuts) and `ranges` are `[start, end)` indexes of the terms inside
+  that snippet; clients must render it as text (the Brain view builds text nodes and `<mark>` elements). The server
+  keeps note bodies in memory for this (256 K characters per note, 24 M in total); `partial` counts notes whose body
+  is not searchable (too large or over that budget), which still match by title and path. Private notes are excluded
+  under `hidePrivate`.
+* `/api/vault/sessions`: joins the note to the per-path edit list the insights module keeps from `tool.files`
+  (Edit/Write/apply_patch style tools; at most 8 edits per path, 5000 paths). The server compares absolute spellings
+  of the note (configured root, its `realpath`, NFC and NFD) internally; no absolute path is ever returned. Rows are
+  per session (`n` edits, `ts` the latest), at most 10, and go through the `out()` redactor like every session field
+  (`project` is a base name). Files written by shell commands are not seen, so the list may be empty. The Brain view
+  also asks this endpoint for a write of up to 3 notes announced by the `vault` event, to colour the flash with the
+  writing agent's harness.
 * `rev` increases whenever the vault changed; the SSE `vault` event announces it.
 
 ### Pipeline progress (`progress`, additive and optional on `Session`)

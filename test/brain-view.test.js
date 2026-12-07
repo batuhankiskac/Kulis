@@ -125,7 +125,7 @@ function makeNote(rel) {
   return { path: rel, rel, title, body, text: body, content: body, markdown: body, frontmatter: {}, tags: [], links: [], backlinks: ['Home.md'] };
 }
 
-function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vault', hidePrivate: false }, index = makeIndex(), storage = null, note = makeNote } = {}) {
+function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vault', hidePrivate: false }, index = makeIndex(), storage = null, note = makeNote, api = null, onSession } = {}) {
   const saved = {};
   for (const k of ['document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver', 'devicePixelRatio']) saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
   const doc = makeDoc();
@@ -144,11 +144,12 @@ function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vaul
     if (url === '/api/vault') return state.vault;
     if (url === '/api/vault/index') return state.index;
     if (url.startsWith('/api/vault/note?path=')) return note(decodeURIComponent(url.slice('/api/vault/note?path='.length)));
+    if (api) { const r = await api(url); if (r !== undefined) return r; }
     throw new Error('unexpected url ' + url);
   };
   const navs = [];
   const root = doc.createElement('section'); root.setAttribute('id', 'view-brain'); root.className = 'view'; root.hidden = true;
-  const view = createBrainView(root, { fetchJson, navigate: (h) => navs.push(h), storage });
+  const view = createBrainView(root, { fetchJson, navigate: (h) => navs.push(h), storage, onSession });
   const restore = () => { for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } };
   return { root, view, calls, navs, state, restore, doc };
 }
@@ -396,4 +397,108 @@ test('the page routes vault frames from the unnamed SSE stream (the server never
   assert.doesNotMatch(server, /['"`]event: /, 'frames carry their type in the JSON body');
   assert.match(app, /case 'vault':\s*views\.brain\.onVaultEvent\(d\)/);
   assert.doesNotMatch(app, /addEventListener\('vault'/);
+});
+
+// ---- content search and "edited by agents"
+const typeQuery = async (s, q) => {
+  const input = byTag(s.root, 'input').find((i) => attr(i, 'type') === 'search');
+  input.value = q;
+  input.dispatch('input', { target: input });
+  await new Promise((r) => setTimeout(r, 400)); await flush();
+};
+
+test('content search lists text matches with escaped, highlighted snippets; clearing restores the tree', async () => {
+  const searches = [];
+  const api = (url) => {
+    if (url.startsWith('/api/vault/search?')) {
+      searches.push(url);
+      const snippet = 'before <script>alert(1)</script> NEEDLE after';
+      return { q: 'needle', total: 2, truncated: false, partial: 0, results: [
+        { id: 'Çalışma/Deep note.md', t: 'Deep note', snippet, ranges: [[33, 39], [-5, 2], [999, 1000]], n: 1 },
+        { id: 'Projects/Zulu note.md', t: 'Zulu note', snippet: 'zulu NEEDLE', ranges: [[5, 11]], n: 1 },
+      ] };
+    }
+    return undefined;
+  };
+  const s = setup({ api });
+  try {
+    await s.view.show(); await flush();
+    await typeQuery(s, 'needle');
+    assert.equal(searches.length, 1, 'one debounced request');
+    assert.match(searches[0], /q=needle&limit=50$/);
+    const hits = byClass(s.root, 'brain-hit');
+    assert.equal(hits.length, 2);
+    assert.equal(attr(hits[0], 'href'), '#brain/' + encodeURIComponent('Çalışma/Deep note.md'));
+    assert.equal(byTag(s.root, 'script').length, 0, 'snippet markup stays text');
+    assert.match(s.root.textContent, /<script>alert\(1\)<\/script>/);
+    const marks = byTag(hits[0], 'mark');
+    assert.deepEqual(marks.map((m) => m.textContent), ['be', 'NEEDLE'], 'bad ranges are clamped or dropped');
+    assert.match(s.root.textContent, /In note text: 2/);
+    hits[1].dispatch('click');
+    assert.equal(s.navs.at(-1), '#brain/' + encodeURIComponent('Projects/Zulu note.md'));
+    await typeQuery(s, '');
+    assert.equal(byClass(s.root, 'brain-hit').length, 0);
+    assert.doesNotMatch(s.root.textContent, /In note text/);
+    for (const f of FOLDERS) assert.ok(s.root.textContent.includes(f), 'tree is back: ' + f);
+    await typeQuery(s, 'n');
+    assert.equal(searches.length, 1, 'one-character queries do not hit the server');
+  } finally { s.restore(); }
+});
+
+test('a stale content-search answer is dropped when the query changed meanwhile', async () => {
+  let release;
+  const api = (url) => {
+    if (url.includes('q=first')) return new Promise((r) => { release = () => r({ q: 'first', total: 1, results: [{ id: 'Home.md', t: 'x', snippet: 'STALE-SNIPPET', ranges: [] }] }); });
+    if (url.includes('q=second')) return { q: 'second', total: 0, results: [] };
+    return undefined;
+  };
+  const s = setup({ api });
+  try {
+    await s.view.show(); await flush();
+    await typeQuery(s, 'first');
+    await typeQuery(s, 'second');
+    release(); await flush();
+    assert.doesNotMatch(s.root.textContent, /STALE-SNIPPET/);
+  } finally { s.restore(); }
+});
+
+test('an open note lists the sessions that edited it; a click opens that session', async () => {
+  const opened = [];
+  const api = (url) => {
+    if (url.startsWith('/api/vault/sessions?path=')) {
+      return { path: 'Projects/Alpha note.md', sessions: [
+        { id: 'sess-1', harness: 'claude', title: 'Refactor <b>notes</b>', ts: Date.now() - 120000, n: 2 },
+        { id: 'sess-2', harness: 'codex', title: null, project: 'kulis', ts: Date.now() - 3600000, n: 1 },
+      ] };
+    }
+    return undefined;
+  };
+  const s = setup({ api, onSession: (id) => opened.push(id) });
+  try {
+    await s.view.show('Projects/Alpha note.md'); await flush();
+    assert.ok(s.calls.includes('/api/vault/sessions?path=' + encodeURIComponent('Projects/Alpha note.md')));
+    assert.match(s.root.textContent, /Edited by agents \(2\)/);
+    assert.match(s.root.textContent, /Refactor <b>notes<\/b>/);
+    assert.equal(byTag(s.root, 'b').filter((b) => b.textContent === 'notes').length, 0, 'titles are text');
+    const rows = byClass(s.root, 'brain-writer');
+    assert.equal(rows.length, 2);
+    assert.match(rows[1].textContent, /kulis/);
+    rows[0].dispatch('click');
+    assert.deepEqual(opened, ['sess-1']);
+  } finally { s.restore(); }
+});
+
+test('without a sessions answer the note still renders and shows no writers section', async () => {
+  const s = setup();
+  try {
+    await s.view.show('Projects/Alpha note.md'); await flush();
+    assert.match(s.root.textContent, /UNIQUE-BODY-MARKER/);
+    assert.doesNotMatch(s.root.textContent, /Edited by agents/);
+  } finally { s.restore(); }
+});
+
+test('the page wires the Brain view to the session drawer', async () => {
+  const { readFileSync } = await import('node:fs');
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  assert.match(app, /brain: createBrainView\(.*onSession: select/);
 });

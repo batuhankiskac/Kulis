@@ -330,3 +330,29 @@ test('renderer: hiding a folder or cutting the timeline removes those notes from
   assert.equal(createGraph(env().canvas, { nodes: [{ id: 'x' }], edges: [] }).timeRange(), null);
   g.destroy();
 });
+
+test('renderer: setFilter also lights up content-search ids, and a tagged flash draws the writer label in its colour', () => {
+  const e = env();
+  const g = createGraph(e.canvas, { ...G(['a', 'b', 'c'], [[0, 1]]), reducedMotion: false, raf: e.raf });
+  e.frames();
+  const states = (fn) => { e.log.length = 0; fn(); e.frames(); return e.log.filter(([k]) => k === 'globalAlpha').map(([, v]) => v).join(','); };
+  const plain = states(() => g.setFilter(''));
+  const byIds = states(() => g.setFilter('', new Set(['b'])));
+  assert.notEqual(byIds, plain, 'ids dim the other notes');
+  assert.equal(states(() => g.setFilter('', new Set())), plain, 'an empty id set is no filter');
+  const texts = [];
+  const real = e.ctx.fillText;
+  e.ctx.fillText = (t) => texts.push(t);
+  e.log.length = 0;
+  assert.equal(g.pulse(['a'], new Map([['a', { color: '#123456', label: 'Claude' }]])), 1);
+  e.frames(3);
+  assert.ok(texts.includes('Claude'), 'writer label drawn');
+  assert.ok(e.log.some(([k, v]) => k === 'strokeStyle' && v === '#123456'), 'ring in the writer colour');
+  e.frames();
+  texts.length = 0;
+  g.pulse(['a']);
+  e.frames(3);
+  assert.ok(!texts.includes('Claude'), 'an untagged flash drops the old label');
+  e.ctx.fillText = real;
+  g.destroy();
+});

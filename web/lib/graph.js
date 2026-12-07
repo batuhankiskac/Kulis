@@ -4,7 +4,7 @@
 // fade or a flash is running (both end by themselves), otherwise a single frame per interaction. With `ambient: true` the settled graph keeps floating gently, but only
 // while the canvas is on screen and the page is visible. Under prefers-reduced-motion the layout settles
 // synchronously, is drawn once and never floats. Only titles/ids already fetched from the vault index
-// are drawn; nothing leaves the page.
+// (plus the short writer label a caller passes to pulse(), e.g. an agent harness name) are drawn; nothing leaves the page.
 // Side effects: canvas drawing and listeners on the given canvas only.
 
 const PALETTE = ['#f08a5d', '#7aa2ff', '#4fe3b0', '#ffd166', '#c58bff', '#ff6b7d', '#5fd1e0', '#b5e86a', '#ff9fd0', '#e0b27a', '#8fa0ff', '#9aa3b2'];
@@ -247,6 +247,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   let hover = -1;
   let fade = 0, fadeFocus = -1; // 0..1 strength of the neighbourhood highlight, and the node it is for
   const pulses = new Map();     // node index -> frames since it started flashing
+  const pulseTags = new Map();  // node index -> {color, label} of the writer, while that node flashes
   let forces = { ...FORCES };
   let floatAmt = 1;
   let view = { k: 1, tx: 0, ty: 0 };
@@ -304,7 +305,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     else if (fade < target) fade = Math.min(1, fade + 0.14);
     else if (fade > target) fade = Math.max(0, fade - 0.1);
     if (fade === 0) fadeFocus = -1;
-    for (const [i, t] of pulses) { if (t + 1 >= PULSE_FRAMES) pulses.delete(i); else pulses.set(i, t + 1); }
+    for (const [i, t] of pulses) { if (t + 1 >= PULSE_FRAMES) { pulses.delete(i); pulseTags.delete(i); } else pulses.set(i, t + 1); }
     return fade !== target || pulses.size > 0;
   }
 
@@ -378,7 +379,8 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
       for (const [i, f] of pulses) {
         if (i >= n || !shown(i)) continue;
         const t = f / PULSE_FRAMES, X = sx(i), Y = sy(i), r = rad(i);
-        const col = groupColor((data.nodes[i]?.g ?? 0) | 0);
+        const tag = pulseTags.get(i);
+        const col = tag ? tag.color : groupColor((data.nodes[i]?.g ?? 0) | 0);
         ctx.globalAlpha = 0.75 * (1 - t);
         ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(X, Y, r + 2, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = col; ctx.lineWidth = 2;
@@ -386,6 +388,12 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
           const u = still ? 0.2 : (t * 2.2 + lag) % 1;
           ctx.globalAlpha = (1 - u) * (1 - t) * 0.9;
           ctx.beginPath(); ctx.arc(X, Y, r + 4 + u * 30, 0, Math.PI * 2); ctx.stroke();
+        }
+        if (tag?.label) {
+          // Name of the agent that wrote the note, above the node, fading with the flash.
+          ctx.globalAlpha = Math.min(1, 1.6 * (1 - t));
+          ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+          ctx.fillStyle = col; ctx.fillText(tag.label, X, Y - r - 6);
         }
       }
     }
@@ -436,7 +444,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   }
   function request() {
     if (destroyed || scheduled) return;
-    if (!raf) { advance(true); pulses.clear(); draw(); return; }
+    if (!raf) { advance(true); pulses.clear(); pulseTags.clear(); draw(); return; }
     scheduled = true; raf(frame);
   }
   const invalidate = () => { dirty = true; request(); };
@@ -502,7 +510,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     order = Array.from({ length: n }, (_, i) => i).sort((a, b) => layout.degree[b] - layout.degree[a] || a - b);
     match = null; visible = null; hover = -1; drag = null; off = null;
     hl = keepHl != null ? (idIndex.get(keepHl) ?? -1) : -1;
-    fade = 0; fadeFocus = -1; pulses.clear();
+    fade = 0; fadeFocus = -1; pulses.clear(); pulseTags.clear();
     applyOff(false);
     ph = new Float32Array(n * 3);
     const pr = rng(n + 11);
@@ -516,10 +524,12 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     invalidate();
   }
 
-  function setFilter(q) {
+  /** Dims every node that does not match: a title/path substring `q`, or (content search) an id in `ids`. */
+  function setFilter(q, ids) {
     const s = nfc(q).trim();
-    if (!s) match = null;
-    else { match = new Uint8Array(layout.n); data.nodes.forEach((nd, i) => { if (nfc(nd.t).includes(s) || nfc(nd.id).includes(s)) match[i] = 1; }); }
+    const extra = ids && typeof ids.has === 'function' && ids.size ? ids : null;
+    if (!s && !extra) match = null;
+    else { match = new Uint8Array(layout.n); data.nodes.forEach((nd, i) => { if ((s && (nfc(nd.t).includes(s) || nfc(nd.id).includes(s))) || extra?.has(nd.id)) match[i] = 1; }); }
     invalidate();
   }
   function setHighlight(id) { hl = id == null ? -1 : (idIndex.get(id) ?? -1); invalidate(); }
@@ -542,13 +552,17 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     hl = i;
     invalidate();
   }
-  /** Flashes the given notes (ids); used when the vault reports that they were just written. */
-  function pulse(ids) {
+  /** Flashes the given notes (ids); used when the vault reports that they were just written.
+   *  `tags` (optional Map id -> {color, label}) colours the ring and names the writer (e.g. the agent harness). */
+  function pulse(ids, tags) {
     let k = 0;
     for (const id of ids ?? []) {
       const i = idIndex.get(id);
       if (i === undefined || !shown(i)) continue;
       pulses.set(i, 0);
+      const tg = tags?.get?.(id);
+      if (tg && typeof tg.color === 'string') pulseTags.set(i, { color: tg.color, label: String(tg.label ?? '').slice(0, 40) });
+      else pulseTags.delete(i);
       if (++k >= PULSE_MAX) break;
     }
     if (k) invalidate();

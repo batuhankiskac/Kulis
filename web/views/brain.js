@@ -1,11 +1,18 @@
 // views/brain.js - read-only notes browser: folder tree, rendered note, link graph.
-// Invariants: every child is built with createElement/textContent (note text is never HTML); all data
-// comes from the local /api/vault endpoints; no note text is kept outside this page; no writes to the vault.
+// Invariants: every child is built with createElement/textContent (note text is never HTML; content-search
+// snippets become text nodes plus <mark> elements, never markup strings); all data comes from the local /api/vault
+// endpoints; no note text is kept outside this page; no writes to the vault.
+// The search box filters titles at once and, debounced, asks /api/vault/search for note text (stale answers
+// are dropped by a generation counter); hits light up in the graph and clearing the box restores the view.
+// An open note lists the agent sessions that edited it (/api/vault/sessions); a click calls onSession(id).
+// A live write of at most WRITER_MAX notes asks the same endpoint and tags the flash with the writer's harness.
 // Side effects: fetches through the injected fetchJson; navigation goes through the injected navigate();
 // two document-level pointer listeners (pane splitter) that live as long as the page;
 // graph view preferences (hidden folders, force sliders, pane split) are kept in localStorage.
 import { parse, render } from '../lib/md.js';
 import { createGraph, groupColor, FORCES } from '../lib/graph.js';
+import { cleanRanges } from '../lib/search.js';
+import { hColor, hLabel, fmtAgo } from '../lib/format.js';
 
 const PAGE = 200;
 const PREFS_KEY = 'kulis.brain.graph';
@@ -16,6 +23,8 @@ const SLIDERS = [
   { key: 'float', label: 'Float', min: 0, max: 3, step: 0.1, def: 1 },
 ];
 const PLAY_MS = 14000, TICK_MS = 50;
+const SEARCH_MS = 250, SEARCH_LIMIT = 50, QUERY_MAX = 200;
+const WRITER_MAX = 3, WRITER_FRESH_MS = 10 * 60000;
 function defaultStorage() { try { return globalThis.localStorage ?? null; } catch { return null; } }
 function readPrefs(storage) {
   try {
@@ -34,7 +43,23 @@ const REASONS = {
   too_large: 'The vault.json file is too large.',
 };
 
-export function createBrainView(root, { fetchJson, navigate = () => {}, storage = defaultStorage() } = {}) {
+/** Text nodes and <mark> elements for a plain-text snippet; ranges are cleaned (bad ones dropped) first. */
+export function snippetNodes(doc, snippet, ranges) {
+  const text = String(snippet ?? '');
+  const out = [];
+  let at = 0;
+  for (const [a, b] of cleanRanges(ranges, text.length)) {
+    if (a > at) out.push(doc.createTextNode(text.slice(at, a)));
+    const m = doc.createElement('mark');
+    m.textContent = text.slice(a, b);
+    out.push(m);
+    at = b;
+  }
+  if (at < text.length) out.push(doc.createTextNode(text.slice(at)));
+  return out;
+}
+
+export function createBrainView(root, { fetchJson, navigate = () => {}, onSession = () => {}, storage = defaultStorage() } = {}) {
   const doc = root.ownerDocument ?? document;
   const el = (tag, cls, text) => {
     const e = doc.createElement(tag);
@@ -45,6 +70,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, storage 
 
   let status = null, index = null, seenRev = -1, token = 0, current = null, visible = false;
   let graph = null, loading = null, localOn = false, filter = '', filterTimer = null;
+  let textHits = null, searchTimer = null, searchGen = 0;
   let aliasTo = new Map(), titles = new Map(), byPath = new Map(), byBase = new Map(), imgByBase = new Map(), imgPaths = new Set();
   const prefs = readPrefs(storage);
   const groupsOff = new Set(Array.isArray(prefs.off) ? prefs.off.filter((x) => typeof x === 'string').slice(0, 200) : []);
@@ -65,8 +91,8 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, storage 
   notice.hidden = true;
   const filterIn = el('input', 'brain-filter');
   filterIn.setAttribute('type', 'search');
-  filterIn.setAttribute('placeholder', 'Filter notes');
-  filterIn.setAttribute('aria-label', 'Filter notes');
+  filterIn.setAttribute('placeholder', 'Search notes');
+  filterIn.setAttribute('aria-label', 'Search note titles and text');
   const treeEl = el('div', 'brain-tree');
   treeEl.setAttribute('role', 'tree');
   side.append(filterIn, meta, notice, treeEl);
@@ -202,7 +228,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, storage 
     if (q) {
       const hits = (index.nodes ?? []).filter((nd) => nfc(nd.t).includes(q) || nfc(nd.id).includes(q));
       const limit = shown.get('?filter') ?? PAGE;
-      treeEl.append(el('div', 'sub brain-count', `${hits.length} match${hits.length === 1 ? '' : 'es'}`));
+      treeEl.append(el('div', 'sub brain-count', `${hits.length} title match${hits.length === 1 ? '' : 'es'}`));
       for (const nd of hits.slice(0, limit)) treeEl.append(noteRow(nd.id));
       if (hits.length > limit) {
         const more = el('button', 'brain-more', `Show ${Math.min(PAGE, hits.length - limit)} more`);
@@ -210,10 +236,43 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, storage 
         more.addEventListener('click', () => { shown.set('?filter', limit + PAGE); renderTree(); });
         treeEl.append(more);
       }
+      renderTextHits(new Set(hits.map((nd) => nd.id)));
       return;
     }
     treeEl.append(folderBody(index.tree));
   }
+  // Content-search results (notes whose text matches; title matches are already listed above them).
+  function renderTextHits(inTitles) {
+    const d = textHits;
+    if (!d || d.q !== filter.trim()) return;
+    const rows = (d.results ?? []).filter((r) => r && typeof r.id === 'string' && !inTitles.has(r.id));
+    const box = el('div', 'brain-hits');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Matches in note text');
+    const extra = Math.max(0, (Number(d.total) || 0) - (d.results?.length ?? 0));
+    box.append(el('div', 'sub brain-count', rows.length ? `In note text: ${rows.length}${extra ? ` (+${extra} more, refine the search)` : ''}` : 'No other matches in note text.'));
+    for (const r of rows) {
+      const a = link(r.id, titles.get(r.id) ?? r.t ?? r.id.split('/').pop(), 'brain-hit' + (r.id === current ? ' on' : ''));
+      a.setAttribute('title', r.id);
+      a.replaceChildren(el('span', 'brain-hit-t', titles.get(r.id) ?? r.t ?? r.id));
+      if (r.snippet) { const sn = el('span', 'brain-hit-s sub'); sn.append(...snippetNodes(doc, r.snippet, r.ranges)); a.append(sn); }
+      box.append(a);
+    }
+    if (d.partial > 0) box.append(el('div', 'sub brain-count', `${d.partial} note${d.partial === 1 ? ' is' : 's are'} too large to search by text.`));
+    treeEl.append(box);
+  }
+  const graphFilter = () => graph?.setFilter(filter, textHits && textHits.q === filter.trim() ? new Set((textHits.results ?? []).map((r) => r?.id)) : null);
+  async function runTextSearch() {
+    const q = filter.trim().slice(0, QUERY_MAX);
+    const my = ++searchGen;
+    if (q.length < 2 || !status?.connected) { if (textHits) { textHits = null; renderTree(); graphFilter(); } return; }
+    let d;
+    try { d = await fetchJson(`/api/vault/search?q=${enc(q)}&limit=${SEARCH_LIMIT}`); } catch { d = null; }
+    if (my !== searchGen || q !== filter.trim().slice(0, QUERY_MAX)) return;
+    textHits = d && Array.isArray(d.results) ? { ...d, q: filter.trim() } : null;
+    renderTree(); graphFilter();
+  }
+
   function openAncestors(rel) {
     const parts = rel.split('/'); parts.pop();
     let p = '';
@@ -231,6 +290,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, storage 
     renderTree();
     graph?.setHighlight(rel);
     if (localOn) graph?.local(rel);
+    const writersP = Promise.resolve().then(() => fetchJson('/api/vault/sessions?path=' + enc(rel))).catch(() => null);
     let note;
     try { note = await fetchJson('/api/vault/note?path=' + enc(rel)); } catch { note = null; }
     if (my !== token) return;
@@ -263,6 +323,29 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, storage 
     for (const b of back.slice(0, 100)) bl.append(link(b, titles.get(b) ?? b, 'brain-item'));
     mainEl.append(bl);
     if (mainEl.scrollTop) mainEl.scrollTop = 0;
+    const w = await writersP;
+    if (my !== token || !w || !Array.isArray(w.sessions)) return;
+    mainEl.append(writersSection(w.sessions));
+  }
+  // "Which agent session wrote this note": newest first; a click opens that session's drawer.
+  function writersSection(list) {
+    const sec = el('section', 'brain-writers');
+    const rows = list.filter((r) => r && typeof r.id === 'string' && r.id).slice(0, 10);
+    sec.append(el('h3', '', `Edited by agents (${rows.length})`));
+    if (!rows.length) sec.append(el('div', 'sub', 'No recent agent session edited this note.'));
+    const now = Date.now();
+    for (const r of rows) {
+      const b = el('button', 'brain-writer');
+      b.setAttribute('type', 'button');
+      b.setAttribute('title', 'Open this session');
+      const dot = el('span', 'brain-wdot');
+      dot.style.background = hColor(r.harness);
+      b.append(dot, el('b', '', hLabel(r.harness)), el('span', 'brain-wtitle', r.title || r.project || r.id.slice(0, 8)),
+        el('span', 'sub', Number.isFinite(r.ts) ? fmtAgo(r.ts, now) : ''));
+      b.addEventListener('click', () => { try { onSession(r.id); } catch { /* the drawer is optional */ } });
+      sec.append(b);
+    }
+    return sec;
   }
 
   // ---- loading
@@ -320,10 +403,23 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, storage 
     // Notes written since the last index flash in the graph (a bulk change is not worth a firework).
     if (before) {
       const changed = (ix.nodes ?? []).filter((nd) => Number.isFinite(nd.m) && before.get(nd.id) !== nd.m).map((nd) => nd.id);
-      if (changed.length && changed.length <= 40) graph.pulse(changed);
+      if (changed.length && changed.length <= 40) pulseWithWriters(changed);
     }
-    if (filter) graph.setFilter(filter);
+    if (filter) graphFilter();
     if (current) { graph.setHighlight(current); if (localOn) graph.local(current); }
+  }
+  // A small burst of writes asks who wrote each note; the flash then carries that agent's colour and name.
+  async function pulseWithWriters(ids) {
+    if (ids.length > WRITER_MAX) { graph?.pulse(ids); return; }
+    const tags = new Map();
+    const now = Date.now();
+    await Promise.all(ids.map(async (id) => {
+      let w = null;
+      try { w = await fetchJson('/api/vault/sessions?path=' + enc(id)); } catch { w = null; }
+      const top = Array.isArray(w?.sessions) ? w.sessions[0] : null;
+      if (top && Number.isFinite(top.ts) && now - top.ts <= WRITER_FRESH_MS) tags.set(id, { color: hColor(top.harness), label: hLabel(top.harness) });
+    }));
+    graph?.pulse(ids, tags);
   }
   let reloadPending = false;
   // A vault event during an in-flight load is coalesced into one more load after it finishes (never parallel loads).
@@ -342,7 +438,9 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, storage 
 
   filterIn.addEventListener('input', () => {
     clearTimeout(filterTimer);
-    filterTimer = setTimeout(() => { filter = filterIn.value; shown.delete('?filter'); renderTree(); graph?.setFilter(filter); }, 120);
+    filterTimer = setTimeout(() => { filter = filterIn.value; shown.delete('?filter'); renderTree(); graphFilter(); }, 120);
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { filter = filterIn.value; runTextSearch(); }, SEARCH_MS);
   });
   // ---- graph controls: folder legend, force sliders, timeline, pane split
   function renderLegend() {
@@ -495,7 +593,11 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, storage 
       if (!Number.isFinite(rev) || rev <= seenRev) return;
       seenRev = rev;
       if (!status?.connected) { if (visible) refresh(); return; }
-      refresh().then(() => { if (current && index) return showNote(current); return null; });
+      refresh().then(() => {
+        if (filter.trim().length >= 2) runTextSearch();
+        if (current && index) return showNote(current);
+        return null;
+      });
     },
   };
 }

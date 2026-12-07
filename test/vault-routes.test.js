@@ -39,10 +39,10 @@ function assertCommon(r) {
 }
 const h = (r, k) => r.headers[k] ?? r.headers[k.toLowerCase()];
 
-test('AC6: routes object exposes exactly the four endpoints', () => {
+test('AC6: routes object exposes exactly the six endpoints', () => {
   const t = mk(files());
   const routes = vaultRoutes(createVault({ root: t.root }));
-  assert.deepEqual(Object.keys(routes).sort(), ['/api/vault', '/api/vault/file', '/api/vault/index', '/api/vault/note']);
+  assert.deepEqual(Object.keys(routes).sort(), ['/api/vault', '/api/vault/file', '/api/vault/index', '/api/vault/note', '/api/vault/search', '/api/vault/sessions']);
   t.done();
 });
 

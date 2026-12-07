@@ -14,12 +14,18 @@
  *  - Default: every note is visible. With hidePrivate (a courtesy filter for screen sharing, not a
  *    security boundary) notes marked private in frontmatter are excluded everywhere and read as not_found.
  *  - Note text is never logged and never leaves this module except through the vault routes.
+ *  - Content search (search()) runs over the cached body text of VISIBLE notes only (vault-search.js does the
+ *    matching). Bodies are cached with the parse, clipped per note and under a total character budget
+ *    (SEARCH_NOTE_CHARS, SEARCH_BUDGET_CHARS); `partial` reports notes whose body is not searchable.
+ *  - locate(rel) returns absolute path spellings of a visible note for server-side lookups only (the
+ *    "which session wrote this" join); they never go into a response.
  * Link resolution (Obsidian-style): exact root-relative path (with or without .md); else a case-insensitive
  * NFC basename match (ties: shortest path, then alphabetical); else a frontmatter alias; else unresolved
  * and dropped. Graph edges are directed (source -> target) and de-duplicated per direction; forward links and backlinks stay directed.
  */
 import { readFile, readdir, stat, lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { foldText, searchNotes } from './vault-search.js';
 
 export const realFsSubset = { readFile, readdir, stat, lstat, realpath };
 
@@ -30,6 +36,10 @@ export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const WALK_CONCURRENCY = 8;
 const PARSE_CONCURRENCY = 16;
 const ROOT_GROUP = '(root)';
+// Content search keeps each note's body (and its folded copy) in memory: per note at most SEARCH_NOTE_CHARS,
+// in total at most SEARCH_BUDGET_CHARS; notes beyond the budget stay searchable by title and path only.
+export const SEARCH_NOTE_CHARS = 256 * 1024;
+export const SEARCH_BUDGET_CHARS = 24 * 1024 * 1024;
 
 export class VaultError extends Error {
   /** @param {'bad_path'|'not_found'|'too_large'} code */
@@ -369,6 +379,13 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
   let building = null;
   let dirty = true;
   let truncated = false;
+  let textChars = 0; // body characters held for content search (counted twice: original + folded)
+
+  function dropParsed(rel) {
+    const e = parsed.get(rel);
+    if (e && typeof e.text === 'string') textChars -= e.text.length * 2;
+    parsed.delete(rel);
+  }
 
   async function realRoot() {
     if (rootReal === null) rootReal = await fs.realpath(root);
@@ -490,7 +507,8 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     }
     const cached = parsed.get(rel);
     if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.abs === f.abs) return cached;
-    const entry = { abs: f.abs, size: st.size, mtimeMs: st.mtimeMs, birthMs: st.birthtimeMs, title: stripNoteExt(baseOf(rel)), links: [], aliases: [], private: true }; // fail closed until privacy is determined
+    if (cached) dropParsed(rel);
+    const entry = { abs: f.abs, size: st.size, mtimeMs: st.mtimeMs, birthMs: st.birthtimeMs, title: stripNoteExt(baseOf(rel)), links: [], aliases: [], private: true, text: null, fold: null }; // fail closed until privacy is determined
     if (st.size <= MAX_NOTE_BYTES) {
       try {
         const info = await safeResolve(rel);
@@ -500,6 +518,12 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         entry.aliases = data ? [...asList(data.aliases), ...asList(data.alias)].slice(0, 20) : [];
         entry.private = bad === true || isPrivate(data);
         entry.links = extractLinks(rest);
+        const body = clip(rest.normalize('NFC'), SEARCH_NOTE_CHARS);
+        if (textChars + body.length * 2 <= SEARCH_BUDGET_CHARS) {
+          entry.text = body;
+          entry.fold = foldText(body);
+          textChars += body.length * 2;
+        }
       } catch {
         /* unreadable or escaping note: keep a bare entry */
       }
@@ -512,7 +536,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     const { found, trunc } = await walk();
     files = new Map([...found].map(([rel, f]) => [rel, { ...f }]));
     const noteRels = [...found].filter(([, f]) => f.kind === 'note').map(([rel]) => rel).sort(cmpPath);
-    for (const rel of [...parsed.keys()]) if (!found.has(rel)) parsed.delete(rel);
+    for (const rel of [...parsed.keys()]) if (!found.has(rel)) dropParsed(rel);
     await pool(noteRels, PARSE_CONCURRENCY, async (rel) => {
       await parseNote(rel, found.get(rel));
     });
@@ -527,6 +551,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     const images = [...found].filter(([, f]) => f.kind === 'image').map(([rel]) => rel).sort(cmpPath);
     const catalog = buildCatalog([...visible.map((rel) => ({ rel, aliases: parsed.get(rel).aliases })), ...images]);
     const sorted = [...visible].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const visibleSet = new Set(sorted);
     const idx = new Map(sorted.map((rel, i) => [rel, i]));
     const fwd = new Map();
     const back = new Map();
@@ -594,7 +619,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     for (const d of dirMap.values()) d.dirs.sort((a, b) => a.name.localeCompare(b.name));
     truncated = trunc;
     return {
-      tree: treeRoot, nodes, groups, edges, fwd, back, hidden, images: images.length,
+      tree: treeRoot, nodes, groups, edges, fwd, back, hidden, images: images.length, visibleSet,
       folders: dirMap.size - 1, truncated: trunc,
     };
   }
@@ -617,7 +642,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     } else {
       for (const p of what) {
         for (const [rel, e] of parsed) {
-          if (e.abs === p || e.abs.startsWith(p + path.sep)) parsed.delete(rel);
+          if (e.abs === p || e.abs.startsWith(p + path.sep)) dropParsed(rel);
         }
       }
     }
@@ -681,6 +706,33 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         links: s.fwd.get(info.rel) ?? [],
         backlinks: s.back.get(info.rel) ?? [],
       };
+    },
+    /** Content search over visible notes; see vault-search.js for matching, ranking and bounds. */
+    async search(q, { limit } = {}) {
+      const s = await ensure();
+      let partial = 0;
+      const notes = [];
+      for (const nd of s.nodes) {
+        const e = parsed.get(nd.id);
+        if (!e) continue;
+        if (typeof e.fold !== 'string') partial++;
+        notes.push({ id: nd.id, title: nd.t, text: e.text, fold: e.fold, mtimeMs: e.mtimeMs });
+      }
+      const r = searchNotes(notes, q, { limit });
+      return { ...r, partial, rev };
+    },
+    /** Absolute spellings of a visible note (server-side joins only; never put these in a response). */
+    async locate(rel) {
+      const info = await safeResolve(rel);
+      if (info.kind !== 'note') throw new VaultError('bad_path');
+      const s = await ensure();
+      if (!s.visibleSet.has(info.rel)) throw new VaultError('not_found');
+      const segs = info.rel.split('/');
+      const out = new Set([path.join(root, ...segs), path.join(root, ...info.rel.normalize('NFD').split('/')), info.abs]);
+      const known = files.get(info.rel);
+      if (known) out.add(known.abs);
+      if (rootReal) out.add(path.join(rootReal, ...segs));
+      return [...out];
     },
     async file(rel) {
       const info = await safeResolve(rel);

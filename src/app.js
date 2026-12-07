@@ -377,7 +377,22 @@ export async function startApp(opts = {}) {
     if (vc.connected) { vaultRootPath = vc.root; vault = createVault({ root: vc.root, hidePrivate: vc.hidePrivate }); }
     else vaultReason = vc.reason;
   }
-  const rawRoutes = vaultRoutes(vault, { reason: vaultReason });
+  // "Which session wrote this note": insights' per-path edits (raw absolute paths, server-side only) joined to the
+  // store; rows go out through out() like every other session field. Newest first, at most 10 sessions.
+  const vaultWriters = (absPaths) => {
+    const by = new Map();
+    for (const p of absPaths) for (const e of insights.editsOf(p)) {
+      const cur = by.get(e.sid);
+      if (cur) { cur.n++; if (e.ts > cur.ts) cur.ts = e.ts; } else by.set(e.sid, { ts: e.ts, n: 1 });
+    }
+    const rows = [];
+    for (const [sid, v] of by) {
+      const s = store.get(sid);
+      if (s) rows.push({ id: sid, harness: s.harness, title: s.title || null, project: s.project || null, ts: v.ts, n: v.n });
+    }
+    return out(rows.sort((x, y) => y.ts - x.ts).slice(0, 10));
+  };
+  const rawRoutes = vaultRoutes(vault, { reason: vaultReason, writers: vaultWriters });
   let vaultWatcher = null;
 
   function healthView() {
