@@ -273,6 +273,7 @@ function connect() {
         state.demo = !!d.snapshot?.demo;
         document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
         stage.setSessions(state.sessions, { reset: true }); score.setSessions(state.sessions);
+        views.brain.resync?.();
         refreshStats(); refreshPricing(); refreshLimits(); refreshModels30(); setLive(true);
         break;
       case 'patch': {

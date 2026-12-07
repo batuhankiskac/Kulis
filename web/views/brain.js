@@ -597,6 +597,17 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
       else if (!current) noteMessage('Pick a note from the tree or click a node in the graph.');
     },
     hide() { visible = false; root.hidden = true; stopPlay(); },
+    /** SSE (re)connected: the server's vault rev is a per-process counter that restarts at 0 with the server, so
+     * forget the rev seen so far (or every later event would be dropped as old) and reload what is shown. */
+    resync() {
+      seenRev = -1;
+      if (!index) return;
+      refresh().then(() => {
+        if (filter.trim().length >= 2) runTextSearch();
+        if (current && index) return showNote(current);
+        return null;
+      });
+    },
     onVaultEvent(ev) {
       const rev = ev?.rev;
       if (!Number.isFinite(rev) || rev <= seenRev) return;

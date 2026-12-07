@@ -260,11 +260,22 @@ export function createRegistry(
         const wal = await statOrNull(p + '-wal');
         const sig = `${main.mtimeMs}:${main.size}:${wal ? wal.mtimeMs + ':' + wal.size : ''}`;
         if (sig === ss.sig) continue;
+        // A database deleted and created again (new inode) starts its rowids over: a cursor from the old file would
+        // skip every new row until they passed the old high-water mark.
+        // The inode alone is not enough: a filesystem may hand the freed inode straight back to the new file, so the
+        // birth time (where the platform reports one) is part of the identity too.
+        const id = `${main.dev}:${main.ino}:${main.birthtimeMs || 0}`;
+        if (ss.ino !== undefined && id !== ss.ino) ss.cursor = null;
+        ss.ino = id;
         const open = openSqlite || (await defaultOpenSqlite());
         db = open(p);
         const res = ad.sqlite.read(db, ss.cursor, { path: p }) || {};
-        ss.cursor = res.cursor ?? ss.cursor;
-        ss.sig = sig;
+        const next = res.cursor ?? ss.cursor;
+        // Adapters read a bounded batch per call. While the cursor still moves there may be a backlog beyond it:
+        // leave the signature unrecorded so the next scan reads on even if the file does not change again.
+        const moved = JSON.stringify(next) !== JSON.stringify(ss.cursor);
+        ss.cursor = next;
+        ss.sig = moved ? null : sig;
         ss.busy = 0;
         const events = Array.isArray(res.events) ? res.events : [];
         for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);

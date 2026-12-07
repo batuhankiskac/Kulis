@@ -106,3 +106,31 @@ test('R7-08 codex: an image wrapper block before the prompt block does not hide 
   assert.equal(m.length, 1);
   assert.equal(m[0].text, 'why is this red');
 });
+
+import { createRegistry } from '../src/core/registry.js';
+
+test('R9-02/03 registry: a sqlite backlog larger than one batch is read on following scans; a recreated db starts its cursor over', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r9-'));
+  try {
+    const omp = adapters.find((a) => a.id === 'omp');
+    const p = path.join(dir, 'agent.db');
+    const mk = (n, model, t0) => {
+      for (const s of ['', '-wal', '-shm']) fs.rmSync(p + s, { force: true });
+      const db = new DatabaseSync(p);
+      db.exec('create table model_usage(id integer primary key, model text, input_tokens integer, output_tokens integer, timestamp integer)');
+      const ins = db.prepare('insert into model_usage(model,input_tokens,output_tokens,timestamp) values(?,?,?,?)');
+      for (let i = 0; i < n; i++) ins.run(model, 1, 1, t0 + i);
+      db.close();
+    };
+    mk(3500, 'acme/m', Date.now() - 3600e3);
+    const ad = { ...omp, sqlite: { path: () => p, read: omp.sqlite.read }, roots: () => [], detect: () => ({ state: 'ok' }), discover: () => [], parse: () => [] };
+    const reg = createRegistry([ad], { env: {}, tailer: {}, guard: () => {}, openSqlite: (f) => new DatabaseSync(f, { readOnly: true }) });
+    let total = 0;
+    for (let i = 0; i < 6; i++) total += (await reg.scan()).filter((e) => e.type === 'usage').length;
+    assert.equal(total, 3500, 'whole backlog read without new writes');
+    mk(5, 'acme/n', Date.now() - 60e3);
+    let fresh = 0;
+    for (let i = 0; i < 2; i++) fresh += (await reg.scan()).filter((e) => e.type === 'usage' && e.model === 'n').length;
+    assert.equal(fresh, 5, 'rows of a recreated db are read');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

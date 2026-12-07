@@ -502,3 +502,20 @@ test('the page wires the Brain view to the session drawer', async () => {
   const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
   assert.match(app, /brain: createBrainView\(.*onSession: select/);
 });
+
+test('R9-01 after a server restart (SSE hello -> resync) vault events with a restarted rev are not dropped', async () => {
+  const s = setup();
+  try {
+    await s.view.show('Projects/Alpha note.md'); await flush();
+    const n = (re) => s.calls.filter((u) => re.test(u)).length;
+    s.state.index = makeIndex({ rev: 40 });
+    await s.view.onVaultEvent({ rev: 40 }); await flush();
+    // the server restarts: its rev counter starts again at 0
+    s.state.index = makeIndex({ rev: 0 });
+    s.view.resync(); await flush();
+    const idx0 = n(/^\/api\/vault\/index$/);
+    s.state.index = makeIndex({ rev: 2 });
+    await s.view.onVaultEvent({ rev: 2 }); await flush();
+    assert.equal(n(/^\/api\/vault\/index$/), idx0 + 1, 'event after the restart is applied');
+  } finally { s.restore(); }
+});
