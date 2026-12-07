@@ -249,7 +249,12 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
       ctx.font = `11px ${SANS}`; ctx.fillStyle = sub.color;
       ctx.fillText(fit(sub.text, maxW), lx, r.y + 9);
     }
-    if (L.hidden > 0) { ctx.font = `11px ${SANS}`; ctx.textAlign = 'left'; ctx.fillStyle = COL.faint; ctx.fillText(`${L.offset + 1}-${L.offset + L.rows.length} of ${L.total} · scroll`, 16, axisY); }
+    if (L.hidden > 0 || L.quiet > 0) {
+      const bits = [];
+      if (L.hidden > 0) bits.push(`${L.offset + 1}-${L.offset + L.rows.length} of ${L.total} · scroll`);
+      if (L.quiet > 0) bits.push(`${L.quiet} quiet not shown`);
+      ctx.font = `11px ${SANS}`; ctx.textAlign = 'left'; ctx.fillStyle = COL.faint; ctx.fillText(fit(bits.join(' · '), L.x0 - 24), 16, axisY);
+    }
   }
 
   function showTip() {
@@ -322,7 +327,8 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
       const dy = e.deltaY ?? 0;
       if (!dy || layout.hidden <= 0) return;
       const max = layout.total - layout.rows.length;
-      if ((dy < 0 && rowOffset <= 0) || (dy > 0 && rowOffset >= max)) return;
+      if ((dy < 0 && rowOffset <= 0) || (dy > 0 && rowOffset >= max)) { wheelAcc = 0; return; }
+      if (wheelAcc && Math.sign(wheelAcc) !== Math.sign(dy)) wheelAcc = 0;
       e.preventDefault?.();
       wheelAcc += dy;
       const stepRows = Math.trunc(wheelAcc / 30);

@@ -165,14 +165,15 @@ test('integration: /api/session carries shortened files, the stuck episode and v
     let d = null;
     for (let i = 0; i < 40; i++) {
       const r = await getJson(app.port, `/api/session?id=${sid}`);
-      if (r.status === 200) { d = JSON.parse(r.body); if (d.files?.length >= 3) break; }
+      if (r.status === 200) { d = JSON.parse(r.body); if (d.files?.length >= 2 && d.filesMore >= 1) break; }
       await new Promise((res) => setTimeout(res, 250));
     }
     assert.ok(d, 'session detail served');
     const byPath = Object.fromEntries(d.files.map((f) => [f.path, f.edits]));
     assert.equal(byPath['app.js'], 2, JSON.stringify(d.files));
     assert.equal(byPath['plan.md'], 1);
-    assert.equal(d.filesMore, 0);
+    assert.equal(byPath['missing.md'], undefined, 'a note outside the visible vault index (hidden or gone) is not named');
+    assert.equal(d.filesMore, 1, 'it is only counted');
     assert.equal(d.stuckLast, null);
     assert.deepEqual(d.vaultNotes, [{ path: 'Ideas/plan.md', edits: 1 }], 'only notes present in the vault index');
     const mine = JSON.stringify([d.files, d.vaultNotes, d.stuckLast]);

@@ -117,7 +117,7 @@ reported as `running`.
 
 Drawer summary fields (additive, optional; absent from servers that predate them):
 
-* `files`: files the session **and its subagents** edited (`tool.files`, see Conflicts), most edits first, at most 40.
+* `files`: files the session **and its subagents** edited (`tool.files`, see Conflicts), most edits first, at most 40. A Markdown file inside the vault that is not in the visible vault index (a private note with hidePrivate on, or a deleted one) is not named; it only counts towards `filesMore`.
   `path` is shortened like every path (the file name unless `--show-paths`); `sub` is how many of the `edits` were made
   by subagents. An edit is counted once per file and timestamp. Insights keep at most 100 files per session;
   `filesMore` counts the ones not listed (beyond 40, or dropped by that bound).

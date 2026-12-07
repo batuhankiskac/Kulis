@@ -320,16 +320,20 @@ export async function startApp(opts = {}) {
     try {
       const kids = descendants(id, (x) => store.get(x));
       const merged = mergeFiles(insights.files(id), kids.map((k) => insights.files(k)));
-      f.files = merged.files.slice(0, DRAWER_FILES_MAX).map((x) => ({ path: redactor.path(x.path), edits: x.edits, sub: x.sub, lastTs: x.lastTs }));
-      f.filesMore = Math.max(0, merged.files.length - f.files.length) + merged.dropped;
       f.stuckLast = insights.lastStuck(id);
       f.vaultNotes = [];
       const root = demo ? DEMO_VAULT_ROOT : vaultRootPath;
-      const rels = root ? merged.files.map((x) => ({ rel: vaultRel(x.path, root), edits: x.edits })).filter((x) => x.rel && redactor.str(x.rel) === x.rel) : [];
-      if (rels.length && vault) {
+      const inVault = root ? merged.files.map((x) => ({ x, rel: vaultRel(x.path, root) })).filter((v) => v.rel) : [];
+      // A note that is not in the visible vault index (private and hidden, or filtered out) is not named at all.
+      const hiddenNotes = new Set();
+      if (inVault.length && vault) {
         const ids = new Set((await vault.index()).nodes.map((n) => n.id));
-        f.vaultNotes = rels.filter((x) => ids.has(x.rel)).slice(0, DRAWER_FILES_MAX).map((x) => ({ path: x.rel, edits: x.edits }));
+        for (const v of inVault) if (/\.md$/i.test(v.rel) && !ids.has(v.rel)) hiddenNotes.add(v.x);
+        f.vaultNotes = inVault.filter((v) => ids.has(v.rel) && redactor.str(v.rel) === v.rel).slice(0, DRAWER_FILES_MAX).map((v) => ({ path: v.rel, edits: v.x.edits }));
       }
+      const shown = merged.files.filter((x) => !hiddenNotes.has(x));
+      f.files = shown.slice(0, DRAWER_FILES_MAX).map((x) => ({ path: redactor.path(x.path), edits: x.edits, sub: x.sub, lastTs: x.lastTs }));
+      f.filesMore = Math.max(0, merged.files.length - f.files.length) + merged.dropped;
     } catch { /* drawer facts are best effort */ }
     return f;
   }

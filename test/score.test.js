@@ -52,7 +52,9 @@ test('rows: who is on the score, children under their parent, stable order, cap 
   // Rows with nothing to show in the stretch are left out first; a shown child keeps its quiet parent.
   const fin = M(...[...sessions.values()].map((s) => ({ ...s, status: s.status === 'running' ? 'finished' : s.status })));
   const busy = scoreRows(fin, { ...win, maxRows: 3, played: (id) => id === 'kidA' });
-  assert.deepEqual(busy.rows.map((r) => r.s.id), ['wait', 'root1', 'kidA']); assert.equal(busy.hidden, 0); assert.equal(busy.total, 3);
+  assert.deepEqual(busy.rows.map((r) => r.s.id), ['wait', 'root1', 'kidA']); assert.equal(busy.hidden, 0); assert.equal(busy.total, 3); assert.equal(busy.quiet, 3);
+  const filled = scoreRows(fin, { ...win, maxRows: 5, played: (id) => id === 'kidA' });
+  assert.equal(filled.rows.length, 5, 'free slots are filled with the most recently active quiet rows'); assert.equal(filled.quiet, 1);
   // Looking back in time: whoever was alive across that stretch; nobody counts as "running now" in the past.
   const past = scoreRows(sessions, { now: NOW, tStart: NOW - 8.2e6, tEnd: NOW - 7.9e6 });
   assert.deepEqual(past.rows.map((r) => r.s.id), ['idle', 'old', 'wait']);

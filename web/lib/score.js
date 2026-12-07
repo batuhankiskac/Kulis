@@ -90,7 +90,8 @@ const endOf = (s, now) => (s.status === 'finished' ? (ok(s.lastActivityAt) ? s.l
  * Which sessions get a line, in a stable order: roots by start time, each followed by its children.
  * When they do not fit: rows with nothing to show in this stretch are left out first (`played(id)` says so; whoever
  * waits on the human, is running, or is the parent of a shown row stays), then `offset` scrolls through the rest.
- * @returns {{rows: {s: object, depth: number, parent: string|null}[], hidden: number, total: number, offset: number}}
+ * `hidden` rows are reachable by scrolling; `quiet` rows were left out because nothing happened on them.
+ * @returns {{rows: {s: object, depth: number, parent: string|null}[], hidden: number, quiet: number, total: number, offset: number}}
  */
 export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = null, offset = 0 } = {}) {
   const all = sessions instanceof Map ? sessions : new Map();
@@ -126,7 +127,7 @@ export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = 
   for (const r of roots) walk(r, 0, null);
   for (const id of want) if (!placed.has(id)) walk(all.get(id), 0, null);
   const cap = Math.max(1, maxRows | 0);
-  if (rows.length <= cap) return { rows, hidden: 0, total: rows.length, offset: 0 };
+  if (rows.length <= cap) return { rows, hidden: 0, quiet: 0, total: rows.length, offset: 0 };
   let list = rows;
   if (typeof played === 'function') {
     const keep = new Set();
@@ -134,12 +135,13 @@ export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = 
       if (!(played(r.s.id) || needsUser(r.s) || r.s.status === 'running')) continue;
       for (let id = r.s.id, hops = 0; id && !keep.has(id) && hops++ < 6; id = all.get(id)?.parentId) keep.add(id);
     }
-    const busy = rows.filter((r) => keep.has(r.s.id));
-    if (busy.length) list = busy;
+    // Free slots go to the most recently active quiet rows, so the height is never left half empty.
+    if (keep.size < cap) for (const r of rows.filter((x) => !keep.has(x.s.id)).sort((a, b) => (b.s.lastActivityAt ?? 0) - (a.s.lastActivityAt ?? 0)).slice(0, cap - keep.size)) keep.add(r.s.id);
+    list = rows.filter((r) => keep.has(r.s.id));
   }
   const off = Math.min(Math.max(0, list.length - cap), Math.max(0, ok(offset) ? Math.floor(offset) : 0));
   const kept = list.slice(off, off + cap);
-  return { rows: kept, hidden: list.length - kept.length, total: list.length, offset: off };
+  return { rows: kept, hidden: list.length - kept.length, quiet: rows.length - list.length, total: list.length, offset: off };
 }
 
 /**
@@ -174,7 +176,7 @@ export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, win
   const firstAt = (list, t) => { let lo = 0, hi = list.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].ts < t) lo = mid + 1; else hi = mid; } return lo; };
   const inWin = (list) => { const i = firstAt(list, tStart); return i < list.length && list[i].ts <= end; };
   const played = (id) => inWin(log?.get?.(id) ?? []) || (coarse instanceof Map && inWin(coarse.get(id) ?? []));
-  const { rows: picked, hidden, total, offset: rowOffset } = scoreRows(sessions, { now, tStart, tEnd: end, maxRows: Math.max(1, Math.floor(avail / 34)), played, offset });
+  const { rows: picked, hidden, quiet, total, offset: rowOffset } = scoreRows(sessions, { now, tStart, tEnd: end, maxRows: Math.max(1, Math.floor(avail / 34)), played, offset });
   const rowH = picked.length ? Math.min(72, Math.max(34, avail / picked.length)) : 48;
   const yOf = new Map();
   const rows = picked.map((r, i) => {
@@ -214,7 +216,7 @@ export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, win
     bands.push({ x0: clampX(xOf(since)), x1: clampX(xOf(end)), y: r.y, id: r.id, since, s: r.s });
   }
   const ticks = scoreTicks(tStart, end, tzOffsetMs).map((t) => ({ x: xOf(t), t }));
-  return { rows, notes, arcs, bands, ticks, nowX: end >= now - 1000 ? xOf(end) : null, hidden, total, offset: rowOffset, x0, x1, tStart, tEnd: end, rowH };
+  return { rows, notes, arcs, bands, ticks, nowX: end >= now - 1000 ? xOf(end) : null, hidden, quiet, total, offset: rowOffset, x0, x1, tStart, tEnd: end, rowH };
 }
 
 /** The note nearest to (mx, my) within `r` pixels, or null. */
