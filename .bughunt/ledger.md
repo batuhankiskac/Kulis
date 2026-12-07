@@ -315,6 +315,12 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R47-04 | src/core/insights.js stateOf | STATE | The 2000-session cap evicted by creation order: a long-running live session lost its files and stuck counters after 2000 newer ids | confirmed, fixed: refresh recency on each access (LRU); test R47-04 |
 | R47-05 | src/core/insights.js path spelling | STATE | Case or symlink spellings of one file never conflict | deferred with R11-12 (path identity) |
 | R47-06 | src/core/insights.js same-ts dedupe / +6 h skew window | BND | Two same-ms edits count once; skewed ts keeps state active for hours | rejected: deliberate streaming-duplicate dedupe / deliberate skew allowance (R12-02, R13-10) |
+| R48-01 | src/core/extras.js loadCached | CONTRACT | Regression of R47-02: the on-disk cache path still accepted 0/0 OpenRouter prices, pricing models at $0 after a restart | confirmed, fixed: skip 0/0 in loadCached; test R48-01 |
+| R48-02 | setup/test.sh runi | ERR | Test helper overrode only HOME, so an exported CLAUDE_CONFIG_DIR / KULIS_SETUP_HOME made the test write into (and move files in) the user's real config | confirmed (sentinel run), fixed: env -u CLAUDE_CONFIG_DIR -u KULIS_SETUP_HOME |
+| R48-03 | pricing/pricing.json deepseek pro/flash | CONTRACT | Unanchored /deepseek.*pro/ priced deepseek-prover-v2 and any id containing "pro" as V4 Pro | confirmed, fixed: -pro / -flash with (?![a-z]); test R48-03 |
+| R48-04 | pricing/pricing.json gpt-5.2-codex | CONTRACT | Entry shadowed by the earlier /gpt-5\.2(?!-pro)/ rule, so it could never match (same price today) | confirmed, fixed: dead entry removed |
+| R48-05 | setup/install.sh:124 re-run | ERR | Re-run may abort under set -e when marketplace/plugin already present | deferred: unverified (no claude CLI here) |
+| R48-06 | pricing/pricing.json 5.5/fable cache-read ratios | CONTRACT | Cache read 5%/2.5% of input vs 10% elsewhere | rejected: no stated ratio rule; plausibly list price, not internal inconsistency |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -375,3 +381,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 45 | 3 | 9 | 5 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R43/R44 regression review (2), score view (2 + 1 deferred), safe.js (1); NOT low-yield |
 | 46 | 3 | 4 | 2 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R45 regression review NONE, server/vault routes SEC NONE, tailer/vault-search (2); <3 confirmed, nothing critical, but rejections exactly half (not over half): NOT low-yield by the strict rule |
 | 47 | 3 | 7 | 4 | 2 | 0 | 3 reviewers (3 sonnet); R46 regression review NONE, extras (3), insights (1 + 1 deferred); NOT low-yield |
+| 48 | 3 | 6 | 4 | 1 | 0 | 3 reviewers; extras regression (1), setup scripts (1 + 1 deferred), pricing data (2 + 1 rejected); NOT low-yield |

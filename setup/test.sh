@@ -12,7 +12,7 @@ for tool in claude git; do
 done
 fails=0
 check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); fi; }
-runi() { HOME="$tmp/home" PATH="$tmp/bin:$PATH" bash "$here/install.sh" "$@"; }
+runi() { env -u CLAUDE_CONFIG_DIR -u KULIS_SETUP_HOME HOME="$tmp/home" PATH="$tmp/bin:$PATH" bash "$here/install.sh" "$@"; }
 
 out="$(runi --dry-run --with-memory /abs/vault)"
 check "dry run issues no command" '[ ! -e "$tmp/calls.log" ] && [ ! -e "$tmp/home/.claude" ]'
@@ -37,7 +37,7 @@ check "a user's own team.js symlink is backed up" '[ "$(readlink "$tmp"/home/.cl
 runi >/dev/null
 check "rerun does not back up our own link" '[ "$(ls "$tmp"/home/.claude/workflows/ | grep -c bak)" = 1 ]'
 # R11: a relative CLAUDE_CONFIG_DIR still gives a link with an absolute target
-(cd "$tmp" && HOME="$tmp/home" PATH="$tmp/bin:$PATH" CLAUDE_CONFIG_DIR=cfg bash "$here/install.sh" >/dev/null)
+(cd "$tmp" && env -u KULIS_SETUP_HOME HOME="$tmp/home" PATH="$tmp/bin:$PATH" CLAUDE_CONFIG_DIR=cfg bash "$here/install.sh" >/dev/null)
 check "relative CLAUDE_CONFIG_DIR gives an absolute link target" 'case "$(readlink "$tmp/cfg/workflows/team.js")" in /*) true ;; *) false ;; esac'
 check "empty vault path is refused" '! runi --with-memory "" >/dev/null 2>&1'
 check "relative vault path is refused" '! runi --with-memory rel/vault >/dev/null 2>&1'

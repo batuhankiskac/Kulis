@@ -546,3 +546,10 @@ test('R47-04 insights evicts the least recently active session, not a live one c
   for (let k = 1500; k < 3000; k++) i.observe({ sessionId: 's' + k, ts: T, type: 'message', role: 'user' }, null);
   assert.equal(i.files('LIVE').files.length, 2);
 });
+
+import { loadPricing as loadPricingR48, matchModel as matchModelR48 } from '../src/core/pricing.js';
+test('R48-03: deepseek pro rule does not catch prover or other ids merely containing "pro"', () => {
+  const table = loadPricingR48({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  for (const id of ['deepseek/deepseek-prover-v2', 'deepseek-coder-v2-processed']) assert.notEqual(matchModelR48(table, id)?.inputPerM, 1.32, id);
+  for (const id of ['deepseek-v4-pro', 'deepseek-ai/deepseek-v4-1-pro-1017', 'deepseek/deepseek-v4-pro']) assert.equal(matchModelR48(table, id)?.inputPerM, 1.32, id);
+});
