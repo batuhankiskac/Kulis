@@ -104,6 +104,7 @@ const adapter = {
     st.recognized = st.recognized || 0;
     const stamp = ctx.stat?.mtimeMs ?? ctx.now ?? Date.now();
     const hint = ref.sessionHint || (ref.path ? path.basename(ref.path).replace(/\.jsonl?$/, '') : 'unknown');
+    let realInBatch = false;
     try {
       for (const rec of Array.isArray(records) ? records : []) {
         const o = rec && rec.obj;
@@ -142,12 +143,12 @@ const adapter = {
           continue;
         }
         st.recognized++;
-        // No timestamp: inherit the line before when that one carried a real timestamp (R40-03); otherwise the
-        // file's mtime, never earlier than the line before (R39-02: a stale lastTs froze appended lines).
+        // No timestamp: within this batch, inherit a real timestamp seen earlier in it (R40-03); otherwise (and
+        // for lines appended in a later scan) the file's mtime, never earlier than the line before (R39-02, R41-01).
         const own = toMs(o.timestamp ?? o.created_at ?? o.time);
-        const ts = own ?? (st.lastReal ? st.lastTs : Math.max(st.lastTs ?? 0, stamp));
+        if (own !== null && own !== undefined) realInBatch = true;
+        const ts = own ?? (realInBatch ? st.lastTs : Math.max(st.lastTs ?? 0, stamp));
         st.lastTs = ts;
-        st.lastReal = own !== null && own !== undefined ? true : st.lastReal === true;
         const base = { harness: ID, sessionId: hint, ts };
         const idk = str(o.message_id) || str(o.id) || `o${rec.offset ?? 0}`;
         const cwd = str(o.cwd) || str(o.working_directory);

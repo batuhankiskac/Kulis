@@ -42,6 +42,18 @@ function resolveRoot(raw, home) {
   return { root: real };
 }
 
+/** True when the deepest existing component of `file` (itself or an ancestor) is a symlink whose target is gone:
+ * the user set a config up there, it is just not reachable now (R40-02, R41-03). */
+function danglingOnPath(file) {
+  for (let p = file; ; p = path.dirname(p)) {
+    try {
+      if (!fs.lstatSync(p).isSymbolicLink()) return false;
+      try { fs.statSync(p); return false; } catch { return true; }
+    } catch { /* missing: look one level up */ }
+    if (path.dirname(p) === p) return false;
+  }
+}
+
 /** Reads and parses the config file. Returns {data} or {reason}; a missing file is {reason: 'none'}. */
 function readFile(file) {
   let st;
@@ -51,12 +63,7 @@ function readFile(file) {
     // Only a file that is not there counts as no config; anything else (EACCES, ELOOP, a link whose target
     // is gone) is a config the user set up but Kulis cannot read: it fails closed (R39-01, R40-02).
     if (e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR') return { reason: 'unreadable' };
-    try {
-      fs.lstatSync(file);
-      return { reason: 'unreadable' };
-    } catch {
-      return { reason: 'none' };
-    }
+    return { reason: danglingOnPath(file) ? 'unreadable' : 'none' };
   }
   if (!st.isFile()) return { reason: 'unreadable' };
   if (st.size > CONFIG_MAX_BYTES) return { reason: 'too_large' };

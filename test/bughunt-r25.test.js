@@ -423,3 +423,15 @@ test('R40-03 vibe: an untimestamped line between timestamped ones inherits the l
   assert.ok(m2.length > 0);
   for (const e of m2) assert.equal(e.ts, T0);
 });
+
+test('R41-01 vibe: untimestamped lines appended in a later scan take the new mtime even after a stamped line', async () => {
+  const { default: vibe } = await import('../src/adapters/vibe.js');
+  const ref = { adapterId: 'vibe', kind: 'jsonl', sessionHint: 'abcd1234', path: '/x/messages.jsonl' };
+  const fileState = {};
+  const T0 = 1_000_000_000_000, T5 = T0 + 5 * 3600e3;
+  vibe.parse(ref, [{ obj: { role: 'user', content: 'a', message_id: 'm1', timestamp: T0 }, offset: 0 }, { obj: { role: 'assistant', content: 'b', message_id: 'm2' }, offset: 1 }], { fileState, stat: { mtimeMs: T0 + 1000 } });
+  const ev = vibe.parse(ref, [{ obj: { role: 'user', content: 'c', message_id: 'm3' }, offset: 2 }], { fileState, stat: { mtimeMs: T5 } });
+  const m3 = ev.filter((e) => String(e.key).includes(':m3'));
+  assert.ok(m3.length > 0);
+  for (const e of m3) assert.equal(e.ts, T5);
+});

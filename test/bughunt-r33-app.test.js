@@ -79,3 +79,31 @@ test('R40-01 a burst of toasts evicts the oldest non-permission toast, not an un
     globalThis.document = saved.document; globalThis.requestAnimationFrame = saved.raf; globalThis.setTimeout = saved.st;
   }
 });
+
+test('R41-02 with five permission toasts up, a new toast shows and the oldest permission toast goes', async () => {
+  const el = () => {
+    const n = { className: '', children: [], classList: { add() {}, remove() {} }, parent: null, body: '',
+      setAttribute() {}, addEventListener() {}, append(...c) { for (const x of c) { x.parent = n; n.children.push(x); } },
+      remove() { if (n.parent) n.parent.children = n.parent.children.filter((x) => x !== n); } };
+    return n;
+  };
+  const host = el();
+  host.prepend = (x) => { x.parent = host; host.children.unshift(x); };
+  Object.defineProperty(host, 'lastElementChild', { get: () => host.children[host.children.length - 1] });
+  const saved = { document: globalThis.document, raf: globalThis.requestAnimationFrame, st: globalThis.setTimeout };
+  globalThis.document = { createElement: el };
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.setTimeout = () => 0;
+  try {
+    const { initToasts, toast } = await import('../web/lib/toast.js');
+    initToasts(host);
+    for (let i = 0; i < 5; i++) toast({ title: 'perm' + i, body: '', kind: 'permission' });
+    toast({ title: 'done', body: '', kind: 'finished' });
+    const titles = host.children.map((c) => c.children[0].textContent);
+    assert.equal(host.children.length, 5);
+    assert.equal(titles[0], 'done');
+    assert.ok(!titles.includes('perm0'), 'the oldest permission toast is the one dropped');
+  } finally {
+    globalThis.document = saved.document; globalThis.requestAnimationFrame = saved.raf; globalThis.setTimeout = saved.st;
+  }
+});
