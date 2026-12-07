@@ -17,6 +17,12 @@
  */
 
 export const MAX_QUERY = 200;
+/** First n UTF-16 units without leaving half of a surrogate pair at the end. */
+export const clipUnits = (s, n) => {
+  const c = s.slice(0, n);
+  const last = c.charCodeAt(c.length - 1);
+  return c.length === n && s.length > n && last >= 0xd800 && last <= 0xdbff ? c.slice(0, -1) : c;
+};
 export const MAX_TERMS = 8;
 export const MAX_LIMIT = 100;
 export const DEFAULT_LIMIT = 50;
@@ -30,7 +36,7 @@ export function foldText(s) {
 
 /** Query string -> distinct folded terms (longest first), or [] when the query is too short to search. */
 export function parseQuery(q) {
-  const s = foldText(String(q ?? '').slice(0, MAX_QUERY)).trim();
+  const s = foldText(clipUnits(String(q ?? ''), MAX_QUERY)).trim();
   if (s.length < 2) return [];
   const seen = new Set();
   for (const t of s.split(/\s+/)) if (t) seen.add(t);

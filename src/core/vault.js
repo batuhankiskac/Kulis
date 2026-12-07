@@ -8,7 +8,8 @@
  *    absolute path, `..`, empty segment or dot segment (.obsidian, .git, .trash); an extension allowlist
  *    (.md/.markdown notes; png/jpg/jpeg/gif/webp images; never SVG); realpath containment inside
  *    realpath(root) with a separator-bounded prefix; a regular file; size caps (notes 1 MB, images 8 MB).
- *  - The walk skips dot entries, never follows directory symlinks and stops at 20,000 files or depth 12
+ *  - The walk skips dot entries and node_modules, never follows directory symlinks and stops at 20,000 files,
+ *    200,000 listed entries of any kind or depth 12
  *    (then `truncated` is true).
  *  - Notes are parsed once and cached by mtime+size. Unparseable frontmatter means no metadata.
  *  - Default: every note is visible. With hidePrivate (a courtesy filter for screen sharing, not a
@@ -464,7 +465,12 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     let trunc = false;
     let queue = [{ abs: root, rel: '', depth: 0 }];
     let count = 0;
+    // Entries of any kind count toward a listing budget, so a vault holding node_modules or a build tree cannot
+    // make every rebuild read 100k+ unrelated files; once the note cap is hit, no further directory is listed.
+    let listed = 0;
+    const maxListed = Math.max(1000, maxFiles * 10);
     while (queue.length) {
+      if (count >= maxFiles || listed >= maxListed) { trunc = true; break; }
       const batch = queue.splice(0, WALK_CONCURRENCY);
       const nextDirs = [];
       await Promise.all(batch.map(async (dir) => {
@@ -474,9 +480,10 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         } catch {
           return;
         }
+        listed += entries.length;
         for (const e of entries) {
           const name = e.name;
-          if (name.startsWith('.')) continue;
+          if (name.startsWith('.') || name === 'node_modules') continue;
           const rel = dir.rel ? `${dir.rel}/${nfc(name)}` : nfc(name);
           const abs = path.join(dir.abs, name);
           if (e.isSymbolicLink()) {
@@ -666,9 +673,14 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     if (what === 'rescan' || what == null) {
       // Entries stay cached; a changed mtime+size triggers a re-parse on the next build.
     } else {
-      for (const p of what) {
-        for (const [rel, e] of parsed) {
-          if (e.abs === p || e.abs.startsWith(p + path.sep)) dropParsed(rel);
+      // One pass over the parsed entries, each checked against the changed set by its own ancestors
+      // (O(notes x depth), not O(paths x notes): a burst of paths used to block the event loop for seconds).
+      const changed = what instanceof Set ? what : new Set(what);
+      if (changed.size) {
+        for (const [rel, e] of [...parsed]) {
+          for (let a = e.abs, prev = null; a && a !== prev; prev = a, a = path.dirname(a)) {
+            if (changed.has(a)) { dropParsed(rel); break; }
+          }
         }
       }
     }

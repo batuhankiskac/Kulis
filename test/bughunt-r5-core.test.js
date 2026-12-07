@@ -329,3 +329,57 @@ test('R9-07 limits: in-order usage extends the cached series (no full rebuild pe
   assert.deepEqual(A.compute(T), B.compute(T));
   assert.ok(per < 5, `compute after one in-order event took ${per.toFixed(1)} ms`);
 });
+
+test('R10-02 vault: a burst of watch events does not run an O(paths x notes) invalidation', async () => {
+  const { createVault } = await import('../src/core/vault.js');
+  const { createVaultWatcher } = await import('../src/core/vault-watch.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r10-'));
+  try {
+    for (let d = 0; d < 20; d++) { fs.mkdirSync(path.join(root, 'n' + d)); for (let i = 0; i < 150; i++) fs.writeFileSync(path.join(root, 'n' + d, `x${i}.md`), '# t\n'); }
+    const vault = createVault({ root });
+    await vault.index();
+    const t0 = performance.now();
+    vault.invalidate(new Set(Array.from({ length: 20000 }, (_, i) => path.join(root, 'node_modules', 'f' + i))));
+    assert.ok(performance.now() - t0 < 300, `invalidate took ${Math.round(performance.now() - t0)} ms`);
+    // a changed folder still drops the notes under it
+    let cb;
+    const revs = [];
+    const w = createVaultWatcher({ root, vault, debounceMs: 5, watch: (_r, _o, f) => { cb = f; return { on() {}, close() {} }; }, onRev: (r) => revs.push(r) });
+    for (let i = 0; i < 5000; i++) cb('rename', `node_modules/p/f${i}.js`);
+    cb('change', 'n3/x1.md');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(revs.length, 1);
+    w.close();
+    fs.writeFileSync(path.join(root, 'n3', 'x1.md'), '# changed title\n');
+    vault.invalidate(new Set([path.join(root, 'n3')]));
+    const idx = await vault.index();
+    assert.ok(JSON.stringify(idx).includes('changed title'));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('R10-03 vault walk: node_modules and unrelated trees do not make the walk unbounded', async () => {
+  const { createVault } = await import('../src/core/vault.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r10w-'));
+  try {
+    fs.writeFileSync(path.join(root, 'a.md'), '# a\n');
+    for (let d = 0; d < 50; d++) { const dir = path.join(root, 'node_modules', 'p' + d); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'README.md'), '# pkg\n'); }
+    for (let d = 0; d < 30; d++) { const dir = path.join(root, 'build', 'd' + d); fs.mkdirSync(dir, { recursive: true }); for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(dir, `f${i}.js`), ''); }
+    let reads = 0;
+    const real = await import('node:fs/promises');
+    const counting = new Proxy(real, { get: (t, k) => (k === 'readdir' ? (...a) => { reads++; return t.readdir(...a); } : t[k]) });
+    const vault = createVault({ root, maxFiles: 100, fs: counting });
+    const idx = await vault.index();
+    const s = JSON.stringify(idx);
+    assert.ok(!s.includes('node_modules'), 'node_modules notes are not listed');
+    assert.ok(reads < 32, `listed ${reads} directories despite the 1000-entry budget`);
+    assert.equal(idx.truncated, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('R10-04 vault search: a clipped query never ends in half a surrogate pair', async () => {
+  const { clipUnits, MAX_QUERY } = await import('../src/core/vault-search.js');
+  const q = 'a'.repeat(MAX_QUERY - 1) + '😀';
+  const c = clipUnits(q, MAX_QUERY);
+  assert.equal(c.length, MAX_QUERY - 1);
+  assert.equal(clipUnits('ab😀', 10), 'ab😀');
+});

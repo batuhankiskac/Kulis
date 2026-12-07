@@ -17,6 +17,7 @@
  * Side effects: none (reads go through the vault object).
  */
 import { VaultError } from './vault.js';
+import { clipUnits, MAX_QUERY } from './vault-search.js';
 
 const BASE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const STATUS = { bad_path: 400, not_found: 404, too_large: 413 };
@@ -64,7 +65,7 @@ export function vaultRoutes(vault, { reason, writers = null } = {}) {
     '/api/vault/index': guarded(async () => json(200, await vault.index())),
     '/api/vault/note': guarded(async (url) => json(200, await vault.note(pathParam(url)))),
     '/api/vault/search': guarded(async (url) => {
-      const q = String(url.searchParams.get('q') ?? '').slice(0, 200);
+      const q = clipUnits(String(url.searchParams.get('q') ?? ''), MAX_QUERY);
       const n = Number(url.searchParams.get('limit'));
       const limit = Number.isFinite(n) && n >= 1 ? Math.min(100, Math.floor(n)) : undefined;
       return json(200, { q, ...(await vault.search(q, { limit })) });
