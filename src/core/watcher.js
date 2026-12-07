@@ -53,8 +53,16 @@ export function createWatcher({ roots = [], coalesceMs = 150, rescanMs = 3000, o
     coalesceTimer.unref?.();
   }
 
-  function onEvent(root, filename) {
+  function onEvent(root, filename, ev) {
     if (stopped) return;
+    // The root itself went away: its handle is dead (a recreated directory often gets the same inode back, so the
+    // rescan tick's identity check alone cannot tell). Drop it; the next tick watches the new directory.
+    if (ev === 'rename' && inoOf(root) === null) {
+      drop(root);
+      pendingRescan = true;
+      schedule();
+      return;
+    }
     if (filename == null) pendingRescan = true;
     else pending.add(join(root, String(filename)));
     schedule();
@@ -62,7 +70,8 @@ export function createWatcher({ roots = [], coalesceMs = 150, rescanMs = 3000, o
 
   const inoOf = (root) => {
     try {
-      return statSync(root).ino;
+      const st = statSync(root);
+      return `${st.dev}:${st.ino}:${st.birthtimeMs}`; // an inode number alone is reused at once on ext4/tmpfs
     } catch {
       return null;
     }
@@ -85,10 +94,10 @@ export function createWatcher({ roots = [], coalesceMs = 150, rescanMs = 3000, o
     if (ino === null) return;
     let h;
     try {
-      h = watch(root, { recursive: true, persistent: false }, (_ev, filename) => onEvent(root, filename));
+      h = watch(root, { recursive: true, persistent: false }, (ev, filename) => onEvent(root, filename, ev));
     } catch {
       try {
-        h = watch(root, { persistent: false }, (_ev, filename) => onEvent(root, filename));
+        h = watch(root, { persistent: false }, (ev, filename) => onEvent(root, filename, ev));
       } catch {
         return; // rescan timer covers this root
       }

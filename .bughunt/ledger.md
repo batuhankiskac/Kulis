@@ -156,6 +156,14 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R15-10 | web/lib/attention.js:179 | BND | tool name slice without surrogate guard | rejected: emoji at char 27 of a tool name, unrealistic |
 | R15-11 | src/adapters/copilot.js, cline.js, gemini.js | CONTRACT | keys/accumulators shift on in-place rewrites or id-less messages | rejected: rewrites/id-less messages not seen in real files |
 | R15-12 | src/core/store.js linkParent | STATE | a wrong inferred link can block the later definite parent | deferred: theoretical, not reproduced |
+| R16-01 | src/app.js refreshSetup | STATE | setup rows read once at startup | install.sh / helper / vault added while running -> Health keeps "missing" until restart | fixed (re-read when older than 15 s; /api/health within 2 s) | test/bughunt-r15-app.test.js |
+| R16-02 | web/views/weekly.js:112 | CONTRACT | harness shares divided by the top-5 sum | 7 equal harnesses -> 5 x "20%" instead of 14% | fixed (share of the week's tokens) | test/bughunt-r15-app.test.js |
+| R16-03 | src/core/watcher.js | RES | regression of R15-01: inode number reused at once on ext4/tmpfs | rm -rf root && mkdir root -> dead handle kept | fixed (root rename event drops the handle; identity dev+ino+birthtime) | test/watcher.test.js |
+| R16-04 | src/desktop.js openBrowserWindow | ERR | regression of R15-02: an immediate error exit counts as opened | chromium as root without --no-sandbox -> false "open in its own window" | fixed (exit before 1.5 s with non-zero code = not opened) | test/desktop.test.js |
+| R16-05 | src/desktop.js openBrowserWindow | RES | browser started with execFile's 1 MiB output buffer | chatty stderr over a long session -> window killed | fixed (spawn, stdio ignored, detached) | test/desktop.test.js |
+| R16-06 | src/core/store.js ownsCopy | STATE | derivation learned after the collision is not re-applied | rejected: needs F ingested in pieces before its older source; whole-file orders correct |
+| R16-07 | web/views/brain.js showNote | STATE | note outside a truncated index loses blip protection | rejected: minor (shows "not available" on a blip) |
+| R16-08 | web/lib/charts.js, web/views/timeline.js | BND | negative series, spread over >120k rows, parent NaN axis | rejected: no real producer sends these |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -182,3 +190,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 13 | 5 | 20 | 16 | 2 | 0 (R13-07 was a 0.8 s parse, below freeze level) | 5 reviewers (1 opus, 4 sonnet) |
 | 14 | 5 | 14 | 12 | 1 (+1 deferred) | 1 (R14-07 restart moves spend to forks, regression of R13-05) | 5 reviewers (2 opus, 3 sonnet) |
 | 15 | 5 | 12 | 8 | 3 (+1 deferred) | 0 | 5 reviewers (1 opus, 4 sonnet); 2 of 4 fresh-area reviewers found nothing |
+| 16 | 3 | 8 | 5 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); fresh areas: 2 of 4 findings real, 3 of 5 confirmed bugs were regressions of round-15 fixes |

@@ -15,7 +15,7 @@
  *
  * Side effects: installApp compiles Swift (needs the Xcode command line tools) and rewrites the bundle.
  */
-import { execFile as execFileCb } from 'node:child_process';
+import { execFile as execFileCb, spawn as spawnCb } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -149,20 +149,27 @@ export function findChromium(platform = process.platform, exists = existsSync) {
  * Fallback window for platforms without the bundle: a browser window with no tabs or address bar.
  * Resolves true when a window was opened. The caller keeps the server running.
  */
-export async function openBrowserWindow(url, { chromium = findChromium() } = {}) {
+export async function openBrowserWindow(url, { chromium = findChromium(), settleMs = 1500 } = {}) {
   if (!chromium) return false;
   // True only once the browser process has started: a path that exists but cannot run (EACCES, a dangling
   // wrapper, removed since the check) must fall back to the "open it in a browser" line.
+  // A browser that starts and exits at once with an error (root without --no-sandbox, a broken snap wrapper) is
+  // not a window either. A clean quick exit is a hand-off to a running browser. spawn with ignored stdio: a long-lived
+  // browser's stderr chatter must not fill an execFile buffer and get it killed.
   return new Promise((resolve) => {
     let child;
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+    const timer = setTimeout(() => finish(true), settleMs);
+    timer.unref?.();
     try {
-      child = execFileCb(chromium, [`--app=${url}`, '--new-window'], () => {});
+      child = spawnCb(chromium, [`--app=${url}`, '--new-window'], { stdio: 'ignore', detached: process.platform !== 'win32' });
     } catch {
-      resolve(false);
+      finish(false);
       return;
     }
-    child.once('spawn', () => resolve(true));
-    child.once('error', () => resolve(false));
+    child.once('error', () => finish(false));
+    child.once('exit', (code) => finish(code === 0));
     child.unref?.();
   });
 }

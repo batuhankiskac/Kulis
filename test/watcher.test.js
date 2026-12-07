@@ -138,3 +138,21 @@ test('R15-01 a watched root deleted and recreated is watched again (no dead hand
     assert.ok(await waitFor(() => hints.some((h) => h.endsWith('b.jsonl'))), 'no hint from the recreated root');
   } finally { w.stop(); }
 });
+
+test('R16-03 a root removed and recreated at once (same inode number) is watched again', async () => {
+  const base = tmp();
+  const d = path.join(base, 'root');
+  fs.mkdirSync(d);
+  const hints = [];
+  const w = createWatcher({ roots: [d], coalesceMs: 20, rescanMs: 150, onHint: (h) => { if (h instanceof Set) hints.push(...h); } });
+  w.start();
+  try {
+    await sleep(100);
+    fs.rmSync(d, { recursive: true });
+    fs.mkdirSync(d);
+    await sleep(500);
+    hints.length = 0;
+    fs.writeFileSync(path.join(d, 'c.jsonl'), '{}\n');
+    assert.ok(await waitFor(() => hints.some((h) => h.endsWith('c.jsonl'))), 'no hint from the recreated root');
+  } finally { w.stop(); }
+});
