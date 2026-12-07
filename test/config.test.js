@@ -137,8 +137,12 @@ test('R39-01 a vault.json that is not a regular file also keeps private notes hi
   try {
     fsm.mkdirSync(cfgPath);
     assert.equal(readVaultConfig({ overridePath: cfgPath, flag: vault }).hidePrivate, true);
+    assert.equal(readVaultConfig({ overridePath: cfgPath }).reason, 'unreadable', 'R40-02: not blamed on a parse error');
     fsm.rmdirSync(cfgPath);
-    fsm.symlinkSync(pm.join(d, 'gone.json'), cfgPath); // dangling link: treated like a missing file
-    assert.equal(readVaultConfig({ overridePath: cfgPath, flag: vault }).hidePrivate, false);
+    fsm.symlinkSync(pm.join(d, 'gone.json'), cfgPath); // R40-02: a dangling link is a config the user set up
+    assert.equal(readVaultConfig({ overridePath: cfgPath, flag: vault }).hidePrivate, true);
+    assert.equal(readVaultConfig({ overridePath: cfgPath }).reason, 'unreadable');
+    fsm.rmSync(cfgPath);
+    assert.equal(readVaultConfig({ overridePath: cfgPath }).reason, 'none');
   } finally { fsm.rmSync(d, { recursive: true, force: true }); }
 });

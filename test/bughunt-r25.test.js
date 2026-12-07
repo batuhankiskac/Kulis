@@ -412,3 +412,14 @@ test('R39-02 vibe: a line appended later (no timestamps in messages.jsonl) takes
   assert.ok(msg.length > 0);
   for (const e of msg) assert.equal(e.ts, t2);
 });
+
+test('R40-03 vibe: an untimestamped line between timestamped ones inherits the line before, not the mtime', async () => {
+  const { default: vibe } = await import('../src/adapters/vibe.js');
+  const ref = { adapterId: 'vibe', kind: 'jsonl', sessionHint: 'abcd1234', path: '/x/messages.jsonl' };
+  const T0 = 1_000_000_000_000;
+  const recs = [{ role: 'user', content: 'a', message_id: 'm1', timestamp: T0 }, { role: 'assistant', content: 'b', message_id: 'm2' }, { role: 'user', content: 'c', message_id: 'm3', timestamp: T0 + 60_000 }];
+  const ev = vibe.parse(ref, recs.map((o, i) => ({ obj: o, offset: i })), { fileState: {}, stat: { mtimeMs: T0 + 86_400_000 } });
+  const m2 = ev.filter((e) => String(e.key).includes(':m2'));
+  assert.ok(m2.length > 0);
+  for (const e of m2) assert.equal(e.ts, T0);
+});

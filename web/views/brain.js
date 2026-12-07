@@ -38,6 +38,7 @@ const nfc = (s) => String(s ?? '').normalize('NFC').toLowerCase();
 const REASONS = {
   none: 'No vault is configured.',
   bad_json: 'The vault.json file could not be parsed.',
+  unreadable: 'The vault.json file could not be read.',
   not_absolute: 'The configured path is not an absolute path.',
   not_found: 'The configured folder does not exist.',
   not_dir: 'The configured path is not a folder.',

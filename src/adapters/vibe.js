@@ -142,9 +142,12 @@ const adapter = {
           continue;
         }
         st.recognized++;
-        // No timestamp: the file's mtime, but never earlier than the line before it (R39-02: a stale lastTs froze appended lines).
-        const ts = toMs(o.timestamp ?? o.created_at ?? o.time) ?? Math.max(st.lastTs ?? 0, stamp);
+        // No timestamp: inherit the line before when that one carried a real timestamp (R40-03); otherwise the
+        // file's mtime, never earlier than the line before (R39-02: a stale lastTs froze appended lines).
+        const own = toMs(o.timestamp ?? o.created_at ?? o.time);
+        const ts = own ?? (st.lastReal ? st.lastTs : Math.max(st.lastTs ?? 0, stamp));
         st.lastTs = ts;
+        st.lastReal = own !== null && own !== undefined ? true : st.lastReal === true;
         const base = { harness: ID, sessionId: hint, ts };
         const idk = str(o.message_id) || str(o.id) || `o${rec.offset ?? 0}`;
         const cwd = str(o.cwd) || str(o.working_directory);

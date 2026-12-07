@@ -259,6 +259,13 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R39-02 | src/adapters/vibe.js parse ts | STATE | messages.jsonl has no timestamps; a persisted st.lastTs from the first scan froze every later appended line at the first mtime (session looked stalled) | confirmed, fixed: ts = max(lastTs, mtime); test R39-02 in test/bughunt-r25.test.js. Class search: other adapters' lines carry timestamps, inheritance there is correct |
 | R39-03 | src/adapters/vibe.js meta stats | BND | Cached-only stats (prompt and completion 0) emit no usage | rejected: unrealistic input |
 
+| R40-01 | web/lib/toast.js eviction | STATE | Over MAX (5) toasts the oldest was dropped, so a burst of finishes removed an unread permission request | confirmed, fixed: evict the oldest non-permission toast first; test R40-01 in test/bughunt-r33-app.test.js |
+| R40-02 | src/core/config.js readFile reasons | STATE | Regression of R39-01: unreadable/non-file vault.json reported as bad_json ("could not be parsed"); pre-existing gap: dangling vault.json link counted as no config (fail open with --vault) | confirmed, fixed: new reason 'unreadable' (Brain text added); ENOENT on an existing link is 'unreadable'; test R39-01 extended |
+| R40-03 | src/adapters/vibe.js ts fallback | STATE | Regression of R39-02: an untimestamped line between timestamped ones jumped to the mtime, out of order | confirmed, fixed: inherit when the file carries real timestamps (st.lastReal); test R40-03 in test/bughunt-r25.test.js |
+| R40-04 | src/core/notifier.js shared seen LRU | STATE | Finish keys could evict alert keys, re-alerting | rejected: insights keeps its own alerted set, planning records fired levels |
+| R40-05 | web/lib/toast.js rAF in a background tab | STATE | Toast never visible if the tab stays hidden past ttl | rejected: by design (transient toasts; shown on return within ttl) |
+| R40-06 | src/core/config.js hidePrivate on unsearchable ~/.config with --vault | CONTRACT | Silent fail-closed | rejected: intended; reason now 'unreadable' |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -310,3 +317,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 37 | 2 | 3 | 1 | 1 | 0 | 2 reviewers (1 opus, 1 sonnet); R36 regression review NONE; brain view/graph; +1 deferred; stopped at the user's request |
 | 38 | 3 | 7 | 2 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); config/net/setup-status, small adapters, liveness/context; +1 deferred; low-yield round 1 of 2 |
 | 39 | 3 | 3 | 2 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R37/R38 regression review (1 gap), web lib NONE, opencode/vibe; only 1/3 rejected, so NOT low-yield: the count restarts |
+| 40 | 3 | 7 | 4 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R39 regression review (2 regressions of own fixes + 1 gap), charts/heatmap NONE, notifier/toast; NOT low-yield |

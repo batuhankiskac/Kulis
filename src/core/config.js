@@ -15,7 +15,7 @@ import path from 'node:path';
 
 export const CONFIG_MAX_BYTES = 64 * 1024;
 
-/** @typedef {{connected: true, root: string, hidePrivate: boolean} | {connected: false, reason: 'none'|'bad_json'|'not_absolute'|'not_found'|'not_dir'|'too_large'}} VaultConfig */
+/** @typedef {{connected: true, root: string, hidePrivate: boolean} | {connected: false, reason: 'none'|'bad_json'|'unreadable'|'not_absolute'|'not_found'|'not_dir'|'too_large'}} VaultConfig */
 
 function expandHome(p, home) {
   if (p === '~') return home || p;
@@ -48,10 +48,17 @@ function readFile(file) {
   try {
     st = fs.statSync(file);
   } catch (e) {
-    // Only a file that is not there counts as no config; anything else (EACCES, ELOOP) fails closed (R39-01).
-    return { reason: e?.code === 'ENOENT' || e?.code === 'ENOTDIR' ? 'none' : 'bad_json' };
+    // Only a file that is not there counts as no config; anything else (EACCES, ELOOP, a link whose target
+    // is gone) is a config the user set up but Kulis cannot read: it fails closed (R39-01, R40-02).
+    if (e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR') return { reason: 'unreadable' };
+    try {
+      fs.lstatSync(file);
+      return { reason: 'unreadable' };
+    } catch {
+      return { reason: 'none' };
+    }
   }
-  if (!st.isFile()) return { reason: 'bad_json' };
+  if (!st.isFile()) return { reason: 'unreadable' };
   if (st.size > CONFIG_MAX_BYTES) return { reason: 'too_large' };
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
