@@ -37,7 +37,8 @@ export function foldText(s) {
 /** Query string -> distinct folded terms (longest first), or [] when the query is too short to search. */
 export function parseQuery(q) {
   const s = foldText(clipUnits(String(q ?? ''), MAX_QUERY)).trim();
-  if (s.length < 2) return [];
+  // One Han/kana/Hangul character is a whole word; one Latin letter is too short to search (R46-01).
+  if (s.length < 2 && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(s)) return [];
   const seen = new Set();
   for (const t of s.split(/\s+/)) if (t) seen.add(t);
   return [...seen].sort((a, b) => b.length - a.length).slice(0, MAX_TERMS);

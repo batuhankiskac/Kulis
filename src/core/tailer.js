@@ -94,6 +94,7 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
         try {
           let txt = data.toString('utf8', a, e);
           if (off === 0 && txt.charCodeAt(0) === 0xfeff) txt = txt.slice(1); // UTF-8 BOM at file start
+          if (!txt.trim()) return; // a blank or whitespace-only line is not a bad record (R46-02)
           records.push({ obj: JSON.parse(txt), offset: off });
         } catch {
           bad++;

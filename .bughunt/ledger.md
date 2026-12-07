@@ -305,6 +305,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R45-06 | web/views/score.js recorder on hide | RES | An 8 s recording keeps running after the view is hidden, saving a frozen clip | deferred (low impact) |
 | R45-07 | src/adapters/safe.js µs/ns epochs, safeCount radix, clip n | BND | 1.7e15/1.7e18 dropped; "0x10" counts 16; clip(s,0) returns "…" | rejected: no source emits these / no caller passes such n |
 
+| R46-01 | src/core/vault-search.js parseQuery + web/views/brain.js | BND | A single CJK character (a whole word) could never be searched: server and client both required 2 characters | confirmed, fixed: one Han/kana/Hangul character is searchable (server parseQuery, client searchable()); tests R46-01, R46-01b |
+| R46-02 | src/core/tailer.js | BND | Blank, whitespace-only or BOM-only lines hit JSON.parse and inflated the adapter's badLines in Health | confirmed, fixed: skip blank text; test R46-02 in test/tailer.test.js |
+| R46-03 | vault-search rangesIn 50-range cap / tailer sameTail offset < 32 | BND | Dense first term starves later highlights; tiny-offset rewrite check skipped | rejected: highlight-only / not reproducible |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -362,3 +366,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 43 | 3 | 5 | 3 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R42 regression review NONE, demo (2), models/projects/heatmap (1); 3 confirmed (all low): NOT low-yield |
 | 44 | 3 | 8 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); stage.js (2), claude adapter vs real transcript (1 + 1 deferred), graph.js (1 + 1 deferred); NOT low-yield |
 | 45 | 3 | 9 | 5 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R43/R44 regression review (2), score view (2 + 1 deferred), safe.js (1); NOT low-yield |
+| 46 | 3 | 4 | 2 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R45 regression review NONE, server/vault routes SEC NONE, tailer/vault-search (2); <3 confirmed, nothing critical, but rejections exactly half (not over half): NOT low-yield by the strict rule |

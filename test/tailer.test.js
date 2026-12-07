@@ -220,3 +220,13 @@ test('property: arbitrary append splits yield every record exactly once, in orde
   }
   assert.deepEqual(got, objs);
 });
+
+test('R46-02 blank and whitespace-only lines (also a BOM-only first line) are not bad lines', async () => {
+  const d = tmp();
+  const f = path.join(d, 'b.jsonl');
+  fs.writeFileSync(f, '﻿\n' + line({ a: 1 }) + '   \n\t\r\n' + line({ b: 2 }));
+  const r = await createTailer({}).read(f);
+  assert.equal(r.records.length, 2);
+  assert.equal(r.badLines, 0);
+  fs.rmSync(d, { recursive: true, force: true });
+});

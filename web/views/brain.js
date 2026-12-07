@@ -35,6 +35,9 @@ function readPrefs(storage) {
 }
 const enc = encodeURIComponent;
 const nfc = (s) => String(s ?? '').normalize('NFC').toLowerCase();
+/** Long enough for full-text search: two characters, or one Han/kana/Hangul character (a whole word) (R46-01). */
+export const searchable = (q) => q.length >= 2 || (q.length === 1 && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(q));
+
 const REASONS = {
   none: 'No vault is configured.',
   bad_json: 'The vault.json file could not be parsed.',
@@ -269,7 +272,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   async function runTextSearch() {
     const q = filter.trim().slice(0, QUERY_MAX);
     const my = ++searchGen;
-    if (q.length < 2 || !status?.connected) { if (textHits) { textHits = null; renderTree(); graphFilter(); } return; }
+    if (!searchable(q) || !status?.connected) { if (textHits) { textHits = null; renderTree(); graphFilter(); } return; }
     let d;
     try { d = await fetchJson(`/api/vault/search?q=${enc(q)}&limit=${SEARCH_LIMIT}`); } catch { d = null; }
     if (my !== searchGen || q !== filter.trim().slice(0, QUERY_MAX)) return;
@@ -618,7 +621,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
       // No index yet (no vault configured, or the server was down): the restarted server may have one now.
       if (!index) { if (visible) refresh(); return; }
       refresh().then(() => {
-        if (filter.trim().length >= 2) runTextSearch();
+        if (searchable(filter.trim())) runTextSearch();
         if (current && index) return showNote(current, { refresh: true });
         return null;
       });
@@ -629,7 +632,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
       seenRev = rev;
       if (!status?.connected) { if (visible) refresh(); return; }
       refresh().then(() => {
-        if (filter.trim().length >= 2) runTextSearch();
+        if (searchable(filter.trim())) runTextSearch();
         if (current && index) return showNote(current, { refresh: true });
         return null;
       });

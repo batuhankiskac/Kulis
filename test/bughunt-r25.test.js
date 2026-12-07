@@ -521,3 +521,16 @@ test('R45-05 one-hour cache writes on an entry without its own cache-write price
   assert.equal(priceUsage(table, { model: 'glm-5.1', tokens: { cacheWrite: 1e6, cacheWrite1h: 1e6 } }).apiEquivalentUsd, 1.4);
   assert.equal(priceUsage(table, { model: 'opus', tokens: { cacheWrite: 1e6, cacheWrite1h: 1e6 } }).apiEquivalentUsd, 8);
 });
+
+test('R46-01 vault search accepts a single CJK character as a query', async () => {
+  const { parseQuery } = await import('../src/core/vault-search.js');
+  assert.deepEqual(parseQuery('猫'), ['猫']);
+  assert.deepEqual(parseQuery('a'), [], 'a single Latin letter is still too short');
+});
+
+test('R46-01b the Brain view sends a single CJK character to the full-text search', async () => {
+  const { searchable } = await import('../web/views/brain.js');
+  assert.equal(searchable('猫'), true);
+  assert.equal(searchable('a'), false);
+  assert.equal(searchable('ab'), true);
+});
