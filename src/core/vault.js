@@ -820,9 +820,14 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         rev,
       };
     },
-    /** Lower-case basenames of hidden (private) notes: lets callers fail closed on a path they cannot place. Never sent. */
-    async hiddenNames() {
-      return (await ensure()).hiddenNames;
+    /**
+     * For callers that must decide whether an edited path may be named (app.js drawer): the visible note ids, the
+     * lower-case basenames of hidden (private) notes, and whether the walk was truncated (then a private note may be in
+     * neither set, so callers fail closed). Never sent in a payload.
+     */
+    async privacyView() {
+      const s = await ensure();
+      return { ids: s.visibleSet, hiddenNames: s.hiddenNames, truncated: !!s.truncated };
     },
     async index() {
       const s = await ensure();

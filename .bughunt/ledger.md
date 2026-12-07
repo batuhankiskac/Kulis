@@ -335,6 +335,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R51-03 | src/app.js drawerFacts relOf | RES | Regression of R50-03: one stuck realpath per folder on a hung mount, up to 16 per request, could still fill the libuv pool | confirmed by reading, fixed with R51-01 (no I/O in drawerFacts); public notes edited via a symlinked spelling are no longer linked (with R49-03, deferred) |
 | R51-04 | src/core/liveness.js doc comment | CONTRACT | pidAlive doc comment ended up above mergeHints | fixed (comment moved) |
 | R51-05 | web/lib/charts.js negative input; web/views/brain.js Back to bare #brain; sound/progress nits | BND | Negative chart values break scales; Back keeps the old note; fractional totals | rejected: no caller feeds negatives / server sends integers; Back behaviour is cosmetic and below reviewer's own 25% bar |
+| R52-01 | src/app.js drawerFacts | RES | Regression of R51-01: every /api/session awaited a full vault build with no timeout whenever a vault was configured; a hung mount, huge vault or constant vault writes stalled every drawer | confirmed (hung-fs repro), fixed: vault.privacyView() raced against 1.5 s; no view means fail closed (note paths counted, not named); test R52-01/02 |
+| R52-02 | src/core/vault.js hiddenNames / src/app.js drawerFacts | SEC | Regression of R51-01: a private note past maxDepth/maxFiles is in neither the visible ids nor hiddenNames, so its symlinked-spelling path was named | confirmed (test), fixed: a truncated walk fails closed for unplaced note paths; test R52-01/02 |
+| R52-03 | src/server.js serveStatic symlink inside web/ | SEC | stat/readFile follow symlinks without realpath containment | rejected: no symlinks in web/ and nothing creates one |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -399,3 +402,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 49 | 4 | 3 | 2 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R48 regression NONE, kilo/opencode/qwen NONE, vault routes SEC (2 + 1 deferred); fewer than 3 confirmed but 0 of 3 rejected, so NOT low-yield |
 | 50 | 4 | 7 | 4 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R49 regression (3), liveness (1 + 1 deferred), attention/drawer-cards (2 rejected); NOT low-yield |
 | 51 | 6 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R50 regression (3 + comment nit), nav/progress/sound NONE, charts/vault-demo NONE; all 4 confirmed are regressions of R50; NOT low-yield |
+| 52 | 4 | 3 | 2 | 1 | 0 | 3 reviewers (2 opus, 1 sonnet); R51 regression (2), server.js SEC NONE (1 rejected note), gemini/goose/droid NONE; fewer than 3 confirmed, nothing critical, but only 1 of 3 rejected, so NOT low-yield |

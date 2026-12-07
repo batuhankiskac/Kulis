@@ -125,6 +125,7 @@ export async function startApp(opts = {}) {
     env: envVars = process.env,
     vaultPath,
     vaultConfigPath,
+    vaultOptions, // tests only: extra createVault options (fs, maxDepth) for the real (non-demo) vault
   } = opts;
 
   const startedAt = Date.now();
@@ -315,6 +316,7 @@ export async function startApp(opts = {}) {
    * Drawer summary fields for /api/session: edited files of the session and its subagents (shortened paths),
    * the newest stuck episode and the edited files that are notes of the current vault index (vault-relative paths).
    */
+  const DRAWER_VAULT_WAIT_MS = 1500;
   async function drawerFacts(id) {
     const f = {};
     try {
@@ -325,23 +327,25 @@ export async function startApp(opts = {}) {
       const root = demo ? DEMO_VAULT_ROOT : vaultRootPath;
       const inVault = root ? merged.files.map((x) => ({ x, rel: vaultRel(x.path, root) })).filter((v) => v.rel) : [];
       // A note that is not in the visible vault index (private and hidden, or filtered out) is not named at all.
+      // The root is stored as its realpath, so a note edited through another spelling of the vault (a symlinked
+      // folder) does not string-match: such a path is not named when its basename is that of a hidden note. No
+      // filesystem I/O here, and the vault build is awaited for at most DRAWER_VAULT_WAIT_MS (a hung mount or a huge
+      // vault must not stall /api/session); without a complete view every note path fails closed (counted, not named).
       const hiddenNotes = new Set();
       if (root && vault) {
-        const ids = new Set((await vault.index()).nodes.map((n) => n.id));
-        for (const v of inVault) if (/\.(md|markdown)$/i.test(v.rel) && !ids.has(v.rel)) hiddenNotes.add(v.x);
-        // The root is stored as its realpath, so a note edited through another spelling of the vault (a symlinked
-        // folder) does not string-match. Without any I/O: a note path outside the root whose name is that of a hidden
-        // note is not named either (fail closed; at worst an unrelated same-named file is only counted).
-        const hidNames = vault.hiddenNames ? await vault.hiddenNames() : null;
-        if (hidNames?.size) {
-          const placed = new Set(inVault.map((v) => v.x));
-          for (const x of merged.files) {
-            if (placed.has(x) || typeof x.path !== 'string' || !/\.(md|markdown)$/i.test(x.path)) continue;
-            const b = x.path.split(/[\\/]/).pop().normalize('NFC').toLowerCase();
-            if (hidNames.has(b)) hiddenNotes.add(x);
-          }
+        const NOTE = /\.(md|markdown)$/i;
+        const pv = await Promise.race([
+          vault.privacyView().catch(() => null),
+          new Promise((res) => setTimeout(res, DRAWER_VAULT_WAIT_MS, null).unref?.()),
+        ]);
+        const closed = !pv || pv.truncated;
+        const placed = new Set(inVault.map((v) => v.x));
+        for (const v of inVault) if (NOTE.test(v.rel) && (!pv || !pv.ids.has(v.rel))) hiddenNotes.add(v.x);
+        for (const x of merged.files) {
+          if (placed.has(x) || typeof x.path !== 'string' || !NOTE.test(x.path)) continue;
+          if (closed || pv.hiddenNames.has(x.path.split(/[\\/]/).pop().normalize('NFC').toLowerCase())) hiddenNotes.add(x);
         }
-        f.vaultNotes = inVault.filter((v) => ids.has(v.rel) && redactor.str(v.rel) === v.rel).slice(0, DRAWER_FILES_MAX).map((v) => ({ path: v.rel, edits: v.x.edits }));
+        if (pv) f.vaultNotes = inVault.filter((v) => pv.ids.has(v.rel) && redactor.str(v.rel) === v.rel).slice(0, DRAWER_FILES_MAX).map((v) => ({ path: v.rel, edits: v.x.edits }));
       }
       const shown = merged.files.filter((x) => !hiddenNotes.has(x));
       f.files = shown.slice(0, DRAWER_FILES_MAX).map((x) => ({ path: redactor.path(x.path), edits: x.edits, sub: x.sub, lastTs: x.lastTs }));
@@ -431,7 +435,7 @@ export async function startApp(opts = {}) {
     vault = createVault({ root: DEMO_VAULT_ROOT, fs: demoVaultFs() });
   } else {
     const vc = readVaultConfig({ home, overridePath: vaultConfigPath, flag: vaultPath });
-    if (vc.connected) { vaultRootPath = vc.root; vault = createVault({ root: vc.root, hidePrivate: vc.hidePrivate }); }
+    if (vc.connected) { vaultRootPath = vc.root; vault = createVault({ ...vaultOptions, root: vc.root, hidePrivate: vc.hidePrivate }); }
     else vaultReason = vc.reason;
   }
   // "Which session wrote this note": insights' per-path edits (raw absolute paths, server-side only) joined to the
