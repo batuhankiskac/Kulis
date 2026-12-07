@@ -238,6 +238,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R34-01 | web/views/health.js + web/app.js | STATE | uptime shown from the last health frame, which is only re-sent on a change | idle server -> "up for 2s" for hours | fixed (advance by the time since the frame arrived) | test/health-setup.test.js |
 | R34-02 | src/core/vault.js parseNote cache | STATE | a note that missed the search budget stayed cached without its body | big vault, then notes deleted -> starved notes searchable by title only until edited | fixed (re-parse a starved note once its body fits) | test/bughunt-r25.test.js |
 | R34-03 | src/core/vault.js retry | STATE | a transient read error hides the note until the next invalidate | EMFILE during a build | rejected (recovers on the next vault event or rescan; by design) | - |
+| R35-01 | src/adapters/omp.js discover | STATE | nested session id used only the last file name below the parent | <id>/0-Task.jsonl and <id>/0-Task/0-Task.jsonl -> merged into one session | fixed (id keeps the path below the parent dir) | test/bughunt-r25.test.js |
+| R35-02 | src/adapters/omp.js fork header | STATE | forked omp file would count copied entries again; header parentSession passed as a path | needs omp to copy parent entries on fork like pi | rejected (format unverified for omp; pi handled in R27-04/R30-04/R31-02) | - |
+| R35-03 | src/adapters/claude.js user records | CONTRACT | a user record with tool_result AND plain text takes the prompt path | interrupt marker in the same record as the rejected tool_result | rejected (Claude Code writes the interrupt marker as its own record) | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -284,3 +287,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 32 | 6 | 5 | 5 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); registry/watcher + regression review of round 31 (3 of 5 were my round-31 fixes) |
 | 33 | 6 | 1 | 1 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); regression review of round 32 NONE (md pairing fuzzed equal to the old scan); low yield but 0 rejected, so not 'mostly false positives' |
 | 34 | 7 | 3 | 2 | 1 | 0 | 2 reviewers (sonnet); limits/health/stats/sessions views, vault state; low yield, 1 of 3 rejected: not 'mostly false positives' |
+| 35 | 2 | 3 | 1 | 2 | 0 | 2 reviewers (sonnet); claude + omp adapters; LOW-YIELD round 1 of 2 (1 confirmed, 0 critical, 2 of 3 rejected) |

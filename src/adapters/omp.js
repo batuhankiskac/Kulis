@@ -152,7 +152,8 @@ const adapter = {
         // parent id; otherwise same-named agents of two parents would merge into one session.
         if (f.rel.length >= 3) {
           ref.parentHint = idOf(f.rel[1]);
-          ref.sessionHint = `${ref.parentHint}:${f.rel[f.rel.length - 1].replace(/\.jsonl$/, '')}`;
+          // Deeper nesting keeps its path (0-Task.jsonl and 0-Task/0-Task.jsonl are two sessions, not one).
+          ref.sessionHint = `${ref.parentHint}:${f.rel.slice(2).join('/').replace(/\.jsonl$/, '')}`;
         }
         return ref;
       });

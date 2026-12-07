@@ -340,3 +340,21 @@ test('R34-02 vault: notes that missed the search budget become searchable once r
     fs.rmSync(d, { recursive: true, force: true });
   }
 });
+
+test('R35-01 omp: nested subagent files at different depths are different sessions', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const omp = (await import('../src/adapters/omp.js')).default;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omp-r35-'));
+  try {
+    const dir = path.join(home, '.omp', 'agent', 'sessions', '--work--', '2026-01-01T00-00-00_AAA');
+    fs.mkdirSync(path.join(dir, '0-Task'), { recursive: true });
+    fs.writeFileSync(`${dir}.jsonl`, '{}\n');
+    fs.writeFileSync(path.join(dir, '0-Task.jsonl'), '{}\n');
+    fs.writeFileSync(path.join(dir, '0-Task', '0-Task.jsonl'), '{}\n');
+    const refs = omp.discover({ home, vars: {}, now: Date.now() }, { sinceMs: 1e12 });
+    const ids = refs.map((r) => r.sessionHint).sort();
+    assert.equal(new Set(ids).size, 3, ids.join(','));
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
