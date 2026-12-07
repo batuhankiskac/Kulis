@@ -352,6 +352,15 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     return ch;
   }
 
+  function ownsCopy(s, rec, old) {
+    if (rec.copied !== old.copied) return !rec.copied;
+    const os = sessions.get(old.sessionId);
+    if (!os) return true;
+    const a = s.startedAt > 0 ? s.startedAt : Infinity;
+    const b = os.startedAt > 0 ? os.startedAt : Infinity;
+    return a < b;
+  }
+
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
     const rec = {
@@ -366,6 +375,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       durationMs: finPos(ev.durationMs),
       ttftMs: finPos(ev.ttftMs),
       speedBasis: ev.speedBasis === 'measured' || ev.speedBasis === 'estimated' ? ev.speedBasis : null,
+      copied: ev.copied === true,
       stopReason: typeof ev.stopReason === 'string' ? ev.stopReason.slice(0, 40) : null,
       errorStatus: Number.isInteger(ev.errorStatus) && ev.errorStatus >= 0 && ev.errorStatus < 1000 ? ev.errorStatus : null,
       // Defence in depth: adapters sanitise already; re-clip so nothing raw (HTML, paths) can reach a payload.
@@ -376,9 +386,10 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (old) {
       if (rec.ts < old.ts) return; // stale replay of an older streaming snapshot
       // The same message at the same time in another session is a copy (a forked/resumed transcript repeats
-      // earlier records with their message ids): the first owner keeps it, so the original session's spend
-      // does not move to the fork.
-      if (rec.ts === old.ts && old.sessionId !== rec.sessionId) return;
+      // earlier records with their message ids). The owner must not depend on which file was read first (a cold
+      // scan reads newest first, so the fork comes first): a record marked as copied loses to an unmarked one,
+      // then the session that started earlier keeps it, and only a full tie keeps the first owner.
+      if (rec.ts === old.ts && old.sessionId !== rec.sessionId && !ownsCopy(s, rec, old)) return;
       const same =
         old.sessionId === rec.sessionId &&
         old.model === rec.model &&

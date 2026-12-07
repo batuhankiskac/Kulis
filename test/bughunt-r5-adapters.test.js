@@ -232,3 +232,27 @@ test('R13-05/06 claude: a forked transcript does not move the original session s
   const evs = claude.parse(ref('C'), R([{ type: 'user', uuid: 'u2', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: [{ type: 'text', text: 'This session is being continued from a previous conversation.' }] } }]), { fileState: {}, now: 0 });
   assert.ok(!evs.some((e) => e.type === 'message' && e.role === 'user'));
 });
+
+test('R14-07 claude: a forked transcript read first (cold scan, newest first) does not take the original session spend', async () => {
+  const claude = adapters.find((a) => a.id === 'claude');
+  const { createStore } = await import('../src/core/store.js');
+  const R = (a) => a.map((obj, i) => ({ obj, offset: i * 100 }));
+  const ref = (n) => ({ adapterId: 'claude', path: `/x/${n}.jsonl`, kind: 'jsonl', sessionHint: n });
+  const mk = (sid, id, ts, out) => ({ type: 'assistant', sessionId: sid, uuid: 'u' + id + ts, timestamp: ts, message: { id, model: 'claude-sonnet-4-5', usage: { input_tokens: 10, output_tokens: out }, content: [{ type: 'text', text: 'x' }] } });
+  const orig = [mk('ORIG', 'm1', '2026-01-01T00:00:00Z', 50), mk('ORIG', 'm2', '2026-01-01T00:01:00Z', 60), mk('ORIG', 'm3', '2026-01-01T00:02:00Z', 70)];
+  const fork = [mk('ORIG', 'm1', '2026-01-01T00:00:00Z', 50), mk('ORIG', 'm2', '2026-01-01T00:01:00Z', 60), mk('FORK', 'm4', '2026-01-01T05:00:00Z', 5)];
+  for (const order of [['FORK', 'ORIG'], ['ORIG', 'FORK']]) {
+    const st = createStore({ now: () => Date.parse('2026-01-02') });
+    for (const n of order) st.apply(claude.parse(ref(n), R(n === 'ORIG' ? orig : fork), { fileState: {}, now: 0 }));
+    const by = Object.fromEntries(st.list().map((s) => [s.id, s.tokens?.out ?? 0]));
+    assert.deepEqual(by, { ORIG: 180, FORK: 5 }, order.join(' then '));
+  }
+  // No copy marker: the session that started earlier keeps the shared message, in either order.
+  const late = [mk('L', 'm0', '2026-01-01T00:00:30Z', 1), mk('L', 'm2', '2026-01-01T00:01:00Z', 60)];
+  for (const order of [['L', 'ORIG'], ['ORIG', 'L']]) {
+    const st = createStore({ now: () => Date.parse('2026-01-02') });
+    for (const n of order) st.apply(claude.parse(ref(n), R(n === 'ORIG' ? orig : late), { fileState: {}, now: 0 }));
+    const by = Object.fromEntries(st.list().map((s) => [s.id, s.tokens?.out ?? 0]));
+    assert.deepEqual(by, { ORIG: 180, L: 1 }, order.join(' then '));
+  }
+});

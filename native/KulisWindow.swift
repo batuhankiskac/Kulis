@@ -364,6 +364,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func limitList() -> [[String: Any]] { (summary?["limits"] as? [[String: Any]]) ?? [] }
     func needsUser() -> Int { max(attentionList().count, Int(num(summary?["waiting"]) ?? 0)) }
     func usd(_ v: Double) -> String { String(format: "$%.2f", v) }
+    // Same rule as the web roundPct: a real value never reads as 0% or 100%.
+    func pctText(_ p: Double) -> String { p > 0 && p < 0.5 ? "<1%" : p >= 99.5 && p < 100 ? ">99%" : "\(Int(p.rounded()))%" }
 
     /// Menu bar text: "<running> · $<today>[ · <worst limit>%]", with an orange "!" prefix when something needs the user.
     func renderStatus() {
@@ -378,7 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         // null = today's usage is all unpriced: unknown, never shown as $0.
         let costText = (s["fallback"] as? Bool) == true ? "–" : num((s["today"] as? [String: Any])?["apiEquivalentUsd"]).map { usd($0) } ?? "unpriced"
         var text = " \(running) · \(costText)"
-        if let worst = limitList().compactMap({ num($0["usedPct"]) }).max() { text += " · \(Int(worst.rounded()))%" }
+        if let worst = limitList().compactMap({ num($0["usedPct"]) }).max() { text += " · \(pctText(worst))" }
         let out = NSMutableAttributedString()
         if waiting > 0 { out.append(NSAttributedString(string: " !\(waiting)", attributes: [.font: font, .foregroundColor: NSColor(srgbRed: 0xf0 / 255.0, green: 0x8a / 255.0, blue: 0x5d / 255.0, alpha: 1)])) }
         out.append(NSAttributedString(string: text, attributes: [.font: font]))
@@ -414,7 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             if !lims.isEmpty {
                 menu.addItem(.separator()); label("Limits", bold: true)
                 for l in lims {
-                    let pct = num(l["usedPct"]).map { "\(Int($0.rounded()))%" } ?? "n/a"
+                    let pct = num(l["usedPct"]).map { pctText($0) } ?? "n/a"
                     var t = "\((l["label"] as? String) ?? "limit"): \(pct)"
                     if (l["estimated"] as? Bool) == true { t += " (est.)" }
                     if let r = num(l["resetsAt"]) { t += " · resets \(resetText(r))" }

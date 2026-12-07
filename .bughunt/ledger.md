@@ -130,6 +130,20 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R13-10 | src/core/insights.js:97,116 | BND | R12-02 cap still moves maxTs 6 h ahead, shortening the ring | one +20 d event -> last 18-23 h dropped from replay | fixed (ring relative to min(maxTs, now)) | test/bughunt-r5-core.test.js |
 | R13-11 | src/core/registry.js processItem | STATE | adapter fileState survives a tailer reset | rejected: no wrong output shown with same-key replays |
 | R13-12 | src/core/search.js:178 | CONTRACT | double scrub drifts snippet for a 3-char username inside "user" | rejected: contrived |
+| R14-01 | src/core/store.js linkParent | STATE | a parent link can close a cycle | A child of B and B child of A -> both shown running forever | fixed (no link to an ancestor) | test/bughunt-r5-core.test.js |
+| R14-02 | src/core/stats.js effective() | STATE | archived days counted as having model/project cells they lack | old archive day without cells -> models/projects views drop that day's spend | fixed (only days with such cells) | test/bughunt-r5-core.test.js |
+| R14-03 | src/core/stats.js packProjectDay | STATE | a real other/other project cell overwritten by the overflow cell | many projects in one hour -> that spend lost from the day | fixed (folded into the overflow cell) | test/bughunt-r5-core.test.js |
+| R14-04 | web/views/brain.js resync | STATE | resync with no index returns early | vault configured after load and server restarted -> empty state until a page reload | fixed (reload when visible) | test/brain-view.test.js |
+| R14-05 | web/views/brain.js showNote | STATE | a live refresh scrolls the note to the top; a failed refetch replaces it | any vault write while reading -> jump to top; 503 blip -> "not available" | fixed (refresh mode keeps scroll and content) | test/brain-view.test.js |
+| R14-06 | web/views/brain.js renderLegend | STATE | saved hidden folders survive when the legend is not drawn | only hidden folders left -> empty graph and no control to undo it | fixed (cleared when every group is hidden) | test/brain-view.test.js |
+| R14-07 | src/core/store.js:379 | STATE | regression of R13-05: copy ownership depends on parse order | cold scan reads newest first -> fork keeps the original's spend after every restart | fixed (copied marker, then earlier start; full tie keeps first owner) | test/bughunt-r5-adapters.test.js |
+| R14-08 | web/app.js, web/views/sessions.js, native menu bar | CONTRACT | R13-04 percent rule not applied to KPI, top bar, context bar, menu bar | 99.6% -> "100%" beside a Limits view saying ">99%" | fixed (roundPct / pctText everywhere) | test/bughunt-r5-core.test.js |
+| R14-09 | native/KulisWindow.swift | CONTRACT | snapshot fallback shows today's cost | server down -> stale cost presented as today's | fixed ("-" when fallback; not compiled here) | - |
+| R14-10 | native/KulisWindow.swift | RES | pipe readability handlers kept after EOF | server exits -> handler spins on EOF | fixed (nil at EOF; not compiled here) | - |
+| R14-11 | native/KulisWindow.swift | STATE | adopted server that dies is polled forever | adopted server stopped -> menu stuck on errors | fixed (3 failed polls -> restart; not compiled here) | - |
+| R14-12 | native/KulisWindow.swift | BND | port regex matches a prefix of a longer number | log line with more digits -> wrong port | fixed (digit run must end) | - |
+| R14-13 | src/core/stats.js activeMs | CONTRACT | overlapping sessions counted twice in active time | deferred: design question (sum of session time vs wall time) |
+| R14-14 | src/core/store.js ANON pending slot | STATE | anonymous pending spawn slot reused | rejected: minor, no wrong output shown |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -137,7 +151,7 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | text clipped with .slice without a surrogate guard | 2 (search snippet, vault query); notifier, safe.clip, format.js already guard | - |
 | injected-wrapper check on the joined text of several blocks | 3 (droid, claude, codex) | - |
 | unanchored version digits in pricing regexes | 4 (fable/mythos 5-2, opus/sonnet/haiku 5-5) | - |
-| unpriced (null) cost coerced to 0, or a real value rounded to 0/100, in a display path | 10 (fmtUsd, fmtPct, limits used/remaining, stats windows/by, drawer x2, session detail, menu bar, summary doc) | - |
+| unpriced (null) cost coerced to 0, or a real value rounded to 0/100, in a display path | 14 (fmtUsd, fmtPct, limits used/remaining, stats windows/by, drawer x2, session detail, menu bar, summary doc; R14-08: KPI, top bar, context bar, menu bar %) | test R14-08 source check |
 | regex with a run quantifier next to another over the same chars (quadratic on whitespace runs) | 4 (vault scalar, vault title, md blank run, SPAWN_RE) | test R8-05 timing bounds |
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 | wall-clock deadline/stamp trusted after a clock step back | 11 (live-limits, OpenRouter x2, status x2, notifier, registry x2, project lru, claude-auth x2); deadlines now carry set-at | tests R12-07, R12-04, R13-01..03, R13-10 |
@@ -154,3 +168,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 11 | 7 | 18 | 11 | 4 (+1 deferred) | 2 (R11-01 freeze, R11-06 data loss) | 5 reviewers (2 opus, 3 sonnet) |
 | 12 | 5 | 15 | 11 | 2 | 1 (R12-08 freeze, regression of R11-01) | 5 reviewers (2 opus, 3 sonnet) |
 | 13 | 5 | 20 | 16 | 2 | 0 (R13-07 was a 0.8 s parse, below freeze level) | 5 reviewers (1 opus, 4 sonnet) |
+| 14 | 5 | 14 | 12 | 1 (+1 deferred) | 1 (R14-07 restart moves spend to forks, regression of R13-05) | 5 reviewers (2 opus, 3 sonnet) |

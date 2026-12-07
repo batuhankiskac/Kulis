@@ -6,6 +6,7 @@ import { el, harnessChip, costChip, sparkline } from '../lib/charts.js';
 import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTps, fmtMs, fmtPct, ctxLevelClass } from '../lib/format.js';
 import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence, badgesOf } from '../lib/attention.js';
 import { renderProgress } from '../lib/progress.js';
+import { roundPct } from '../lib/limits.js';
 import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.js';
 import { summaryCard, costTreeCard, vaultCard } from './drawer-cards.js';
 
@@ -29,7 +30,7 @@ export function ctxMeter(ctx) {
     return w;
   }
   const track = el('span', 'ctx-track'); const fill = el('i'); fill.style.width = `${Math.max(0, Math.min(100, ctx.pct))}%`; track.append(fill);
-  w.append(track, el('span', 'ctx-txt', `${Math.round(ctx.pct)}%`));
+  w.append(track, el('span', 'ctx-txt', `${roundPct(ctx.pct)}%`));
   w.title = `${fmtTokens(ctx.tokens)} of ${fmtTokens(ctx.window)} tokens in the last prompt${ctx.level === 'warn' || ctx.level === 'crit' ? ' (close to compaction)' : ''}`;
   return w;
 }

@@ -331,6 +331,8 @@ const adapter = {
               ...base,
               key: gid ? `${ID}:msg:${gid}` : `${ID}:${sid}:msg:${mid}`,
               type: 'usage',
+              // A resumed/forked transcript repeats earlier records that still name the session they came from.
+              ...(!isSub && typeof o.sessionId === 'string' && o.sessionId && o.sessionId !== sid ? { copied: true } : {}),
               model,
               provider: 'anthropic',
               tokens: {

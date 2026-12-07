@@ -616,3 +616,10 @@ test('R14-03 store: mutually referencing parents do not pin both sessions at run
   assert.notEqual(st.get('A').status, 'running');
   assert.notEqual(st.get('B').status, 'running');
 });
+
+test('R14-08 every percent display goes through roundPct (no real value shown as 0% or 100%)', async () => {
+  const fs = await import('node:fs');
+  const src = (p) => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8');
+  for (const p of ['web/app.js', 'web/views/sessions.js']) assert.doesNotMatch(src(p), /\$\{Math\.round\([\w.]*pct\)\}%/i, p);
+  assert.doesNotMatch(src('native/KulisWindow.swift').replace(/func pctText.*/, ''), /Int\([\w$]+\.rounded\(\)\)\)%/, 'menu bar');
+});

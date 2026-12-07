@@ -20,7 +20,7 @@ import { createProjectsView } from './views/projects.js';
 import { createBrainView } from './views/brain.js';
 import { parseHash, initNav } from './lib/nav.js';
 import { countNeedingUser } from './lib/attention.js';
-import { mostUrgent, fmtReset, fullestWindow, topIndicator } from './lib/limits.js';
+import { mostUrgent, fmtReset, fullestWindow, topIndicator, roundPct } from './lib/limits.js';
 import { highlight, debounce, KIND_LABEL } from './lib/search.js';
 import { initToasts, toast } from './lib/toast.js';
 import { soundEnabled, setSound, chime } from './lib/sound.js';
@@ -139,7 +139,7 @@ function renderLimitKpi() {
   k.d.hidden = !u;
   if (!u) return;
   const now = Date.now();
-  k.b.textContent = `${u.window.estimated ? '~' : ''}${Math.round(u.pct)}%`;
+  k.b.textContent = `${u.window.estimated ? '~' : ''}${roundPct(u.pct)}%`;
   k.s.textContent = `${u.provider.label ?? u.provider.id} ${u.window.label ?? ''} · ${fmtReset(u.window.resetsAt, now)}`;
   k.d.className = `kpi lim-k lv-${u.level}`;
 }
@@ -153,10 +153,10 @@ function renderTopLimit() {
   if (!best) return;
   const ind = topIndicator(state.limits);
   const w = best.item;
-  $('top-limit-pct').textContent = `${w.estimated ? '~' : ''}${Math.round(ind.pct)}%`;
+  $('top-limit-pct').textContent = `${w.estimated ? '~' : ''}${roundPct(ind.pct)}%`;
   $('top-limit-text').textContent = String(w.label ?? '').replace(/\s*·\s*/, ' ');
   a.className = `top-limit lvl-${ind.level}`;
-  a.title = `Closest limit: ${w.label ?? ''} at ${Math.round(ind.pct)}%${w.estimated ? ' (estimated)' : ''} · ${fmtReset(w.resetsAt, Date.now())}`;
+  a.title = `Closest limit: ${w.label ?? ''} at ${roundPct(ind.pct)}%${w.estimated ? ' (estimated)' : ''} · ${fmtReset(w.resetsAt, Date.now())}`;
 }
 
 let hudSig = '';
