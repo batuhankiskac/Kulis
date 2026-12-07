@@ -1,4 +1,5 @@
 // views/sessions.js - sessions tree table + detail drawer.
+// Drawer cards (summary, subagent cost tree, vault notes) are rendered by views/drawer-cards.js from lib/drawer.js models.
 // Invariants: keyed reconciliation (one <tr> per session id, reused across updates so scroll
 // position, hover and expanded state survive SSE patches); all text via textContent; read-only.
 import { el, harnessChip, costChip, sparkline } from '../lib/charts.js';
@@ -6,6 +7,7 @@ import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTp
 import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence, badgesOf } from '../lib/attention.js';
 import { renderProgress } from '../lib/progress.js';
 import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.js';
+import { summaryCard, costTreeCard, vaultCard } from './drawer-cards.js';
 
 const ROOT_LIMIT = 150;
 const totalTok = (t) => (t?.in ?? 0) + (t?.out ?? 0) + (t?.cacheRead ?? 0) + (t?.cacheWrite ?? 0);
@@ -265,6 +267,8 @@ export function createDrawer(root, { getSession, select }) {
     root.append(x, el('h2', '', s.title || s.project || s.id));
     const head = el('div', 'row'); head.append(harnessChip(s.harness), el('span', `chip-status s-${s.status}`, `● ${s.status}`), costChip(s.cost));
     root.append(head);
+    const dd = detail && detailId === s.id ? detail : null;
+    for (const card of [summaryCard(s, dd, getSession, now), vaultCard(dd, close)]) if (card) root.append(card);
     const ak = attentionKind(s);
     if (ak) root.append(el('div', `attn-banner attn-${ak}`, attentionSentence(s, now)));
     for (const b of badgesOf(s, now)) root.append(el('div', `attn-banner banner-${b.kind}`, `${b.text}. ${b.title}`));
@@ -289,6 +293,8 @@ export function createDrawer(root, { getSession, select }) {
     const r2 = el('div', 'row'); r2.append(el('span', 'sub', 'Actually billed'), el('b', 'num', c.billedUsd == null ? 'unknown' : fmtUsd(c.billedUsd)));
     cost.append(r1, r2, el('div', 'note', c.basis === 'notional' ? 'Free or flat-rate provider: nothing was billed. API-equivalent is what these tokens would cost at list prices.' : c.basis === 'unpriced' ? 'This model is missing from pricing.json, so its cost is unknown (not zero).' : 'Billed costs come from paid providers only.'));
     root.append(cost);
+    const ct = costTreeCard(s, getSession, select, render);
+    if (ct) root.append(ct);
     const pg = renderProgress(s.progress, document, { compact: false });
     if (pg) {
       const card = el('div', 'card');

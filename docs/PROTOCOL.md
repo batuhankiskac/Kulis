@@ -105,9 +105,26 @@ reported as `running`.
   "timeline": [{"ts": 0, "type": "tool|message|user", "text": "string"}],
   "pendingTool": {"name": "Bash", "since": 0, "started": false},
   "exited": false,
-  "errors": {"count": 0, "recent": [{"ts": 0, "kind": "tunnel", "status": 530, "text": "HTML error page (status 530)"}]}
+  "errors": {"count": 0, "recent": [{"ts": 0, "kind": "tunnel", "status": 530, "text": "HTML error page (status 530)"}]},
+  "files": [{"path": "app.js", "edits": 3, "sub": 1, "lastTs": 0}],
+  "filesMore": 0,
+  "stuckLast": {"reason": "repeat|error|burn", "since": 0, "until": 0, "tool": "Bash", "active": false, "episodes": 1},
+  "vaultNotes": [{"path": "Ideas/plan.md", "edits": 1}]
 }
 ```
+
+Drawer summary fields (additive, optional; absent from servers that predate them):
+
+* `files`: files the session **and its subagents** edited (`tool.files`, see Conflicts), most edits first, at most 40.
+  `path` is shortened like every path (the file name unless `--show-paths`); `sub` is how many of the `edits` were made
+  by subagents. An edit is counted once per file and timestamp. Insights keep at most 100 files per session;
+  `filesMore` counts the ones not listed (beyond 40, or dropped by that bound).
+* `stuckLast`: the newest stuck episode (see Conflicts and stuck loops), kept after it clears so a finished session
+  still says where it got stuck; `null` when it never was. `until` is the last event seen while stuck, `tool` the tool
+  name of the repeated or last call (`null` for `burn`), `active` whether it is still stuck, `episodes` how many there were.
+* `vaultNotes`: edited files that are Markdown notes of the configured vault and present in its current index (so
+  private notes hidden by `hidePrivate` and deleted notes never appear). `path` is vault-relative, the same value the
+  Brain view takes as `#brain/<encodeURIComponent(path)>`. Empty without a vault.
 
 `errors.recent` holds at most 5 failed calls, oldest first.
 

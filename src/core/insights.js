@@ -13,6 +13,11 @@
  *  - Stuck detection uses tool.sig / 'tool_error' sig fingerprints (adapters/kit.js). A long run of DISTINCT calls is
  *    never stuck: every new distinct sig counts as progress, as does every edit and every user message.
  *  - replay() builds fresh objects on every call (callers may mutate them); the ring is never exposed.
+ *  - Per-session drawer facts (files(), lastStuck()): edited files with edit counts (at most 100 paths per session,
+ *    least recently edited dropped first and counted in `dropped`; an edit is counted once per (path, ts), checked
+ *    against the 8 newest timestamps of that path, so streaming duplicates are not double counted) and the newest stuck
+ *    episode, kept after it clears so a finished session still says where it got stuck. files() returns RAW absolute
+ *    paths: callers must shorten them before anything reaches a payload.
  *  - alert(key, title, body) is the notifier hook; this module relies on the notifier for the "not before ready"
  *    gate and keeps its own once-per-key bookkeeping so the same pair/episode is not offered twice.
  * Side effects: none besides calling the injected alert().
@@ -33,6 +38,8 @@ const BURN_GAP_MS = 5 * 60000; // usage events further apart than this start a n
 const MAX_SNAPSHOTS = 2000;
 const MAX_ALERT_KEYS = 2000;
 const STALE_MS = 30 * 60000; // a session silent this long (by the injected clock) is no longer reported as stuck
+const FILES_PER_SESSION = 100;
+const SEEN_PER_FILE = 8;
 
 /** Coarse tool category used by the Stage (read/edit/shell/web/agent/other). */
 export function toolCategory(name) {
@@ -149,6 +156,7 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
         lastSig: null, run: 0, runSince: 0, lastErr: null, errRun: 0, errSince: 0,
         sigs: new Set(), calls: 0, burnSince: null, lastUsageTs: 0, progressTs: 0,
         rep: null, err: null, burn: null, alertedKey: null, lastTs: 0,
+        files: null, filesDropped: 0, lastTool: null, ep: null, eps: 0,
       };
       sess.set(sid, st);
       if (sess.size > MAX_SESSIONS) sess.delete(sess.keys().next().value);
@@ -228,6 +236,28 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     }
   }
 
+  /** Per-session edit tally for the drawer summary (bounded, see the invariants). */
+  function tallyFile(st, file, ts) {
+    if (!st.files) st.files = new Map();
+    let e = st.files.get(file);
+    if (e) {
+      if (e.seen.includes(ts)) return;
+      st.files.delete(file); // LRU: most recently edited last
+    } else {
+      e = { n: 0, firstTs: ts, lastTs: ts, seen: [] };
+    }
+    st.files.set(file, e);
+    e.n++;
+    e.seen.push(ts);
+    if (e.seen.length > SEEN_PER_FILE) e.seen.shift();
+    if (ts > e.lastTs) e.lastTs = ts;
+    if (ts < e.firstTs) e.firstTs = ts;
+    if (st.files.size > FILES_PER_SESSION) {
+      st.files.delete(st.files.keys().next().value);
+      st.filesDropped++;
+    }
+  }
+
   // ---------------------------------------------------------------- observe
   function observe(ev, session) {
     try {
@@ -267,8 +297,9 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
         const sig = typeof ev.tool.sig === 'string' ? ev.tool.sig : null;
         const files = Array.isArray(ev.tool.files) ? ev.tool.files : [];
         addFrame({ ts, sid, harness, kind: 'tool', cat: toolCategory(ev.tool.name) });
+        if (typeof ev.tool.name === 'string' && ev.tool.name) st.lastTool = ev.tool.name.slice(0, 60);
         if (files.length) {
-          for (const f of files) if (typeof f === 'string' && f) noteEdit(sid, harness, f, ts);
+          for (const f of files) if (typeof f === 'string' && f) { noteEdit(sid, harness, f, ts); tallyFile(st, f, ts); }
           st.lastSig = null;
           st.run = 0;
           st.lastErr = null;
@@ -333,6 +364,10 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
 
       const cur = current(st);
       if (cur) {
+        if (!st.ep || st.ep.reason !== cur.reason || st.ep.since !== cur.since) {
+          st.ep = { reason: cur.reason, since: cur.since, until: ts, tool: cur.reason === 'burn' ? null : st.lastTool };
+          st.eps++;
+        } else if (ts > st.ep.until) st.ep.until = ts;
         const key = `${cur.reason}:${cur.since}`;
         if (st.alertedKey !== key) {
           st.alertedKey = key;
@@ -425,9 +460,28 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     return out;
   }
 
+  /** Edited files of one session: {files: [{path (RAW, absolute), edits, firstTs, lastTs}], dropped}, most edits first. */
+  function files(sid) {
+    const st = sess.get(sid);
+    if (!st || !st.files) return { files: [], dropped: st ? st.filesDropped : 0 };
+    const out = [];
+    for (const [p, e] of st.files) out.push({ path: p, edits: e.n, firstTs: e.firstTs, lastTs: e.lastTs });
+    out.sort((x, y) => y.edits - x.edits || y.lastTs - x.lastTs);
+    return { files: out, dropped: st.filesDropped };
+  }
+
+  /** Newest stuck episode of one session (also after it cleared), or null: {reason, since, until, tool, active, episodes}. */
+  function lastStuck(sid, at = now()) {
+    const st = sess.get(sid);
+    if (!st || !st.ep) return null;
+    const cur = stuck(sid, at);
+    const active = !!cur && cur.reason === st.ep.reason && cur.since === st.ep.since;
+    return { reason: st.ep.reason, since: st.ep.since, until: st.ep.until, tool: st.ep.tool, active, episodes: st.eps };
+  }
+
   function stats() {
     return { frames: frameCount, paths: paths.size, sessions: sess.size };
   }
 
-  return { observe, conflicts, bySession, stuck, replay, stats };
+  return { observe, conflicts, bySession, stuck, replay, stats, files, lastStuck };
 }
