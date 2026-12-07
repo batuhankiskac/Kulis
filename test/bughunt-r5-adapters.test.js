@@ -157,6 +157,10 @@ test('R10-07/08 registry: a recreated db adds to the old records (no key reuse);
     mk(3, Date.now() - 60e3);
     await scanAll(reg);
     assert.equal(keys.size, 13, 'old and new calls have distinct keys');
+    // a copy of the same db (new inode, same rows) replaces its records instead of counting them twice
+    fs.copyFileSync(p, p + '.tmp'); for (const x of ['', '-wal', '-shm']) fs.rmSync(p + x, { force: true }); fs.renameSync(p + '.tmp', p);
+    await scanAll(reg);
+    assert.equal(keys.size, 13, 'a copied db adds no keys');
 
     // birth time reported as ctime (hosts without statx): writes must not restart the cursor
     const fsp = await import('node:fs/promises');

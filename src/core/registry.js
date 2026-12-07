@@ -271,9 +271,8 @@ export function createRegistry(
         const birth = main.birthtimeMs > 0 && main.birthtimeMs !== main.ctimeMs ? main.birthtimeMs : 0;
         if (ss.ino !== undefined && (id !== ss.ino || (birth && ss.birth && birth !== ss.birth))) {
           ss.cursor = null;
-          // The new file's rowids start over. The generation goes to the adapter, which adds it only to keys built
-          // from rowids (omp usage rows), so those add to the old file's records instead of replacing them; keys
-          // that are running totals or stable ids must keep replacing (a db copied in place keeps its rows).
+          // The generation is passed to the adapter for information; adapters key rows by content (omp: rowid and
+          // timestamp) so a recreated db adds records and a db copied in place replaces them.
           ss.gen = (ss.gen ?? 0) + 1;
         }
         ss.ino = id;

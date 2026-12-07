@@ -263,9 +263,33 @@ export function extractLinks(body) {
     let t = m[2].split('|')[0].split('#')[0].split('^')[0].replace(/\\$/, '').trim();
     if (t) out.push({ target: nfc(t), kind: m[1] ? 'embed' : 'wiki' });
   }
-  for (const m of text.matchAll(/!?\[[^[\]\n]{0,1000}\]\((<[^<>\n]{1,2000}>|[^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\)/g)) {
-    let href = m[1];
-    if (href[0] === '<') href = href.slice(1, -1);
+  // `<...>` targets are found with cached next-'>' / next-newline positions instead of a bounded regex run: a
+  // regex scan per start was quadratic on '[a](<' runs, and excluding '<' from the target (the previous fix)
+  // dropped links the renderer (web/lib/md.js parseDest) still shows.
+  const re = /!?\[[^[\]\n]{0,1000}\]\((?:(<)|([^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\))/g;
+  const tail = /(?:\s+"[^"\n]{0,1000}")?\)/y;
+  const plain = /([^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\)/y;
+  let gt = -1;
+  let nl = -1;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    let href = m[2];
+    if (m[1]) {
+      const pos = re.lastIndex;
+      if (gt < pos) { gt = text.indexOf('>', pos); if (gt < 0) gt = Infinity; }
+      if (nl < pos) { nl = text.indexOf('\n', pos); if (nl < 0) nl = Infinity; }
+      tail.lastIndex = gt + 1;
+      if (gt < nl && gt - pos >= 1 && gt - pos <= 2000 && tail.test(text)) {
+        href = text.slice(pos, gt);
+        re.lastIndex = tail.lastIndex;
+      } else {
+        // not an angle target: like the old regex, try the plain form starting at the '<'
+        plain.lastIndex = pos - 1;
+        const pm = plain.exec(text);
+        if (!pm) continue;
+        href = pm[1];
+        re.lastIndex = plain.lastIndex;
+      }
+    }
     if (!href || href[0] === '#' || href.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
     href = href.split('#')[0].split('?')[0];
     try {
@@ -319,8 +343,17 @@ export function buildCatalog(input) {
 }
 
 /** Map of 'last k path segments' (lowercase, no note extension) -> first rel in candidate order. Built lazily. */
+const NO_SUFFIX = new Map();
 function suffixIndex(cat, k) {
   if (!cat.suffix) cat.suffix = new Map();
+  // A link deeper than every note path can match nothing: without this bound each new depth in a link farm
+  // (`[[x/index]]`, `[[x/x/index]]`, ...) cost a full pass over the vault.
+  if (cat.maxSegs === undefined) {
+    let m = 0;
+    for (const rel of cat.paths) { let n = 1; for (let i = rel.indexOf('/'); i >= 0; i = rel.indexOf('/', i + 1)) n++; if (n > m) m = n; }
+    cat.maxSegs = m;
+  }
+  if (k > cat.maxSegs) return NO_SUFFIX;
   let idx = cat.suffix.get(k);
   if (!idx) {
     idx = new Map();

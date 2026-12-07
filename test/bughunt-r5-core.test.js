@@ -494,3 +494,25 @@ test('R12-07 network polls: a clock stepped back weeks does not freeze live limi
   for (let i = 0; i < 10; i++) { t += 60e3; await ll.poll('claude'); await ps.maybeFetch('anthropic', 5); await or.refresh(); }
   assert.ok(calls.live >= 2 && calls.status >= 2 && calls.or >= 2, JSON.stringify(calls));
 });
+
+test('R12-08 vault links: a link farm of many depths does not scan the vault once per depth', async () => {
+  const { resolveLink, buildCatalog } = await import('../src/core/vault.js');
+  const paths = []; for (let i = 0; i < 20000; i++) paths.push(`n${i % 50}/note${i}.md`);
+  paths.push('index.md');
+  const cat = buildCatalog(paths);
+  const t0 = performance.now();
+  for (let k = 1; k < 700; k++) resolveLink('x/'.repeat(k) + 'index', 'a.md', cat);
+  assert.ok(performance.now() - t0 < 500, `${Math.round(performance.now() - t0)} ms`);
+});
+
+test('R12-09 vault links: an angle target containing < and a space is still a link (as the renderer shows it)', async () => {
+  const { extractLinks } = await import('../src/core/vault.js');
+  assert.deepEqual(extractLinks('[spec](<my notes/a<b.md>)').map((l) => l.target), ['my notes/a<b.md']);
+  assert.deepEqual(extractLinks('[t](<a b.md> "title") [u](c.md "x")').map((l) => l.target), ['a b.md', 'c.md']);
+});
+
+test('R12-10 pricing: R1 distills are not priced as full R1', () => {
+  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  for (const id of ['deepseek-r1-0528-qwen3-8b', 'deepseek-r1:8b', 'deepseek-r1:70b']) assert.notEqual(matchModel(table, id)?.inputPerM, 0.5, id);
+  for (const id of ['deepseek-r1', 'deepseek-r1:671b', 'deepseek/deepseek-r1-0528']) assert.equal(matchModel(table, id)?.inputPerM, 0.5, id);
+});

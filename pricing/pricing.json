@@ -241,7 +241,7 @@
     {"match": "/deepseek-v3[._]1-terminus/", "inputPerM": 0.27, "outputPerM": 1, "source": "openrouter", "note": "OpenRouter headline price 2026-12-05; no official vendor price found."},
     {"match": "/deepseek-(chat-)?v3[._]1/", "inputPerM": 0.25, "outputPerM": 0.95, "cacheReadPerM": 0.13, "source": "openrouter", "note": "OpenRouter headline price 2026-12-05; no official vendor price found."},
     {"match": "/deepseek-(chat-)?v3-0324/", "inputPerM": 0.25, "outputPerM": 1, "source": "openrouter", "note": "OpenRouter headline price 2026-12-05; no official vendor price found."},
-    {"match": "/deepseek-r1(?!-distill)/", "inputPerM": 0.5, "outputPerM": 2.15, "cacheReadPerM": 0.35, "source": "openrouter", "note": "OpenRouter price for deepseek-r1-0528; used as proxy for any R1 id."},
+    {"match": "/deepseek-r1(?!-distill|-\\d{4}-qwen|:(?!671b)\\d)/", "inputPerM": 0.5, "outputPerM": 2.15, "cacheReadPerM": 0.35, "source": "openrouter", "note": "OpenRouter price for deepseek-r1-0528; used as proxy for any R1 id."},
     {"match": "/minimax-m2[._]5/", "inputPerM": 0.3, "outputPerM": 1.2, "cacheReadPerM": 0.06, "source": "openrouter", "note": "OpenRouter headline price 2026-12-05; no official vendor price found."},
     {"match": "/minimax-m2[._]7/", "inputPerM": 0.6, "outputPerM": 1.8, "source": "openrouter", "note": "OpenRouter headline price 2026-12-05; no official vendor price found."},
     {"match": "/glm-?4\\.7-flash(?!x)/", "inputPerM": 0.0605, "outputPerM": 0.4, "source": "openrouter", "note": "OpenRouter headline price 2026-12-05; Z.ai itself lists this model free."},
