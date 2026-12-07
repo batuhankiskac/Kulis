@@ -78,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var summary: [String: Any]?    // last /api/summary (or snapshot-derived) payload; nil = server unreachable
     var summaryMissing = false     // the server answered 404 for /api/summary: use /api/snapshot totals
     var pollCount = 0
+    var deadPolls = 0              // consecutive unanswered polls of an adopted (external) server
     var pollTimer: Timer?
     var downloadTargets: [ObjectIdentifier: URL] = [:]
 
@@ -151,16 +152,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         p.standardOutput = out; p.standardError = err
         var buf = ""
         out.fileHandleForReading.readabilityHandler = { h in
-            guard let s = String(data: h.availableData, encoding: .utf8), !s.isEmpty else { return }
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; return } // EOF: the child exited
+            guard let s = String(data: d, encoding: .utf8) else { return }
             buf += s
-            if self.base == nil, let r = buf.range(of: #"http://127\.0\.0\.1:(\d+)"#, options: .regularExpression),
+            if self.base == nil, let r = buf.range(of: #"http://127\.0\.0\.1:\d+(?=\D)"#, options: .regularExpression), // whole number only
                let port = Int(buf[r].split(separator: ":").last ?? "") {
                 DispatchQueue.main.async { self.show(port: port) }
             }
             if buf.count > 8000 { buf = String(buf.suffix(2000)) }
         }
         err.fileHandleForReading.readabilityHandler = { h in
-            guard let s = String(data: h.availableData, encoding: .utf8), !s.isEmpty else { return }
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; return } // EOF
+            guard let s = String(data: d, encoding: .utf8) else { return }
             DispatchQueue.main.async { self.stderrTail = String((self.stderrTail + s).suffix(600)) }
         }
         p.terminationHandler = { proc in
@@ -321,7 +326,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 self.summaryMissing = false; self.summary = o; self.renderStatus()
             } else if code == 404 {
                 self.summaryMissing = true; self.fetchSnapshotTotals(b)
-            } else { self.summary = nil; self.renderStatus() }
+            } else {
+                self.summary = nil; self.renderStatus()
+                // An adopted server (not our child) that stopped answering is never restarted by
+                // terminationHandler: after a few failed polls forget it and start (or adopt) again.
+                if self.child == nil && code == 0 {
+                    self.deadPolls += 1
+                    if self.deadPolls >= 3 { self.deadPolls = 0; self.base = nil; self.start() }
+                } else { self.deadPolls = 0 }
+            }
         }
     }
 
@@ -330,7 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             guard code == 200, let t = obj?["totals"] as? [String: Any] else { self.summary = nil; self.renderStatus(); return }
             let waiting = (t["waiting"] as? NSNumber)?.intValue ?? 0
             self.summary = ["running": t["running"] ?? 0, "waiting": waiting, "attention": [], "limits": [],
-                            "today": ["apiEquivalentUsd": t["apiEquivalentUsd"] ?? 0], "fallback": true]
+                            "fallback": true] // snapshot totals are all-time: no "today" cost from them
             self.renderStatus()
         }
     }
@@ -363,7 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         let running = Int(num(s["running"]) ?? 0), waiting = needsUser()
         // null = today's usage is all unpriced: unknown, never shown as $0.
-        let costText = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]).map { usd($0) } ?? "unpriced"
+        let costText = (s["fallback"] as? Bool) == true ? "–" : num((s["today"] as? [String: Any])?["apiEquivalentUsd"]).map { usd($0) } ?? "unpriced"
         var text = " \(running) · \(costText)"
         if let worst = limitList().compactMap({ num($0["usedPct"]) }).max() { text += " · \(Int(worst.rounded()))%" }
         let out = NSMutableAttributedString()
@@ -382,7 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         if let s = summary {
             let running = Int(num(s["running"]) ?? 0)
-            let costText = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]).map { usd($0) } ?? "unpriced"
+            let costText = (s["fallback"] as? Bool) == true ? "–" : num((s["today"] as? [String: Any])?["apiEquivalentUsd"]).map { usd($0) } ?? "unpriced"
             label("\(running) running · \(costText) today (API equivalent)")
             let att = attentionList()
             if !att.isEmpty {
