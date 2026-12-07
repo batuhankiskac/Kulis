@@ -10,7 +10,7 @@
 import { createStage } from './stage.js';
 import { createScore } from './views/score.js';
 import { createSessionsView, createDrawer } from './views/sessions.js';
-import { createStatsView, tokensOf, apiOf, billedOf } from './views/stats.js';
+import { createStatsView, tokensOf, apiOf, billedOf, unpricedOf } from './views/stats.js';
 import { createRecordsView } from './views/records.js';
 import { createModelsView } from './views/models.js';
 import { createHeatmapView } from './views/heatmap.js';
@@ -129,7 +129,7 @@ function renderKpis() {
   kpiEls.burn.b.textContent = fmtUsd(b.api); kpiEls.burn.s.textContent = `API-equiv. · billed ${fmtUsd(b.billed)}/min`;
   kpiEls.tps.b.textContent = fmtTokens(Math.round(decode ?? b.tps)); kpiEls.tps.s.textContent = decode !== null ? 'decode tok/s, measured' : 'in + out, last 30 s';
   kpiEls.tok.b.textContent = today ? fmtTokens(tokensOf(today)) : '-'; kpiEls.tok.s.textContent = 'all harnesses';
-  kpiEls.cost.b.textContent = today ? fmtUsd(apiOf(today)) : '-'; kpiEls.cost.s.textContent = today ? `API-equiv. · billed ${fmtUsd(billedOf(today))}` : '';
+  kpiEls.cost.b.textContent = today ? (unpricedOf(today) ? 'unpriced' : fmtUsd(apiOf(today))) : '-'; kpiEls.cost.s.textContent = today ? `API-equiv. · billed ${fmtUsd(billedOf(today))}` : '';
 }
 
 // The closest limit, compactly, where the eyes already are. Hidden when no provider reports a reading.

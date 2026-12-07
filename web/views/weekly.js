@@ -3,7 +3,7 @@
 // paths, session titles or ids, because the card is meant to be posted publicly; every number is optional
 // and a missing one is drawn as a dash. Fonts are system serif/sans stacks, no external origins.
 import { fmtTokens, fmtUsd, fmtDuration, hColor, hLabel, shortModel } from '../lib/format.js';
-import { tokensOf, apiOf } from './stats.js';
+import { tokensOf, apiOf, unpricedOf } from './stats.js';
 
 export const CARD_W = 1200, CARD_H = 630;
 const SERIF = '"Bodoni 72", Didot, "Bodoni MT", "Playfair Display", Georgia, serif';
@@ -41,7 +41,7 @@ export function cardModel(stats) {
   if (Number.isFinite(orch)) facts.push({ label: 'Top orchestra ever', value: `${orch} subagents` });
   return {
     range: covered === 7 ? 'Last 7 days' : `Last ${covered} day${covered === 1 ? '' : 's'}`,
-    tokens: tokensOf(w), usd: apiOf(w), sessions: n(w.sessions), agents: n(w.agents),
+    tokens: tokensOf(w), usd: unpricedOf(w) ? null : apiOf(w), sessions: n(w.sessions), agents: n(w.agents),
     busiestHour: typeof stats?.busiestHour === 'object' ? stats.busiestHour?.hour : stats?.busiestHour,
     streak: stats?.streak?.current, bestStreak: stats?.streak?.best,
     models: rank(bw.model).slice(0, 3).map((m) => ({ ...m, name: shortModel(m.name) })),

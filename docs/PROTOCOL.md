@@ -24,7 +24,7 @@ characters and projects are shown by folder name unless the server runs with `--
 | Endpoint | Returns |
 | --- | --- |
 | `GET /api/snapshot` | `{generatedAt, demo, ready, sessions: Session[], conflicts: Conflict[], totals, health}` |
-| `GET /api/stats` | `StatsPayload` (windows today/d7/d30, breakdowns, heatmap, streak, records, history) plus `generatedAt` and `fallbackPriced: [{model, provider, source: "openrouter"}]` (models priced only by the OpenRouter fallback, never ones with a bundled price) |
+| `GET /api/stats` | `StatsPayload` (windows today/d7/d30, breakdowns, heatmap, streak, records, history) plus `generatedAt` and `fallbackPriced: [{model, provider, source: "openrouter"}]` (models priced only by the OpenRouter fallback, never ones with a bundled price). In windows and breakdown rows `apiEquivalentUsd` is `null` when the row has calls but none was priced (never 0); `partial: true` means only some were |
 | `GET /api/limits` | `LimitsPayload`, below |
 | `GET /api/summary` | Small digest for menu-bar clients, below |
 | `GET /api/session?id=<id>` | `SessionDetail` for one session; **404** for an unknown or missing id |

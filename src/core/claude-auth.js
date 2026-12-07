@@ -113,16 +113,26 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
    * credentials file (locked Keychain, timeout), not a newer login: it is treated as an unreadable store, so a
    * rotated or unpersisted login is never dropped in favour of the stale file. */
   let keychainAt = -Infinity;
+  /** expiresAt of the login the Keychain last answered with (null: none or no expiry). */
+  let keychainExp = null;
 
   const readStore = async () => {
     try {
       const r = await store.read();
       if (!r || (r.source !== 'keychain' && r.source !== 'file')) return null;
-      if (r.source === 'keychain') keychainAt = now();
-      // While an unpersisted login that came from the Keychain is held, a file answer never replaces it, however
-      // long the Keychain stays locked (the lock is usually why the write-back failed in the first place).
-      else if (now() - keychainAt < KEYCHAIN_STICKY_MS || (mem && mem.src === 'keychain')) return null;
-      return { source: r.source, doc: r.doc, f: claudeOauthFields(r.doc) };
+      const f = claudeOauthFields(r.doc);
+      if (r.source === 'keychain') {
+        keychainAt = now();
+        keychainExp = f && isNum(f.expiresAt) ? f.expiresAt : null;
+      } else if (now() - keychainAt < KEYCHAIN_STICKY_MS || (mem && mem.src === 'keychain')) {
+        // While an unpersisted login that came from the Keychain is held, a file answer never replaces it, however
+        // long the Keychain stays locked (the lock is usually why the write-back failed in the first place).
+        // Only a file login that expires later than everything the Keychain gave us is a newer login (the user
+        // logged in again while the Keychain was unavailable) and is used.
+        const ref = Math.max(keychainExp ?? -Infinity, mem && isNum(mem.expiresAt) ? mem.expiresAt : -Infinity);
+        if (!(f && isNum(f.expiresAt) && f.expiresAt > ref)) return null;
+      }
+      return { source: r.source, doc: r.doc, f };
     } catch {
       return null;
     }

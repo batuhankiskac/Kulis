@@ -135,11 +135,12 @@ function notifiedCall(text) {
   return m ? m[1] : null;
 }
 
-function textOf(content) {
+function textOf(content, { skipInjected = false } = {}) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content
-    .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+    // skipInjected: an injected block (IDE context, reminder) before the prompt block must not hide the prompt.
+    .filter((b) => b && b.type === 'text' && typeof b.text === 'string' && !(skipInjected && isInjectedWrapper(b.text)))
     .map((b) => b.text)
     .join(' ');
 }
@@ -391,10 +392,11 @@ const adapter = {
         } else if (o.type === 'user') {
           if (o.isMeta) continue;
           const rawText = textOf(o.message && o.message.content);
-          const text = clip(rawText, 160);
+          const shownText = textOf(o.message && o.message.content, { skipInjected: true });
+          const text = clip(shownText, 160);
           const ncid = notifiedCall(rawText);
           if (ncid) events.push({ ...base, key: `${ID}:${sid}:plan:n:${o.uuid || `o${off}`}`, type: 'progress', heartbeat: true, plan: { source: 'agents', op: 'finish', callId: ncid } });
-          if (!text || isInjectedWrapper(rawText)) {
+          if (!text || isInjectedWrapper(shownText)) {
             // tool_result-only / system-injected wrappers: nothing to show, but a tool result proves the
             // pending tool finished and that the session is alive.
             const c = o.message && o.message.content;

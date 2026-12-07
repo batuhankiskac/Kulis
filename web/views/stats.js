@@ -14,13 +14,15 @@ export function tokensOf(w) {
   return n(t);
 }
 export const apiOf = (w) => n(first(w, 'apiEquivalentUsd', 'apiUsd', 'apiEquivalent', 'costUsd', 'cost'));
+/** True when the server says nothing in this group was priced (apiEquivalentUsd null): unknown, never $0. */
+export const unpricedOf = (w) => !!w && typeof w === 'object' && w.apiEquivalentUsd === null && n(w.calls) > 0;
 export const billedOf = (w) => n(first(w, 'billedUsd', 'billed'));
 function entries(by) {
   if (!by) return [];
   const list = Array.isArray(by) ? by : Object.entries(by).map(([k, v]) => (v && typeof v === 'object' ? { key: k, ...v } : { key: k, tokens: v }));
   return list.map((e) => ({
     label: String(first(e, 'key', 'name', 'label', 'model', 'provider', 'project', 'harness') ?? '?'),
-    tokens: tokensOf(e), api: apiOf(e), billed: billedOf(e), sessions: n(first(e, 'sessions', 'sessionCount')),
+    tokens: tokensOf(e), api: apiOf(e), unpriced: unpricedOf(e), billed: billedOf(e), sessions: n(first(e, 'sessions', 'sessionCount')),
   }));
 }
 
@@ -77,7 +79,7 @@ export function createStatsView(root) {
     c.append(el('h3', '', title));
     c.append(el('div', 'big', fmtTokens(tokensOf(w))), el('div', 'sub', 'tokens'));
     const r = el('div', 'row'); r.style.marginTop = '10px';
-    r.append(costChip({ basis: 'notional', apiEquivalentUsd: apiOf(w) }));
+    r.append(unpricedOf(w) ? costChip({ basis: 'unpriced' }) : costChip({ basis: 'notional', apiEquivalentUsd: apiOf(w) }));
     if (billedOf(w) > 0) r.append(costChip({ basis: 'billed', billedUsd: billedOf(w) }));
     c.append(r);
     const sN = first(w, 'sessions', 'sessionCount'), aN = first(w, 'agents', 'agentCount');
@@ -91,7 +93,7 @@ export function createStatsView(root) {
     card.append(el('h3', '', title));
     card.append(barList(rows.map((r) => ({
       label: r.label, value: metric === 'cost' ? r.api : r.tokens, color: colorFor?.(r.label),
-      sub: `${fmtTokens(r.tokens)} tok${r.billed > 0 ? ` · billed ${fmtUsd(r.billed)}` : ''}${r.sessions ? ` · ${r.sessions} sess.` : ''}`,
+      sub: `${fmtTokens(r.tokens)} tok${r.unpriced ? ' · unpriced' : ''}${r.billed > 0 ? ` · billed ${fmtUsd(r.billed)}` : ''}${r.sessions ? ` · ${r.sessions} sess.` : ''}`,
     })), { fmt: metric === 'cost' ? fmtUsd : fmtTokens }));
     return card;
   }

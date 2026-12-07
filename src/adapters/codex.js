@@ -352,7 +352,9 @@ const adapter = {
             const ft = failureText(p);
             if (ft !== null) events.push({ ...base, key: `${ID}:${sid}:err:${p.call_id}`, type: 'tool_error', callId: p.call_id, sig: errorSig((st.callNames && st.callNames.get(p.call_id)) || '', ft) });
           } else if (p.type === 'message' && (p.role === 'assistant' || p.role === 'user') && Array.isArray(p.content)) {
-            const rawMsg = p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' ');
+            // Per block first: an injected block (image wrapper, context) before the prompt block must not hide it.
+            const kept = p.content.filter((b) => b && typeof b.text === 'string' && !isInjectedWrapper(b.text) && !/^<\/[A-Za-z][\w-]*>$/.test(b.text.trim()));
+            const rawMsg = kept.length ? kept.map((b) => b.text).join(' ') : p.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join(' ');
             const shown = p.role === 'user' ? codexUserText(rawMsg) : isInjectedWrapper(rawMsg) ? null : rawMsg;
             const injected = shown === null;
             const text = injected ? '' : clip(shown, 160);

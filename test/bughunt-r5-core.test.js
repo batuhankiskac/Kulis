@@ -172,3 +172,68 @@ test('R7-02 history: a second instance does not move aside the good file the fir
     assert.equal(bads().length, 1, 'only the originally corrupt file is kept aside');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+import { loadPricing, matchModel } from '../src/core/pricing.js';
+
+test('R7-03 pricing: a date suffix is not read as a model version (claude-fable-5-2026... is Fable 5, not 5.2)', () => {
+  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  assert.equal(matchModel(table, 'claude-fable-5-20261101', 'anthropic')?.inputPerM, 10);
+  assert.equal(matchModel(table, 'claude-mythos-5-20261201', 'anthropic')?.inputPerM, 10);
+  assert.equal(matchModel(table, 'claude-fable-5-2', 'anthropic')?.inputPerM, 8);
+  assert.equal(matchModel(table, 'claude-fable-5-2-20261201', 'anthropic')?.inputPerM, 8);
+  assert.equal(matchModel(table, 'claude-sonnet-5-5', 'anthropic')?.inputPerM, 2);
+});
+
+import { createStats } from '../src/core/stats.js';
+
+test('R7-04 stats: windows and breakdown rows with only unpriced calls report null, never $0; archives keep the count', () => {
+  const NOW = Date.UTC(2026, 5, 10, 12);
+  const s = createStats({ now: () => NOW, tzOffsetMin: 0 });
+  const u = (key, model, api) => ({ key, ts: NOW - 3600e3, harness: 'claude', provider: 'x', model, project: 'p', sessionId: 's', tokens: { in: 100, out: 10, cacheRead: 0, cacheWrite: 0 }, apiEquivalentUsd: api, billedUsd: api === null ? null : 0 });
+  s.addUsage(u('a', 'zzz', null));
+  let c = s.compute(NOW);
+  assert.equal(c.windows.today.apiEquivalentUsd, null);
+  assert.equal(c.byWindow.today.model.find((r) => r.name === 'zzz').apiEquivalentUsd, null);
+  s.addUsage(u('b', 'known', 2));
+  c = s.compute(NOW);
+  assert.equal(c.windows.today.apiEquivalentUsd, 2);
+  assert.equal(c.windows.today.partial, true);
+  assert.equal(c.byWindow.today.model.find((r) => r.name === 'zzz').apiEquivalentUsd, null);
+  const s2 = createStats({ now: () => NOW, tzOffsetMin: 0 });
+  s2.loadArchive(JSON.parse(JSON.stringify(s.exportArchive())));
+  assert.equal(s2.compute(NOW).byWindow.today.model.find((r) => r.name === 'zzz').apiEquivalentUsd, null);
+});
+
+test('R7-05 an expired unpersisted Keychain login does not block a fresh file login once the user logs in again', async () => {
+  const kc = kcDoc('oldaccess-AAAAAAAA', 'refresh-A-12341234', T - 1000);
+  let t = T, locked = false, n = 0;
+  let fileDoc = kcDoc('ancient-ZZZZZZZZ', 'refresh-Z-99999999', T - 9e8);
+  const store = {
+    read: async () => { if (++n === 3) locked = true; return locked ? { source: 'file', doc: fileDoc } : { source: 'keychain', doc: kc }; },
+    write: async (src) => src === 'file' || !locked,
+  };
+  const fetchJson = async () => ({ ok: true, status: 200, json: { access_token: 'acc-1-BBBBBBBB', refresh_token: 'refresh-1-B5678567', expires_in: 3 * 3600 } });
+  const a = createClaudeAuth({ now: () => t, store, fetchJson, refresh: true });
+  assert.equal((await a.getToken())?.token, 'acc-1-BBBBBBBB');
+  // Keychain stays locked (e.g. SSH session); the user logs in again and the CLI writes the file.
+  t = T + 4 * 3600e3;
+  fileDoc = kcDoc('fresh-CCCCCCCCCCCC', 'refresh-C-11112222', t + 8 * 3600e3);
+  const r = await a.getToken();
+  assert.equal(r?.token, 'fresh-CCCCCCCCCCCC', `got ${JSON.stringify(r)} status ${JSON.stringify(a.status())}`);
+});
+
+import { createVault } from '../src/core/vault.js';
+
+test('R7-09 vault: a heading title ending in # without a space keeps it ("# C#"); a closing run is still stripped', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r7v-'));
+  try {
+    const root = path.join(base, 'v');
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'c.md'), '# C#\nbody');
+    fs.writeFileSync(path.join(root, 'd.md'), '# Closed heading ##\nbody');
+    const idx = await createVault({ root: fs.realpathSync(root) }).index();
+    const t = Object.fromEntries(idx.nodes.map((n) => [n.id, n.t]));
+    assert.equal(t['c.md'], 'C#');
+    assert.equal(t['d.md'], 'Closed heading');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});

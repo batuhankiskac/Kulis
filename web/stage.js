@@ -1158,7 +1158,7 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
   }
 
   function start() {
-    if (running) return;
+    if (running || document.hidden) return; // a background tab starts on its first visibilitychange instead
     running = true; lastT = performance.now();
     raf = requestAnimationFrame(loop);
   }

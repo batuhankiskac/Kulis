@@ -31,3 +31,20 @@ test('R6-06/07 app.js: a hello snapshot re-baselines the burn meter, and a CLOSE
   assert.match(hello, /samples\.length = 0/);
   assert.match(app, /readyState === EventSource\.CLOSED\)[^\n]*setTimeout\(connect/);
 });
+
+test('R7-06 a stage started in a hidden (background) tab does not run, so it queues no effects', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = new Proxy({}, { get: (t, k) => (k === 'hidden' ? true : any()) });
+  try {
+    globalThis.window ??= any();
+    globalThis.ResizeObserver ??= class { observe() {} disconnect() {} };
+    globalThis.requestAnimationFrame ??= () => 1; globalThis.cancelAnimationFrame ??= () => {};
+    const { createStage } = await import('../web/stage.js');
+    const st = createStage({ canvas: any(), tip: any(), ticker: any() });
+    const now = Date.now();
+    st.setSessions(new Map([['root', { id: 'root', harness: 'claude', status: 'running', startedAt: now - 60000, lastActivityAt: now }]]));
+    st.start();
+    for (let i = 0; i < 20; i++) st.noteChanged([{ id: `k${i}`, parentId: 'root', harness: 'claude', status: 'running', startedAt: now, lastActivityAt: now }]);
+    assert.equal(st.pendingFx(), 0);
+  } finally { globalThis.document = prevDoc; }
+});

@@ -69,3 +69,40 @@ test('R5-05 class: toMs reads SQLite naive datetime text as UTC in every adapter
     if (prevTz === undefined) delete process.env.TZ; else process.env.TZ = prevTz;
   }
 });
+
+test('R7-07 droid: a reminder block before the real prompt block does not drop the user message', () => {
+  const droid = adapters.find((a) => a.id === 'droid');
+  const rec = { offset: 0, obj: { type: 'message', id: '1', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: [{ type: 'text', text: '<system-reminder>x</system-reminder>' }, { type: 'text', text: 'real question' }] } } };
+  const evs = droid.parse({ path: '/h/.factory/sessions/s1.jsonl', kind: 'jsonl', sessionHint: 's1' }, [rec], { now: Date.now() });
+  const m = evs.filter((e) => e.type === 'message');
+  assert.equal(m.length, 1);
+  assert.equal(m[0].text, 'real question');
+  const only = { offset: 10, obj: { ...rec.obj, id: '2', message: { role: 'user', content: [{ type: 'text', text: '<system-reminder>x</system-reminder>' }] } } };
+  assert.equal(droid.parse({ path: '/h/.factory/sessions/s1.jsonl', kind: 'jsonl', sessionHint: 's1' }, [only], { now: Date.now() }).filter((e) => e.type === 'message').length, 0);
+});
+
+test('R7-08 claude: an IDE/reminder block before the prompt block does not hide the prompt', () => {
+  const claude = adapters.find((a) => a.id === 'claude');
+  const obj = { type: 'user', uuid: 'u1', sessionId: 's1', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: [
+    { type: 'text', text: '<ide_opened_file>The user opened the file /w/a.js in the IDE.</ide_opened_file>' },
+    { type: 'text', text: 'fix the failing test' },
+  ] } };
+  const evs = claude.parse({ path: '/h/.claude/projects/p/s1.jsonl', kind: 'jsonl', sessionHint: 's1' }, [{ obj, offset: 0 }], { now: Date.parse('2026-01-01T00:01:00Z'), fileState: {} });
+  const m = evs.filter((e) => e.type === 'message');
+  assert.equal(m.length, 1);
+  assert.equal(m[0].text, 'fix the failing test');
+});
+
+test('R7-08 codex: an image wrapper block before the prompt block does not hide the prompt', () => {
+  const codex = adapters.find((a) => a.id === 'codex');
+  const lines = [
+    { timestamp: '2026-01-01T00:00:00Z', type: 'session_meta', payload: { id: 'c1', cwd: '/w' } },
+    { timestamp: '2026-01-01T00:00:01Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [
+      { type: 'input_text', text: '<image name=[Image #1]>' }, { type: 'input_text', text: '</image>' }, { type: 'input_text', text: 'why is this red' },
+    ] } },
+  ];
+  const evs = codex.parse({ path: '/h/.codex/sessions/2026/01/01/rollout-c1.jsonl', kind: 'jsonl', sessionHint: 'c1' }, lines.map((obj, i) => ({ obj, offset: i * 100 })), { now: Date.parse('2026-01-01T00:01:00Z'), fileState: {} });
+  const m = evs.filter((e) => e.type === 'message' && e.role === 'user');
+  assert.equal(m.length, 1);
+  assert.equal(m[0].text, 'why is this red');
+});

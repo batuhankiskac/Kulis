@@ -359,7 +359,7 @@ function titleFrom(fm, rest, rel) {
       fence = f[1];
       continue;
     }
-    const h = line.match(/^#\s+(.+?)\s*#*\s*$/);
+    const h = line.match(/^#\s+(.+?)(?:\s+#+)?\s*$/); // a closing # run needs a space before it ("# C#" keeps its #)
     if (h) return h[1].slice(0, 200);
   }
   return stripNoteExt(baseOf(rel));

@@ -42,11 +42,24 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R6-12 | src/core/credentials.js:189 | ERR | Keychain account from $USER only | rejected: CLI account derivation not verified |
 | R6-13 | codex.js/vibe.js/opencode.js | BND | fork replay / dual usage sources / NULL session_id | rejected: not shown in real data |
 
+| R7-01 | src/core/history.js:96 | ERR | `!movedTo` true after an ENOENT ('') | corrupt file vanished before first save -> every later save moves Kulis's own good file to .bad-* | fixed | test/bughunt-r5-core.test.js |
+| R7-02 | src/core/history.js:96 | CONC | unusable verdict from load never re-checked at save | two instances on one corrupt file -> second moves the first's good file aside | fixed (re-check at save) | test/bughunt-r5-core.test.js |
+| R7-03 | pricing/pricing.json:76 | CONTRACT | unanchored `/claude-(fable|mythos)-5-2/` | claude-fable-5-2026xxxx priced as 5.2: input -20%, cache read 5x too low | fixed (class: (?!\d) on 5-2/5-5) | test/bughunt-r5-core.test.js |
+| R7-04 | src/core/stats.js:295 | CONTRACT | windows and by.* rows show $0 for unpriced-only usage | unknown model -> "API-equiv. $0.00", README says never $0 | fixed (priced count, archive field 12, null + partial; web shows unpriced) | test/bughunt-r5-core.test.js |
+| R7-05 | src/core/claude-auth.js:124 | STATE | R6-04 rule ignored every file answer while mem existed | Keychain locked, user logs in again (file) -> null until restart | fixed (a file login that expires later than the Keychain's/mem's is newer) | test/bughunt-r5-core.test.js |
+| R7-06 | web/stage.js:1160 | RES | start() in a hidden tab sets running | background tab with Stage view -> fxQueue grows (R6-05 again) | fixed | test/bughunt-r6-web.test.js |
+| R7-07 | src/adapters/droid.js:85 | BND | injected-wrapper check on the joined text of all blocks | reminder block before the prompt block -> user message dropped | fixed | test/bughunt-r5-adapters.test.js |
+| R7-08 | src/adapters/claude.js:393, codex.js:355 | BND | same class as R7-07 | IDE `<ide_opened_file>` block / Codex image wrapper before the prompt -> prompt dropped | fixed | test/bughunt-r5-adapters.test.js |
+| R7-09 | src/core/vault.js:362 | BND | heading regex strips a trailing # with no space | `# C#` titled "C" | fixed | test/bughunt-r5-core.test.js |
+| R7-10 | src/core/stats.js:93 | BND | tz offset fixed at start | rejected: DST shift until restart, low impact |
+| R7-11 | src/core/vault-watch.js:49 | STATE | debounce has no max wait; watcher error not restarted | rejected: not reproduced |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
 | naive SQL datetime text read with Date.parse (local time) | 2 (goose ledger, every toMs caller via safe.js) | toMs normalises it; test R5-05 class |
 | text clipped with .slice without a surrogate guard | 1 (search); notifier, safe.clip, format.js already guard | - |
+| injected-wrapper check on the joined text of several blocks | 3 (droid, claude, codex) | - |
+| unanchored version digits in pricing regexes | 4 (fable/mythos 5-2, opus/sonnet/haiku 5-5) | - |
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 
 ## Yield
@@ -54,3 +67,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 |---|---|---|---|---|---|---|
 | 5 | 6 | 9 | 5 | 4 | 1 (R5-03) | 6 reviewers (2 opus, 4 sonnet) |
 | 6 | 6 | 15 | 8 | 6 (+1 deferred) | 2 (R6-01, R6-04) | 6 reviewers (1 opus, 5 sonnet) |
+| 7 | 5 | 14 | 10 (incl. 2 class instances) | 3 | 1 (R7-01 data moved aside) | 5 reviewers (1 opus, 4 sonnet) |

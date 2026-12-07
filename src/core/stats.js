@@ -106,7 +106,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     const bk = `${rec.day}|${rec.hour}|${rec.harness}|${rec.provider}|${rec.model}|${rec.project}`;
     let b = buckets.get(bk);
     if (!b) {
-      b = { day: rec.day, hour: rec.hour, harness: rec.harness, provider: rec.provider, model: rec.model, project: rec.project, in: 0, out: 0, cacheRead: 0, cacheWrite: 0, api: 0, billed: 0, calls: 0 };
+      b = { day: rec.day, hour: rec.hour, harness: rec.harness, provider: rec.provider, model: rec.model, project: rec.project, in: 0, out: 0, cacheRead: 0, cacheWrite: 0, api: 0, billed: 0, calls: 0, priced: 0 };
       buckets.set(bk, b);
     }
     b.in += sign * rec.in;
@@ -116,6 +116,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     b.api += sign * rec.api;
     b.billed += sign * rec.billed;
     b.calls += sign;
+    if (rec.apiEquivalentUsd !== null) b.priced += sign; // api is 0 for unpriced: keep "unknown" apart from "free"
     if (b.calls <= 0) buckets.delete(bk);
   }
 
@@ -290,7 +291,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   }
 
   function newAgg() {
-    return { tokens: emptyTok(), apiEquivalentUsd: 0, billedUsd: 0, calls: 0 };
+    return { tokens: emptyTok(), apiEquivalentUsd: 0, billedUsd: 0, calls: 0, priced: 0 };
   }
   function addTo(a, b) {
     a.tokens.in += b.in;
@@ -301,8 +302,16 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     a.apiEquivalentUsd += b.api;
     a.billedUsd += b.billed;
     a.calls += b.calls;
+    a.priced += b.priced ?? b.calls; // archives written before the count existed: as before, treated as priced
   }
-  const finish = (a) => ({ ...a, apiEquivalentUsd: r9(a.apiEquivalentUsd), billedUsd: r9(a.billedUsd) });
+  // apiEquivalentUsd is null when calls exist but none was priced: unpriced is unknown, never $0 (a mix sums the
+  // priced part only and says so with partial).
+  const finish = ({ priced, ...a }) => ({
+    ...a,
+    apiEquivalentUsd: a.calls > 0 && priced === 0 ? null : r9(a.apiEquivalentUsd),
+    billedUsd: r9(a.billedUsd),
+    ...(priced > 0 && priced < a.calls ? { partial: true } : {}),
+  });
 
   const startOf = (x) => (Number.isFinite(x.startedAt) ? x.startedAt : x.lastActivityAt);
 
@@ -389,7 +398,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       }
       out[dim] = [...m.entries()]
         .map(([name, a]) => ({ name, ...finish(a), ...(dim === 'harness' ? sessionCounts(eff, name, minDay, maxDay) : {}) }))
-        .sort((x, y) => y.apiEquivalentUsd - x.apiEquivalentUsd || y.tokens.total - x.tokens.total || (x.name < y.name ? -1 : 1));
+        .sort((x, y) => (y.apiEquivalentUsd ?? -1) - (x.apiEquivalentUsd ?? -1) || y.tokens.total - x.tokens.total || (x.name < y.name ? -1 : 1));
     }
     return out;
   }
@@ -644,7 +653,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   }
 
   const RECORD_KEYS = ['longestSession', 'biggestCall', 'mostSubagents', 'mostTokensDay', 'peakParallel', 'bestCacheHit'];
-  const BUCKET_FIELDS = ['hour', 'provider', 'model', 'project', 'in', 'out', 'cacheRead', 'cacheWrite', 'api', 'billed', 'calls'];
+  const BUCKET_FIELDS = ['hour', 'provider', 'model', 'project', 'in', 'out', 'cacheRead', 'cacheWrite', 'api', 'billed', 'calls', 'priced'];
 
   const MODEL_CELLS_PER_DAY = 64;
   const hist = (h) => (histValid(h) ? { ...h } : histNew());
@@ -819,10 +828,11 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
           if (!c || typeof c !== 'object' || harness.length > 64) continue;
           const bs = [];
           for (const row of Array.isArray(c.buckets) ? c.buckets : []) {
-            if (!Array.isArray(row) || row.length !== BUCKET_FIELDS.length) continue;
+            // 11 fields: written before 'priced' existed (count unknown: addTo treats the calls as priced).
+            if (!Array.isArray(row) || (row.length !== BUCKET_FIELDS.length && row.length !== BUCKET_FIELDS.length - 1)) continue;
             const hour = Number.isInteger(row[0]) && row[0] >= 0 && row[0] < 24 ? row[0] : null;
             if (hour === null) continue;
-            bs.push({ day, hour, harness, provider: str(row[1]), model: str(row[2]), project: str(row[3]), in: fin(row[4]), out: fin(row[5]), cacheRead: fin(row[6]), cacheWrite: fin(row[7]), api: fin(row[8]), billed: fin(row[9]), calls: fin(row[10]) });
+            bs.push({ day, hour, harness, provider: str(row[1]), model: str(row[2]), project: str(row[3]), in: fin(row[4]), out: fin(row[5]), cacheRead: fin(row[6]), cacheWrite: fin(row[7]), api: fin(row[8]), billed: fin(row[9]), calls: fin(row[10]), ...(row.length > 11 ? { priced: Math.min(fin(row[11]), fin(row[10])) } : {}) });
           }
           next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs, models: [], projects: [] });
         }
@@ -857,7 +867,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
     for (const b of eff.buckets) {
       if (b.day > today || b.day <= today - maxDays) continue;
-      cellOf(b.day, b.harness).buckets.push([b.hour, b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, r9(b.api), r9(b.billed), b.calls]);
+      cellOf(b.day, b.harness).buckets.push([b.hour, b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, r9(b.api), r9(b.billed), b.calls, b.priced ?? b.calls]);
     }
     const models = {};
     const perDay = new Map();
