@@ -69,7 +69,8 @@ export function readVaultConfig({ home, overridePath, flag } = {}) {
   try {
     const file = overridePath || (home ? path.join(home, '.config', 'kulis', 'vault.json') : null);
     const f = file ? readFile(file) : { reason: 'none' };
-    const hidePrivate = f.data?.hidePrivate === true;
+    // A config file that exists but cannot be read fails closed: private notes stay hidden (R38-01).
+    const hidePrivate = f.data ? f.data.hidePrivate === true : f.reason !== 'none';
     if (typeof flag === 'string' && flag.trim()) {
       const r = resolveRoot(flag, home);
       return r.root ? { connected: true, root: r.root, hidePrivate } : { connected: false, reason: r.reason };

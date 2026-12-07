@@ -397,7 +397,7 @@ export async function startApp(opts = {}) {
       await null; // the assignment above happens before any statement below can run (and clear it)
       try {
         const vs = readVaultConfig({ home, overridePath: vaultConfigPath, flag: vaultPath });
-        setupCache = await readSetup({ home, pathEnv: envVars.PATH ?? '', nodeVersion: process.versions.node, vaultStatus: { connected: vs.connected === true } });
+        setupCache = await readSetup({ home, pathEnv: envVars.PATH ?? envVars.Path ?? '', pathExt: envVars.PATHEXT ?? '', nodeVersion: process.versions.node, vaultStatus: { connected: vs.connected === true } });
       } catch { /* setup status is best effort */ }
       setupInFlight = null;
       return setupCache;

@@ -248,6 +248,13 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R37-02 | web/views/brain.js local graph after rename/delete | STATE | Local-graph button stays pressed while the whole vault is shown | rejected as finding (cosmetic, low impact); noted only |
 | R37-03 | web/lib/graph.js kick() reduced-motion | PERF | Synchronous layout per Play tick can stall large vaults | deferred (perf, not correctness) |
 
+| R38-01 | src/core/config.js readVaultConfig | SEC | With --vault, a vault.json that exists but cannot be parsed (or is too large) silently set hidePrivate=false, showing private notes during screen share | confirmed, fixed: unreadable file fails closed (hidePrivate true); missing file keeps default; test R38-01 in test/config.test.js |
+| R38-02 | src/core/setup-status.js onPath | BND | On Windows helpers (ffmpeg.exe, omp.cmd) were never found: bare name only, POSIX X_OK check | confirmed, fixed: win32 tries PATHEXT extensions, ';' delimiter, no X_OK; app passes PATHEXT; test R38-02 in test/setup-status.test.js |
+| R38-03 | src/adapters/cline.js deleted_api_reqs | CONTRACT | Pruned-request totals ignored | rejected: duplicate of deferred R30-07 |
+| R38-04 | src/adapters/cline.js req:<ts>#<idx> keys | CONTRACT | Positional key for same-ms ts re-keys after pruning, double counting | deferred (needs same-ms requests plus pruning; tied to R30-07) |
+| R38-05 | pricing/context.json `*-1m*` | BND | Unanchored glob could give 1M window to ids containing -1m | rejected: no real model id matches; contrived |
+| R38-06 | src/core/session-facts.js vaultRel / mergeFiles | BND | Case-sensitive root compare; non-positive edits accepted | rejected: fails safe / no reachable source |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -297,3 +304,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 35 | 2 | 3 | 1 | 2 | 0 | 2 reviewers (sonnet); claude + omp adapters; LOW-YIELD round 1 of 2 (1 confirmed, 0 critical, 2 of 3 rejected) |
 | 36 | 5 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); cli/demo/config + regression review; 3 confirmed (all low), so NOT low-yield: the count restarts |
 | 37 | 2 | 3 | 1 | 1 | 0 | 2 reviewers (1 opus, 1 sonnet); R36 regression review NONE; brain view/graph; +1 deferred; stopped at the user's request |
+| 38 | 3 | 7 | 2 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); config/net/setup-status, small adapters, liveness/context; +1 deferred; low-yield round 1 of 2 |

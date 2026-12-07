@@ -111,3 +111,20 @@ test('AC1: flag problems also give reasons; non-object JSON and non-string path 
   }
   rmSync(home, { recursive: true, force: true });
 });
+
+test('R38-01 a broken vault.json with --vault keeps private notes hidden (fails closed)', async () => {
+  const { readVaultConfig } = await import('../src/core/config.js');
+  const fsm = await import('node:fs'); const osm = await import('node:os'); const pm = await import('node:path');
+  const d = fsm.mkdtempSync(pm.join(osm.tmpdir(), 'r38-')); const vault = pm.join(d, 'notes'); fsm.mkdirSync(vault);
+  const cfgPath = pm.join(d, 'vault.json');
+  try {
+    fsm.writeFileSync(cfgPath, `{"path": ${JSON.stringify(vault)}, "hidePrivate": true,}\n`);
+    const r = readVaultConfig({ overridePath: cfgPath, flag: vault });
+    assert.equal(r.connected, true);
+    assert.equal(r.hidePrivate, true);
+    fsm.writeFileSync(cfgPath, JSON.stringify({ path: vault }));
+    assert.equal(readVaultConfig({ overridePath: cfgPath, flag: vault }).hidePrivate, false, 'a valid file without the key keeps the default');
+    fsm.rmSync(cfgPath);
+    assert.equal(readVaultConfig({ overridePath: cfgPath, flag: vault }).hidePrivate, false, 'no file keeps the default');
+  } finally { fsm.rmSync(d, { recursive: true, force: true }); }
+});
