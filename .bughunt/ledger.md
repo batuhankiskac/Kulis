@@ -128,7 +128,6 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | unpriced (null) cost coerced to 0 in a display/aggregate path | 6 (stats windows/by, drawer x2, session detail, menu bar, summary doc) | - |
 | regex with a run quantifier next to another over the same chars (quadratic on whitespace runs) | 4 (vault scalar, vault title, md blank run, SPAWN_RE) | test R8-05 timing bounds |
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
-
 | wall-clock deadline/stamp trusted after a clock step back | 6 (live-limits, OpenRouter x2, status x2, notifier) | test R12-07, R12-04 |
 
 ## Yield
