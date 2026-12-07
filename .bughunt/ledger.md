@@ -207,6 +207,11 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R26-04 | src/core/planning.js | BND | negative usedPct -> remainingPct over 100 | not reachable: limits clamp Claude %, Codex % comes from the server 0..100 | rejected (unreachable) | - |
 | R26-05 | src/core/pricing.js | CONTRACT | NaN/string token fields priced as 0 | adapters emit finite numbers only | rejected (unreachable) | - |
 | R26-06 | pricing/pricing.json | BND | patterns would match unreleased ids (gpt-5.5-mini, grok-4.30, opus-4.10) | ids do not exist | rejected (speculative) | - |
+| R27-01 | web/views/drawer-cards.js | CONTRACT | empty-files branch ignored filesMore | only unlisted files (hidden notes, dropped) -> stats "1 file edited" but body "No file edits recorded" | fixed (counted line) | test/session-card.test.js |
+| R27-02 | web/views/models.js, projects.js | STATE | failed fetch after a window/range switch left data null | API down while switching -> "Loading…" forever | fixed (failed state says so) | test/web-projects.test.js |
+| R27-03 | src/core/claude-auth.js step 1/2 | ERR | a Keychain answer was taken as a CLI refresh of a held FILE login | macOS: Keychain locked at start, file login refreshed, Keychain unlocks -> rotated file token dropped silently, warning cleared | fixed (held file login kept with its warning; no Keychain refresh over it while usable). Residual: a file write-back cannot be verified while the Keychain answers reads | test/bughunt-r25.test.js |
+| R27-04 | src/adapters/pi.js | STATE | forked pi files copy parent entries under per-session keys | /fork -> parent's usage counted twice | fixed (pre-fork usage keeps the parent's key, marked copiedFrom). omp shares the format but its header link semantics are unverified: not changed | test/bughunt-r25.test.js |
+| R27-05 | src/adapters/droid.js | CONTRACT | cumulative settings totals stamped at the settings mtime | multi-day session -> all tokens at the last write | rejected (documented design: droid stores only cumulative totals) | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -245,3 +250,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 24 | 1 | 1 | 1 | 0 | 0 | 1 reviewer (opus); structure, changed-set, definite-link and cost fuzzing clean; 0 rejected, so not 'mostly false positives' |
 | 25 | 4 | 7 | 7 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); limits, redact/search fresh areas + adopt adversarial |
 | 26 | 9 | 6 | 3 | 3 | 1 | 3 reviewers (1 opus, 2 sonnet); notifier/liveness/net/context NONE; auth CAS critical |
+| 27 | 12 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); adapters (amp/qwen/pi/droid/kilo/roo), 4 web views, auth fix adversarial |

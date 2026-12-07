@@ -130,3 +130,47 @@ test('R26-03 a Keychain document a write accepts (over 64 KiB) can be read back'
   const r = await readClaudeCredentials({ platform: 'darwin', execFileImpl, readFile: async () => null, guard: () => {}, home: '/nonexistent' });
   assert.equal(r?.source, 'keychain');
 });
+
+test('R27-03 a held file login is not dropped (nor the warning cleared) when the Keychain answers later', async () => {
+  const HH = 3600e3;
+  let T1 = 1_800_000_000_000;
+  const kc = { claudeAiOauth: { accessToken: 'kc-access-0000', refreshToken: 'kc-refresh-KRT', expiresAt: T1 - 72 * HH } };
+  const file = { claudeAiOauth: { accessToken: 'file-access-000', refreshToken: 'file-refresh-RT0', expiresAt: T1 - HH } };
+  let reads = 0, kcUnlocked = false;
+  const store = {
+    async read() { reads++; if (reads >= 3) kcUnlocked = true; return kcUnlocked ? { source: 'keychain', doc: kc } : { source: 'file', doc: file }; },
+    async write() { return true; },
+    fitsWrite: () => true,
+  };
+  const used = new Set();
+  const fetchJson = async (u, o) => {
+    const rt = o.json.refresh_token;
+    if (used.has(rt)) return { ok: false, kind: 'http', status: 400 };
+    used.add(rt);
+    return { ok: true, status: 200, json: { access_token: `new-access-${rt}`, refresh_token: `${rt}-rotated`, expires_in: 28800 } };
+  };
+  const a = createClaudeAuth({ now: () => T1, store, fetchJson, refresh: true });
+  await a.getToken();
+  T1 += 60_000;
+  assert.equal((await a.getToken())?.token, 'new-access-file-refresh-RT0');
+  assert.ok(a.status().warning, 'the user is still told the file login was not saved');
+  assert.deepEqual([...used], ['file-refresh-RT0'], 'the Keychain login was not refreshed over the held one');
+});
+
+import pi from '../src/adapters/pi.js';
+
+test('R27-04 a pi fork copies the parent entries: their usage counts once, owned by the parent, in any read order', () => {
+  const mk = (id, ts, o) => ({ obj: { type: 'message', id, timestamp: ts, message: { role: 'assistant', model: 'm', provider: 'p', usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total: 0.01 } }, content: [{ type: 'text', text: 'x' }] } }, offset: o });
+  const orig = [{ obj: { type: 'session', id: 'ORIG', timestamp: '2026-01-01T00:00:00Z', cwd: '/p' }, offset: 0 }, mk('a1', '2026-01-01T00:01:00Z', 1), mk('a2', '2026-01-01T00:02:00Z', 2)];
+  const fork = [{ obj: { type: 'session', id: 'FORK', timestamp: '2026-01-01T05:00:00Z', cwd: '/p', parentSession: '/x/2026_ORIG.jsonl' }, offset: 0 }, mk('a1', '2026-01-01T00:01:00Z', 1), mk('a2', '2026-01-01T00:02:00Z', 2), mk('b1', '2026-01-01T05:01:00Z', 3)];
+  const eo = pi.parse({ path: '/x/o.jsonl', kind: 'jsonl', sessionHint: 'ORIG' }, orig, { fileState: {}, now: 0 });
+  const ef = pi.parse({ path: '/x/f.jsonl', kind: 'jsonl', sessionHint: 'FORK' }, fork, { fileState: {}, now: 0 });
+  const keys = new Set([...eo, ...ef].filter((e) => e.type === 'usage').map((e) => e.key));
+  assert.equal(keys.size, 3, [...keys].join(','));
+  for (const order of [[...eo, ...ef], [...ef, ...eo]]) {
+    const st = createStore({ now: () => Date.parse('2026-01-02T00:00:00Z') });
+    st.apply(order);
+    assert.equal(st.usageOwner('pi:ORIG:msg:a1'), 'ORIG');
+    assert.equal(st.usageOwner('pi:FORK:msg:b1'), 'FORK');
+  }
+});

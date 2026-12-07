@@ -65,9 +65,20 @@ export default {
     try {
       const mapped = (Array.isArray(records) ? records : []).map((r) => (r && isObj(r.obj) ? { ...r, obj: translate(r.obj) } : r));
       const events = omp.parse(ref, mapped, ctx);
+      // A forked/branched session file starts with a verbatim copy of the parent's entries (same ids, their
+      // original timestamps). Usage older than the fork's header is the parent's: keep the parent's key and mark
+      // it copied, so the store counts it once (the same rule as Claude's copied records).
+      const head = mapped.find((r) => r && isObj(r.obj) && r.obj.type === 'session')?.obj;
+      const parent = head && typeof head.parentSession === 'string' && head.parentSession ? head.parentSession.slice(0, 200) : null;
+      const forkTs = parent ? Date.parse(head.timestamp) : NaN;
       return events.map((ev) => {
         const e = { ...ev, harness: ID, key: ev.key.replace(/^omp:/, `${ID}:`) };
         delete e.inferredParent; // pi's parentSession link is explicit
+        if (e.type === 'usage' && Number.isFinite(forkTs) && Number.isFinite(e.ts) && e.ts < forkTs && typeof e.sessionId === 'string' && e.sessionId !== parent) {
+          const own = `${ID}:${e.sessionId}:`;
+          if (e.key.startsWith(own)) e.key = `${ID}:${parent}:${e.key.slice(own.length)}`;
+          e.copiedFrom = parent;
+        }
         return e;
       });
     } catch {

@@ -178,6 +178,16 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     }
 
     // 1) A refreshed login we could not persist: the store wins as soon as someone else changed it.
+    if (mem && mem.src === 'file' && cur.source === 'keychain') {
+      // A held FILE login (refreshed while the Keychain was unreadable) and now the Keychain answers: its other
+      // refresh token is not a CLI refresh of the file login, and the Keychain is not where that login belongs.
+      // Keep it (and the warning) rather than silently dropping the rotated token; the Keychain's own login
+      // serves meanwhile, the held one when it cannot. Only when neither is usable does the Keychain login take over.
+      if (usable(cur.f, t)) return hand(cur.f);
+      if (usable(mem, t)) return hand(mem);
+      mem = null;
+      st.reason = 'file_login_unsaved';
+    }
     if (mem) {
       if (fp(cur.f.refreshToken) !== mem.storeFp) {
         mem = null;
@@ -227,6 +237,8 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     // 2) Re-read right before the POST: the CLI may have refreshed meanwhile.
     const pre = await readStore();
     if (!pre || !pre.f) return fallback();
+    // The other store answering here (Keychain unlocked just now) is no concurrent refresh of the held login.
+    if (mem && pre.source !== mem.src) return fallback();
     const preFp = fp(pre.f.refreshToken);
     if (mem ? preFp !== mem.storeFp : preFp !== fp(cur.f.refreshToken) || pre.f.accessToken !== cur.f.accessToken) {
       mem = null;
