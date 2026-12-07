@@ -490,3 +490,18 @@ test('R42-07 codex: a repeated token_count with the same totals does not re-stam
   assert.equal(use.length, 1);
   assert.equal(use[0].ts, T + 10_000);
 });
+
+test('R44-04 one-hour cache writes are priced at the one-hour rate (2x input), five-minute ones at the cache-write rate', async () => {
+  const { loadPricing, priceUsage } = await import('../src/core/pricing.js');
+  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  const p = (tokens) => priceUsage(table, { model: 'claude-opus-5-5', provider: 'anthropic', tokens }).apiEquivalentUsd;
+  assert.equal(p({ cacheWrite: 1e6 }), 5);
+  assert.equal(p({ cacheWrite: 1e6, cacheWrite1h: 1e6 }), 8);
+  assert.equal(p({ cacheWrite: 1e6, cacheWrite1h: 4e5 }), 0.6 * 5 + 0.4 * 8);
+  const { default: claude } = await import('../src/adapters/claude.js');
+  const rec = { type: 'assistant', uuid: 'u1', sessionId: 's1', timestamp: '2026-12-01T10:00:00Z', message: { id: 'm1', role: 'assistant', model: 'claude-opus-5-5', usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 100, cache_creation: { ephemeral_1h_input_tokens: 100, ephemeral_5m_input_tokens: 0 } }, content: [] } };
+  const ev = claude.parse({ adapterId: 'claude', kind: 'jsonl', sessionHint: 's1', path: '/p/s1.jsonl' }, [{ obj: rec, offset: 0 }], { fileState: {} });
+  const u = ev.find((e) => e.type === 'usage');
+  assert.equal(u.tokens.cacheWrite, 100);
+  assert.equal(u.tokens.cacheWrite1h, 100);
+});

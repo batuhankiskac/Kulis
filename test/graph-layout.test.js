@@ -393,3 +393,21 @@ test('R37-01 a hidden canvas (zero client size) keeps its backing store instead 
     assert.equal(e.canvas.width, 1000);
   } finally { g.destroy?.(); restore(); }
 });
+
+test('R44-03 a touch tap (pointer events then compat mouse events) opens the note once', () => {
+  const e = env(); const opened = [];
+  const { restore } = mount(e, { onOpen: (id) => opened.push(id) });
+  try {
+    e.frames();
+    let hit = null;
+    for (let px = 0; px < 400 && !hit; px += 4) for (let py = 0; py < 300 && !hit; py += 4) {
+      e.fire(['mousemove'], { clientX: px, clientY: py });
+      if (e.canvas.style.cursor === 'pointer') hit = [px, py];
+    }
+    assert.ok(hit, 'found a node under the pointer');
+    const at = { clientX: hit[0], clientY: hit[1] };
+    e.fire(['pointerdown'], at); e.fire(['pointerup'], at);
+    e.fire(['mousedown'], at); e.fire(['mouseup'], at); e.fire(['click'], at);
+    assert.equal(opened.length, 1, String(opened));
+  } finally { restore(); }
+});

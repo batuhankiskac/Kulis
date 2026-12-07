@@ -578,7 +578,9 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     const order = (h) => { const i = HARNESS_ORDER.indexOf(h); return i < 0 ? 99 : i; };
     const k = Math.max(0.7, Math.min(1.5, H / 600, W / 1000)); // shelf scale only; floor scale comes from layoutStage
     // finished sessions go to the backstage shelf (computed first: the shelf is an obstacle for the floor)
-    const fin = all.filter((s) => s.status === 'finished' && (ents.has(s.id) || now - s.lastActivityAt < SHELF_MAX_AGE))
+    // `now` here is the rAF clock (page uptime); session times are epoch ms (R44-01).
+    const wall = (replay.active && Number.isFinite(replay.t)) ? replay.t : Date.now();
+    const fin = all.filter((s) => s.status === 'finished' && (ents.has(s.id) || wall - s.lastActivityAt < SHELF_MAX_AGE))
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt).slice(0, SHELF_MAX);
     shelfIds = fin.map((s) => s.id);
     shelfK = k;
@@ -679,6 +681,13 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     if (reset) {
       seen.clear();
       for (const s of map.values()) seen.set(s.id, storyEvents(undefined, s, { now: Infinity }).next);
+      // Growth during the outage is not live activity: figures start from the new snapshot (R44-02).
+      for (const [id, e] of ents) {
+        const s = map.get(id);
+        if (!s) continue;
+        e.lastTok = tokTotal(s);
+        e.lastAct = Math.max(e.lastAct, lastAct(s)?.ts ?? 0);
+      }
     }
   }
 
@@ -700,7 +709,7 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
       const e = ents.get(s.id);
       if (!e) continue;
       const t = tokTotal(s);
-      if (t > e.lastTok) e.rate += t - e.lastTok;
+      if (running && t > e.lastTok) e.rate += t - e.lastTok; // stopped, nothing decays it (R44-02)
       e.lastTok = t;
       // One note per new activity item (newest 3 at most), shaped and coloured by tool category.
       const fresh = (s.activity ?? []).filter((a) => a.ts > e.lastAct).sort((a, b) => a.ts - b.ts).slice(-3);

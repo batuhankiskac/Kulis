@@ -340,6 +340,8 @@ const adapter = {
                 out: safeCount(u.output_tokens),
                 cacheRead: safeCount(u.cache_read_input_tokens),
                 cacheWrite: safeCount(u.cache_creation_input_tokens),
+                // One-hour TTL writes cost more than five-minute ones; priced separately (R44-04).
+                ...(safeCount(u.cache_creation?.ephemeral_1h_input_tokens) > 0 ? { cacheWrite1h: Math.min(safeCount(u.cache_creation.ephemeral_1h_input_tokens), safeCount(u.cache_creation_input_tokens)) } : {}),
               },
               ...(typeof m.stop_reason === 'string' ? { stopReason: m.stop_reason } : {}),
               ...(est !== null ? { durationMs: est, speedBasis: 'estimated' } : {}),

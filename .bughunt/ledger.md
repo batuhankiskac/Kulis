@@ -290,6 +290,13 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R43-03 | src/demo.js genHistory | BND | Days stepped back in 24 h units then snapped to midnight: across DST a calendar day was skipped or repeated, breaking the always-active stretch | confirmed, fixed: calendar setDate stepping; test R43-03 |
 | R43-04 | web/views/projects.js collapsed set; demo just-after-midnight empty today | STATE/BND | Collapse kept for projects that left and came back; today empty right after midnight | rejected: intended persistence / expected (sessions are before now) |
 
+| R44-01 | web/stage.js computeLayout shelf | STATE | SHELF_MAX_AGE compared epoch lastActivityAt with the rAF clock (page uptime), so it never applied: days-old finished sessions filled the shelf | confirmed, fixed: wall clock (replay time while replaying); test R44-01 in test/bughunt-r44-stage.test.js |
+| R44-02 | web/stage.js setSessions reset / noteChanged | STATE | Reconnect snapshot did not re-baseline e.lastTok/lastAct, and rate accrued while stopped: outage growth flared a figure to max glow | confirmed, fixed: re-baseline on reset, accrue only while running; test R44-02 (needs a forward-only rAF clock) |
+| R44-03 | web/lib/graph.js onUp | STATE | A touch tap (pointerup + compat mouseup) opened the note twice; lastOpen started at 0 so a near-zero clock swallowed early clicks | confirmed, fixed: onUp uses the 400 ms guard; lastOpen starts at -Infinity; test R44-03 |
+| R44-04 | src/adapters/claude.js + src/core/pricing.js | CONTRACT | One-hour cache writes (ephemeral_1h, what current Claude Code writes) priced at the 5-minute rate: cache-write cost 37.5% low (~$3.8 on a real $115 session) | confirmed, fixed: tokens.cacheWrite1h (subset of cacheWrite) priced at cacheWrite1hPerM or 2x input; test R44-04 |
+| R44-05 | src/adapters/claude.js cost-state / server_tool_use | CONTRACT | Calls with no assistant record (side calls) and web search/fetch fees are not counted (~4% on a real session) | deferred: needs reconciliation against cost-state without double counting; server tool counts never observed non-zero |
+| R44-06 | web/lib/graph.js focus() on a hidden node; setData after destroy | STATE | Recentres on a hidden node (blank view); wasted layout after destroy | deferred (low impact) / rejected (wasted work only) |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -345,3 +352,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 41 | 3 | 10 | 8 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R40 regression review (3), kit.js (5 incl. ReDoS), perf/watcher NONE; NOT low-yield |
 | 42 | 3 | 11 | 7 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R41 regression review (3), drawer/format/weekly (3), codex/gemini (1); +1 deferred; NOT low-yield |
 | 43 | 3 | 5 | 3 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R42 regression review NONE, demo (2), models/projects/heatmap (1); 3 confirmed (all low): NOT low-yield |
+| 44 | 3 | 8 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); stage.js (2), claude adapter vs real transcript (1 + 1 deferred), graph.js (1 + 1 deferred); NOT low-yield |
