@@ -655,6 +655,8 @@ const SQL_NAIVE = /^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d(\.\d+)?)?$/;
 
 export function toMs(v, maxAheadMs = MAX_FUTURE_MS) {
   let t = null;
+  // A digit-only string is an epoch like a number; Date.parse would read "5" or "12" as a 2001 date (R45-01).
+  if (typeof v === 'string' && /^\d+(\.\d+)?$/.test(v)) v = Number(v);
   if (typeof v === 'number' && Number.isFinite(v)) t = v < 1e11 ? Math.round(v * 1000) : v;
   else if (typeof v === 'string' && v) {
     // SQLite's datetime('now') text ("2026-01-01 10:00:00[.sss]", no zone) is UTC; Date.parse reads it as local.

@@ -505,3 +505,12 @@ test('R44-04 one-hour cache writes are priced at the one-hour rate (2x input), f
   assert.equal(u.tokens.cacheWrite, 100);
   assert.equal(u.tokens.cacheWrite1h, 100);
 });
+
+test('R45-01 toMs reads digit-only strings as epoch seconds/ms, not as odd calendar dates', async () => {
+  const { toMs } = await import('../src/adapters/safe.js');
+  assert.equal(toMs('1700000000'), 1_700_000_000_000);
+  assert.equal(toMs('1700000000000'), 1_700_000_000_000);
+  assert.equal(toMs('1700000000.5'), 1_700_000_000_500);
+  assert.equal(toMs('5'), 5000);
+  assert.equal(toMs('2026-12-01T10:00:00Z'), Date.parse('2026-12-01T10:00:00Z'));
+});
