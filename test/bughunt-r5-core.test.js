@@ -137,3 +137,38 @@ test('R6-08 search: the stored snippet never ends in half a surrogate pair', () 
   assert.equal(r.results.length, 1);
   assert.ok(r.results[0].snippet.isWellFormed(), 'snippet is well-formed UTF-16');
 });
+
+import { createHistory, historyPath } from '../src/core/history.js';
+
+function badHistoryHome() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r7-'));
+  const f = historyPath(home);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '{bad');
+  return { home, f, bads: () => fs.readdirSync(path.dirname(f)).filter((n) => n.includes('.bad-')) };
+}
+
+test('R7-01 history: a corrupt file that vanished before the first save does not make later saves move good files aside', () => {
+  const { home, f, bads } = badHistoryHome();
+  try {
+    const h = createHistory({ home });
+    h.load();
+    fs.rmSync(f);
+    assert.equal(h.save({ stats: { x: 1 }, limits: {} }), true);
+    assert.equal(h.save({ stats: { x: 2 }, limits: {} }), true);
+    assert.deepEqual(bads(), []);
+    assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).stats.x, 2);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('R7-02 history: a second instance does not move aside the good file the first one already wrote', () => {
+  const { home, bads } = badHistoryHome();
+  try {
+    const a = createHistory({ home });
+    const b = createHistory({ home });
+    a.load(); b.load();
+    a.save({ stats: { a: 1 }, limits: {} });
+    b.save({ stats: { b: 1 }, limits: {} });
+    assert.equal(bads().length, 1, 'only the originally corrupt file is kept aside');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

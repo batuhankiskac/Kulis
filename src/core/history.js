@@ -78,6 +78,18 @@ export function createHistory({ home, now = Date.now }) {
     }
   }
 
+  /** Re-check at save time: the file judged unusable at load may since have been replaced or removed. */
+  function stillUnusable() {
+    try {
+      const st = fs.lstatSync(file);
+      if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_BYTES) return true;
+      const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return !j || typeof j !== 'object' || j.v !== 1;
+    } catch (e) {
+      return !(e && e.code === 'ENOENT');
+    }
+  }
+
   function save(data) {
     if (saveDisabled) return false;
     let tmpPath = null;
@@ -93,7 +105,8 @@ export function createHistory({ home, now = Date.now }) {
       assertKulisWritable(file, home); // re-check now that the directory exists (symlink / realpath checks)
       const tmp = (tmpPath = path.join(dir, `.${FILE}.${process.pid}.tmp`));
       assertKulisWritable(tmp, home);
-      if (issue && !movedTo) {
+      if (issue && movedTo === null && !stillUnusable()) movedTo = ''; // replaced meanwhile (another instance): nothing to keep
+      if (issue && movedTo === null) {
         // Never overwrite a file we could not read: keep it next to the new one.
         const bad = path.join(dir, `${FILE}.bad-${now()}`);
         assertKulisWritable(bad, home);
