@@ -362,14 +362,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             return
         }
         let running = Int(num(s["running"]) ?? 0), waiting = needsUser()
-        let cost = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]) ?? 0
-        var text = " \(running) · \(usd(cost))"
+        // null = today's usage is all unpriced: unknown, never shown as $0.
+        let costText = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]).map { usd($0) } ?? "unpriced"
+        var text = " \(running) · \(costText)"
         if let worst = limitList().compactMap({ num($0["usedPct"]) }).max() { text += " · \(Int(worst.rounded()))%" }
         let out = NSMutableAttributedString()
         if waiting > 0 { out.append(NSAttributedString(string: " !\(waiting)", attributes: [.font: font, .foregroundColor: NSColor(srgbRed: 0xf0 / 255.0, green: 0x8a / 255.0, blue: 0x5d / 255.0, alpha: 1)])) }
         out.append(NSAttributedString(string: text, attributes: [.font: font]))
         btn.attributedTitle = out
-        btn.toolTip = "Kulis: \(running) running, \(waiting) need you, \(usd(cost)) today (API equivalent)"
+        btn.toolTip = "Kulis: \(running) running, \(waiting) need you, \(costText) today (API equivalent)"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -380,8 +381,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             menu.addItem(i)
         }
         if let s = summary {
-            let running = Int(num(s["running"]) ?? 0), cost = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]) ?? 0
-            label("\(running) running · \(usd(cost)) today (API equivalent)")
+            let running = Int(num(s["running"]) ?? 0)
+            let costText = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]).map { usd($0) } ?? "unpriced"
+            label("\(running) running · \(costText) today (API equivalent)")
             let att = attentionList()
             if !att.isEmpty {
                 menu.addItem(.separator()); label("Needs you", bold: true)

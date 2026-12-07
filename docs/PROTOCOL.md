@@ -285,7 +285,7 @@ never written.
 }
 ```
 
-`waiting` counts sessions whose attention kind is not `tool-quiet`. `attention` is ordered by
+`today.apiEquivalentUsd` is `null` when today's usage is all unpriced (unknown, never $0). `waiting` counts sessions whose attention kind is not `tool-quiet`. `attention` is ordered by
 `since`, oldest first. `limits` has one entry per window that has a `usedPct`; `id` is the provider id
 and `window` the window id from `LimitsPayload`; each entry may also carry `source` (`live|cached|estimated`).
 

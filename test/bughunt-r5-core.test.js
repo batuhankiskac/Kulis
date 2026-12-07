@@ -199,8 +199,11 @@ test('R7-04 stats: windows and breakdown rows with only unpriced calls report nu
   assert.equal(c.windows.today.apiEquivalentUsd, 2);
   assert.equal(c.windows.today.partial, true);
   assert.equal(c.byWindow.today.model.find((r) => r.name === 'zzz').apiEquivalentUsd, null);
+  const arch = JSON.parse(JSON.stringify(s.exportArchive()));
+  // R8-03: rows stay 11 fields so an older release still reads them; the priced count travels in bp
+  for (const hs of Object.values(arch.days)) for (const c of Object.values(hs)) for (const row of c.buckets) assert.equal(row.length, 11);
   const s2 = createStats({ now: () => NOW, tzOffsetMin: 0 });
-  s2.loadArchive(JSON.parse(JSON.stringify(s.exportArchive())));
+  s2.loadArchive(arch);
   assert.equal(s2.compute(NOW).byWindow.today.model.find((r) => r.name === 'zzz').apiEquivalentUsd, null);
 });
 
@@ -251,4 +254,11 @@ test('R8-02 store: a replayed older end_turn does not bring back "your turn" aft
   const s = st.get('S');
   assert.notEqual(s.attention?.kind, 'input');
   assert.notEqual(s.status, 'waiting');
+});
+
+test('R8-04 pricing: dotted 5.x ids get the same rate as dashed ones', () => {
+  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  for (const [dotted, dashed] of [['claude-haiku-5.5', 'claude-haiku-5-5'], ['claude-opus-5.5', 'claude-opus-5-5'], ['claude-sonnet-5.5', 'claude-sonnet-5-5'], ['claude-fable-5.2', 'claude-fable-5-2']]) {
+    assert.deepEqual(matchModel(table, dotted, 'anthropic'), matchModel(table, dashed, 'anthropic'), dotted);
+  }
 });

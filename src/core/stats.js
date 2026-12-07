@@ -653,7 +653,10 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   }
 
   const RECORD_KEYS = ['longestSession', 'biggestCall', 'mostSubagents', 'mostTokensDay', 'peakParallel', 'bestCacheHit'];
-  const BUCKET_FIELDS = ['hour', 'provider', 'model', 'project', 'in', 'out', 'cacheRead', 'cacheWrite', 'api', 'billed', 'calls', 'priced'];
+  // Bucket rows stay 11 fields so an older release still reads the archive; the priced-call count travels in a
+  // separate per-cell array `bp` (index-aligned with buckets, omitted when every call was priced), which older
+  // releases ignore.
+  const BUCKET_FIELDS = ['hour', 'provider', 'model', 'project', 'in', 'out', 'cacheRead', 'cacheWrite', 'api', 'billed', 'calls'];
 
   const MODEL_CELLS_PER_DAY = 64;
   const hist = (h) => (histValid(h) ? { ...h } : histNew());
@@ -811,7 +814,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
 
   /**
    * Replace the archive (persisted history). `data` = {days:{'YYYY-MM-DD':{<harness>:{calls,tokens,roots,agents,
-   * buckets:[[hour,provider,model,project,in,out,cacheRead,cacheWrite,api,billed,calls],...]}}}, records:{...}}.
+   * buckets:[[hour,provider,model,project,in,out,cacheRead,cacheWrite,api,billed,calls],...], bp?:[pricedCalls per bucket]}}}, records:{...}}.
    * Untrusted input: every number is sanitised, malformed cells are skipped, never throws.
    */
   function loadArchive(data) {
@@ -827,12 +830,14 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
         for (const [harness, c] of Object.entries(hs)) {
           if (!c || typeof c !== 'object' || harness.length > 64) continue;
           const bs = [];
-          for (const row of Array.isArray(c.buckets) ? c.buckets : []) {
-            // 11 fields: written before 'priced' existed (count unknown: addTo treats the calls as priced).
-            if (!Array.isArray(row) || (row.length !== BUCKET_FIELDS.length && row.length !== BUCKET_FIELDS.length - 1)) continue;
+          const bp = Array.isArray(c.bp) ? c.bp : null;
+          for (const [ri, row] of (Array.isArray(c.buckets) ? c.buckets : []).entries()) {
+            // Priced count: from bp, or a 12th field (one short-lived format); absent = unknown, addTo treats as priced.
+            if (!Array.isArray(row) || (row.length !== BUCKET_FIELDS.length && row.length !== BUCKET_FIELDS.length + 1)) continue;
+            const pr = row.length > BUCKET_FIELDS.length ? row[11] : bp ? bp[ri] : undefined;
             const hour = Number.isInteger(row[0]) && row[0] >= 0 && row[0] < 24 ? row[0] : null;
             if (hour === null) continue;
-            bs.push({ day, hour, harness, provider: str(row[1]), model: str(row[2]), project: str(row[3]), in: fin(row[4]), out: fin(row[5]), cacheRead: fin(row[6]), cacheWrite: fin(row[7]), api: fin(row[8]), billed: fin(row[9]), calls: fin(row[10]), ...(row.length > 11 ? { priced: Math.min(fin(row[11]), fin(row[10])) } : {}) });
+            bs.push({ day, hour, harness, provider: str(row[1]), model: str(row[2]), project: str(row[3]), in: fin(row[4]), out: fin(row[5]), cacheRead: fin(row[6]), cacheWrite: fin(row[7]), api: fin(row[8]), billed: fin(row[9]), calls: fin(row[10]), ...(pr !== undefined ? { priced: Math.min(fin(pr), fin(row[10])) } : {}) });
           }
           next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs, models: [], projects: [] });
         }
@@ -867,7 +872,14 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
     for (const b of eff.buckets) {
       if (b.day > today || b.day <= today - maxDays) continue;
-      cellOf(b.day, b.harness).buckets.push([b.hour, b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, r9(b.api), r9(b.billed), b.calls, b.priced ?? b.calls]);
+      const cell = cellOf(b.day, b.harness);
+      cell.buckets.push([b.hour, b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, r9(b.api), r9(b.billed), b.calls]);
+      (cell.bpAll ??= []).push(b.priced ?? b.calls);
+      if ((b.priced ?? b.calls) !== b.calls) cell.bpNeeded = true;
+    }
+    for (const hs of Object.values(days)) for (const cell of Object.values(hs)) {
+      if (cell.bpNeeded) cell.bp = cell.bpAll;
+      delete cell.bpAll; delete cell.bpNeeded;
     }
     const models = {};
     const perDay = new Map();
