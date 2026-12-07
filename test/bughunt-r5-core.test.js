@@ -237,3 +237,18 @@ test('R7-09 vault: a heading title ending in # without a space keeps it ("# C#")
     assert.equal(t['d.md'], 'Closed heading');
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+import { createStore } from '../src/core/store.js';
+
+test('R8-02 store: a replayed older end_turn does not bring back "your turn" after the user already replied', () => {
+  const T = 1e12;
+  const st = createStore({ now: () => T + 1000 });
+  const ev = (o) => ({ harness: 'claude', sessionId: 'S', ...o });
+  st.apply([ev({ type: 'message', ts: T, text: 'a', stopReason: 'end_turn', key: 'k1' }), ev({ type: 'message', ts: T + 100, role: 'user', text: 'go', key: 'k2' })]);
+  st.tick(T + 200);
+  st.apply([ev({ type: 'message', ts: T, text: 'a', stopReason: 'end_turn', key: 'k1' })]);
+  st.tick(T + 300);
+  const s = st.get('S');
+  assert.notEqual(s.attention?.kind, 'input');
+  assert.notEqual(s.status, 'waiting');
+});

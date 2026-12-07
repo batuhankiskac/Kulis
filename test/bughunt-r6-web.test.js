@@ -48,3 +48,22 @@ test('R7-06 a stage started in a hidden (background) tab does not run, so it que
     assert.equal(st.pendingFx(), 0);
   } finally { globalThis.document = prevDoc; }
 });
+
+import { costTree, summaryModel } from '../web/lib/drawer.js';
+
+test('R8-01 drawer: unpriced sessions are never shown as $0; a mixed subtree total is a lower bound', () => {
+  const S = {
+    a: { id: 'a', status: 'finished', children: ['b', 'c'], cost: { apiEquivalentUsd: null, basis: 'unpriced' } },
+    b: { id: 'b', status: 'finished', children: [], cost: { apiEquivalentUsd: null, basis: 'unpriced' } },
+    c: { id: 'c', status: 'finished', children: [], cost: { apiEquivalentUsd: 2, basis: 'notional' } },
+  };
+  const t = costTree('a', (id) => S[id]);
+  const row = (id) => t.rows.find((r) => r.id === id);
+  assert.equal(row('a').own, null);
+  assert.equal(row('b').total, null);
+  assert.equal(row('a').total, 2);
+  assert.equal(row('a').partial, true);
+  assert.match(summaryModel(S.a, null, (id) => S[id], 0).stats[1].value, /^\$2\.00\+$/);
+  const U = { a: { ...S.a, children: ['b'] }, b: S.b };
+  assert.equal(summaryModel(U.a, null, (id) => U[id], 0).stats[1].value, 'unpriced');
+});

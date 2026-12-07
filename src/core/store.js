@@ -619,11 +619,14 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (setModel(s, m, ev)) changed.add(s.id);
 
     // Stop reason bookkeeping: a later event without a stop reason means the agent moved on.
+    // moveTs: the newest turn output without a stop reason. An older stop (replayed or out of order) must not bring
+    // back a "your turn" the agent already moved past.
     if (ev.stopReason) {
       m.stopSeen = true;
-      if (ts >= m.stopTs) (m.stopReason = ev.stopReason), (m.stopTs = ts);
-    } else if ((ev.type === 'tool' || ev.type === 'message') && ts > m.stopTs && m.stopReason) {
-      m.stopReason = undefined;
+      if (ts >= m.stopTs && ts >= (m.moveTs ?? -Infinity)) (m.stopReason = ev.stopReason), (m.stopTs = ts);
+    } else if (ev.type === 'tool' || ev.type === 'message') {
+      if (ts > (m.moveTs ?? -Infinity)) m.moveTs = ts;
+      if (ts > m.stopTs && m.stopReason) m.stopReason = undefined;
     }
 
     // Pending tool bookkeeping. A call stays pending until its result (by call id when the harness gives one),
