@@ -58,6 +58,11 @@
  *    Archive: exportArchive() adds optional `projects` {'YYYY-MM-DD': {'harness|projectKey|branch': {pk,br,nm,t,u,pc,uc,s,a,lt}}},
  *    <= 64 cells per day (overflow folded into per-harness 'other' cells); loadArchive() tolerates a missing or corrupt
  *    `projects`. Only keys, names and numbers are stored; absolute project roots never reach this module.
+ *  - ACTIVITY (heat map feed): activity(days, at) -> {days, from:'YYYY-MM-DD' (oldest local day), tz (minutes), projects[], models[],
+ *    rows:[[dayIdx,hour,projectIdx,modelIdx,tokens,usd,calls]]} from the archive-merged hour buckets. days is clamped to 1..90
+ *    (default 28), dayIdx 0 = `from`, the last day is today (future-dated usage ignored). projects/models keep the ACTIVITY_TOP
+ *    biggest by tokens in the range, the rest fold into 'other', so rows are bounded by days*24*(ACTIVITY_TOP+1)^2 and are sparse.
+ *    usd is API-equivalent (null counts 0). Names are the same labels as by.project / by.model; never absolute paths.
  *  - Pure in-memory; no I/O.
  */
 
@@ -68,6 +73,7 @@ const HOUR = 3600000;
 const DAY = 86400000;
 const r9 = (x) => Math.round(x * 1e9) / 1e9;
 const num = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+const ACTIVITY_TOP = 12;
 const emptyTok = () => ({ in: 0, out: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
 
 export function createStats({ now = Date.now, tzOffsetMin } = {}) {
@@ -865,5 +871,38 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     return { days, records, models, projects: projectsOut };
   }
 
-  return { addUsage, upsertSession, compute, compare, providerHealth, loadArchive, exportArchive, projects };
+  /** Hour-of-day activity for the last `days` local days (see ACTIVITY in the header). */
+  function activity(days = 28, at = now()) {
+    const n = Number.isFinite(Number(days)) && days !== null && days !== '' ? Math.min(90, Math.max(1, Math.floor(Number(days)))) : 28;
+    const eff = effective();
+    const today = dayOf(at);
+    const minDay = today - n + 1;
+    const inRange = eff.buckets.filter((b) => b.day >= minDay && b.day <= today);
+    const top = (key) => {
+      const t = new Map();
+      for (const b of inRange) t.set(b[key], (t.get(b[key]) || 0) + b.in + b.out + b.cacheRead + b.cacheWrite);
+      const names = [...t.entries()].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).slice(0, ACTIVITY_TOP).map((e) => e[0]);
+      const idx = new Map(names.map((nm, i) => [nm, i]));
+      const list = names.slice();
+      if (t.size > names.length) { idx.set(null, list.length); list.push('other'); }
+      return { list, of: (nm) => idx.get(nm) ?? idx.get(null) };
+    };
+    const P = top('project');
+    const M = top('model');
+    const agg = new Map();
+    for (const b of inRange) {
+      const pi = P.of(b.project);
+      const mi = M.of(b.model);
+      const k = `${b.day}|${b.hour}|${pi}|${mi}`;
+      let a = agg.get(k);
+      if (!a) agg.set(k, (a = [b.day - minDay, b.hour, pi, mi, 0, 0, 0]));
+      a[4] += b.in + b.out + b.cacheRead + b.cacheWrite;
+      a[5] += b.api || 0;
+      a[6] += b.calls;
+    }
+    const rows = [...agg.values()].map((a) => { a[5] = r9(a[5]); return a; }).sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3]);
+    return { days: n, from: dayLabel(minDay), tz, projects: P.list, models: M.list, rows };
+  }
+
+  return { addUsage, upsertSession, compute, compare, providerHealth, loadArchive, exportArchive, projects, activity };
 }

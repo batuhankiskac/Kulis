@@ -211,6 +211,7 @@ export async function createServer(opts = {}) {
     ...(api.setup ? { '/api/setup': () => api.setup() } : {}),
     '/api/pricing': () => api.pricing(),
     ...(api.models ? { '/api/models': (url) => api.models(url.searchParams.get('window')) } : {}),
+    ...(api.activity ? { '/api/activity': (url) => api.activity(url.searchParams.get('days')) } : {}),
     ...(api.context ? { '/api/context': () => api.context() } : {}),
     ...(api.limits ? { '/api/limits': () => api.limits() } : {}),
     ...(api.summary ? { '/api/summary': () => api.summary() } : {}),

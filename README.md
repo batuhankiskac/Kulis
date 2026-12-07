@@ -103,7 +103,10 @@ You just watch, which is half the fun.
   More agents than fit are reached with the mouse wheel. Save image / Record 8 s save the view with agent names,
   projects and file names hidden, as a local PNG or WebM.
   The older theatre view is one click away (Stage) and the choice is remembered.
-* **Insights menu.** The top bar keeps Stage, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models,
+* **Activity heat map.** Insights > Activity lays the last 7 to 90 days out as local days by hour of day, coloured by
+  tokens or API-equivalent cost, with hover numbers, a project and a model filter and per-project / per-model
+  breakdowns, to answer when and on what you burn the most (`GET /api/activity`).
+* **Insights menu.** The top bar keeps Stage, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models, Activity,
   Records and Health into one square "Insights" menu (keyboard: Enter, Space or Down opens it, arrows move, Esc
   closes). Deep links such as `#stats` keep working.
 
