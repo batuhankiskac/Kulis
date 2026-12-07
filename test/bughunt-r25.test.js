@@ -534,3 +534,15 @@ test('R46-01b the Brain view sends a single CJK character to the full-text searc
   assert.equal(searchable('a'), false);
   assert.equal(searchable('ab'), true);
 });
+
+test('R47-04 insights evicts the least recently active session, not a live one created early', async () => {
+  const { createInsights } = await import('../src/core/insights.js');
+  const T = 1e12;
+  const i = createInsights({ now: () => T, alert: () => true });
+  const ed = (sid, f, ts) => ({ sessionId: sid, ts, type: 'tool', tool: { name: 'Edit', files: [f] } });
+  i.observe(ed('LIVE', '/p/a', T), null);
+  for (let k = 0; k < 1500; k++) i.observe({ sessionId: 's' + k, ts: T, type: 'message', role: 'user' }, null);
+  i.observe(ed('LIVE', '/p/b', T + 1), null); // still active
+  for (let k = 1500; k < 3000; k++) i.observe({ sessionId: 's' + k, ts: T, type: 'message', role: 'user' }, null);
+  assert.equal(i.files('LIVE').files.length, 2);
+});

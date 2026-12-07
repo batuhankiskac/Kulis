@@ -18,8 +18,8 @@
  *  - Provider status is fetched only when the caller reports a spike (recentErrorCount >= 3), at most once per 5 min
  *    per provider (failures count as attempts, so the throttle also bounds retries); a fetched value stays served from cache
  *    (get()) until it is replaced or ages out. Text is clipped
- *    to 200 chars and passed through the injected redact. get() hides entries older than 1 h so a stale incident never
- *    lingers in the UI. The status cache is memory only.
+ *    to 200 chars and passed through the injected redact. get() hides entries older than 15 min (STATUS_CACHE_MS) so a stale incident never
+ *    lingers in the UI (R47-03: the comment said 1 h). The status cache is memory only.
  */
 
 export const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
@@ -105,6 +105,7 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
       const p = rate(pr.prompt);
       const c = rate(pr.completion);
       if (p === null || c === null) continue;
+      if (p === 0 && c === 0) continue; // a 0/0 price is a promo or free tier, not an API price: stays unpriced (R47-02)
       const e = { id: m.id, in: p * 1e6, out: c * 1e6 };
       const cr = rate(pr.input_cache_read);
       if (cr !== null) e.cacheRead = cr * 1e6;
@@ -211,11 +212,13 @@ export function createProviderStatus({ fetchJson, now = Date.now, redact = (s) =
   const lastTry = new Map();
   const inflight = new Map();
 
+  // Cut on a code-point boundary: a bare slice can leave half an emoji (R47-01).
+  const cut = (s) => { const t = s.slice(0, TEXT_MAX); return /[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t; };
   const clip = (v) => {
     if (typeof v !== 'string') return '';
-    let t = v.replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX);
+    let t = cut(v.replace(/\s+/g, ' ').trim());
     try {
-      t = String(redact(t)).slice(0, TEXT_MAX);
+      t = cut(String(redact(t)));
     } catch {
       t = '';
     }

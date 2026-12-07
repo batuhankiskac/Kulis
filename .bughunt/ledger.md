@@ -309,6 +309,13 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R46-02 | src/core/tailer.js | BND | Blank, whitespace-only or BOM-only lines hit JSON.parse and inflated the adapter's badLines in Health | confirmed, fixed: skip blank text; test R46-02 in test/tailer.test.js |
 | R46-03 | vault-search rangesIn 50-range cap / tailer sameTail offset < 32 | BND | Dense first term starves later highlights; tiny-offset rewrite check skipped | rejected: highlight-only / not reproducible |
 
+| R47-01 | src/core/extras.js status clip | BND | Status description/incident names sliced at 200 UTF-16 units could end in a lone high surrogate (same class as R6-08/R10-04) | confirmed, fixed: cut on a code-point boundary before and after redact; test R47-01 |
+| R47-02 | src/core/extras.js parse | CONTRACT | A 0/0-priced OpenRouter entry without ':free' priced a model at $0 (doc: unmatched stays unpriced, never $0) | confirmed, fixed: skip 0/0 entries; test R47-02 |
+| R47-03 | src/core/extras.js header | CONTRACT | Doc said get() hides status after 1 h; code and A14 use 15 min | confirmed, fixed: comment |
+| R47-04 | src/core/insights.js stateOf | STATE | The 2000-session cap evicted by creation order: a long-running live session lost its files and stuck counters after 2000 newer ids | confirmed, fixed: refresh recency on each access (LRU); test R47-04 |
+| R47-05 | src/core/insights.js path spelling | STATE | Case or symlink spellings of one file never conflict | deferred with R11-12 (path identity) |
+| R47-06 | src/core/insights.js same-ts dedupe / +6 h skew window | BND | Two same-ms edits count once; skewed ts keeps state active for hours | rejected: deliberate streaming-duplicate dedupe / deliberate skew allowance (R12-02, R13-10) |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -367,3 +374,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 44 | 3 | 8 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); stage.js (2), claude adapter vs real transcript (1 + 1 deferred), graph.js (1 + 1 deferred); NOT low-yield |
 | 45 | 3 | 9 | 5 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); R43/R44 regression review (2), score view (2 + 1 deferred), safe.js (1); NOT low-yield |
 | 46 | 3 | 4 | 2 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R45 regression review NONE, server/vault routes SEC NONE, tailer/vault-search (2); <3 confirmed, nothing critical, but rejections exactly half (not over half): NOT low-yield by the strict rule |
+| 47 | 3 | 7 | 4 | 2 | 0 | 3 reviewers (3 sonnet); R46 regression review NONE, extras (3), insights (1 + 1 deferred); NOT low-yield |

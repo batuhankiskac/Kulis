@@ -164,6 +164,7 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
   // ---------------------------------------------------------------- per-session state
   function stateOf(sid) {
     let st = sess.get(sid);
+    if (st) { sess.delete(sid); sess.set(sid, st); } // recency order: the cap evicts the least recently active (R47-04)
     if (!st) {
       st = {
         harness: '', parent: null, minTs: Infinity, spawnFrame: null, spawnKind: 'spawn',
