@@ -218,3 +218,19 @@ test('drawer cards render through textContent only, link into Brain and close th
     if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document;
   }
 });
+
+test('R27-01 files not listed (only a count) are not reported as "no file edits"', async () => {
+  const mk = (tag) => ({ tag, children: [], style: {}, dataset: {}, textContent: '', className: '', listeners: {},
+    append(...x) { this.children.push(...x); }, addEventListener(k, f) { this.listeners[k] = f; }, setAttribute() {} });
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.document = { createElement: mk, createElementNS: (_, t) => mk(t), createTextNode: (t) => ({ textContent: t }) };
+  try {
+    const { summaryCard } = await import('../web/views/drawer-cards.js');
+    const text = (n) => [n.textContent, ...(n.children ?? []).map(text)].join(' ');
+    const sum = summaryCard(tree.r, { files: [], filesMore: 2, stuckLast: null }, get, NOW);
+    assert.doesNotMatch(text(sum), /No file edits/);
+    assert.match(text(sum), /2 files edited/);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document;
+  }
+});

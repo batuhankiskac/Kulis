@@ -98,14 +98,14 @@ export function providerTable(providers, now = Date.now(), statuses = null) {
 }
 
 export function createModelsView(root, { fetchJson, fetchStatus = null }) {
-  let win = '7d', data = null, status = null, lastFetch = 0, inflight = false, visible = false, gen = 0;
+  let win = '7d', data = null, failed = false, status = null, lastFetch = 0, inflight = false, visible = false, gen = 0;
 
   const head = el('div', 'toolbar');
   head.append(el('h2', 'view-title', 'Models'));
   const seg = el('div', 'seg');
   for (const [k, l] of WINDOWS) {
     const b = el('button', k === win ? 'on' : '', l); b.type = 'button';
-    b.addEventListener('click', () => { win = k; for (const x of seg.children) x.classList.toggle('on', x === b); data = null; draw(); refetch(true); });
+    b.addEventListener('click', () => { win = k; for (const x of seg.children) x.classList.toggle('on', x === b); data = null; failed = false; draw(); refetch(true); });
     seg.append(b);
   }
   head.append(seg, el('span', 'sub', 'Speed is decode tok/s per call (p50 / p90). Cost is API-equiv. unless billed. Est. = derived from timestamps.'));
@@ -122,13 +122,15 @@ export function createModelsView(root, { fetchJson, fetchStatus = null }) {
     // Best-effort and independent: the endpoint may be absent (older server) or have nothing cached yet.
     if (fetchStatus) { try { const st = await fetchStatus(); if (st && typeof st === 'object') status = st; } catch { /* no chip */ } }
     inflight = false;
-    if (my === gen && w === win && d && Array.isArray(d.rows)) { data = d; draw(); }
+    if (my === gen && w === win && d && Array.isArray(d.rows)) { data = d; failed = false; draw(); }
     else if (w !== win) refetch(true);
+    // A failed load after a switch (data was cleared) must not leave "Loading…" up for good.
+    else if (my === gen && !data) { failed = true; draw(); }
   }
 
   function draw() {
     body.replaceChildren();
-    if (!data) { body.append(el('div', 'empty', visible ? 'Loading…' : '')); return; }
+    if (!data) { body.append(el('div', 'empty', !visible ? '' : failed ? 'Could not load. Choose it again to retry.' : 'Loading…')); return; }
     const now = Date.now();
     const rows = [...data.rows].sort((a, b) => (num(b.calls) ?? 0) - (num(a.calls) ?? 0));
     const card = el('div', 'card');

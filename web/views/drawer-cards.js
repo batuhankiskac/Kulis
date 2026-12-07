@@ -33,7 +33,8 @@ export function summaryCard(s, detail, getSession, now) {
     card.append(ul);
     const rest = m.files.length - Math.min(FILES_SHOWN, m.files.length) + m.filesMore;
     if (rest > 0) card.append(el('div', 'sub', `and ${rest} more file${rest === 1 ? '' : 's'}`));
-  } else if (m.files) card.append(el('div', 'sub', m.live ? 'No file edits yet.' : 'No file edits recorded.'));
+  } else if (m.files && m.filesMore > 0) card.append(el('div', 'sub', `${m.filesMore} file${m.filesMore === 1 ? '' : 's'} edited (not listed)`));
+  else if (m.files) card.append(el('div', 'sub', m.live ? 'No file edits yet.' : 'No file edits recorded.'));
   return card;
 }
 
