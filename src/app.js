@@ -767,12 +767,28 @@ export async function startApp(opts = {}) {
       env, tailer,
       openSqlite: (p) => { guard(p); return new DatabaseSync(p, { readOnly: true }); },
     });
+    // One scan at a time, and requests that arrive meanwhile merge into ONE follow-up (paths unioned, a full
+    // rescan supersedes them): a scan slower than the hint interval must not pile up a queue of repeats.
+    let pendingAll = false, running = false;
+    const pendingPaths = new Set();
+    let waiters = [];
+    const pump = async () => {
+      running = true;
+      while (pendingAll || pendingPaths.size) {
+        const all = pendingAll, ps = [...pendingPaths], ws = waiters;
+        pendingAll = false; pendingPaths.clear(); waiters = [];
+        if (!closed) { try { ingest(await registry.scan(all ? undefined : { paths: ps })); } catch { /* registry never throws; belt and braces */ } }
+        for (const w of ws) w();
+      }
+      running = false;
+    };
     runScan = (paths) => {
-      scanChain = scanChain.then(async () => {
-        if (closed) return;
-        try { ingest(await registry.scan(paths ? { paths } : undefined)); } catch { /* registry never throws; belt and braces */ }
+      const done = new Promise((res) => {
+        if (paths) for (const p of paths) pendingPaths.add(p); else pendingAll = true;
+        waiters.push(res);
       });
-      return scanChain;
+      if (!running) scanChain = pump();
+      return done;
     };
     watcher = createWatcher({
       roots: registry.roots(),

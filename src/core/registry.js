@@ -154,6 +154,9 @@ export function createRegistry(
       a.reason = det.reason;
       a.since = undefined;
       a.failures = 0;
+      // Its data went away: drop the per-file state too (tailer offsets), or a file that reappears unchanged
+      // at the same path would never be read again.
+      for (const p of [...a.files.keys()]) forgetFile(a, p);
       return [];
     }
     let refs;

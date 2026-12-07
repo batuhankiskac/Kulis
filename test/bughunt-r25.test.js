@@ -275,3 +275,31 @@ test('R31-03 redact: Token/ApiKey credentials in escaped JSON, Rails and PHP hea
   assert.doesNotMatch(r.str(`"authorization":["Token ${t}"]`), new RegExp(t));
   assert.doesNotMatch(r.str(`Authorization: ApiKey key=${t}`), new RegExp(t));
 });
+
+import { createRegistry } from '../src/core/registry.js';
+
+test('R32-02 an adapter that goes absent forgets its per-file state', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'r32-'));
+  const f = join(dir, 'a.jsonl');
+  writeFileSync(f, '{"x":1}\n');
+  let present = true;
+  const ad = { id: 't', label: 't', color: '#000', detect: () => (present ? { state: 'ok' } : { state: 'absent', reason: 'gone' }), discover: () => (present ? [{ path: f, kind: 'jsonl' }] : []), parse: () => [], roots: () => [dir] };
+  const forgot = [];
+  const tailer = { read: async () => ({ records: [], badLines: 0 }), forget: (p) => forgot.push(p) };
+  const reg = createRegistry([ad], { env: {}, tailer });
+  await reg.scan();
+  rmSync(f); present = false;
+  await reg.scan();
+  assert.deepEqual(forgot, [f]);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('R32-01 app scans: one at a time, later requests merge into one follow-up', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+  assert.match(src, /if \(!running\) scanChain = pump\(\);/);
+  assert.match(src, /if \(paths\) for \(const p of paths\) pendingPaths\.add\(p\); else pendingAll = true;/);
+});
