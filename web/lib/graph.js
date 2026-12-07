@@ -263,6 +263,10 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   const rad0 = (i) => 2 + Math.min(7, Math.sqrt(layout.degree[i]) * 1.1);
 
   function size() {
+    // A hidden canvas (display:none) reports no client size: keep the last size rather than reading the
+    // dpr-scaled backing store back as CSS pixels, which would compound devicePixelRatio on every redraw.
+    if (sized && (!canvas.clientWidth || !canvas.clientHeight)) return;
+    sized = true;
     const cw = canvas.clientWidth || canvas.width || 300, ch = canvas.clientHeight || canvas.height || 200;
     const d = globalThis.devicePixelRatio || 1;
     if (cw !== w || ch !== h || d !== dpr || canvas.width !== Math.round(cw * d)) {
@@ -270,7 +274,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     }
   }
-  let w = 300, h = 200, dpr = 1;
+  let w = 300, h = 200, dpr = 1, sized = false;
   const toWorld = (sx, sy) => [(sx - view.tx) / view.k, (sy - view.ty) / view.k];
 
   const onScreen = () => (canvas.offsetParent === undefined || canvas.offsetParent !== null) && !globalThis.document?.hidden;

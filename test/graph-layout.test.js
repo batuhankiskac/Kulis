@@ -376,3 +376,20 @@ test('renderer: withoutLabels draws a frame with no note names for the callback,
   assert.ok(texts.length > 0, 'a failed capture does not leave the names hidden');
   g.destroy();
 });
+
+test('R37-01 a hidden canvas (zero client size) keeps its backing store instead of compounding devicePixelRatio', () => {
+  const e = env();
+  const { g, d, restore } = mount(e);
+  try {
+    globalThis.devicePixelRatio = 2;
+    g.resize(); e.frames(3);
+    assert.equal(e.canvas.width, 800);
+    e.canvas.clientWidth = 0; e.canvas.clientHeight = 0; // display:none
+    for (let i = 0; i < 4; i++) { g.setData(d); e.frames(3); }
+    assert.equal(e.canvas.width, 800);
+    assert.equal(e.canvas.height, 600);
+    e.canvas.clientWidth = 500; e.canvas.clientHeight = 300;
+    g.resize(); e.frames(3);
+    assert.equal(e.canvas.width, 1000);
+  } finally { g.destroy?.(); restore(); }
+});

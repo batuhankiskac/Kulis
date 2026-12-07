@@ -244,6 +244,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R36-01 | bin/kulis.js --port | BND | numArg accepted fractional and >65535 ports | `--port 99999` -> raw Node error, exit 1 instead of a flag error | fixed (whole number 0..65535, exit 2) | test/bughunt-r25.test.js |
 | R36-02 | src/app.js applyUsageEvent (incomplete R33-01) | STATE | stale check compared the raw ts with the store's clamped ts | clock >10 min ahead: far-future snapshot dropped by the store but applied to cost/stats | fixed (compare store.clampTs(ev.ts)) | test/bughunt-r33-app.test.js |
 | R36-03 | src/core/vault.js starved re-parse (edge of R34-02) | PERF | fit estimate from byte size, but the NFC body can be longer | note of U+1D160 chars near the budget edge -> re-read on every build | fixed (starved entry stores the length it needs) | test/bughunt-r25.test.js |
+| R37-01 | web/lib/graph.js size() | STATE/BND | Hidden Brain canvas (clientWidth 0) read the dpr-scaled backing store back as CSS px, so each redraw while hidden (vault SSE event) multiplied canvas size by dpr^2 until allocation failed | confirmed, fixed: keep last size when client size is 0 after first sizing; test R37-01 in test/graph-layout.test.js. Class search: score.js falls back to constants, no compounding |
+| R37-02 | web/views/brain.js local graph after rename/delete | STATE | Local-graph button stays pressed while the whole vault is shown | rejected as finding (cosmetic, low impact); noted only |
+| R37-03 | web/lib/graph.js kick() reduced-motion | PERF | Synchronous layout per Play tick can stall large vaults | deferred (perf, not correctness) |
+
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -292,3 +296,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 34 | 7 | 3 | 2 | 1 | 0 | 2 reviewers (sonnet); limits/health/stats/sessions views, vault state; low yield, 1 of 3 rejected: not 'mostly false positives' |
 | 35 | 2 | 3 | 1 | 2 | 0 | 2 reviewers (sonnet); claude + omp adapters; LOW-YIELD round 1 of 2 (1 confirmed, 0 critical, 2 of 3 rejected) |
 | 36 | 5 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); cli/demo/config + regression review; 3 confirmed (all low), so NOT low-yield: the count restarts |
+| 37 | regression review of R36 + brain view/graph | 3 | 1 | 1 | 0 | 2 reviewers (1 opus, 1 sonnet); regression review NONE; +1 deferred; stopped at the user's request |
