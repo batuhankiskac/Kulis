@@ -47,7 +47,16 @@
 
   <main>
     <section class="view" id="view-stage" hidden>
-      <div class="stage-wrap">
+      <div class="stage-mode" id="stage-mode" role="group" aria-label="How the live agents are shown">
+        <button type="button" class="score-btn" id="mode-score" aria-pressed="true">Score</button>
+        <button type="button" class="score-btn" id="mode-stage" aria-pressed="false">Stage</button>
+      </div>
+      <div class="score-wrap" id="score-wrap">
+        <div class="score-bar" id="score-bar"></div>
+        <canvas id="score" aria-label="Score of the running agents: one line per agent, one note per tool call"></canvas>
+        <div class="tooltip" id="score-tip" hidden></div>
+      </div>
+      <div class="stage-wrap" id="stage-wrap" hidden>
         <canvas id="stage" aria-label="Live orchestra of running agents"></canvas>
         <div class="hud hud-tl" id="hud-legend"></div>
         <div class="hud hud-strip" id="hud-strip">

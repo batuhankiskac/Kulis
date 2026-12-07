@@ -96,6 +96,11 @@ You just watch, which is half the fun.
   steps with the current step name and `sub N done / M running` for subagents, on the session row, in the drawer
   and on the stage. It is built only from counted data (a saved workflow's phases, a task list the agent keeps,
   subagent calls) and is absent when a harness exposes nothing. Kulis never shows a percentage it did not count.
+* **Score.** The Stage tab opens on a score: one line per agent, one dot per tool call (its colour says what
+  kind), time running left to right. Hand-offs to subagents are curves between lines, a session that waits on
+  you is a band. Pick 1 minute to 24 hours, drag to look back through the last day, click a line to open the
+  session. Recent dots are exact; older stretches are filled from the replay ring (kind of work per time step).
+  The older theatre view is one click away (Stage) and the choice is remembered.
 * **Insights menu.** The top bar keeps Stage, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models,
   Records and Health into one square "Insights" menu (keyboard: Enter, Space or Down opens it, arrows move, Esc
   closes). Deep links such as `#stats` keep working.

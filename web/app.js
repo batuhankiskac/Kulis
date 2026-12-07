@@ -8,6 +8,7 @@
 //  - Rendering is throttled: the stage updates its layout on change, DOM views repaint at most
 //    every RENDER_MS and only when visible. Animation pauses when the tab is hidden.
 import { createStage } from './stage.js';
+import { createScore } from './views/score.js';
 import { createSessionsView, createDrawer } from './views/sessions.js';
 import { createStatsView, tokensOf, apiOf, billedOf } from './views/stats.js';
 import { createRecordsView } from './views/records.js';
@@ -42,6 +43,26 @@ const select = (id) => drawer.open(id);
 const stage = createStage({ canvas: $('stage'), tip: $('stage-tip'), ticker: $('stage-ticker'), replay: $('stage-replay'), fetchJson: getJson, onSelect: select });
 // ?debug exposes the stage (read-only layout boxes) for visual checks from the devtools console.
 if (new URLSearchParams(location.search).has('debug')) window.kulisStage = stage;
+const score = createScore({ canvas: $('score'), tip: $('score-tip'), bar: $('score-bar'), fetchJson: getJson, onSelect: select });
+// The live view has two faces: the Score (default) and the older Stage. The choice is remembered.
+const MODE_KEY = 'kulis.liveview';
+let liveMode = 'score';
+try { if (localStorage.getItem(MODE_KEY) === 'stage') liveMode = 'stage'; } catch { /* storage blocked */ }
+function applyLiveMode() {
+  const on = view === 'stage';
+  $('score-wrap').hidden = liveMode !== 'score';
+  $('stage-wrap').hidden = liveMode !== 'stage';
+  $('mode-score').setAttribute('aria-pressed', String(liveMode === 'score')); $('mode-score').classList.toggle('on', liveMode === 'score');
+  $('mode-stage').setAttribute('aria-pressed', String(liveMode === 'stage')); $('mode-stage').classList.toggle('on', liveMode === 'stage');
+  if (on && liveMode === 'stage') { stage.resize(); stage.start(); } else stage.stop();
+  if (on && liveMode === 'score') { score.resize(); score.start(); } else score.stop();
+}
+for (const m of ['score', 'stage']) $(`mode-${m}`).addEventListener('click', () => {
+  liveMode = m;
+  try { localStorage.setItem(MODE_KEY, m); } catch { /* storage blocked */ }
+  applyLiveMode();
+});
+
 const views = {
   sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions }),
   projects: createProjectsView($('view-projects'), { fetchJson: getJson }),
@@ -195,7 +216,7 @@ function route() {
   view = parsed.view;
   nav.setActive(view);
   for (const s of document.querySelectorAll('.view')) s.hidden = s.id !== `view-${view}`;
-  if (view === 'stage') { stage.resize(); stage.start(); } else stage.stop();
+  applyLiveMode();
   if (view === 'health') refreshProviders();
   if (view === 'stats') refreshModels30();
   if (view === 'models') views.models.show(); else views.models.hide();
@@ -240,7 +261,7 @@ function connect() {
         state.health = d.snapshot?.health ?? state.health; learnHarnesses(state.health?.adapters);
         state.demo = !!d.snapshot?.demo;
         document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
-        stage.setSessions(state.sessions, { reset: true });
+        stage.setSessions(state.sessions, { reset: true }); score.setSessions(state.sessions);
         refreshStats(); refreshPricing(); refreshLimits(); refreshModels30(); setLive(true);
         break;
       case 'patch': {
@@ -248,6 +269,7 @@ function connect() {
         for (const s of list) state.sessions.set(s.id, s);
         stage.setSessions(state.sessions);
         stage.noteChanged(list);
+        score.setSessions(state.sessions); score.noteChanged(list);
         break;
       }
       case 'stats': state.stats = d; break;

@@ -1,0 +1,226 @@
+// score.js - pure layout for the Score view: one line per agent, one dot per tool call, time left to right.
+//
+// Invariants (for the AI maintainer):
+//  - Pure: no DOM, no clock reads (pass `now`), no network. Tested from Node (test/score.test.js).
+//  - Input is the redacted snapshot the browser already has plus the per-session event log below; the log only
+//    ever holds {ts, type, text} items the server already sent (snapshot activity[] or the drawer timeline).
+//  - Output is bounded: rows are capped by the height that is available, events per session by EVENT_CAP.
+//  - A session is on the score when it played inside the visible window, is running, or needs the human; a child
+//    always brings its parent along so a hand-off has somewhere to start from.
+//  - Two sources of dots: the exact event log (recent, short) and the coarse map built from /api/replay frames
+//    (a category per time step, up to 24 h back). Coarse dots are only drawn before a row's first exact event.
+import { parseActivity } from './story.js';
+import { needsUser } from './attention.js';
+
+export const WINDOWS = [
+  { ms: 60_000, label: '1 min' },
+  { ms: 5 * 60_000, label: '5 min' },
+  { ms: 15 * 60_000, label: '15 min' },
+  { ms: 60 * 60_000, label: '1 hour' },
+  { ms: 6 * 60 * 60_000, label: '6 hours' },
+  { ms: 24 * 60 * 60_000, label: '24 hours' },
+];
+export const EVENT_CAP = 600;
+/** How far back the view can be dragged; the server keeps 24 h of replay frames. */
+export const MAX_PAN_MS = 24 * 60 * 60_000;
+/** Dots of one category closer than this many pixels on one row are drawn once. */
+const MIN_DX = 2;
+const COARSE_CATS = new Set(['read', 'edit', 'shell', 'web', 'spawn', 'other']);
+const ok = (n) => typeof n === 'number' && Number.isFinite(n);
+const TYPES = new Set(['tool', 'message', 'user']);
+
+/** Per-session event log: merges snapshot activity and fetched timelines without duplicates, oldest first. */
+export function createEventLog({ cap = EVENT_CAP } = {}) {
+  const by = new Map(); // id -> { list, seen }
+  const keyOf = (e) => `${e.ts}|${e.type}|${String(e.text ?? '').slice(0, 80)}`;
+  return {
+    add(id, items) {
+      if (typeof id !== 'string' || !Array.isArray(items)) return 0;
+      let slot = by.get(id);
+      let added = 0, sorted = true;
+      for (const e of items) {
+        if (!e || !ok(e.ts) || !TYPES.has(e.type)) continue;
+        if (!slot) { slot = { list: [], seen: new Set() }; by.set(id, slot); }
+        const k = keyOf(e);
+        if (slot.seen.has(k)) continue;
+        slot.seen.add(k);
+        const cat = e.type === 'user' ? 'user' : parseActivity(e)?.cat ?? 'other';
+        const last = slot.list[slot.list.length - 1];
+        if (last && last.ts > e.ts) sorted = false;
+        slot.list.push({ ts: e.ts, type: e.type, text: typeof e.text === 'string' ? e.text : '', cat });
+        added++;
+      }
+      if (!slot || !added) return added;
+      if (!sorted) slot.list.sort((a, b) => a.ts - b.ts);
+      if (slot.list.length > cap) {
+        for (const e of slot.list.splice(0, slot.list.length - cap)) slot.seen.delete(keyOf(e));
+      }
+      return added;
+    },
+    get(id) { return by.get(id)?.list ?? []; },
+    has(id) { return by.has(id); },
+    /** Forget sessions that are not in `keep` (a Set of ids). */
+    prune(keep) { for (const id of [...by.keys()]) if (!keep.has(id)) by.delete(id); },
+    get size() { return by.size; },
+  };
+}
+
+/**
+ * Coarse history from /api/replay frames: Map sid -> [{ts, type:'tool', text:'', cat, coarse:true}], oldest first.
+ * Only active agents leave a dot; a thinking agent counts as 'other'. Frames carry no text, so neither do the dots.
+ */
+export function coarseEvents(frames, { cap = 2000 } = {}) {
+  const out = new Map();
+  const list = (Array.isArray(frames) ? frames : []).filter((f) => f && ok(f.t) && Array.isArray(f.agents)).sort((a, b) => a.t - b.t);
+  for (const f of list) {
+    for (const a of f.agents) {
+      if (!a || typeof a.sid !== 'string' || !a.active) continue;
+      let l = out.get(a.sid);
+      if (!l) out.set(a.sid, (l = []));
+      if (l.length < cap) l.push({ ts: f.t, type: 'tool', text: '', cat: COARSE_CATS.has(a.cat) ? a.cat : 'other', coarse: true });
+    }
+  }
+  return out;
+}
+
+const endOf = (s, now) => (s.status === 'finished' ? (ok(s.lastActivityAt) ? s.lastActivityAt : s.startedAt) : now);
+
+/**
+ * Which sessions get a line, in a stable order: roots by start time, each followed by its children.
+ * @returns {{rows: {s: object, depth: number, parent: string|null}[], hidden: number}}
+ */
+export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = null } = {}) {
+  const all = sessions instanceof Map ? sessions : new Map();
+  const want = new Set();
+  for (const s of all.values()) {
+    if (!s || typeof s.id !== 'string' || !ok(s.startedAt)) continue;
+    const played = ok(s.lastActivityAt) && s.lastActivityAt >= tStart && s.startedAt <= tEnd;
+    const live = tEnd >= now - 1000 && (s.status === 'running' || needsUser(s));
+    if (played || live) want.add(s.id);
+  }
+  // A child brings its parent (and grandparent) along.
+  for (const id of [...want]) {
+    let p = all.get(id)?.parentId, hops = 0;
+    while (p && all.has(p) && !want.has(p) && hops++ < 4) { want.add(p); p = all.get(p).parentId; }
+  }
+  const kids = new Map();
+  const roots = [];
+  for (const id of want) {
+    const s = all.get(id);
+    const p = s.parentId && want.has(s.parentId) && s.parentId !== id ? s.parentId : null;
+    if (p) { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(s); } else roots.push(s);
+  }
+  const byStart = (a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : 1);
+  roots.sort(byStart);
+  const rows = [];
+  const placed = new Set();
+  const walk = (s, depth, parent) => {
+    if (placed.has(s.id)) return; // a parent cycle in bad data must not loop
+    placed.add(s.id);
+    rows.push({ s, depth: Math.min(depth, 2), parent });
+    for (const c of (kids.get(s.id) ?? []).sort(byStart)) walk(c, depth + 1, s.id);
+  };
+  for (const r of roots) walk(r, 0, null);
+  for (const id of want) if (!placed.has(id)) walk(all.get(id), 0, null);
+  const cap = Math.max(1, maxRows | 0);
+  if (rows.length <= cap) return { rows, hidden: 0 };
+  // Too many for the height: rows with nothing to show in this stretch go first (`played(id)` says so), then the
+  // quietest; whoever waits on the human stays. The order of the rest is kept.
+  const empty = (r) => (typeof played === 'function' && !played(r.s.id) ? 0 : 1);
+  const droppable = rows.filter((r) => !needsUser(r.s)).sort((a, b) => empty(a) - empty(b) || (a.s.lastActivityAt ?? 0) - (b.s.lastActivityAt ?? 0));
+  const drop = new Set(droppable.slice(0, rows.length - cap).map((r) => r.s.id));
+  const kept = rows.filter((r) => !drop.has(r.s.id)).slice(0, cap);
+  return { rows: kept, hidden: rows.length - kept.length };
+}
+
+/**
+ * Round tick times for the axis: about five ticks on a step that reads well (5 s ... 6 h).
+ * `offsetMs` is the local time zone offset, so that hour steps land on round local hours.
+ */
+export function scoreTicks(tStart, tEnd, offsetMs = 0) {
+  const span = tEnd - tStart;
+  if (!(span > 0)) return [];
+  const off = ok(offsetMs) ? offsetMs : 0;
+  const steps = [5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000, 3_600_000, 7_200_000, 14_400_000, 21_600_000];
+  const step = steps.find((s) => span / s <= 6) ?? steps[steps.length - 1];
+  const out = [];
+  for (let t = Math.ceil((tStart + off) / step) * step - off; t <= tEnd && out.length < 12; t += step) out.push(t);
+  return out;
+}
+
+/**
+ * Everything the renderer draws, in pixels.
+ * @returns {{rows: object[], notes: object[], arcs: object[], bands: object[], ticks: {x:number,t:number}[],
+ *   nowX: number|null, hidden: number, x0: number, x1: number, tStart: number, tEnd: number, rowH: number}}
+ */
+export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, windowMs = WINDOWS[1].ms, W = 800, H = 400, labelW = 220, top = 46, bottom = 34, tzOffsetMs = 0 } = {}) {
+  const win = ok(windowMs) && windowMs > 0 ? windowMs : WINDOWS[1].ms;
+  const end = ok(tEnd) ? Math.min(tEnd, now) : now;
+  const tStart = end - win;
+  const x0 = Math.min(labelW, Math.max(120, W * 0.3)), x1 = Math.max(x0 + 40, W - 22);
+  const xOf = (ts) => x0 + ((ts - tStart) / win) * (x1 - x0);
+  const clampX = (x) => Math.min(x1, Math.max(x0, x));
+  const avail = Math.max(40, H - top - bottom);
+  // First index with ts >= t in a sorted list.
+  const firstAt = (list, t) => { let lo = 0, hi = list.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].ts < t) lo = mid + 1; else hi = mid; } return lo; };
+  const inWin = (list) => { const i = firstAt(list, tStart); return i < list.length && list[i].ts <= end; };
+  const played = (id) => inWin(log?.get?.(id) ?? []) || (coarse instanceof Map && inWin(coarse.get(id) ?? []));
+  const { rows: picked, hidden } = scoreRows(sessions, { now, tStart, tEnd: end, maxRows: Math.max(1, Math.floor(avail / 34)), played });
+  const rowH = picked.length ? Math.min(72, Math.max(34, avail / picked.length)) : 48;
+  const yOf = new Map();
+  const rows = picked.map((r, i) => {
+    const y = top + rowH * (i + 0.5);
+    yOf.set(r.s.id, y);
+    const life0 = Math.max(r.s.startedAt, tStart), life1 = Math.min(endOf(r.s, now), end);
+    return { id: r.s.id, s: r.s, depth: r.depth, parent: r.parent, y, xa: clampX(xOf(life0)), xb: clampX(xOf(life1)), alive: life1 >= life0, head: r.s.status === 'running' && end >= now - 1000 };
+  });
+  const notes = [];
+  for (const r of rows) {
+    const list = log?.get?.(r.id) ?? [];
+    const old = coarse instanceof Map ? coarse.get(r.id) ?? [] : [];
+    // The coarse history only fills the stretch before the exact events begin.
+    const exactFrom = list.length ? list[0].ts : Infinity;
+    let lastX = -Infinity, lastCat = null;
+    const put = (e) => {
+      const x = xOf(e.ts);
+      if (e.cat === lastCat && x - lastX < MIN_DX) return;
+      lastX = x; lastCat = e.cat;
+      notes.push({ x, y: r.y, cat: e.cat, ev: e, id: r.id });
+    };
+    for (let i = firstAt(old, tStart); i < old.length && old[i].ts <= end && old[i].ts < exactFrom; i++) put(old[i]);
+    for (let i = firstAt(list, tStart); i < list.length && list[i].ts <= end; i++) put(list[i]);
+  }
+  const arcs = [];
+  for (const r of rows) {
+    const py = r.parent ? yOf.get(r.parent) : undefined;
+    if (py === undefined) continue;
+    if (r.s.startedAt >= tStart && r.s.startedAt <= end) arcs.push({ x: xOf(r.s.startedAt), y0: py, y1: r.y, back: false, id: r.id });
+    const fin = r.s.status === 'finished' ? endOf(r.s, now) : null;
+    if (fin !== null && fin >= tStart && fin <= end) arcs.push({ x: xOf(fin), y0: r.y, y1: py, back: true, id: r.id });
+  }
+  const bands = [];
+  for (const r of rows) {
+    if (!needsUser(r.s) || end < now - 1000) continue;
+    const since = ok(r.s.attention?.since) ? r.s.attention.since : (ok(r.s.lastActivityAt) ? r.s.lastActivityAt : now);
+    bands.push({ x0: clampX(xOf(since)), x1: clampX(xOf(end)), y: r.y, id: r.id, since, s: r.s });
+  }
+  const ticks = scoreTicks(tStart, end, tzOffsetMs).map((t) => ({ x: xOf(t), t }));
+  return { rows, notes, arcs, bands, ticks, nowX: end >= now - 1000 ? xOf(end) : null, hidden, x0, x1, tStart, tEnd: end, rowH };
+}
+
+/** The note nearest to (mx, my) within `r` pixels, or null. */
+export function hitNote(layout, mx, my, r = 9) {
+  let best = null, bd = r * r;
+  for (const n of layout?.notes ?? []) {
+    const dx = n.x - mx, dy = n.y - my, d = dx * dx + dy * dy;
+    if (d <= bd) { bd = d; best = n; }
+  }
+  return best;
+}
+
+/** The row under y, or null. */
+export function hitRow(layout, my) {
+  const half = (layout?.rowH ?? 0) / 2;
+  for (const r of layout?.rows ?? []) if (Math.abs(r.y - my) <= half) return r;
+  return null;
+}
