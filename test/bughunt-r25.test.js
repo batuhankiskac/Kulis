@@ -588,3 +588,29 @@ test('R50-02: the index walk does not list symlinks whose target is of another k
     assert.deepEqual(ids, ['alias.md', 'other.md']);
   } finally { fsm.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('R54-01: the vault watcher re-attaches when the root is re-created or the handle errors', async () => {
+  const { createVaultWatcher } = await import('../src/core/vault-watch.js');
+  let ino = 1;
+  const handles = [];
+  const watch = (root, opts, cb) => { const h = { cb, closed: false, errs: [], on(k, f) { if (k === 'error') this.errs.push(f); }, close() { this.closed = true; } }; handles.push(h); return h; };
+  const stat = async () => ({ dev: 1, ino });
+  const invalidated = [];
+  const w = createVaultWatcher({ root: '/v', vault: { invalidate: (x) => { invalidated.push(x); return 1; } }, watch, stat, checkMs: 20, debounceMs: 5 });
+  const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    await tick(60);
+    assert.equal(handles.length, 1, 'same root: no re-attach');
+    ino = 2; // root removed and re-created
+    await tick(80);
+    assert.equal(handles.length, 2, 're-attached after the root changed');
+    assert.ok(handles[0].closed, 'old handle closed');
+    assert.ok(invalidated.includes('rescan'), 'a rescan picks up what changed meanwhile');
+    handles[1].errs.forEach((f) => f(new Error('x')));
+    await tick(80);
+    assert.equal(handles.length, 3, 're-attached after an error');
+  } finally { w.close(); }
+  const n = handles.length;
+  await tick(60);
+  assert.equal(handles.length, n, 'closed watcher never re-attaches');
+});

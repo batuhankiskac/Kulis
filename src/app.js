@@ -341,12 +341,13 @@ export async function startApp(opts = {}) {
         const pv = await Promise.race([pvPending, new Promise((res) => { timer = setTimeout(res, DRAWER_VAULT_WAIT_MS, null); timer.unref?.(); })]);
         clearTimeout(timer);
         // With hidePrivate off nothing is private, so an incomplete view hides nothing.
-        const closed = vault.hidesPrivate !== false && (!pv || pv.truncated);
+        const guard = vault.hidesPrivate !== false;
+        const closed = guard && (!pv || pv.truncated);
         const placed = new Set(inVault.map((v) => v.x));
-        for (const v of inVault) if (NOTE.test(v.rel) && (!pv || !pv.ids.has(v.rel))) hiddenNotes.add(v.x);
+        for (const v of inVault) if (NOTE.test(v.rel) && (pv ? !pv.ids.has(v.rel) : guard)) hiddenNotes.add(v.x);
         for (const x of merged.files) {
           if (placed.has(x) || typeof x.path !== 'string' || !NOTE.test(x.path)) continue;
-          if (closed || pv.hiddenNames.has(x.path.split(/[\\/]/).pop().normalize('NFC').toLowerCase())) hiddenNotes.add(x);
+          if (closed || (pv && pv.hiddenNames.has(x.path.split(/[\\/]/).pop().normalize('NFC').toLowerCase()))) hiddenNotes.add(x);
         }
         if (pv) f.vaultNotes = inVault.filter((v) => pv.ids.has(v.rel) && redactor.str(v.rel) === v.rel).slice(0, DRAWER_FILES_MAX).map((v) => ({ path: v.rel, edits: v.x.edits }));
       }

@@ -342,6 +342,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R53-02 | src/app.js drawerFacts fail-closed rule | CONTRACT | Regression of R52-02: with hidePrivate off, a truncated (deep/large) vault permanently hid every edited Markdown file (README.md...) | confirmed (test), fixed: fail closed only when vault.hidesPrivate; test R53-02 |
 | R53-03 | src/app.js drawerFacts privacyView | RES | Regression of R52-01: each poll against a hung build added a never-released waiter (~1.3 KB) and a stray timer | confirmed (reviewer measurement), fixed: one shared pending privacyView promise, timer cleared |
 | R53-04 | src/core/project.js case/NFC keys; perf.js quantile(NaN) | BND | Windows drive-case and NFC/NFD cwd spellings give two keys; NaN p returns hi | rejected: unverified adapter behaviour (<=25%) / unreachable (literal p only) |
+| R54-01 | src/core/vault-watch.js | RES | The vault watch was attached once: a root removed and re-created (or a handle error) stopped live vault updates until restart | confirmed (repro), fixed: every 30 s an async stat compares the root's dev:ino; on change or error the watch re-attaches and a rescan fires; test R54-01 |
+| R54-02 | src/app.js drawerFacts | ERR | Regression of R53-02: hidePrivate off + no vault view (hung/slow/rejected build) dereferenced null pv; the catch dropped the whole file list | confirmed (test), fixed: pv null-safe, hidePrivate off hides nothing; test R54-02 |
+| R54-03 | web/views/records.js:16 cache rate | BND | Own rounding shows 99.996% as "100%" (class R13-04) | deferred: cosmetic; use fmtPct when touching records.js |
+| R54-04 | web/views/records.js:16 percent guess | BND | v<=1 ? v*100 : v misreads a percent value of 1 | rejected: server always sends 0..1 |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -408,3 +412,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 51 | 6 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R50 regression (3 + comment nit), nav/progress/sound NONE, charts/vault-demo NONE; all 4 confirmed are regressions of R50; NOT low-yield |
 | 52 | 4 | 3 | 2 | 1 | 0 | 3 reviewers (2 opus, 1 sonnet); R51 regression (2), server.js SEC NONE (1 rejected note), gemini/goose/droid NONE; fewer than 3 confirmed, nothing critical, but only 1 of 3 rejected, so NOT low-yield |
 | 53 | 4 | 4 | 3 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R52 regression (2), notifier (1), project/perf NONE (1 rejected note); NOT low-yield (3 confirmed) |
+| 54 | 4 | 4 | 2 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R53 regression (1), watchers (1), records/models (1 deferred + 1 rejected); fewer than 3 confirmed and nothing critical, but only 1 of 4 rejected, so NOT low-yield; paused at user request |

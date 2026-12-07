@@ -9,11 +9,12 @@
  * Side effects: one fs watch handle and one debounce timer.
  */
 import { watch as fsWatch } from 'node:fs';
+import { stat as fsStat } from 'node:fs/promises';
 import path from 'node:path';
 
 const ignoredPath = (p) => String(p).split(/[\\/]/).some((seg) => seg.startsWith('.') || seg === 'node_modules');
 
-export function createVaultWatcher({ root, vault, onRev, watch = fsWatch, debounceMs = 500 } = {}) {
+export function createVaultWatcher({ root, vault, onRev, watch = fsWatch, debounceMs = 500, checkMs = 30000, stat = fsStat } = {}) {
   let closed = false;
   let timer = null;
   let handle = null;
@@ -63,26 +64,66 @@ export function createVaultWatcher({ root, vault, onRev, watch = fsWatch, deboun
     timer.unref?.();
   }
 
-  try {
-    // `ignore` keeps dot folders (.git, .obsidian) and node_modules out of the recursive watcher's work.
-    handle = watch(root, { recursive: true, persistent: false, ignore: ignoredPath }, onEvent);
-  } catch {
+  let broken = false;
+  let ident = null; // dev:ino of the root the handle watches
+  function attach() {
+    broken = false;
     try {
-      handle = watch(root, { persistent: false }, onEvent);
+      // `ignore` keeps dot folders (.git, .obsidian) and node_modules out of the recursive watcher's work.
+      handle = watch(root, { recursive: true, persistent: false, ignore: ignoredPath }, onEvent);
     } catch {
-      handle = null;
+      try {
+        handle = watch(root, { persistent: false }, onEvent);
+      } catch {
+        handle = null;
+      }
+    }
+    try {
+      handle?.on?.('error', () => { broken = true; });
+    } catch {
+      /* ignore */
     }
   }
-  try {
-    handle?.on?.('error', () => {});
-  } catch {
-    /* ignore */
-  }
+  attach();
+
+  // A root that is removed and re-created (rm -rf + mkdir, a sync client or checkout swapping the folder, a remount)
+  // or a handle that errored leaves the watch dead: every checkMs the root's identity is compared (async stat, at most
+  // one in flight) and the watch re-attached with a rescan, so live updates resume without a restart.
+  let checking = false;
+  const idOf = (st) => `${st.dev}:${st.ino}`;
+  stat(root).then((st) => { ident = idOf(st); }, () => {});
+  const check = setInterval(async () => {
+    if (closed || checking) return;
+    checking = true;
+    try {
+      let now = null;
+      try {
+        now = idOf(await stat(root));
+      } catch {
+        now = null;
+      }
+      if (closed || now === null) return;
+      if (handle && !broken && now === ident) return;
+      ident = now;
+      try {
+        handle?.close();
+      } catch {
+        /* already closed */
+      }
+      handle = null;
+      attach();
+      onEvent('rename', null);
+    } finally {
+      checking = false;
+    }
+  }, checkMs);
+  check.unref?.();
 
   return {
     close() {
       if (closed) return;
       closed = true;
+      clearInterval(check);
       if (timer) clearTimeout(timer);
       timer = null;
       pending = new Set();
