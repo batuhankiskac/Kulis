@@ -200,9 +200,28 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       return;
     }
     if (s.parentId !== null && !(s.inferredParent && !inferred)) return; // keep the first definite parent
-    // Never close a cycle (A child of B, B child of A): each would keep the other "running" forever.
-    if (isAncestor(s.id, pid)) return;
-    if (s.parentId !== null) detachChild(s.parentId, s.id, changed);
+    // Never close a cycle (A child of B, B child of A): each would keep the other "running" forever. A definite link
+    // outranks a guessed one: an inferred link on the way up from the new parent is dropped (the hint re-matches).
+    if (isAncestor(s.id, pid)) {
+      if (inferred) return;
+      let cur = sessions.get(pid);
+      let guess = null;
+      while (cur && cur.id !== s.id) {
+        if (cur.inferredParent) { guess = cur; break; }
+        cur = cur.parentId ? sessions.get(cur.parentId) : null;
+      }
+      if (!guess) return;
+      detachChild(guess.parentId, guess.id, changed);
+      guess.parentId = null;
+      guess.inferredParent = false;
+      changed.add(guess.id);
+      changed.adopt?.add(guess.harness);
+      if (isAncestor(s.id, pid)) return;
+    }
+    if (s.parentId !== null) {
+      detachChild(s.parentId, s.id, changed);
+      if (s.inferredParent && !inferred) changed.adopt?.add(s.harness); // the hint that held it may fit another session
+    }
     s.parentId = pid;
     s.inferredParent = inferred;
     changed.add(s.id);
@@ -312,7 +331,15 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         const c = sp.child ? sessions.get(sp.child) : null;
         return c && c.parentId === sp.parentId && c.inferredParent ? c : null;
       };
-      for (let k = list.length - 1; k >= 0; k--) if (list[k].child && !held(list[k])) list.splice(k, 1);
+      for (let k = list.length - 1; k >= 0; k--) {
+        const sp = list[k];
+        if (!sp.child || held(sp)) continue;
+        const c = sessions.get(sp.child);
+        // Spent only when its child turned out to be the spawner's definite child; a child that went to another
+        // parent (or is gone) frees the hint for the next fitting session.
+        if (c && c.parentId === sp.parentId && !c.inferredParent) list.splice(k, 1);
+        else sp.child = undefined;
+      }
       const cands = [];
       const claimed = new Set(list.filter((sp) => sp.child).map((sp) => sp.child));
       for (const s of sessions.values()) {
@@ -364,14 +391,21 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         }
       }
       // Detach claims that moved first (linkParent never replaces an inferred link with another inferred one).
+      // Apply the plan as a whole: first detach every inferred claim that ends up elsewhere (or nowhere), then link,
+      // so linkParent's live cycle check sees the tree the plan was checked against.
+      const release = (c) => {
+        detachChild(c.parentId, c.id, changed);
+        c.parentId = null;
+        c.inferredParent = false;
+        changed.add(c.id);
+      };
       for (let k = 0; k < list.length; k++) {
         const old = held(list[k]);
-        if (old && plan[k] !== old && !taken.has(old.id)) {
-          detachChild(old.parentId, old.id, changed);
-          old.parentId = null;
-          old.inferredParent = false;
-          changed.add(old.id);
-        }
+        if (old && planned.get(old.id) !== old.parentId) release(old);
+      }
+      for (let k = 0; k < list.length; k++) {
+        const pick = plan[k];
+        if (pick && pick.parentId !== null && pick.parentId !== list[k].parentId) release(pick);
       }
       for (let k = 0; k < list.length; k++) {
         const sp = list[k];
@@ -380,16 +414,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
           sp.child = undefined;
           continue;
         }
-        if (pick.parentId !== sp.parentId) {
-          if (pick.parentId !== null) {
-            // claimed by another hint before this pass: move it
-            detachChild(pick.parentId, pick.id, changed);
-            pick.parentId = null;
-            pick.inferredParent = false;
-            changed.add(pick.id);
-          }
-          linkParent(pick, { parentSessionId: sp.parentId, inferredParent: true }, changed);
-        }
+        if (pick.parentId !== sp.parentId) linkParent(pick, { parentSessionId: sp.parentId, inferredParent: true }, changed);
         sp.child = pick.parentId === sp.parentId ? pick.id : undefined;
       }
     }
@@ -696,7 +721,13 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (ev.cwd) {
       // Shown cwd = the newest event's; the start cwd (earliest event's) is what spawn adoption compares, so
       // neither depends on the order a session's events arrive in.
-      if (validTs && ts < (m.startCwdTs ?? Infinity)) (m.startCwd = ev.cwd), (m.startCwdTs = ts);
+      if (validTs && ts < (m.startCwdTs ?? Infinity)) {
+        const was = m.startCwd;
+        m.startCwd = ev.cwd;
+        m.startCwdTs = ts;
+        // The adoption tie-break compares start cwds (as a candidate and as a spawner): re-match on a change.
+        if (was !== ev.cwd) for (const h of spawns.keys()) changed.adopt.add(h);
+      }
       if (!validTs || ts >= (m.cwdTs ?? -Infinity)) {
         if (validTs) m.cwdTs = ts;
         if (s.cwd !== ev.cwd) {

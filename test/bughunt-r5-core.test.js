@@ -755,3 +755,41 @@ test('R22-03 the cwd tie-break uses each session start cwd, not the last event r
     assert.equal(st.get('D').parentId, null);
   }
 });
+
+test('R23-01 an adoption plan is applied as a whole (no planned link refused by a claim the same pass moves)', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const T = 1_700_000_000_000;
+  const pre = [
+    { type: 'message', sessionId: 'D', harness: 'claude', ts: T, text: 'd', key: 'Dm', cwd: '/w' },
+    { type: 'message', sessionId: 'A', harness: 'omp', ts: T + 1000, text: 'a', key: 'Am', cwd: '/w' },
+    { type: 'message', sessionId: 'C', harness: 'omp', ts: T + 1150, text: 'c', key: 'Cm', cwd: '/w' },
+    { type: 'spawn', sessionId: 'C', harness: 'omp', ts: T + 1200, key: 'k2', spawn: { harness: 'omp' } },
+  ];
+  const late = [
+    { type: 'spawn', sessionId: 'A', harness: 'omp', ts: T + 1000, key: 'k1', spawn: { harness: 'omp' } },
+    { type: 'spawn', sessionId: 'D', harness: 'claude', ts: T + 1100, key: 'k3', spawn: { harness: 'omp' } },
+  ];
+  const res = (st) => ['A', 'C', 'D'].map((i) => i + ':' + st.get(i).parentId).join(' ');
+  const a = createStore({ now: () => T + 60000 }); a.apply([...pre, ...late]);
+  const b = createStore({ now: () => T + 60000 }); b.apply(pre); b.apply(late);
+  assert.equal(res(b), res(a));
+});
+
+test('R23-02 a hint whose child gets another definite parent is freed and adopts the next fitting session', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const T = 1_700_000_000_000;
+  const base = [
+    { type: 'message', sessionId: 'P1', harness: 'claude', ts: T - 5000, text: 'p', key: 'P1m', cwd: '/w' },
+    { type: 'message', sessionId: 'P2', harness: 'claude', ts: T - 5000, text: 'p', key: 'P2m', cwd: '/w' },
+    { type: 'spawn', sessionId: 'P1', harness: 'claude', ts: T, key: 'h', spawn: { harness: 'omp' } },
+    { type: 'message', sessionId: 'C', harness: 'omp', ts: T + 1000, text: 'c', key: 'Cm', cwd: '/w' },
+    { type: 'message', sessionId: 'D', harness: 'omp', ts: T + 3000, text: 'd', key: 'Dm', cwd: '/w' },
+  ];
+  const def = { type: 'message', sessionId: 'C', harness: 'omp', ts: T + 2000, text: 'c', key: 'Cdef', parentSessionId: 'P2' };
+  const st = createStore({ now: () => T + 600000 });
+  st.apply(base);
+  assert.equal(st.get('C').parentId, 'P1');
+  st.apply([def]);
+  assert.equal(st.get('C').parentId, 'P2');
+  assert.equal(st.get('D').parentId, 'P1');
+});

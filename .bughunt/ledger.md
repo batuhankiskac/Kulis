@@ -188,6 +188,11 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R22-01 | src/core/insights.js safeAlert | STATE | an alert withheld by a not-ready notifier still used up its key | restart while an agent loops -> the loop never alerts | fixed (key kept only when the alert went out; conflict window not started) | test/bughunt-r5-core.test.js |
 | R22-02 | src/core/store.js adopt | STATE | cycle guard read pre-pass links, two hints planned a mutual cycle | omp spawners A/B and child C in one batch -> C parentless, links flap on the next pass | fixed (ancestry checked against this pass's plan) | test/bughunt-r5-core.test.js |
 | R22-03 | src/core/store.js cwd | STATE | cwd = last event applied, used by the adoption tie-break | child that cds later, events read in ts order -> another session adopted | fixed (newest-ts cwd shown; start cwd compared) | test/bughunt-r5-core.test.js |
+| R23-01 | src/core/store.js adopt apply loop | STATE | plan applied hint by hint; linkParent's live cycle check refused links the plan made safe | claims moved in the same pass -> session left parentless until an unrelated pass | fixed (detach every moving claim first, then link) | test/bughunt-r5-core.test.js |
+| R23-02 | src/core/store.js start cwd | STATE | a start-cwd change scheduled no adoption pass | earlier cwd-bearing event arrives late -> tie-break result depends on order | fixed (start cwd change re-runs passes) | test/bughunt-r5-core.test.js |
+| R23-03 | src/core/store.js adopt spent hints | STATE | a hint whose child got a different definite parent was dropped | claimed child linked definitely elsewhere -> the real child never adopted | fixed (hint freed; pass scheduled on inferred->definite) | test/bughunt-r5-core.test.js |
+| R23-04 | src/core/store.js linkParent | STATE | a definite link refused because an inferred link would close a cycle | guessed link made first -> the real (definite) parent link lost | fixed (the inferred link on the path is dropped instead) | fuzz (r23a/fuzz3) |
+| R23-05 | src/core/store.js adopt | STATE | residual order dependence with random definite links among same-harness spawners | deferred: exotic (definite links to arbitrary sessions); tree stays consistent, no cycles; without definite links the fuzzer finds none |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -222,3 +227,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 20 | 2 | 4 | 2 | 2 | 0 | 2 reviewers (1 opus, 1 sonnet); adversarial on round 19: NONE; rejected = exactly half, so not 'mostly false positives' |
 | 21 | 2 | 5 | 4 | 1 | 0 | 2 reviewers (1 opus, 1 sonnet); 3 of 4 confirmed were regressions of the round-20 adoption rewrite |
 | 22 | 2 | 3 | 3 | 0 | 0 | 2 reviewers (1 opus, 1 sonnet); 2 of 3 were order-dependence left in the round-20/21 adoption design |
+| 23 | 2 | 5 | 4 | 0 (+1 deferred) | 0 | 2 reviewers (1 opus, 1 sonnet); insights change: NONE; all 4 in the adoption design |
