@@ -73,6 +73,7 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
         const i = rate(p.inPerM);
         const o = rate(p.outPerM);
         if (i === null || o === null || typeof id !== 'string' || id.length > 200) continue;
+        if (i === 0 && o === 0) continue; // an older cache may hold a 0/0 promo price: stays unpriced (R48-01, as R47-02)
         const e = { id, in: i, out: o };
         const cr = rate(p.cacheReadPerM);
         if (cr !== null) e.cacheRead = cr;

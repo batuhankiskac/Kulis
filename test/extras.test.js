@@ -268,3 +268,10 @@ test('R47-02 a model priced 0/0 without a :free suffix stays unpriced (never $0)
   assert.equal(p.lookup('acme/stealth', null), null);
   assert.ok(p.lookup('acme/real', null));
 });
+
+test('R48-01 a persisted 0/0 price from an older cache stays unpriced after restart', async () => {
+  const c = clock();
+  const p = createOpenRouterPrices({ fetchJson: async () => orBody([]), now: c.now, cached: { fetchedAt: c.t - H, prices: { 'x/y': { inPerM: 0, outPerM: 0 }, 'x/z': { inPerM: 1, outPerM: 2 } } } });
+  assert.equal(p.lookup('x/y', null), null);
+  assert.ok(p.lookup('x/z', null));
+});
