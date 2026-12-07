@@ -390,7 +390,8 @@ const adapter = {
           const pid = typeof o.parentToolUseID === 'string' && o.parentToolUseID ? o.parentToolUseID : null;
           events.push({ ...base, key: `${ID}:${sid}:prog:${o.uuid || `o${off}`}`, type: 'progress', ...(pid ? { callId: pid } : {}), ...(/hook/i.test(dt) ? { heartbeat: true } : { toolStarted: true }) });
         } else if (o.type === 'user') {
-          if (o.isMeta) continue;
+          // isCompactSummary: the continuation summary written after a compaction is not a user prompt.
+          if (o.isMeta || o.isCompactSummary === true) continue;
           const rawText = textOf(o.message && o.message.content);
           const shownText = textOf(o.message && o.message.content, { skipInjected: true });
           const text = clip(shownText, 160);

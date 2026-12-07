@@ -373,6 +373,10 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     const old = usages.get(key);
     if (old) {
       if (rec.ts < old.ts) return; // stale replay of an older streaming snapshot
+      // The same message at the same time in another session is a copy (a forked/resumed transcript repeats
+      // earlier records with their message ids): the first owner keeps it, so the original session's spend
+      // does not move to the fork.
+      if (rec.ts === old.ts && old.sessionId !== rec.sessionId) return;
       const same =
         old.sessionId === rec.sessionId &&
         old.model === rec.model &&

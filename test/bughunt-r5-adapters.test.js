@@ -195,3 +195,40 @@ test('R11-08 registry: a db replaced by a copy keeps running-total keys (no gene
     assert.equal(gens.length, 2);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('R13-01 registry: a clock stepped back does not keep a degraded adapter skipped for the size of the step', async () => {
+  const { createTailer } = await import('../src/core/tailer.js');
+  let t = 1_800_000_000_000, n = 0, ok = false;
+  const ad = { id: 'f', label: 'F', color: '#111', detect: () => ({ state: 'ok' }), discover() { n++; if (!ok) throw new Error('x'); return []; }, parse: () => [] };
+  const reg = createRegistry([ad], { env: { home: '/x' }, tailer: createTailer({}), now: () => t, backoffMs: 30000 });
+  await reg.scan({}); const n1 = n; ok = true;
+  t -= 3600e3;
+  for (let i = 0; i < 5; i++) { t += 60e3; await reg.scan({}); }
+  assert.ok(n - n1 >= 1, 'scanned again within minutes');
+});
+
+test('R13-02 project: cached branch entries expire after a clock step back', async () => {
+  const { createProjectResolver } = await import('../src/core/project.js');
+  let head = 'ref: refs/heads/main\n', c = 1_800_000_000_000;
+  const files = { '/r/.git/HEAD': () => head };
+  const r = createProjectResolver({ guard: () => {}, readFile: (p) => { if (files[p]) return files[p](); throw new Error('enoent'); }, stat: (p) => { if (p === '/r/.git' || p === '/r/.git/HEAD') return { isDirectory: () => p === '/r/.git', isFile: () => p !== '/r/.git' }; throw new Error('x'); }, now: () => c });
+  assert.equal(r.resolveBranch('/r'), 'main');
+  c -= 3600e3; head = 'ref: refs/heads/other\n'; c += 5 * 60e3;
+  assert.equal(r.resolveBranch('/r'), 'other');
+});
+
+test('R13-05/06 claude: a forked transcript does not move the original session spend; a compaction summary is not a user turn', async () => {
+  const claude = adapters.find((a) => a.id === 'claude');
+  const { createStore } = await import('../src/core/store.js');
+  const R = (a) => a.map((obj, i) => ({ obj, offset: i * 100 }));
+  const ref = (n) => ({ adapterId: 'claude', path: `/x/${n}.jsonl`, kind: 'jsonl', sessionHint: n });
+  const mk = (id, ts, out) => ({ type: 'assistant', uuid: 'u' + id + ts, timestamp: ts, message: { id, model: 'claude-sonnet-4-5', usage: { input_tokens: 10, output_tokens: out }, content: [{ type: 'text', text: 'x' }] } });
+  const hist = [mk('m1', '2026-01-01T00:00:00Z', 50), mk('m2', '2026-01-01T00:01:00Z', 60)];
+  const st = createStore({ now: () => Date.parse('2026-01-02') });
+  st.apply(claude.parse(ref('ORIG'), R([...hist, mk('m3', '2026-01-01T00:02:00Z', 70)]), { fileState: {}, now: 0 }));
+  st.apply(claude.parse(ref('FORK'), R(hist), { fileState: {}, now: 0 }));
+  const by = Object.fromEntries(st.list().map((s) => [s.id, s.tokens?.out ?? 0]));
+  assert.equal(by.ORIG, 180);
+  const evs = claude.parse(ref('C'), R([{ type: 'user', uuid: 'u2', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: [{ type: 'text', text: 'This session is being continued from a previous conversation.' }] } }]), { fileState: {}, now: 0 });
+  assert.ok(!evs.some((e) => e.type === 'message' && e.role === 'user'));
+});

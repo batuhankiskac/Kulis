@@ -183,7 +183,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
         mem = null;
         st.warning = false;
       } else {
-        if (t >= mem.nextWriteAt) {
+        if (t >= mem.nextWriteAt || mem.nextWriteAt - t > BACKOFF_MAX_MS) {
           if (await writeBack(cur, mem)) {
             const f = { accessToken: mem.accessToken, expiresAt: mem.expiresAt };
             mem = null;
@@ -220,7 +220,8 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     const effFp = fp(eff.refreshToken);
     if (blockedFp && blockedFp === effFp) return gate('invalid_grant', 'refresh_failed');
     if (back.fp !== effFp) { back.fp = effFp; back.failures = 0; back.nextAt = 0; }
-    if (t < back.nextAt) return gate('backoff', 'refresh_failed');
+    // A deadline further ahead than any backoff (6 h, or a Retry-After up to a day) means the clock stepped back.
+    if (t < back.nextAt && back.nextAt - t <= Math.max(BACKOFF_MAX_MS, 86_400_000)) return gate('backoff', 'refresh_failed');
     if (typeof store.fitsWrite === 'function' && !store.fitsWrite(cur.source, mergeCredentials(cur.doc, eff), GROWTH_CHARS)) return gate('too_large');
 
     // 2) Re-read right before the POST: the CLI may have refreshed meanwhile.

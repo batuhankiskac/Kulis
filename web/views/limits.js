@@ -5,7 +5,7 @@
 // the same way dashed cost chips mean "notional": the border style is information.
 import { el } from '../lib/charts.js';
 import { hColor, fmtUsd, fmtDuration } from '../lib/format.js';
-import { clampPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple, windowSourceText, planningRows, claudeAuthText } from '../lib/limits.js';
+import { clampPct, roundPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple, windowSourceText, planningRows, claudeAuthText } from '../lib/limits.js';
 
 function gauge(pct, { level, estimated, elapsed }) {
   const g = el('div', `gauge lv-${level}${estimated ? ' est' : ''}`);
@@ -24,8 +24,8 @@ function windowRow(w, now) {
   const row = el('div', 'lim-win');
   const head = el('div', 'lim-head');
   head.append(el('span', 'lim-label', w.label ?? w.id ?? 'Window'));
-  const val = el('b', `num lim-pct lv-${level}`, pct === null ? '—' : `${Math.round(pct)}%`);
-  if (w.estimated && pct !== null) { val.textContent = `~${Math.round(pct)}%`; val.title = 'Estimated from local usage, not read from the provider.'; }
+  const val = el('b', `num lim-pct lv-${level}`, pct === null ? '—' : `${roundPct(pct)}%`);
+  if (w.estimated && pct !== null) { val.textContent = `~${roundPct(pct)}%`; val.title = 'Estimated from local usage, not read from the provider.'; }
   head.append(val);
   row.append(head, gauge(pct, { level, estimated: !!w.estimated, elapsed: elapsedFrac(w, now) }));
   const meta = el('div', 'lim-meta');

@@ -516,3 +516,20 @@ test('R12-10 pricing: R1 distills are not priced as full R1', () => {
   for (const id of ['deepseek-r1-0528-qwen3-8b', 'deepseek-r1:8b', 'deepseek-r1:70b']) assert.notEqual(matchModel(table, id)?.inputPerM, 0.5, id);
   for (const id of ['deepseek-r1', 'deepseek-r1:671b', 'deepseek/deepseek-r1-0528']) assert.equal(matchModel(table, id)?.inputPerM, 0.5, id);
 });
+
+test('R13-03 claude auth: a refresh backoff set before a clock step back does not block refreshes for the size of the step', async () => {
+  const kc = kcDoc('oldaccess-AAAAAAAA', 'refresh-A-12341234', T - 1000);
+  let t = T + 30 * 86400e3; // clock ahead
+  let fail = true;
+  let calls = 0;
+  const store = { read: async () => ({ source: 'keychain', doc: kc }), write: async () => true };
+  const fetchJson = async () => { calls++; return fail ? { ok: false, status: 503, kind: 'http' } : okRefresh(); };
+  const a = createClaudeAuth({ now: () => t, store, fetchJson, refresh: true });
+  await a.getToken();
+  assert.equal(calls, 1);
+  fail = false;
+  t = T + 60e3; // NTP steps back 30 days
+  const r = await a.getToken();
+  assert.equal(calls, 2, 'refresh retried');
+  assert.equal(r?.token, 'newaccess-BBBBBBBB');
+});

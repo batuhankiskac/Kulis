@@ -63,6 +63,9 @@ export function createRegistry(
   } = {},
 ) {
   const list = Array.isArray(adapters) ? adapters.filter(Boolean) : [];
+  // A backoff deadline is never set more than 8 x backoffMs ahead; one further ahead was set before the clock
+  // stepped back and is due now (otherwise the adapter or db would stay skipped for the size of the step).
+  const waiting = (until, t) => until > t && until - t <= backoffMs * 8;
   const E = () => ({ ...env, now: now() });
   let initialDone = false;
   let progressVal = 0;
@@ -252,7 +255,7 @@ export function createRegistry(
     for (const p of (Array.isArray(paths) ? paths : []).filter((x) => typeof x === 'string' && x)) {
       let ss = a.sqlite.get(p);
       if (!ss) a.sqlite.set(p, (ss = { sig: null, cursor: null, off: false, busy: 0, retryAt: 0 }));
-      if (ss.off || now() < ss.retryAt) continue;
+      if (ss.off || waiting(ss.retryAt, now())) continue;
       let db = null;
       try {
         if (guard) guard(p);
@@ -335,7 +338,7 @@ export function createRegistry(
     // Phase 1: plan every adapter (so progress has a denominator).
     const plans = [];
     for (const a of A.values()) {
-      if (a.state === 'degraded' && now() < a.degradedUntil) continue;
+      if (a.state === 'degraded' && waiting(a.degradedUntil, now())) continue;
       ran.add(a);
       try {
         plans.push(...(await plan(a, hint, cutoff)));
@@ -348,7 +351,7 @@ export function createRegistry(
     let done = 0;
     for (const item of plans) {
       const a = item.a;
-      if (!(a.state === 'degraded' && now() < a.degradedUntil)) {
+      if (!(a.state === 'degraded' && waiting(a.degradedUntil, now()))) {
         try {
           deliver(await processItem(item));
         } catch (e) {
@@ -362,7 +365,7 @@ export function createRegistry(
 
     // Optional sqlite sources (omp agent.db).
     for (const a of A.values()) {
-      if (a.state === 'degraded' && now() < a.degradedUntil) continue;
+      if (a.state === 'degraded' && waiting(a.degradedUntil, now())) continue;
       try {
         deliver(await scanSqlite(a));
       } catch {
@@ -373,7 +376,7 @@ export function createRegistry(
     for (const a of ran) if (!failedNow.has(a)) a.failures = 0; // recovered: backoff starts over
     const t = now();
     for (const a of A.values()) {
-      if (!(a.state === 'degraded' && t < a.degradedUntil)) a.lastScanAt = t;
+      if (!(a.state === 'degraded' && waiting(a.degradedUntil, t))) a.lastScanAt = t;
       else a.lastScanAt = a.lastScanAt ?? null;
     }
     if (isInitial) {

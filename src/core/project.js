@@ -33,7 +33,8 @@ function lru(max, ttlMs, now) {
     get(k) {
       const e = m.get(k);
       if (!e) return undefined;
-      if (now() - e.at > ttlMs) {
+      const age = now() - e.at;
+      if (age > ttlMs || age < 0) { // age < 0: the clock stepped back, the entry's age is unknown
         m.delete(k);
         return undefined;
       }

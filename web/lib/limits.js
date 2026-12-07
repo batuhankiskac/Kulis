@@ -3,13 +3,15 @@
 import { fmtDuration, fmtAgo, fmtUsd } from './format.js';
 
 const ok = (n) => typeof n === 'number' && Number.isFinite(n);
+/** Whole percent for display that never shows 0 for a nonzero value or 100 short of full ('<1', '>99'). */
+export const roundPct = (p) => (p > 0 && p < 0.5 ? '<1' : p >= 99.5 && p < 100 ? '>99' : String(Math.round(p)));
 export const clampPct = (p) => (ok(p) ? Math.max(0, Math.min(100, p)) : null);
 
 /** 'resets in 2h 10m' / 'reset time unknown' / 'resetting now'. */
 export function fmtReset(resetsAt, now = Date.now()) {
   if (!ok(resetsAt)) return 'reset time unknown';
   const d = resetsAt - now;
-  return d <= 0 ? 'resetting now' : `resets in ${fmtDuration(d)}`;
+  return d < 1000 ? 'resetting now' : `resets in ${fmtDuration(d)}`;
 }
 
 /** Fraction (0..1) of the window already elapsed, or null when unknown. */
@@ -108,7 +110,7 @@ export function windowSourceText(w, now = Date.now()) {
 export function planningRows(planning, now = Date.now()) {
   if (!planning || typeof planning !== 'object') return [];
   const rows = [];
-  if (ok(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${Math.round(clampPct(planning.remainingPct))}% left` });
+  if (ok(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${roundPct(clampPct(planning.remainingPct))}% left` });
   if (ok(planning.projectedFullAt)) {
     const toFull = fmtDuration(Math.max(0, planning.projectedFullAt - now));
     const text = planning.exhaustsBeforeReset === true ? `Full in ${toFull} at this pace, before the reset`

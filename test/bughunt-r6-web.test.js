@@ -111,3 +111,20 @@ test('R11-06 score axis: a window inside the repeated fall-back hour keeps all i
   assert.ok(s2.every((t) => new Date(t + off2(t)).getUTCHours() % 1 === 0 && new Date(t + off2(t)).getUTCHours() !== 2));
   assert.equal(new Set(s2).size, s2.length);
 });
+
+test('R13-04 display rounding never contradicts the data (tiny cost, near-0/100 percent, 999.6 tokens, sub-second reset)', async () => {
+  const { fmtUsd, fmtPct, fmtTokens } = await import('../web/lib/format.js');
+  const { planningRows, fmtReset, roundPct } = await import('../web/lib/limits.js');
+  assert.equal(fmtUsd(0.00004), '<$0.0001');
+  assert.equal(fmtUsd(-0.00004), '-<$0.0001');
+  assert.equal(fmtUsd(0.0012), '$0.0012');
+  assert.equal(fmtPct(0.996), '>99%');
+  assert.equal(fmtPct(0.003), '<1%');
+  assert.equal(fmtPct(0), '0%');
+  assert.equal(fmtPct(1), '100%');
+  assert.equal(fmtTokens(999.6), '1k');
+  assert.equal(fmtTokens(999), '999');
+  assert.equal(roundPct(99.6), '>99');
+  assert.equal(planningRows({ remainingPct: 0.4 })[0].text, '<1% left');
+  assert.equal(fmtReset(1000400, 1000000), 'resetting now');
+});
