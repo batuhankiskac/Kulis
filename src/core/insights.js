@@ -18,6 +18,8 @@
  *    against the 8 newest timestamps of that path, so streaming duplicates are not double counted) and the newest stuck
  *    episode, kept after it clears so a finished session still says where it got stuck. files() returns RAW absolute
  *    paths: callers must shorten them before anything reaches a payload.
+ *  - editsOf(path) returns copies of the per-path edit entries (raw paths; the caller maps them, e.g. app.js joins
+ *    vault notes to the sessions that wrote them, and must not put the raw path in a payload).
  *  - alert(key, title, body) is the notifier hook; this module relies on the notifier for the "not before ready"
  *    gate and keeps its own once-per-key bookkeeping so the same pair/episode is not offered twice.
  * Side effects: none besides calling the injected alert().
@@ -483,5 +485,11 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     return { frames: frameCount, paths: paths.size, sessions: sess.size };
   }
 
-  return { observe, conflicts, bySession, stuck, replay, stats, files, lastStuck };
+  /** Recorded edits of one exact path as fresh {sid, ts} copies, newest first (raw path in, never shortened out). */
+  function editsOf(file) {
+    const list = typeof file === 'string' ? paths.get(file) : null;
+    return list ? list.map((e) => ({ sid: e.sid, ts: e.ts })).sort((a, b) => b.ts - a.ts) : [];
+  }
+
+  return { observe, conflicts, bySession, stuck, replay, stats, files, lastStuck, editsOf };
 }

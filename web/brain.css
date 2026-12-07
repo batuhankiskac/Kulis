@@ -15,6 +15,7 @@
 
 .brain-filter { width: 100%; min-width: 0; background: var(--well); color: var(--text); border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 6px 9px; font: inherit; font-size: 13px; }
 .brain-filter:focus { border-color: var(--accent); outline: none; }
+.brain-side .brain-filter { min-width: 0; } /* beats the global input[type=search] min-width, which overflowed the side pane */
 .brain-meta { font-size: 11.5px; overflow-wrap: anywhere; }
 .brain-notice { border: 1px solid var(--warn); color: var(--warn); border-radius: var(--r-ctl); padding: 6px 8px; font-size: 12px; }
 .brain-count { padding: 2px 4px; }
@@ -109,3 +110,21 @@
   .brain-side { grid-row: auto; border-right: 0; border-bottom: 1px solid var(--line); }
 }
 @media (prefers-reduced-motion: reduce) { .brain * { transition: none !important; } }
+
+/* Content search hits (snippet text is plain text plus <mark>) and the "edited by agents" list. */
+.brain-hits { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); min-width: 0; }
+.brain-hit { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 4px 6px; border-radius: var(--r-ctl); color: var(--dim); text-decoration: none; font-size: 13px; }
+.brain-hit:hover, .brain-hit.on { background: #ffffff0d; color: var(--text); }
+.brain-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.brain-hit-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brain-hit-s { font-size: 11.5px; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.brain-hit-s mark { background: #ffd16633; color: var(--warn); border-radius: 1px; padding: 0 1px; }
+.brain-writers { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 10px; max-width: 74ch; }
+.brain-writers h3 { margin: 0 0 6px; font-size: 12.5px; color: var(--dim); font-weight: 600; }
+.brain-writer { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left; background: none; border: 0; border-radius: var(--r-ctl); color: var(--dim); font: inherit; font-size: 13px; padding: 4px 6px; cursor: pointer; }
+.brain-writer:hover { background: #ffffff0d; color: var(--text); }
+.brain-writer:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.brain-writer b { flex: none; font-weight: 600; color: var(--text); }
+.brain-writer .sub { flex: none; font-size: 11.5px; }
+.brain-wdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.brain-wtitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

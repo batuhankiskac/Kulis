@@ -73,7 +73,7 @@ const views = {
   models: createModelsView($('view-models'), { fetchJson: getJson, fetchStatus: () => getJson('/api/provider-status') }),
   records: createRecordsView($('view-records')),
   health: createHealthView($('view-health')),
-  brain: createBrainView($('view-brain'), { fetchJson: getJson, navigate: (h) => { location.hash = h; } }),
+  brain: createBrainView($('view-brain'), { fetchJson: getJson, navigate: (h) => { location.hash = h; }, onSession: select }),
 };
 const nav = initNav($('tabs'));
 
