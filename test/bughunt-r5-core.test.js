@@ -699,3 +699,22 @@ test('R21-03 adoption never plans a cycle for a claimed child, and moved childre
   assert.equal(st.get('X').parentId, 'P1');
   assert.ok(st.get('X').parentId === 'P1' || c.has('X'), 'X detached but not re-sent');
 });
+
+test('R22-01 insights: a stuck alert withheld during the initial scan (notifier not ready) still alerts once ready', async () => {
+  const { createInsights } = await import('../src/core/insights.js');
+  const NOW = 1_800_000_000_000;
+  let t = NOW;
+  let ready = false;
+  const sent = [];
+  const ins = createInsights({ now: () => t, alert: (k) => { if (!ready) return null; sent.push(k); return { key: k }; } });
+  const sig = 'Bash:npm test';
+  for (let m = 8; m >= 1; m--) ins.observe({ sessionId: 's1', harness: 'claude', ts: NOW - m * 60000, type: 'tool', tool: { name: 'Bash', sig } });
+  assert.deepEqual(sent, []);
+  ready = true;
+  t = NOW + 60000;
+  ins.observe({ sessionId: 's1', harness: 'claude', ts: t, type: 'tool', tool: { name: 'Bash', sig } });
+  assert.equal(sent.filter((k) => k.startsWith('stuck:s1:')).length, 1, JSON.stringify(sent));
+  t += 60000;
+  ins.observe({ sessionId: 's1', harness: 'claude', ts: t, type: 'tool', tool: { name: 'Bash', sig } });
+  assert.equal(sent.filter((k) => k.startsWith('stuck:s1:')).length, 1, 'once only');
+});

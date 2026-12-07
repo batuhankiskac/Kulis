@@ -87,15 +87,20 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
   let maxTs = 0;
   let lastEvictTs = 0;
 
+  /** True when the alert went out. A notifier that withholds it (null: not ready yet during the initial scan)
+   * does not use the key up, so the same episode can alert once the dashboard is ready. */
   const safeAlert = (key, title, body) => {
-    if (alerted.has(key)) return;
+    if (alerted.has(key)) return false;
+    let r;
+    try {
+      r = alert(key, title, body);
+    } catch {
+      return false; // a failing notifier must never break ingestion
+    }
+    if (r === null) return false;
     alerted.add(key);
     if (alerted.size > MAX_ALERT_KEYS) alerted.delete(alerted.values().next().value);
-    try {
-      alert(key, title, body);
-    } catch {
-      /* a failing notifier must never break ingestion */
-    }
+    return true;
   };
 
   // ---------------------------------------------------------------- replay ring
@@ -199,8 +204,7 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     // The reason is part of the key: a repeat and an error episode can start at the same ts.
     const key = `stuck:${sid}:${info.reason}:${info.since}`;
     const why = info.reason === 'repeat' ? 'repeating the same tool call' : info.reason === 'error' ? 'hitting the same error' : 'burning tokens without edits or new tool calls';
-    safeAlert(key, 'Agent may be stuck', `${label(sid)} is ${why}.`);
-    return true;
+    return safeAlert(key, 'Agent may be stuck', `${label(sid)} is ${why}.`);
   }
 
   function current(st) {
@@ -237,7 +241,10 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
         pairs.set(pk, { a, b, path: file, lastTs: Math.max(ts, e.ts), alertAt: fresh ? ts : -Infinity });
         if (pairs.size > MAX_PAIRS) pairs.delete(pairs.keys().next().value);
       }
-      if (alertAt !== undefined) safeAlert(`conflict:${a}|${b}|${pathTag(file)}:${alertAt}`, 'Edit conflict', `${label(a)} and ${label(b)} both edited ${shorten(file)}`);
+      if (alertAt !== undefined && !safeAlert(`conflict:${a}|${b}|${pathTag(file)}:${alertAt}`, 'Edit conflict', `${label(a)} and ${label(b)} both edited ${shorten(file)}`)) {
+        const p = pairs.get(pk);
+        if (p && p.alertAt === alertAt) p.alertAt = -Infinity; // withheld: the window has not started
+      }
       addFrame({ ts, sid, harness, kind: 'conflict', cat: 'conflict', peer: e.sid, path: file });
     }
     // Keep every edit (not just the latest per session): an out-of-order older edit of the other session must still
