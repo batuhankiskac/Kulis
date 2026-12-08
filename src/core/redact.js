@@ -354,7 +354,9 @@ function scrubFlags(s) {
     for (let q = ''; end < s.length && end - start < 4096; end++) {
       const c = s[end];
       if (c === '\n') break;
-      if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '|' || c === ';' || c === '&') break;
+      // A quote opens only at a word start or right after -p/=: an apostrophe inside prose ("isn't") is not one.
+      if (q) { if (c === q) q = ''; } else if ((c === '"' || c === "'") && (end === start || /[\s=(]/.test(s[end - 1]) || s.slice(end - 2, end) === '-p')) q = c;
+      else if (c === '|' || c === ';' || c === '&') break;
     }
     const seg = s.slice(start, end);
     GLUED_P.lastIndex = 0;
@@ -428,7 +430,8 @@ export function cutText(t, n, { more = false, split = false } = {}) {
     while (i > 0 && !RUN_STOP.test(cut[i - 1])) i--;
     cut = cut.slice(0, i);
     // A '/' inside an unfinished 'scheme://user:pa/ss' is still the password: back to the '://' then.
-    const auth = cut.match(/:\/\/[^\s/@]*:[^\s@]*$/);
+    // (a ':port/' or a JSON '"' after the host is not a userinfo)
+    const auth = cut.match(/:\/\/[^\s/@"]*:(?!\d{1,5}\/)[^\s@"]*$/);
     if (auth) cut = cut.slice(0, auth.index + 3);
     cut = cut.trimEnd();
   } else if (m) {

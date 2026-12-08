@@ -439,6 +439,12 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R69-06 | src/core/store.js attention isRoot | STATE | A session whose recorded parent was never ingested (deleted / outside 30-day window) is shown as a root but got no "your turn" attention and isRoot false | confirmed by test R69-06, fixed: rootLike = no parent or parent unknown |
 | R69-07 | web/views/sessions.js list | BND | ctx text >100%, NaN comparator for unknown status, paint signature omissions, Show-more limit not reset | rejected: informative / no real trigger / bounded by per-second repaint / by design |
 | R69-08 | src/core/redact.js GLUED_P unclosed ' in SQL text | SEC | `-e "select ' -p'"` over-redacts to the segment end | rejected: artificial input, over-redaction only |
+| R70-01 | src/core/store.js lastActivityAt / notifier dedupe | STATE | A title event stamped after end_turn advanced lastActivityAt, revived the session and fired a second "Agent finished" after "Your turn" | confirmed by test R70-01, fixed: title events do not advance lastActivityAt |
+| R70-02 | src/core/store.js clampTs (R69-05 regression) | STATE | The remembered clamp froze lastActivityAt for a live run on a clock >10 min ahead: false "finished" mid-run | confirmed by test R70-02, fixed: a stamp newer than any seen far-future stamp clamps to now(); a replayed stamp gets its earlier clamp value (bounded per-session map) |
+| R70-03 | src/core/redact.js mysql segment (R69-04 gap) | SEC | An apostrophe in prose ("isn't") flipped the quote state, so a -p password with ';' leaked its tail; and the segment ran across ';' (over-redacting gcc -pthread) | confirmed by test R70-03, fixed: a quote opens only at a word start, after '=' / '(' or right after -p |
+| R70-04 | src/core/redact.js cutText '://' rollback (R69-01 gap) | CONTRACT | Any '://host:port' or JSON '"scheme://host","k":' was taken for a userinfo, so the head shrank to 'http://…' | confirmed by test R70-04, fixed: ':port/' and '"' after the host are not userinfo |
+| R70-05 | src/adapters/droid.js session_start / cline.js history_item ts | BND | Session event stamped with file mtime / last-activity ts | rejected: store takes min ts for start and max for activity; no visible effect |
+| R70-06 | src/core/notifier.js subagent backlog trim | BND | Count under-reports after trimming to 50 | rejected: cosmetic |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -521,3 +527,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 67 | 5 | 7 | 7 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); config loaders (3), vibe (2 as one row), adversarial clip (2, both rare triggers); NOT low-yield |
 | 68 | 5 | 7 | 4 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); adversarial clip (2, rare triggers), drawer (2 as one row), amp (1 + 2 rejected); NOT low-yield (4 confirmed) |
 | 69 | 4 | 8 | 6 | 2 | 0 | 3 reviewers (2 opus, 1 sonnet); regression of R68 (2 regressions + 1 gap), store (2), list view (1 + rejects); NOT low-yield (6 confirmed) |
+| 70 | 5 | 7 | 4 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R69 (1 regression + 2 gaps), notifier (1), qwen/droid/cline (0, 2 rejected); NOT low-yield (4 confirmed) |

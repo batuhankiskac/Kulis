@@ -1412,3 +1412,38 @@ test('R70-01: a title arriving after a turn ended does not revive the session or
   assert.deepEqual(titles, ['Your turn']);
   assert.equal(st.get('a').title, 'new title');
 });
+
+test('R70-02: a live session on a clock ahead of ours keeps running; a replay still changes nothing', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  let t = Date.parse('2026-12-08T10:00:00Z');
+  const st = createStore({ now: () => t });
+  const AHEAD = 30 * 60_000;
+  const all = [];
+  for (let i = 0; i < 40; i++) {
+    const e = { harness: 'claude', sessionId: 'S', ts: t + AHEAD, type: 'message', role: 'assistant', text: 'step ' + i, key: 'k' + i };
+    all.push(e);
+    st.apply([e]);
+    st.tick(t);
+    t += 15_000;
+  }
+  assert.ok(t - st.get('S').lastActivityAt <= 15_000, 'lastActivityAt follows the live run');
+  assert.notEqual(st.get('S').status, 'finished');
+  const last = st.get('S').lastActivityAt;
+  assert.deepEqual([...st.apply(all)], []);
+  assert.equal(st.get('S').lastActivityAt, last);
+});
+
+test('R70-03: an apostrophe in prose before a mysql -p password does not flip the quote state', () => {
+  const r = createRedactor({});
+  const pw = 'Zq' + 'ab;cd' + 'Xy9';
+  assert.equal(r.str(`mysql isn't up | mysql -uroot -p'${pw}' db`), "mysql isn't up | mysql -uroot -p'[redacted]' db");
+  assert.equal(r.str("mysql isn't happy; gcc -pthread x.c"), "mysql isn't happy; gcc -pthread x.c");
+});
+
+test('R70-04: a head-split run with a URL port or a JSON URL value keeps its head', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const json = clip(JSON.stringify({ homepage: 'https://example.com', name: 'kulis', items: Array.from({ length: 600 }, (_, i) => 'item' + i) }), 160);
+  assert.ok(json.startsWith('{"homepage":"https://example.com","name":"kulis"'), json);
+  const url = clip('http://localhost:3000/api/v1/items?' + Array.from({ length: 900 }, (_, i) => `f${i}=v${i}`).join('&'), 160);
+  assert.ok(url.startsWith('http://localhost:3000/api/v1/items?'), url);
+});

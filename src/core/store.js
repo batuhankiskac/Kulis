@@ -469,7 +469,16 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
   /** A session the page shows at top level: no parent, or a parent that was never ingested (deleted, too old). */
   const rootLike = (s) => s.parentId === null || !sessions.has(s.parentId);
   /** An event time as applyOne stores it (far-future stamps clamped to now). */
-  const clampTs = (t, sid) => (t > now() + MAX_SKEW_MS ? (meta.get(sid)?.futureTs ?? now()) : t);
+  // A stamp newer than any far-future stamp seen for the session is new activity (a live run on a clock that is
+  // ahead): now(). One not newer is a replay: the clamp value it got before, so re-reading changes nothing.
+  const clampTs = (t, sid) => {
+    if (!(t > now() + MAX_SKEW_MS)) return t;
+    const m = meta.get(sid);
+    const seen = m?.futureSeen?.get(t);
+    if (seen !== undefined) return seen;
+    return m?.futureTs !== undefined && t <= m.futureRaw ? m.futureTs : now();
+  };
+  const FUTURE_SEEN_MAX = 512;
 
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
@@ -722,14 +731,18 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (ev.type === 'tool_error') return; // insights-only signal (core/insights.js): no session, activity or status change
     const validTs = Number.isFinite(ev.ts);
     // A ts far ahead of the store clock (corrupt file, wrong machine clock) would keep the session running and first forever.
-    // The clamp value is remembered per session, so replaying the same batch (restart, re-read) does not move it again.
     const far = validTs && ev.ts > now() + MAX_SKEW_MS;
-    const ts = validTs ? (far ? clampTs(ev.ts, ev.sessionId) : ev.ts) : 0;
+    const rawTs = ev.ts;
+    const ts = validTs ? (far ? clampTs(rawTs, ev.sessionId) : rawTs) : 0;
     ev = ev.ts === ts ? ev : { ...ev, ts };
     const existed = sessions.has(ev.sessionId);
     const s = ensure(ev);
     const m = meta.get(s.id);
-    if (far) m.futureTs ??= ts;
+    if (far) {
+      if (!(rawTs <= m.futureRaw)) (m.futureRaw = rawTs), (m.futureTs = ts);
+      const fs = (m.futureSeen ??= new Map());
+      if (!fs.has(rawTs)) { fs.set(rawTs, ts); if (fs.size > FUTURE_SEEN_MAX) fs.delete(fs.keys().next().value); }
+    }
     if (!existed) {
       changed.add(s.id);
       changed.adopt.add(s.harness); // a new session may be the child an earlier spawn hint is waiting for
