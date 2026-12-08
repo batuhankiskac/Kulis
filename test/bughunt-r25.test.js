@@ -2038,3 +2038,36 @@ test('R87-01 a Codex rollout rate limit with a relative resets_in_seconds gets a
   assert.ok(lim, JSON.stringify(out));
   assert.equal(lim.limits.primary.resetsAt, ts + 1800 * 1000);
 });
+
+test('R87-03 multi-line YAML values (flow lists, next-line scalars) are read; an unclosed list fails closed', async () => {
+  const { parseFrontmatter } = await import('../src/core/vault.js');
+  assert.deepEqual(parseFrontmatter('---\ntags: [work,\n  private]\n---\nb').tags, ['work', 'private']);
+  assert.deepEqual(parseFrontmatter('---\ntags: [\n  work,\n  private\n]\n---\nb').tags, ['work', 'private']);
+  assert.equal(parseFrontmatter('---\nprivate:\n  true\n---\nb').private, true);
+  assert.equal(parseFrontmatter('---\nvisibility:\n  private\n---\nb').visibility, 'private');
+  assert.deepEqual(parseFrontmatter('---\ntags:\n  - a\n  - b\n---\nb').tags, ['a', 'b']);
+  assert.deepEqual(parseFrontmatter('---\ntags:\n  [a,\n  private]\n---\nb').tags, ['a', 'private']);
+  assert.equal(parseFrontmatter('---\ntags: [work,\n  private\ntitle: x\n---\nb'), null, 'unclosed list: no metadata (note treated as bad/private)');
+});
+
+test('R87-04 the load-time trim cutoff is not re-applied at save (a tz shift moves early hours to the previous label)', async () => {
+  const { createHistory } = await import('../src/core/history.js');
+  const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r87h-'));
+  try {
+    const days = {};
+    const t0 = Date.UTC(2023, 0, 1);
+    for (let i = 0; i < 1100; i++) days[new Date(t0 + i * 86400000).toISOString().slice(0, 10)] = { claude: { buckets: Array.from({ length: 520 }, (_, k) => [k % 24, 'anthropic', 'claude-sonnet-4', 'proj#abcdef', 1, 2, 3, 4, 0.1, 0.1, 1]) } };
+    const h0 = createHistory({ home });
+    fsR78.mkdirSync(pathR78.dirname(h0.path), { recursive: true });
+    fsR78.writeFileSync(h0.path, JSON.stringify({ v: 1, savedAt: 1, stats: { days }, limits: null }));
+    const h = createHistory({ home });
+    const stats = h.load().stats;
+    const oldest = Object.keys(stats.days).sort()[0];
+    const prev = new Date(Date.parse(`${oldest}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+    stats.days[prev] = { claude: { buckets: [[23, 'anthropic', 'm', 'p', 1, 1, 0, 0, 0, 0, 1]] } }; // the shifted early hours
+    assert.equal(h.save({ stats }), true);
+    assert.ok(createHistory({ home }).load().stats.days[prev], 'shifted hours kept: the archive already fit');
+  } finally {
+    fsR78.rmSync(home, { recursive: true, force: true });
+  }
+});

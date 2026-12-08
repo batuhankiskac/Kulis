@@ -156,13 +156,33 @@ function parseYamlSubset(block) {
       let j = i + 1;
       for (; j < lines.length; j++) {
         const l = lines[j];
-        if (l.trim() && !/^\s/.test(l) && !/^-\s/.test(l) && l.trim() !== '-') break;
+        if (l.trim() && !/^\s/.test(l) && !/^-\s/.test(l) && l.trim() !== '-' && !(text.length && text[0][0] === '[' && /^\]/.test(l))) break;
         const li = l.match(/^\s*-\s+(.*)$/);
         if (li && !folded) items.push(scalar(li[1]));
-        else if (folded && l.trim()) text.push(l.trim());
+        else if (l.trim() && !/^\s*#/.test(l)) text.push(stripComment(l.trim()));
       }
       i = j - 1;
-      data[key] = folded ? text.join(' ') : items.length ? items : null;
+      if (folded) data[key] = text.join(' ');
+      else if (items.length) data[key] = items;
+      else if (text.length) {
+        // The value on the following, indented line(s): `private:\n  true`, `tags: [\n  work,\n  private\n]` (R87-03).
+        const v = text.join(' ').trim();
+        if (v[0] === '[') {
+          if (!v.endsWith(']')) throw new Error('unclosed flow list'); // fail closed: the caller marks the note bad
+          data[key] = splitInline(v.slice(1, -1));
+        } else data[key] = scalar(v);
+      } else data[key] = null;
+    } else if (rest[0] === '[' && !stripComment(rest).endsWith(']')) {
+      // A flow list continued on indented lines (`tags: [work,\n  private]`): join until the closing bracket.
+      let v = stripComment(rest);
+      let j = i + 1;
+      for (; j < lines.length && !v.endsWith(']'); j++) {
+        if (lines[j].trim() && !/^\s/.test(lines[j]) && !/^\]/.test(lines[j])) break; // a closing `]` may sit in column 0
+        if (lines[j].trim()) v += ' ' + stripComment(lines[j].trim());
+      }
+      if (!v.endsWith(']')) throw new Error('unclosed flow list'); // fail closed: a dropped `private` would publish the note
+      i = j - 1;
+      data[key] = splitInline(v.slice(1, -1));
     } else if (rest[0] === '[' && stripComment(rest).endsWith(']')) {
       data[key] = splitInline(stripComment(rest).slice(1, -1));
     } else if (rest[0] === '{') {

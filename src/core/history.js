@@ -107,7 +107,10 @@ export function createHistory({ home, now = Date.now }) {
         // Trim here, not at the first save: the dropped days must never reach the in-memory archive (every stats
         // compute and every save would walk them all session long, R86-03).
         const cut = trimCutoff(j.stats, st.size - MAX_BYTES * 0.9);
-        if (cut) { j.stats = dropBefore(j.stats, cut); trimFrom = cut; }
+        // trimFrom is NOT set here: the label is in the file's UTC offset, and after stats.js shifts the archive to this
+        // process' offset the cut day's early hours sit under the previous label; re-applying it at save would delete
+        // them though the archive already fits (R87-04). save() trims again only if it is still over the cap.
+        if (cut) j.stats = dropBefore(j.stats, cut);
       }
       return {
         stats: j.stats && typeof j.stats === 'object' ? j.stats : null,
