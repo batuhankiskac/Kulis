@@ -1982,3 +1982,16 @@ test('R85-04 a too-large save never moves an unreadable file aside first', async
     fsR78.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// ---- R86 ----
+test('R86-01 a five-hour window opened by a call exactly on the hour counts that call', () => {
+  const H = 3600000;
+  const t0 = Math.floor(Date.parse('2026-12-08T10:00:00Z') / H) * H;
+  const now = t0 + H;
+  const l = createLimits({ now: () => now, config: { providers: { claude: { usage: [{ harness: 'claude' }] } }, rates: [] }, dataSince: 0 });
+  l.addUsage({ key: 'a', ts: t0, harness: 'claude', provider: 'anthropic', apiEquivalentUsd: 5 });
+  l.markReady();
+  const w = l.compute(now).providers[0].windows.find((x) => x.id === 'five_hour');
+  assert.equal(w.localUsd, 5);
+  assert.equal(w.resetsAt, t0 + 5 * H);
+});

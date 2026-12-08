@@ -446,7 +446,11 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     }
     return lo;
   };
-  /** Sum of counted USD with from < ts <= to (from exclusive so adjacent ranges never share a call). */
+  /**
+   * Sum of counted USD with from <= ts <= to. Both ends are inclusive at epoch-ms magnitude (`+ 1e-6` is lost to float
+   * spacing), and that is relied on: a five-hour window starts at its first call floored to the hour, so a call exactly
+   * on the hour opens the window and must be counted in it (R86-01). Only exact-millisecond ties share a call.
+   */
   function usd(group, from, to) {
     const s = series(group);
     const i = lowerBound(s.ts, from + 1e-6);
