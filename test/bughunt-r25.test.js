@@ -1240,7 +1240,7 @@ test('R66-05: clip keeps line breaks for the secret rules, is linear on whitespa
   const t0 = performance.now();
   clip(('a' + ' '.repeat(255)).repeat(1000), 160);
   clip(('a' + ' '.repeat(1023)).repeat(300), 160);
-  // ~20 ms here; the quadratic version took seconds. A shared CI runner gets head-room (a 30 ms budget failed on macOS).
+  // ~20 ms here; the quadratic version took seconds. A shared CI machine gets head-room (a 30 ms budget failed on macOS).
   assert.ok(performance.now() - t0 < 250, 'linear in whitespace runs');
   const img = '{"type":"image","data":"' + 'QUJD'.repeat(1300) + '","apiKeyHint":"qwertyuiopASDFGHJKLzxcvbnmQWERTY1234567890"}';
   assert.ok(!r.str(clip(img, 160)).includes('qwertyuiop'), r.str(clip(img, 160)));
