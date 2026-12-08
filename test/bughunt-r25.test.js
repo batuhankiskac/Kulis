@@ -851,3 +851,25 @@ test('R58-04: archive buckets from another UTC offset are re-bucketed by instant
   assert.equal(t, 4000);
   assert.equal(Object.keys(x.days).length, 40);
 });
+
+test('R59-01: a half-hour offset change neither inflates nor drops archive usage', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const H = 3600e3, DAY = 86400e3, base = Date.UTC(2026, 2, 1), NOW = base + 30 * DAY;
+  const evs = [];
+  for (let d = 0; d < 30; d++) {
+    evs.push({ key: `a${d}`, ts: base + d * DAY + 6 * H, harness: 'claude', tokens: { in: 100 }, apiEquivalentUsd: 1 });
+    for (let k = 0; k < (d % 2 ? 3 : 1); k++) evs.push({ key: `b${d}.${k}`, ts: base + d * DAY + 19.25 * H, harness: 'claude', tokens: { in: 100 }, apiEquivalentUsd: 1 });
+  }
+  const truth = evs.length * 100;
+  const total = (x) => { let t = 0; for (const d of Object.values(x.days)) for (const h of Object.values(d)) t += h.tokens; return t; };
+  const a = createStats({ now: () => NOW, tzOffsetMin: 330 }); for (const e of evs) a.addUsage(e);
+  const arch = JSON.parse(JSON.stringify(a.exportArchive(NOW)));
+  const b = createStats({ now: () => NOW, tzOffsetMin: 300 }); for (const e of evs) b.addUsage(e);
+  b.loadArchive(arch);
+  assert.equal(total(b.exportArchive(NOW)), truth, 'all transcripts present');
+  const c = createStats({ now: () => NOW, tzOffsetMin: 300 }); for (const e of evs.filter((e) => e.ts >= base + 15 * DAY)) c.addUsage(e);
+  c.loadArchive(arch);
+  // A half-hour shift splits one hour at the archive/live seam across two days; at most that hour may be lost, never inflated.
+  const got = total(c.exportArchive(NOW));
+  assert.ok(got <= truth && got >= truth - 100, `older transcripts deleted: ${got} vs ${truth}`);
+});

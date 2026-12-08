@@ -377,7 +377,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
     const richer = (a, l) => a.calls !== l.calls ? a.calls > l.calls : a.tokens !== l.tokens ? a.tokens > l.tokens : a.agents > l.agents;
     const fromArchive = new Set();
-    for (const [k, a] of archive) if (!live.has(k) || richer(a, live.get(k))) fromArchive.add(k);
+    for (const [k, a] of archive) if (!live.has(k) || (!a.misaligned && richer(a, live.get(k)))) fromArchive.add(k);
     const effBuckets = [];
     for (const b of buckets.values()) if (!fromArchive.has(`${b.day}|${b.harness}`)) effBuckets.push(b);
     const counts = new Map(); // day|harness -> {day, harness, roots, agents}
@@ -923,16 +923,23 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       if (!c) out.set(k, (c = { day, harness, calls: 0, tokens: 0, roots: 0, agents: 0, buckets: [], models: [], projects: [] }));
       return c;
     };
+    // A shift that is not whole hours (a half-hour zone on one side) splits every hour bucket across two local hours:
+    // the bucket goes to the LATER one, so an archive day never holds instants of the next local day, and such
+    // cells are only used where live has nothing for that day (see effective()).
+    const aligned = (tz - from) % 60 === 0;
     for (const e of map.values()) {
       const mid = get(dayOf(e.day * DAY + 12 * HOUR - from * MIN), e.harness); // day-level facts follow the day's midday
+      if (!aligned) mid.misaligned = true;
       mid.roots += e.roots;
       mid.agents += e.agents;
       for (const m of e.models) mid.models.push({ ...m, day: mid.day });
       for (const p of e.projects) mid.projects.push({ ...p, day: mid.day });
       if (!e.buckets.length) { mid.calls += e.calls; mid.tokens += e.tokens; continue; }
       for (const b of e.buckets) {
-        const at = e.day * DAY + b.hour * HOUR - from * MIN;
+        let at = e.day * DAY + b.hour * HOUR - from * MIN;
+        if (!aligned) at = Math.ceil((at + tz * MIN) / HOUR) * HOUR - tz * MIN;
         const c = get(dayOf(at), e.harness);
+        if (!aligned) c.misaligned = true;
         c.buckets.push({ ...b, day: c.day, hour: hourOf(at) });
         c.calls += b.calls;
         c.tokens += b.in + b.out + b.cacheRead + b.cacheWrite;

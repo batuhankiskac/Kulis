@@ -377,6 +377,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R58-06 | src/core/history.js fsync | ERR | Regression of R57-07: fsync on an 'r' fd fails on Windows (FlushFileBuffers), so every save failed | confirmed by reading, fixed: open 'r+' |
 | R58-07 | src/core/credentials.js canWrite | CONTRACT | Regression of R57-02: Windows reports folders as writable, so a read-only credentials file passed the gate and the refresh rotated the token away | confirmed by reading, fixed: on win32 the file itself decides |
 | R58-08 | src/adapters/omp.js parentSession path / tool:${id} keys | STATE | Possible path-valued parent and call-id reuse across turns | deferred: real omp header/id formats unverified |
+| R59-01 | src/core/stats.js shiftArchive | STATE | Regression of R58-05: a half-hour offset change floored hour buckets into the wrong day, so per-day archive/live picks counted the same usage twice (8400 became 11300) | confirmed by test R59-01, fixed: misaligned buckets go to the later hour and are used only where live has no day |
+| R59-02 | src/core/stats.js shiftArchive model/project cells | STATE | Model/project cells follow the day's midday, so across a seam about one hour can land a day off | deferred: low severity, needs per-hour model data |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -448,3 +450,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 56 | 6 | 12 | 9 | 3 | 0 | 3 reviewers (2 opus, 1 sonnet); R55 regression (4), credentials/claude-auth (2 + fsync), timeline/story (2 + 3 rejected); NOT low-yield |
 | 57 | 6 | 8 | 8 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); R56 regression (3, one data loss), search (2), history/stats (3); NOT low-yield |
 | 58 | 6 | 8 | 7 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); R57 regression (4, one data loss), adapters (1 + 1 deferred), weekly/heatmap (2); NOT low-yield |
+| 59 | 5 | 2 | 1 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); cline/roo/copilot NONE, projects/health NONE, R58 regression 2 (1 fixed, 1 deferred); confirmed <3, critical 0, false positives 0% -> not low-yield (FP rule fails) |
