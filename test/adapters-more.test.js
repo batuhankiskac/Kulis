@@ -635,3 +635,22 @@ test('R74-02: a rewritten copilot events.jsonl starts the adapter state fresh, s
     assert.equal(sum(all, 'out'), 300);
   } finally { done(); }
 });
+
+test('R75-01: goose epoch digits stored as TEXT keep their time; a missing created_at uses updated_at, not now', async () => {
+  const { home, done } = tmpHome();
+  try {
+    const dbp = path.join(home, '.local', 'share', 'goose', 'sessions', 'sessions.db');
+    fs.mkdirSync(path.dirname(dbp), { recursive: true });
+    const db = new DatabaseSync(dbp);
+    db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT, working_dir TEXT, created_at TEXT, updated_at TEXT, session_type TEXT, parent_session_id TEXT, provider_name TEXT, model_config_json TEXT, accumulated_input_tokens INTEGER, accumulated_output_tokens INTEGER, accumulated_cache_read_tokens INTEGER, accumulated_cache_write_tokens INTEGER, accumulated_cost REAL)');
+    const stamp = new Date(NOW - 30000).toISOString().slice(0, 19).replace('T', ' ');
+    db.prepare('INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('g9', 'x', '/home/demo/g', null, stamp, 'user', null, 'anthropic', null, 0, 0, 0, 0, 0);
+    db.exec('CREATE TABLE usage_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, created_timestamp TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL)');
+    db.prepare('INSERT INTO usage_ledger VALUES (NULL,?,?,?,?,?,?,?,?)').run('g9', String(Math.floor((NOW - 20000) / 1000)), 'claude-g', 7, 3, 0, 0, 0.1);
+    db.close();
+    const { events } = await run(['goose'], home);
+    const u = usage(events)[0];
+    assert.ok(Math.abs(u.ts - (NOW - 20000)) < 1500, `ledger ts ${u.ts}`);
+    assert.ok(Math.abs(events.find((e) => e.key === 'goose:g9:session').ts - (NOW - 30000)) < 1500);
+  } finally { done(); }
+});

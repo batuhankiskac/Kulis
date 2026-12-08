@@ -29,6 +29,7 @@ const PAGE = 1000;
 function utcMs(v) {
   if (typeof v === 'number') return toMs(v);
   if (typeof v !== 'string' || !v) return null;
+  if (/^\s*\d+(\.\d+)?\s*$/.test(v)) return toMs(v); // epoch digits stored as TEXT: toMs reads them
   return toMs(/[zZ]|[+-]\d\d:?\d\d$/.test(v) ? v : v.replace(' ', 'T') + 'Z');
 }
 const json = (s) => {
@@ -87,16 +88,17 @@ export default {
           for (const r of rows) {
             const sid = str(r.id);
             if (!sid) continue;
-            const created = utcMs(r.created_at) ?? Date.now();
+            // A missing created_at falls back to updated_at (stable across re-reads), now() only when both are absent.
+            const created = utcMs(r.created_at) ?? utcMs(r.updated_at) ?? Date.now();
             const updated = utcMs(r.updated_at) ?? created;
             const parent = str(r.parent_session_id);
             const mc = json(r.model_config_json);
-            const model = isObj(mc) ? str(mc.model_name) : undefined;
-            const provider = str(r.provider_name);
+            const model = isObj(mc) && str(mc.model_name) ? clip(mc.model_name, 120) : undefined;
+            const provider = str(r.provider_name) ? clip(r.provider_name, 64) : undefined;
             events.push({
               harness: ID, sessionId: sid, ts: created, key: `${ID}:${sid}:session`, type: 'session',
               ...(parent && parent !== sid ? { parentSessionId: parent } : {}),
-              ...(str(r.working_dir) ? { cwd: r.working_dir } : {}),
+              ...(str(r.working_dir) && r.working_dir.length <= 4096 ? { cwd: r.working_dir } : {}),
               ...(str(r.name) ? { title: clip(r.name, 120) } : {}),
             });
             events.push({ harness: ID, sessionId: sid, ts: updated, key: `${ID}:${sid}:touch`, type: 'session' });
@@ -125,7 +127,7 @@ export default {
               const rc = safeCost(r.cost);
               events.push({
                 harness: ID, sessionId: r.session_id, ts: utcMs(r.created_timestamp) ?? Date.now(), key: `${ID}:${r.session_id}:ledger:${r._rowid}`, type: 'usage',
-                ...(str(r.model) ? { model: r.model } : {}),
+                ...(str(r.model) ? { model: clip(r.model, 120) } : {}),
                 tokens: { in: safeCount(r.input_tokens), out: safeCount(r.output_tokens), cacheRead: safeCount(r.cache_read_tokens), cacheWrite: safeCount(r.cache_write_tokens) },
                 ...(rc !== undefined ? { reportedCost: rc } : {}),
               });
