@@ -943,3 +943,20 @@ test('R60-04: frontmatter that marks a note private through comments, spaced tag
     assert.notEqual(n.status, 200);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('R61-01: the tailer reads a huge transcript in bounded batches and resumes exactly', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createTailer } = await import('../src/core/tailer.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r61-'));
+  try {
+    const f = path.join(dir, 't.jsonl');
+    fs.writeFileSync(f, Array.from({ length: 200 }, (_, i) => JSON.stringify({ i, pad: 'x'.repeat(i % 7) })).join('\n') + '\n');
+    const t = createTailer({ maxChunk: 64, maxLine: 100, maxBytes: 1 });
+    const first = await t.read(f);
+    assert.equal(first.more, true);
+    assert.ok(first.records.length < 20, `first batch holds ${first.records.length} records`);
+    const seen = first.records.map((r) => r.obj.i);
+    for (let r = first; r.more; ) { r = await t.read(f); seen.push(...r.records.map((x) => x.obj.i)); }
+    assert.deepEqual(seen, Array.from({ length: 200 }, (_, i) => i));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

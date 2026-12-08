@@ -40,7 +40,7 @@ async function sameTail(fh, s) {
   return bytesRead === n && b.equals(s.tail);
 }
 
-export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = {}) {
+export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, maxBytes = 32 << 20, guard } = {}) {
   /** @type {Map<string, {ino:number,size:number,offset:number,carry:Buffer,badLines:number,skipping:boolean}>} */
   const states = new Map();
 
@@ -101,7 +101,10 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
         }
       };
 
-      while (pos < end) {
+      // At most ~maxBytes per call: a first read of a GB transcript would otherwise hold every parsed record at once.
+      // The rest is reported as `more`; offset and carry are committed as usual, so the next call resumes exactly.
+      const stop = pos + Math.max(maxBytes, maxLine + 1);
+      while (pos < end && pos < stop) {
         const want = Math.min(buf.length, end - pos);
         const { bytesRead } = await fh.read(buf, 0, want, pos);
         if (bytesRead === 0) break; // file shrank under us; next read detects truncation
@@ -154,7 +157,7 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, guard } = 
       s.carry = pending;
       s.tail = Buffer.from(tail);
       s.badLines += bad;
-      return { records, badLines: bad, reset };
+      return { records, badLines: bad, reset, more: pos < end };
     } finally {
       await fh.close().catch(() => {});
     }

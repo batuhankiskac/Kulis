@@ -217,10 +217,12 @@ export function createRegistry(
       a.files.set(ref.path, entry);
     }
     let records = [];
+    let more = false;
     if (ref.kind === 'jsonl') {
       try {
         const r = await tailer.read(ref.path);
         records = r.records;
+        more = r.more === true;
         a.badLines += r.badLines || 0;
       } catch {
         // Denied path or I/O error: skip this file for now (retry on next change).
@@ -257,6 +259,12 @@ export function createRegistry(
     entry.size = st.size;
     if (!Array.isArray(events)) events = [];
     for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
+    if (more) {
+      // A huge file is read in bounded batches: parse each and drop its raw records before reading the next.
+      records = null;
+      const rest = await processItem({ a, ref, st });
+      for (const ev of rest) events.push(ev);
+    }
     return events;
   }
 
