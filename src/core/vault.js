@@ -94,6 +94,7 @@ function stripComment(v) {
 
 function scalar(raw) {
   const v = stripComment(raw.trim());
+  if (/^\*[^\s*]/.test(v)) throw new Error('alias'); // `private: *y`: the value lives elsewhere, fail closed (R89-05)
   if (v[0] === '"' || v[0] === "'") return unquote(v);
   const bare = v;
   if (bare === 'true') return true;
@@ -148,7 +149,10 @@ function parseYamlSubset(block) {
     if (/^\?(\s|$)/.test(line)) throw new Error('explicit key');
     const m = matchKeyLine(line);
     if (!m) continue;
-    const key = unquote(m[1].trim());
+    const rawKey = m[1].trim().replace(/^(?:[&!][^\s,[\]{}]*\s+)+/, ''); // `&k private:` / `!!str private:` (R89-05)
+    if (/^"[^"]*\\/.test(rawKey)) throw new Error('escaped key'); // a YAML escape this subset cannot decode: fail closed
+    if (rawKey === '<<') throw new Error('merge key'); // merged keys come from elsewhere: fail closed
+    const key = unquote(rawKey);
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
     // A trailing comment and leading node properties (`&anchor`, `!!bool`) do not change the value (R88-01/02):
     // `private: # hide\n  true` and `tags: &t\n  - private` must not read as text and publish a private note.
@@ -163,7 +167,7 @@ function parseYamlSubset(block) {
       for (; j < lines.length; j++) {
         const l = lines[j];
         const inFlow = text.length && text[0][0] === '[' && !text.join(' ').trimEnd().endsWith(']');
-        if (l.trim() && !/^\s/.test(l) && !/^-\s/.test(l) && l.trim() !== '-' && !(inFlow && !matchKeyLine(l))) break;
+        if (l.trim() && !/^\s/.test(l) && !/^#/.test(l) && !/^-\s/.test(l) && l.trim() !== '-' && !(inFlow && !matchKeyLine(l))) break; // a column-0 comment does not end the value (R89-04)
         const li = l.match(/^\s*-\s+(.*)$/);
         if (li && !folded) items.push(scalar(li[1]));
         else if (l.trim() && !/^\s*#/.test(l)) text.push(stripComment(l.trim()));
@@ -184,7 +188,7 @@ function parseYamlSubset(block) {
       let j = i + 1;
       for (; j < lines.length && !v.endsWith(']'); j++) {
         if (lines[j].trim() && !/^\s/.test(lines[j]) && matchKeyLine(lines[j])) break; // flow lines may sit in column 0
-        if (lines[j].trim()) v += ' ' + stripComment(lines[j].trim());
+        if (lines[j].trim() && !/^\s*#/.test(lines[j])) v += ' ' + stripComment(lines[j].trim()); // a comment (`# old]`) never closes the list (R89-03)
       }
       if (!v.endsWith(']')) throw new Error('unclosed flow list'); // fail closed: a dropped `private` would publish the note
       i = j - 1;
@@ -197,6 +201,11 @@ function parseYamlSubset(block) {
       data[key] = scalar(rest);
     }
   }
+  // Fail-closed net (R89-06): this is a YAML SUBSET, and every construct it drops can hide a privacy flag. If the block
+  // mentions "private" more often than the parsed keys and values do, something was not understood: treat the note as
+  // bad (hidden when hidePrivate) rather than publish it. A note that only mentions it in a comment is over-hidden.
+  const said = (block.match(/private/gi) ?? []).length;
+  if (said && said > (JSON.stringify(data).match(/private/gi) ?? []).length) throw new Error('unexplained private');
   return data;
 }
 

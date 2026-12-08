@@ -2113,3 +2113,18 @@ test('R89-02 search ANDs every typed token, not just the first eight', () => {
   assert.equal(s.query('one two three four five six seven eight NOPE').results.length, 0);
   assert.equal(s.query('one two three four five six seven eight nine').results.length, 1);
 });
+
+test('R89-03..06 YAML comments inside values, key properties, aliases and merges never publish a private note', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  assert.deepEqual(pf('---\ntags: [work,\n# old]\nprivate]\n---\nb').tags, ['work', 'private'], 'R89-03');
+  assert.deepEqual(pf('---\ntags: [work,\n  # see [notes]\n  private]\n---\nb').tags, ['work', 'private']);
+  assert.equal(pf('---\nprivate:\n# hide\n  true\n---\nb').private, true, 'R89-04');
+  assert.deepEqual(pf('---\ntags:\n  - work\n# more\n  - private\n---\nb').tags, ['work', 'private']);
+  assert.equal(pf('---\n&k private: true\n---\nb').private, true, 'R89-05');
+  assert.equal(pf('---\n!!str private: true\n---\nb').private, true);
+  for (const t of ['"priv\\x61te": true', 'on: &y true\nprivate: *y', 'base: &b [private]\ntags: *b', 'b: &b\n  private: true\n<<: *b']) {
+    assert.equal(pf(`---\n${t}\n---\nb`), null, `fails closed: ${t}`);
+  }
+  assert.equal(pf('---\ntitle: x # was private once\n---\nb'), null, 'R89-06: an unexplained "private" fails closed');
+  assert.deepEqual(pf('---\ntitle: Notes\ntags: [work]\nprivate: false\n---\nb'), { title: 'Notes', tags: ['work'], private: false });
+});
