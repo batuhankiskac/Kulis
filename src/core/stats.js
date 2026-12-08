@@ -542,6 +542,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     const dayTokens = new Map();
     const activeDays = new Set();
     for (const b of eff.buckets) {
+      if (b.day > today) continue; // a future stamp (skewed clock) is outside every window: no record either (R92-01)
       const tok = b.in + b.out + b.cacheRead + b.cacheWrite;
       heatmap[weekdayOf(b.day)][b.hour] += tok;
       hourTotals[b.hour] += tok;

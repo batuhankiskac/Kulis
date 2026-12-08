@@ -73,7 +73,8 @@ export function uriToPath(u) {
   if (typeof u !== 'string' || !u) return undefined;
   if (u.startsWith('file://')) {
     try {
-      return decodeURIComponent(new URL(u).pathname);
+      const p = decodeURIComponent(new URL(u).pathname);
+      return /^\/[A-Za-z]:[\\/]/.test(p) ? p.slice(1) : p; // file:///C:/x is C:/x, not /C:/x (R92-03)
     } catch {
       return undefined;
     }

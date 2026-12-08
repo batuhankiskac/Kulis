@@ -2192,3 +2192,23 @@ test('R91-02 multi-line plain and quoted scalars keep their continuation lines',
 });
 
 // R91-03: behavioural test in test/claude-auth.test.js.
+
+// ---- R92 ----
+test('R92-01 a usage bucket stamped after today sets no record, heat map or busiest hour', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const NOW = Date.UTC(2026, 11, 8, 12);
+  const st = createStats({ now: () => NOW, tzOffsetMin: 0 });
+  const mk = (key, ts, tok) => ({ key, ts, tokens: { in: tok, out: 0, cacheRead: 0, cacheWrite: 0 }, apiEquivalentUsd: 1, billedUsd: 0, harness: 'claude', provider: 'anthropic', model: 'm', sessionId: 's' });
+  st.addUsage(mk('a', NOW - 3600e3, 1000));
+  st.addUsage(mk('b', NOW + 20 * 86400e3 + 5 * 3600e3, 5e6));
+  const r = st.compute(NOW);
+  assert.equal(r.windows.today.tokens.total, 1000);
+  assert.deepEqual(r.records.mostTokensDay, { day: '2026-12-08', tokens: 1000 });
+  assert.equal(r.records.busiestHour ?? r.busiestHour, 11);
+});
+
+test('R92-03 a Windows file:///C:/ URI maps to a drive path', async () => {
+  const { uriToPath } = await import('../src/adapters/kit.js');
+  assert.equal(uriToPath('file:///C:/Users/me/proj'), 'C:/Users/me/proj');
+  assert.equal(uriToPath('file:///home/a%20b/p'), '/home/a b/p');
+});
