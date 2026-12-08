@@ -399,6 +399,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R63-01 | src/core/insights.js replay | RES | `t += step` is lost to float spacing at huge |t|, so GET /api/replay?to=-1e30 looped forever and OOM-killed the server | confirmed by test R63-01 (OOM before), fixed: frame-count-driven loop capped at MAX_SNAPSHOTS |
 | R63-02 | src/core/vault.js splitInline | STATE | Regression of R62-06: the '' escape inside a single-quoted flow item no longer kept it together (['O''Brien, Pat'] split into junk aliases) | confirmed by test R63-02, fixed: a ' right after a closing ' reopens the quote |
 | R63-03 | src/core/registry.js doScan batch loop | RES | Regression of R62-05: a >cap file rewritten in place between batches reset to 0 each call with more=true, so the loop re-read it indefinitely | confirmed by test R63-03, fixed: a reset after the first batch ends the loop |
+| R63-04 | src/adapters/safe.js clip, src/core/store.js 200-char cuts | SEC | Text was clipped before redaction, so a cut-off key (26 of 40 chars) no longer matched any pattern, and collapsed whitespace hid YAML `password:` lines from the config-line rule | confirmed by test R63-04, fixed: clip scrubs secrets first (scrubSecretText), every cut drops a split long token (cutText) |
+| R63-05 | src/core/redact.js ASSIGN / HEADER_BEFORE | SEC | Escaped-JSON secrets (`{\"password\":\"x\"}`, `\"Authorization\":\"Bearer ..\"`) were not redacted | confirmed by test R63-04, fixed: names and literals accept the \" form |
+| R63-06 | src/core/redact.js scrubBase64 | SEC | Slack webhook URLs passed (segments too short); bare AWS secret with '/' also passes | confirmed, webhook fixed by a dedicated pattern (test R63-05); bare '/'-split AWS secret left as the documented trade-off |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -474,3 +477,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 60 | 9 | 7 | 7 | 0 | 1 | 3 reviewers (2 opus, 1 sonnet); R59 regression (2, one permanent history loss), vault privacy parser (4, private notes leaked), opencode/kilo (1); NOT low-yield |
 | 61 | 6 | 4 | 4 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R60 regression (3, vault parser), tailer (1), planning/context/toast NONE (2 weak notes not counted); NOT low-yield |
 | 62 | 7 | 8 | 8 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R61 regression (3: batch hang, batch memory, vault quotes/keys), registry (3), brain/sessions/graph (1); NOT low-yield |
+| 63 | 6 | 7 | 7 | 0 | 2 | 3 reviewers (2 opus, 1 sonnet); R62 regression (2), redact/share (4 incl. partial-secret leak; share NONE), insights/extras (1: replay OOM via one local request); NOT low-yield |

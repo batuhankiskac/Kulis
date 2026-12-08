@@ -31,6 +31,7 @@
  *    pure parsers with one consistent, bounded, symlink-free directory walk.
  * Side effects: walkFiles() performs readdir/stat calls only.
  */
+import { scrubSecretText, cutText } from '../core/redact.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -579,14 +580,17 @@ export function isBusyError(e) {
   return /database (table )?is (locked|busy)|SQLITE_(BUSY|LOCKED)/i.test(String(e.message || e.code || ''));
 }
 
-/** Collapse whitespace and truncate to at most n chars (with an ellipsis). */
+/**
+ * Collapse whitespace and truncate to at most n chars (with an ellipsis). Secrets are scrubbed first, while the
+ * text still has its line structure and whole tokens: the output redactor only sees the clipped text, where a
+ * cut-off key or a collapsed YAML line no longer matches.
+ */
+const CLIP_SCAN = 16384; // only the head can be shown; a long tail is not worth scanning
 export function clip(s, n = 160) {
   if (s === null || s === undefined) return '';
-  const t = (typeof s === 'string' ? s : String(s)).replace(/\s+/g, ' ').trim();
-  if (t.length <= n) return t;
-  let cut = t.slice(0, Math.max(0, n - 1));
-  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // do not leave half a surrogate pair
-  return cut + '…';
+  const raw = typeof s === 'string' ? s : String(s);
+  const t = scrubSecretText(raw.length > CLIP_SCAN ? raw.slice(0, CLIP_SCAN) : raw).replace(/\s+/g, ' ').trim();
+  return cutText(t, n);
 }
 
 /**

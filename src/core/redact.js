@@ -20,6 +20,8 @@
 // Every pattern must stay linear on adversarial input (redaction runs on the server's event loop): no
 // unanchored `[..]*` prefix in front of a fixed word, which would rescan the same run from every start.
 const SECRET_PATTERNS = [
+  // Slack incoming-webhook URLs: the path IS the credential, and its '/'-split segments are too short for scrubBase64.
+  /(https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/)[A-Za-z0-9/_-]+/g,
   // PEM private key blocks (whole body), then a dangling BEGIN header whose END was clipped away.
   /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
   // password in URL credentials: scheme://user:PASSWORD@host (lookbehind, not \b: "a.a.a..." has a \b everywhere).
@@ -60,7 +62,7 @@ function scrubBase64(s) {
  *  Trade-off: a short unpadded credential outside a header context ("Bearer abc123") is not caught.
  */
 const AUTH_SCHEME = /\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{1,4096}=*)(?![A-Za-z0-9._~+/=-])/gi;
-const HEADER_BEFORE = /(?:authorization["']?[ \t]*[:=]|(?:^|[\s"'])(?:-H|--header))[ \t]*["']?$/i;
+const HEADER_BEFORE = /(?:authorization\\?["']?[ \t]*[:=]|(?:^|[\s"'])(?:-H|--header))[ \t]*\\?["']?$/i;
 const tokenShaped = (v) => (v.length >= 16 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) && /[A-Za-z0-9]{12}/.test(v)) || /^[A-Za-z0-9+/]{8,}={1,2}$/.test(v);
 
 // Name forms: Authorization: / "Authorization": / \"Authorization\": / 'Authorization' => / "authorization":[ ...
@@ -106,7 +108,7 @@ function scrubAuthSchemes(s) {
  *  not caught; long random ones still fall to the base64 heuristic. A tight value that happens to be a call
  *  (`pw=a(b`) is kept.
  */
-const ASSIGN = /(?<![\w.$-])([A-Za-z0-9_.-]{1,128})(["']?)([ \t]*)(=|:)(?![=>:])([ \t]*)/g;
+const ASSIGN = /(?<![\w.$-])([A-Za-z0-9_.-]{1,128})(\\?["']?)([ \t]*)(=|:)(?![=>:])([ \t]*)/g; // \" : escaped JSON
 const SECRET_WORDS = new Set(['password', 'passwd', 'pass', 'pwd', 'passphrase', 'secret', 'token', 'credential', 'credentials', 'apikey', 'secretkey', 'accesskey', 'privatekey', 'authkey']);
 // A concatenated word ending in one of these is a secret word too (no 'pass'/'pwd': bypass, compass).
 const SECRET_SUFFIXES = ['password', 'passwd', 'passphrase', 'secret', 'token', 'apikey', 'secretkey', 'accesskey', 'privatekey', 'authkey'];
@@ -206,6 +208,20 @@ function scrubAssignments(s) {
     const vStart = m.index + whole.length;
     if (!isSecretName(name) || s.startsWith('[redacted]', vStart)) continue;
     const q = s[vStart];
+    if (q === '\\' && (s[vStart + 1] === '"' || s[vStart + 1] === "'")) {
+      // Escaped-JSON literal (curl -d "{\"password\":\"x\"}"): scrub up to the matching \" or the end of the line.
+      const eq = s[vStart + 1];
+      let i = vStart + 2;
+      const lim = Math.min(s.length, vStart + 2 + QUOTED_MAX);
+      while (i < lim && s[i] !== '\n' && !(s[i] === '\\' && s[i + 1] === eq)) i++;
+      const inner = s.slice(vStart + 2, i);
+      if (!(inner.trim() === '' || inner.startsWith('[redacted]') || isReference(inner))) {
+        out += s.slice(last, vStart + 2) + '[redacted]';
+        last = i;
+      }
+      ASSIGN.lastIndex = Math.max(ASSIGN.lastIndex, i);
+      continue;
+    }
     if (q === '"' || q === "'") {
       // Quoted literal: scrub everything up to the closing quote (same line, bounded, backslash escapes
       // skipped) or the end of the line.
@@ -365,6 +381,26 @@ function scrubSecrets(s) {
   return scrubAssignments(scrubFlags(scrubAuthSchemes(out)));
 }
 
+/** Secret scrubbing alone (no home/user rewriting), for adapters that clip text before it reaches the redactor. */
+export function scrubSecretText(s) {
+  return typeof s === 'string' ? scrubBase64(scrubSecrets(s)) : s;
+}
+
+/**
+ * Cuts `t` to at most n chars with an ellipsis. A long token the cut would split is dropped whole: a secret's
+ * first half no longer matches any pattern, so showing it would leak most of the secret.
+ */
+export function cutText(t, n) {
+  if (typeof t !== 'string' || t.length <= n) return t;
+  let cut = t.slice(0, Math.max(0, n - 1));
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // do not leave half a surrogate pair
+  if (!/\s/.test(t[cut.length] || ' ')) {
+    const m = cut.match(/\S{8,}$/);
+    if (m) cut = cut.slice(0, m.index).trimEnd();
+  }
+  return cut + '…';
+}
+
 export function createRedactor({ home, username, showPaths = false, maxSnippet = 160 } = {}) {
   const homeNorm = typeof home === 'string' && home.length > 1 ? home.replace(/[\\/]+$/, '') : '';
   const user = typeof username === 'string' && username.length >= 3 ? username : '';
@@ -378,11 +414,7 @@ export function createRedactor({ home, username, showPaths = false, maxSnippet =
 
   function str(s, max = maxSnippet) {
     if (typeof s !== 'string') return s;
-    const out = clean(s);
-    if (out.length <= max) return out;
-    let cut = out.slice(0, max - 1);
-    if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
-    return `${cut}…`;
+    return cutText(clean(s), max);
   }
 
   /** Project/cwd label: basename only unless showPaths. */

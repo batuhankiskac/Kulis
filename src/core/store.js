@@ -60,6 +60,7 @@
  *   no-ops), and a finished session never shows running subagents or a running workflow.
  * - Returned sessions are the live objects: callers must treat them as read-only.
  */
+import { cutText } from './redact.js';
 import { computeStatus, DEFAULT_CFG, isTerminalStop } from './liveness.js';
 import { safeCount, safeCost } from '../adapters/safe.js';
 import { createHash } from 'node:crypto';
@@ -853,15 +854,16 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       case 'tool': {
         const name = typeof ev.tool?.name === 'string' && ev.tool.name ? ev.tool.name : 'tool';
         const summary = typeof ev.tool?.summary === 'string' ? ev.tool.summary : '';
-        const text = (summary ? `${name} ${summary}` : name).slice(0, 200);
+        const text = cutText(summary ? `${name} ${summary}` : name, 200);
         pushTimeline(m, ev, 'tool', text);
         if (pushActivity(s, m, ev, 'tool', text)) changed.add(s.id);
         break;
       }
       case 'message':
         if (typeof ev.text === 'string' && ev.text) {
-          pushTimeline(m, ev, ev.role === 'user' ? 'user' : 'message', ev.text.slice(0, 200));
-          if (pushActivity(s, m, ev, 'message', ev.text.slice(0, 200))) changed.add(s.id);
+          const text = cutText(ev.text, 200); // never half a token: a cut secret escapes the output redactor
+          pushTimeline(m, ev, ev.role === 'user' ? 'user' : 'message', text);
+          if (pushActivity(s, m, ev, 'message', text)) changed.add(s.id);
         }
         break;
       case 'exit':

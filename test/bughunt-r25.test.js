@@ -1096,3 +1096,33 @@ test('R63-03: a huge file rewritten in place between batches does not keep a sca
     assert.ok(parses < 20, `parse calls ${parses}`);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('R63-04: clipping never shows part of a secret, keeps YAML secrets scrubbed, and escaped JSON is redacted', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const { createRedactor, cutText } = await import('../src/core/redact.js');
+  const r = createRedactor({ home: '/home/fake', username: 'fakeuser' });
+  const key = 'FAKEfake0123456789FAKEfake0123456789abcd';
+  const shown = r.str(clip(`curl -s https://api.example.com/v1/deployments/42/trigger -H "X-Deploy: ${key}"`, 100));
+  assert.ok(!shown.includes('FAKEfake0123'), shown);
+  const yaml = r.str(clip('db:\n  user: app\n  password: correcthorsefake\n  host: x', 160));
+  assert.ok(!yaml.includes('correcthorsefake'), yaml);
+  const msg = r.str(cutText('x'.repeat(10) + ' ' + 'word '.repeat(32) + key + ' tail', 200));
+  assert.ok(!msg.includes('FAKEfake0123'), msg);
+  for (const s of [
+    'curl -X POST localhost:3000/login -d "{\\"email\\":\\"a@b.c\\",\\"password\\":\\"hunter2fake\\"}"',
+    '-d "{\\"api_key\\":\\"FAKEkey123\\"}"',
+    '{\\"DB_PASSWORD\\":\\"Fak3pw\\"}',
+    '{\\"Authorization\\":\\"Bearer abc123fake\\"}',
+  ]) {
+    const out = r.str(s, 500);
+    assert.ok(!/hunter2fake|FAKEkey123|Fak3pw|abc123fake/.test(out), out);
+  }
+  assert.equal(clip('a short line', 160), 'a short line');
+});
+
+test('R63-05: a Slack webhook URL is redacted', async () => {
+  const { createRedactor } = await import('../src/core/redact.js');
+  const out = createRedactor({}).str('post to https://hooks.' + 'slack.com/services/' + ['T00000000', 'B00000000', 'X'.repeat(24)].join('/') + ' now', 500); // built at runtime: a literal trips secret scanning
+  assert.ok(!out.includes('B00000000'), out);
+  assert.ok(out.includes('https://hooks.slack.com/services/[redacted]'), out);
+});
