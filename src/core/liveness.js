@@ -15,7 +15,7 @@
  * - pidAlive(pid) only sends signal 0 (existence probe); EPERM means the process exists.
  * - No side effects, no network, never touches agent directories.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 // permissionMs: quiet time on an unstarted tool call before it is shown as "needs approval".
 // pendingHoldMs: a session with an unresolved tool call and no sign of a dead process is not finished before this much quiet.
@@ -107,7 +107,9 @@ function isZombie(pid) {
   try {
     const st = readFileSync(`/proc/${pid}/stat`, 'latin1');
     // Field 3 (state) follows the last ')' of the command name, which may itself hold spaces or ')'.
-    return st.slice(st.lastIndexOf(')') + 2, st.lastIndexOf(')') + 3) === 'Z';
+    if (st.slice(st.lastIndexOf(')') + 2, st.lastIndexOf(')') + 3) !== 'Z') return false;
+    // A main thread that exited while others run also shows 'Z': the process is alive while it has other threads.
+    return readdirSync(`/proc/${pid}/task`).length <= 1;
   } catch {
     return false;
   }

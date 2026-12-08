@@ -92,7 +92,9 @@ function isProjectGitPath(p) {
 
 /** project-git: shape check on the lexical path, the real target and a size cap; symlinked leaf refused. */
 function isAllowedProjectGit(abs) {
-  if (isDeniedPath(abs) || !isProjectGitPath(abs)) return false;
+  // Only the leaf shape matters here: a repo kept in a folder named 'oauth' or 'credentials' must still get its
+  // identity. The read is a tiny .git pointer or HEAD ref (size-capped, symlinked leaf refused), never a secret.
+  if (!isProjectGitPath(abs) || abs.includes('\0')) return false;
   let lst;
   try {
     lst = fs.lstatSync(abs);
@@ -103,7 +105,7 @@ function isAllowedProjectGit(abs) {
   if (lst.isFile() && lst.size > GIT_FILE_MAX) return false;
   try {
     const real = fs.realpathSync(abs); // parents may legitimately be links (/tmp, /var); the shape must survive
-    return !isDeniedPath(real) && isProjectGitPath(real);
+    return isProjectGitPath(real);
   } catch {
     return false;
   }

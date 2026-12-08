@@ -145,14 +145,15 @@ export async function startApp(opts = {}) {
 
   const table = loadPricing({
     bundledPath: join(REPO, 'pricing', 'pricing.json'),
-    overridePath: pricingOverridePath ?? join(home, '.config', 'kulis', 'pricing.json'),
+    // Demo mode touches no home file: a real override would change demo costs.
+    overridePath: demo ? null : pricingOverridePath ?? join(home, '.config', 'kulis', 'pricing.json'),
   });
   /** OpenRouter (or demo) fallback price lookup; assigned below once the switches are known. */
   let priceFallback = null;
   const pricer = createPricer(table, { fallback: (m, p) => (priceFallback ? priceFallback(m, p) : null) });
   const ctxTable = createContextTable(loadContext({
     bundledPath: join(REPO, 'pricing', 'context.json'),
-    overridePath: contextOverridePath ?? join(home, '.config', 'kulis', 'context.json'),
+    overridePath: demo ? null : contextOverridePath ?? join(home, '.config', 'kulis', 'context.json'),
   }));
   const notifier = createNotifier({ notify: notify && !demo });
 

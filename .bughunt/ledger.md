@@ -481,6 +481,15 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R77-01 | src/core/liveness.js pidAlive | STATE | A zombie (exited, unreaped) pid answered kill(0), so a dead agent counted as alive and its session never finished | confirmed by test R77-01, fixed: on linux /proc/<pid>/stat state Z is dead |
 | R77-02 | src/core/liveness.js mergeHints pid reuse rank | STATE | A stale registry file whose pid was reused outranks a newer dead entry | rejected/deferred: same class as R50-05 (pid identity), no start-time source |
 | R77-03 | src/core/live-limits.js all-null windows / app close during poll | ERR | A 200 body with only null windows is backed off as badjson; close() does not await an in-flight poll | rejected: API shape unconfirmed (speculative); close race only emits on a closed app |
+| R78-01 | src/adapters/safe.js isAllowedProjectGit | CONTRACT | A repo kept under a folder named oauth/credentials had its .git refused by the ancestor-segment denylist, so it lost its project identity and branch | confirmed by test R78-01, fixed: project-git checks only the leaf shape (lexical and real), size cap and non-symlink leaf |
+| R78-02 | src/core/project.js makeProject | STATE | On Windows C:\\Repo and c:\\Repo (CLI vs editor) hashed to two project keys | confirmed by test R78-02, fixed: drive letter lowercased before hashing |
+| R78-03 | src/core/liveness.js isZombie | STATE | A process whose main thread exited while other threads run shows state Z and was reported dead (R77-01 regression) | confirmed by test R78-03 (real pthread_exit process), fixed: Z is dead only when /proc/<pid>/task has one entry |
+| R78-04 | src/app.js demo pricing/context | CONTRACT | Demo mode read ~/.config/kulis/pricing.json and context.json, so a real override changed demo costs and warnings | confirmed by test R78-04, fixed: overridePath null in demo |
+| R78-05 | src/core/project.js submodule branch | BND | A submodule's .git file points into the parent's modules dir; no branch shown | rejected: low impact, name/key still correct |
+| R78-06 | src/core/project.js dotfiles ~/.git | CONTRACT | A home-directory dotfiles repo makes every project under home one project | rejected: by design (nearest .git wins), same as git itself |
+| R78-07 | web drawer records "…" on 500 | ERR | A failed records fetch leaves the ellipsis placeholder | rejected: low, next refresh replaces it |
+| R78-08 | web drawer empty link name | BND | A link with empty text renders an empty anchor | rejected: low, source data never has empty names in practice |
+| R78-09 | src/core/types.js NormalizedEvent doc | CONTRACT | The typedef lists outdated fields | rejected: documentation only, no runtime effect |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -571,3 +580,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 75 | 4 | 9 | 6 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R74 (3), goose (3 as one row + 2 rejected), score/weekly (0, 1 rejected); NOT low-yield (6 confirmed) |
 | 76 | 4 | 8 | 4 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R75 (1 older gap + 2 low), vault/net (1), context/perf (0, 4 rejected); NOT low-yield (4 confirmed, half rejected) |
 | 77 | 4 | 4 | 1 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R76 (NONE), liveness (1 + 1 deferred), live-limits (0, 2 rejected); LOW-YIELD (1st: <3 confirmed, nothing critical, 75% rejected) |
+| 78 | 4 | 9 | 4 | 5 | 0 | 3 reviewers (1 opus, 2 sonnet); project/safe (2 + 2 rejected), liveness regression (1), demo override (1), web/types (0, 3 rejected); not low-yield (4 confirmed): streak reset |

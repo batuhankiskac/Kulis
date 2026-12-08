@@ -55,9 +55,11 @@ function lru(max, ttlMs, now) {
 
 const hex6 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 6);
 
-function makeProject(root) {
+export function makeProject(root) {
   const name = path.basename(root) || root;
-  return { key: `${name}#${hex6(root)}`, name, root };
+  // A Windows drive letter's case varies by tool (C:\Repo from a CLI, c:\Repo from VS Code): one key for both.
+  const id = /^[A-Za-z]:[\\/]/.test(root) ? root[0].toLowerCase() + root.slice(1) : root;
+  return { key: `${name}#${hex6(id)}`, name, root };
 }
 
 /** Parse the contents of a HEAD file. */

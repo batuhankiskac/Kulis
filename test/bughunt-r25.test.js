@@ -1666,3 +1666,73 @@ test('R77-01: a zombie pid (exited, unreaped) is not alive', { skip: process.pla
     assert.equal(pidAlive(parent.pid), true);
   } finally { parent.kill(); }
 });
+
+// ---- R78 ----
+import { pidAlive as pidAliveR78 } from '../src/core/liveness.js';
+import { makeProject as makeProjectR78 } from '../src/core/project.js';
+import { assertReadable as assertReadableR78 } from '../src/adapters/safe.js';
+import { spawn as spawnR78 } from 'node:child_process';
+import fsR78 from 'node:fs';
+import osR78 from 'node:os';
+import pathR78 from 'node:path';
+import httpR78 from 'node:http';
+import { startApp as startAppR78 } from '../src/app.js';
+
+test('R78-01 a repo inside a folder named oauth/credentials keeps its .git identity', () => {
+  const dir = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r78-'));
+  try {
+    for (const seg of ['oauth', 'credentials']) {
+      const git = pathR78.join(dir, seg, 'app', '.git');
+      fsR78.mkdirSync(git, { recursive: true });
+      fsR78.writeFileSync(pathR78.join(git, 'HEAD'), 'ref: refs/heads/main\n');
+      assert.doesNotThrow(() => assertReadableR78('project-git', git, { home: dir }));
+      assert.doesNotThrow(() => assertReadableR78('project-git', pathR78.join(git, 'HEAD'), { home: dir }));
+      assert.throws(() => assertReadableR78('project-git', pathR78.join(dir, seg, 'app', 'token.json'), { home: dir }));
+    }
+  } finally {
+    fsR78.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R78-02 a Windows drive letter in either case gives one project key', () => {
+  // path.basename is the platform's: forward slashes keep the name the same on POSIX runners too.
+  assert.equal(makeProjectR78('C:/Work/Repo').key, makeProjectR78('c:/Work/Repo').key);
+  assert.equal(makeProjectR78('D:/x/app').key, makeProjectR78('d:/x/app').key);
+  assert.notEqual(makeProjectR78('C:/Work/Repo').key, makeProjectR78('C:/Work/Other').key);
+  assert.equal(makeProjectR78('/work/repo').key, makeProjectR78('/work/repo').key);
+});
+
+test('R78-03 a process whose main thread exited while others run is still alive', { skip: process.platform !== 'linux' }, async () => {
+  const py = "import threading,time,ctypes\nthreading.Thread(target=lambda: time.sleep(20)).start()\nprint('ok',flush=True)\nctypes.CDLL(None).pthread_exit(None)\n";
+  const child = spawnR78('python3', ['-c', py], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    await new Promise((res, rej) => { child.stdout.once('data', res); child.once('error', rej); });
+    for (let i = 0; i < 50 && !/\) Z/.test(fsR78.readFileSync(`/proc/${child.pid}/stat`, 'latin1')); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.match(fsR78.readFileSync(`/proc/${child.pid}/stat`, 'latin1'), /\) Z/);
+    assert.equal(pidAliveR78(child.pid), true);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('R78-04 demo mode ignores the home pricing/context overrides', async () => {
+  const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r78h-'));
+  const cfg = pathR78.join(home, '.config', 'kulis');
+  fsR78.mkdirSync(cfg, { recursive: true });
+  fsR78.writeFileSync(pathR78.join(cfg, 'pricing.json'), '[1]');
+  fsR78.writeFileSync(pathR78.join(cfg, 'context.json'), '[1]');
+  const app = await startAppR78({ home, port: 0, demo: true, notify: false });
+  try {
+    const body = await new Promise((resolve, reject) => {
+      httpR78.get({ host: '127.0.0.1', port: app.port, path: '/api/pricing', headers: { Host: `127.0.0.1:${app.port}` }, setHost: false }, (res) => {
+        let b = '';
+        res.on('data', (d) => (b += d));
+        res.on('end', () => resolve(b));
+      }).on('error', reject);
+    });
+    assert.deepEqual(JSON.parse(body).warnings, []);
+  } finally {
+    await app.close();
+    fsR78.rmSync(home, { recursive: true, force: true });
+  }
+});
