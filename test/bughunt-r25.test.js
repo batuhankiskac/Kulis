@@ -2028,3 +2028,13 @@ test('R86-04 a save that fails as too large does not advance the trim cutoff', a
     fsR78.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// ---- R87 ----
+test('R87-01 a Codex rollout rate limit with a relative resets_in_seconds gets an absolute reset', async () => {
+  const { default: codexR87 } = await import('../src/adapters/codex.js');
+  const ts = Date.parse('2026-12-08T10:00:00Z');
+  const out = codexR87.parse({ sessionHint: 's' }, [{ offset: 1, obj: { timestamp: new Date(ts).toISOString(), type: 'event_msg', payload: { type: 'token_count', info: null, rate_limits: { primary: { used_percent: 42, window_minutes: 300, resets_in_seconds: 1800 }, secondary: null, plan_type: 'plus' } } } }], {});
+  const lim = out.find((e) => e.type === 'limits');
+  assert.ok(lim, JSON.stringify(out));
+  assert.equal(lim.limits.primary.resetsAt, ts + 1800 * 1000);
+});

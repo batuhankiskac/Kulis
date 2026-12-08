@@ -108,22 +108,27 @@ function callSummary(args) {
 }
 
 /** One rate-limit window {used_percent, window_minutes, resets_at (epoch s)} -> normalised, or null. */
-function rlWindow(w) {
+function rlWindow(w, atMs) {
   if (!w || typeof w !== 'object') return null;
   const used = typeof w.used_percent === 'number' && Number.isFinite(w.used_percent) ? Math.min(100, Math.max(0, w.used_percent)) : null;
   const minutes = typeof w.window_minutes === 'number' && Number.isFinite(w.window_minutes) && w.window_minutes > 0 ? w.window_minutes : null;
   if (used === null || minutes === null) return null;
-  return { usedPct: used, windowMinutes: minutes, resetsAt: toMs(w.resets_at) };
+  let resetsAt = toMs(w.resets_at);
+  // Older Codex builds wrote a relative `resets_in_seconds`: anchor it at the event time, as live-limits does (R55-01).
+  // A null reset never rolls over, so the stale percentage would stay on screen.
+  const rel = w.resets_in_seconds;
+  if (resetsAt === null && typeof rel === 'number' && Number.isFinite(rel) && rel >= 0 && Number.isFinite(atMs)) resetsAt = Math.round(atMs + rel * 1000);
+  return { usedPct: used, windowMinutes: minutes, resetsAt };
 }
 
 /**
  * token_count.rate_limits -> {planType, primary, secondary} with plain numbers only, or null. This is the
  * official Codex reading as of that API call; plan_type is a short enum string (free/plus/pro/...).
  */
-function rateLimitsOf(r) {
+function rateLimitsOf(r, atMs) {
   if (!r || typeof r !== 'object') return null;
-  const primary = rlWindow(r.primary);
-  const secondary = rlWindow(r.secondary);
+  const primary = rlWindow(r.primary, atMs);
+  const secondary = rlWindow(r.secondary, atMs);
   if (!primary && !secondary) return null;
   const plan = typeof r.plan_type === 'string' && /^[a-z0-9_-]{1,24}$/i.test(r.plan_type) ? r.plan_type.toLowerCase() : null;
   return { provider: 'codex', planType: plan, primary, secondary };
@@ -305,7 +310,7 @@ const adapter = {
             events.push({ ...base, key: `${ID}:${sid}:end:${typeof p.turn_id === 'string' ? p.turn_id : seq}`, type: 'end', stopReason: 'end_turn' });
           } else if (p.type === 'token_count' && (p.info || p.rate_limits) && typeof (p.info || p.rate_limits) === 'object') {
             st.recognized++;
-            const rl = rateLimitsOf(p.rate_limits);
+            const rl = rateLimitsOf(p.rate_limits, base.ts);
             if (rl) events.push({ ...base, key: `${ID}:${sid}:rl:${seq}`, type: 'limits', limits: rl });
             if (!p.info || typeof p.info !== 'object') continue;
             const last = p.info.last_token_usage;
