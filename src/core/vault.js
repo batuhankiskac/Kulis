@@ -252,7 +252,8 @@ function isPrivate(raw) {
   const all = (name) => Object.keys(raw).filter((k) => foldCase(k) === name).map((k) => raw[k]);
   const low = (v) => (typeof v === 'string' ? foldCase(v.trim()) : v);
   if (all('visibility').some((v) => low(v) === 'private')) return true;
-  if (all('private').some((v) => v === true || low(v) === 'true')) return true;
+  // Truthy spellings as the config reader takes them (true/yes/on/1): a privacy filter should fail closed.
+  if (all('private').some((v) => v === true || v === 1 || ['true', 'yes', 'on', '1'].includes(low(v)))) return true;
   if (all('kulis').some((v) => low(v) === 'private')) return true;
   // Obsidian also splits a tag string on spaces (only tags: aliases keep their spaces).
   const tags = [...all('tags'), ...all('tag')].flatMap(asList).flatMap((t) => t.split(/\s+/));

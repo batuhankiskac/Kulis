@@ -1609,3 +1609,16 @@ test('R75-03: a single-quoted -p value starting with $ is a literal password, no
   assert.ok(!r.str("mysql -u root -p'${Hunter2}' prod").includes('Hunter2'));
   assert.equal(r.str('mysql -u root -p"$PW" db'), 'mysql -u root -p"$PW" db');
 });
+
+test('R76-01: private: yes / on / 1 hide a note like private: true', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createVault } = await import('../src/core/vault.js');
+  const { vaultRoutes } = await import('../src/core/vault-routes.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r76-'));
+  try {
+    for (const [k, v] of Object.entries({ yes: 'yes', on: 'On', one: '1', no: 'no' })) fs.writeFileSync(path.join(root, k + '.md'), `---\nprivate: ${v}\n---\nSECRETWORD ${k}`);
+    const r = vaultRoutes(createVault({ root, hidePrivate: true }), {});
+    const s = JSON.parse((await r['/api/vault/search'](new URL('http://x/api/vault/search?q=secretword'))).body);
+    assert.deepEqual(s.results.map((x) => x.id).sort(), ['no.md']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
