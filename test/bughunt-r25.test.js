@@ -869,9 +869,7 @@ test('R59-01: a half-hour offset change neither inflates nor drops archive usage
   assert.equal(total(b.exportArchive(NOW)), truth, 'all transcripts present');
   const c = createStats({ now: () => NOW, tzOffsetMin: 300 }); for (const e of evs.filter((e) => e.ts >= base + 15 * DAY)) c.addUsage(e);
   c.loadArchive(arch);
-  // A half-hour shift splits one hour at the archive/live seam across two days; at most that hour may be lost, never inflated.
-  const got = total(c.exportArchive(NOW));
-  assert.ok(got <= truth && got >= truth - 100, `older transcripts deleted: ${got} vs ${truth}`);
+  assert.equal(total(c.exportArchive(NOW)), truth, 'older transcripts deleted');
 });
 
 test('R60-01: an opencode session without time_created starts at its last update, not now', async () => {
@@ -886,4 +884,35 @@ create table part(id text,session_id text,time_updated int,data text);`);
   const start = r.events.find((e) => e.key === 'opencode:s1:session');
   assert.ok(start, 'session start event');
   assert.equal(start.ts, 1700000000000);
+});
+
+test('R60-02: a half-hour offset change keeps a rich archive day over a poorer live one, across re-saves', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const H = 3600e3, DAY = 86400e3, NOW = Date.UTC(2026, 2, 10);
+  const day = NOW - 3 * DAY;
+  const evs = Array.from({ length: 10 }, (_, i) => ({ key: `e${i}`, ts: day + (6 + i) * H, harness: 'claude', tokens: { in: 100 }, apiEquivalentUsd: 1 }));
+  const total = (x) => { let t = 0; for (const d of Object.values(x.days)) for (const h of Object.values(d)) t += h.tokens; return t; };
+  const a = createStats({ now: () => NOW, tzOffsetMin: 330 }); for (const e of evs) a.addUsage(e);
+  const arch = JSON.parse(JSON.stringify(a.exportArchive(NOW)));
+  const b = createStats({ now: () => NOW, tzOffsetMin: 300 }); b.addUsage(evs[0]); // only one transcript left
+  b.loadArchive(arch);
+  const saved = JSON.parse(JSON.stringify(b.exportArchive(NOW)));
+  assert.equal(total(saved), 1000);
+  const c = createStats({ now: () => NOW, tzOffsetMin: 300 }); c.loadArchive(saved);
+  assert.equal(total(c.exportArchive(NOW)), 1000);
+});
+
+test('R60-03: going back and forth between half-hour-apart offsets does not drift archived hours', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const MIN = 60e3, NOW = Date.UTC(2026, 2, 10);
+  const ts = Date.UTC(2026, 2, 4, 23, 20) - 630 * MIN; // 23:20 local at +630
+  const s0 = createStats({ now: () => NOW, tzOffsetMin: 630 });
+  s0.addUsage({ key: 'x', ts, harness: 'claude', tokens: { in: 100 }, apiEquivalentUsd: 1 });
+  let arch = JSON.parse(JSON.stringify(s0.exportArchive(NOW)));
+  const first = JSON.stringify(arch.days);
+  for (const tz of [660, 630, 660, 630]) {
+    const s = createStats({ now: () => NOW, tzOffsetMin: tz }); s.loadArchive(arch);
+    arch = JSON.parse(JSON.stringify(s.exportArchive(NOW)));
+  }
+  assert.equal(JSON.stringify(arch.days), first);
 });

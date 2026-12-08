@@ -380,6 +380,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R59-01 | src/core/stats.js shiftArchive | STATE | Regression of R58-05: a half-hour offset change floored hour buckets into the wrong day, so per-day archive/live picks counted the same usage twice (8400 became 11300) | confirmed by test R59-01, fixed: misaligned buckets go to the later hour and are used only where live has no day |
 | R59-02 | src/core/stats.js shiftArchive model/project cells | STATE | Model/project cells follow the day's midday, so across a seam about one hour can land a day off | deferred: low severity, needs per-hour model data |
 | R60-01 | src/adapters/opencode.js session start | BND | A session row with time_created 0/NULL started at wall-clock now, after its last activity (kilo inherits) | confirmed by test R60-01, fixed: falls back to time_updated |
+| R60-02 | src/core/stats.js effective() | STATE | Regression of R59-01: a misaligned archive day always lost to any live cell, so after transcript cleanup the re-save wrote the poorer live day to disk (1000 became 100) | confirmed by test R60-02, fixed: richer() rule restored for every archive cell |
+| R60-03 | src/core/stats.js shiftArchive | BND | Rounding half-hour shifts one way (floor, then ceil) moved buckets an hour per round trip between two offsets, without bound | confirmed by test R60-03, fixed: shift rounds to the nearest hour, ties toward no move, so it is symmetric |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
