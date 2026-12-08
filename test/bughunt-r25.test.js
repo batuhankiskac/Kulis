@@ -2225,3 +2225,26 @@ test('R92-02 a ts-less Cline record keeps its first-seen time when the file is r
   assert.equal(ua.key, ub.key);
   assert.equal(ub.ts, 1.7e12);
 });
+
+test('R92-04/05 long unclosed quoted values and flow lists parse in linear time', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  const t0 = performance.now();
+  assert.equal(pf('---\ntitle: "x\n' + '  ab\n'.repeat(50000) + '---\nb'), null);
+  assert.equal(pf('---\ntags:\n  [a,\n' + '  b,\n'.repeat(50000) + '---\nb'), null);
+  assert.ok(performance.now() - t0 < 1500, `${Math.round(performance.now() - t0)} ms`); // quadratic: tens of seconds
+});
+
+test('R92-06 a quoted value continues on a column-0 line', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  assert.deepEqual(pf('---\ntitle: "Meeting notes\nand more"\naliases: [mn]\n---\nb'), { title: 'Meeting notes and more', aliases: ['mn'] });
+  assert.equal(pf("---\ntitle: 'It''s long\nwrapped'\n---\nb").title, "It's long wrapped");
+});
+
+test('R92-07/08 undecodable escapes and text glued after a closing quote fail closed', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  for (const t of ['visibility: "\\x70rivate"', 'tags: ["\\x70rivate"]', 'visibility: "priv\\\n  ate"', 'visibility: "private"#hide']) {
+    assert.equal(pf(`---\n${t}\n---\nb`), null, `fails closed: ${JSON.stringify(t)}`);
+  }
+  assert.equal(pf('---\nvisibility: "private" # hide\n---\nb').visibility, 'private');
+  assert.equal(pf('---\ntitle: "a\\tb"\n---\nb').title, 'a\tb');
+});

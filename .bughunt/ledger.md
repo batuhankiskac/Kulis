@@ -540,6 +540,15 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R91-02 | src/core/vault.js multi-line plain/quoted scalars | CONTRACT | continuation lines are skipped; if they mention private the net hides the note and drops its title/aliases | confirmed, fixed: indented continuation lines are folded into plain and quoted scalars; a `key:` inside a plain continuation or an unclosed quote fails closed (invalid YAML) |
 | R91-03 | src/core/claude-auth.js parseTokenResponse | STATE | refresh of an unsaved held login with no refresh_token in the response drops that token's own refresh expiry | confirmed, fixed: the kept refresh token keeps eff.refreshTokenExpiresAt (behavioural test in test/claude-auth.test.js) |
 | R91-04 | web/lib share/progress/nav, session-facts; vault-routes, net | BND/SEC | two reviewers | NONE |
+| R92-01 | src/core/stats.js compute records | BND | a usage bucket stamped after today (skewed clock, up to 31 d accepted) set "Heaviest day", the heat map and busiest hour, and the archive kept the record | confirmed, fixed: the records pass skips days after today, like the windows |
+| R92-02 | src/adapters/cline.js parseTask (cline/roo/kilo) | STATE | a ts-less record took the file mtime, so every rewrite moved the same keyed spend to a later day | confirmed, fixed: st.firstSeen (as amp R68-02); the mtime activity event still uses the current mtime |
+| R92-03 | src/adapters/kit.js uriToPath | BND | `file:///C:/x` became `/C:/x`, so Windows Amp threads lost their project | confirmed, fixed |
+| R92-03b | src/adapters/amp.js firstSeen across restarts | STATE | a thread without `created` is re-dated after a restart | rejected: the documented shape always has `created` |
+| R92-04 | src/core/vault.js quoted continuation (R91-02) | PERF | the closing-quote regex re-ran over the growing value per line: quadratic (200 KB unclosed value: 5 s) | confirmed critical, fixed: one forward scan |
+| R92-05 | src/core/vault.js inFlow | PERF | `text.join(' ')` per following line: quadratic (200 KB: 18 s) | confirmed critical, fixed: the last pushed piece decides |
+| R92-06 | src/core/vault.js quoted continuation | CONTRACT | a quoted value continued on a column-0 line was marked bad (title, aliases lost) | confirmed, fixed: inside an open quote every line is content |
+| R92-07 | src/core/vault.js unquote | SEC | a YAML-only escape (`"\x70rivate"`, escaped line break) fell back to raw text, so the privacy flag was lost and the net balanced | confirmed, fixed: an undecodable double-quoted escape fails closed |
+| R92-08 | src/core/vault.js quoted value tail | SEC | `visibility: "private"#hide` kept the quotes and comment in the value | confirmed, fixed: only a spaced comment may follow a closing quote, else fail closed |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -644,3 +653,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 89 | 3 | 6 | 6 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); regression of R88 YAML (4, privacy fail-open: counted critical; plus a structural fail-closed net), registry (1), search (1); NOT low-yield |
 | 90 | 3 | 8 | 4 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R89 (2 vault net: one privacy fail-open, one over-hide; registry and search NONE), limits view (1 of 4), claude-auth (1 of 3); NOT low-yield (4 confirmed) |
 | 91 | 7 | 3 | 3 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R90 (3, one crafted privacy bypass), two unit reviews NONE; all 3 fixed afterwards at the user's request; hunt stopped by the user |
+| 92 | 9 | 9 | 8 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R91 YAML (5: two quadratic parses, a privacy fail-open), stats records (1), cline/kit adapters (2 of 3); NOT low-yield |

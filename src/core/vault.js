@@ -73,6 +73,8 @@ function unquote(v) {
       return out;
     } catch (e) {
       if (e.message === 'escaped private') throw e;
+      // A YAML-only escape (`"\x70rivate"`, an escaped line break) cannot be decoded here: fail closed (R92-07).
+      if (v.includes('\\')) throw new Error('undecodable escape');
       return v.slice(1, -1);
     }
   }
@@ -172,12 +174,16 @@ function parseYamlSubset(block) {
       let j = i + 1;
       for (; j < lines.length; j++) {
         const l = lines[j];
-        const inFlow = !folded && text.length && text[0][0] === '[' && !text.join(' ').trimEnd().endsWith(']');
+        // The last pushed piece decides: re-joining every line here was quadratic (R92-05).
+        const inFlow = !folded && text.length && text[0][0] === '[' && !text[text.length - 1].endsWith(']');
         if (l.trim() && !/^\s/.test(l) && !/^#/.test(l) && !/^-\s/.test(l) && l.trim() !== '-' && !(inFlow && !matchKeyLine(l))) break; // a column-0 comment does not end the value (R89-04)
         const li = l.match(/^\s*-\s+(.*)$/);
         if (li && !folded) items.push(scalar(li[1]));
         else if (folded && /^\s/.test(l) && l.trim()) text.push(l.trim()); // block scalar: `# heading` is content (R90-04)
-        else if (!folded && l.trim() && !/^\s*#/.test(l)) text.push(stripComment(l.trim()));
+        else if (!folded && l.trim() && !/^\s*#/.test(l)) {
+          const t = stripComment(l.trim());
+          if (t) text.push(t);
+        }
       }
       i = j - 1;
       if (folded) data[key] = text.join(' ');
@@ -208,23 +214,45 @@ function parseYamlSubset(block) {
       // A plain or quoted scalar continued on indented lines (`summary: notes about my\n  private life`) (R91-02).
       let v = rest;
       const q = v[0] === '"' || v[0] === "'" ? v[0] : '';
-      const closed = (s) => (q === '"' ? /^"(?:[^"\\]|\\.)*"\s*(?:#.*)?$/ : /^'(?:[^']|'')*'\s*(?:#.*)?$/).test(s);
+      // The closing quote is found by one forward scan over the text added so far: re-testing the whole growing value
+      // after every line was quadratic (a 200 KB unclosed value took seconds) (R92-04).
+      let k = 1;
+      let closeAt = -1;
+      const scan = () => {
+        for (; k < v.length; k++) {
+          const ch = v[k];
+          if (q === '"' && ch === '\\') { k++; continue; }
+          if (ch !== q) continue;
+          if (q === "'" && v[k + 1] === "'") { k++; continue; } // '' is an escaped quote
+          closeAt = k;
+          return;
+        }
+      };
+      if (q) scan();
       let j = i + 1;
-      if (!q || !closed(v)) {
+      if (q && closeAt < 0) {
+        // Inside an open quote every line is content, a column-0 one included (R92-06): `title: "Meeting notes\nand more"`.
+        for (; j < lines.length; j++) {
+          if (!lines[j].trim()) continue;
+          v += ' ' + lines[j].trim();
+          scan();
+          if (closeAt >= 0) { j++; break; }
+        }
+        if (closeAt < 0) throw new Error('unclosed quoted scalar');
+      } else if (!q) {
         for (; j < lines.length; j++) {
           const l = lines[j];
           if (l.trim() && !/^\s/.test(l)) break;
-          if (!l.trim()) continue;
-          if (q) {
-            v += ' ' + l.trim();
-            if (closed(v)) { j++; break; }
-          } else if (!/^\s*#/.test(l)) {
-            const t = stripComment(l.trim());
-            if (/:(\s|$)/.test(t)) throw new Error('mapping in plain scalar'); // invalid YAML: fail closed
-            v += ' ' + t;
-          }
+          if (!l.trim() || /^\s*#/.test(l)) continue;
+          const t = stripComment(l.trim());
+          if (/:(\s|$)/.test(t)) throw new Error('mapping in plain scalar'); // invalid YAML: fail closed
+          v += ' ' + t;
         }
-        if (q && !closed(v)) throw new Error('unclosed quoted scalar');
+      }
+      if (q) {
+        // After the closing quote only a spaced comment may follow: `"private"#hide` is not YAML, fail closed (R92-08).
+        if (!/^(?:\s+#.*|\s*)$/.test(v.slice(closeAt + 1))) throw new Error('text after closing quote');
+        v = v.slice(0, closeAt + 1);
       }
       i = j - 1;
       data[key] = scalar(v);
