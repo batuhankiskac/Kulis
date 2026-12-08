@@ -1865,3 +1865,24 @@ test('R83-01 the macOS app treats --port=N like --port N (own server, no --port 
   assert.match(src, /if !has\("--port"\) && \(alive \|\| self\.portBusy\(port\)\)/);
   assert.doesNotMatch(src, /extra\.contains\("--port"\)/);
 });
+
+// ---- R84 ----
+test('R84-01 an archive over the load cap is never written, so the next start keeps the saved history', async () => {
+  const { createHistory } = await import('../src/core/history.js');
+  const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r84-'));
+  try {
+    const h = createHistory({ home });
+    assert.equal(h.save({ stats: { days: { '2026-01-01': { claude: { tokens: 1 } } } } }), true);
+    const big = { days: {} };
+    for (let i = 0; i < 1100; i++) big.days[`d${i}`] = { claude: { buckets: Array.from({ length: 520 }, (_, k) => [k % 24, 'anthropic', 'claude-sonnet-4', 'proj#abcdef', 1, 2, 3, 4, 0.1, 0.1, 1]) } };
+    assert.equal(h.save({ stats: big }), false);
+    assert.equal(h.status().savingFailed, true);
+    const h2 = createHistory({ home });
+    const got = h2.load();
+    assert.deepEqual(got.stats, { days: { '2026-01-01': { claude: { tokens: 1 } } } });
+    assert.equal(h2.status().state, 'ok');
+    assert.deepEqual(fsR78.readdirSync(pathR78.dirname(h2.path)).filter((f) => /\.bad-|\.tmp$/.test(f)), []);
+  } finally {
+    fsR78.rmSync(home, { recursive: true, force: true });
+  }
+});

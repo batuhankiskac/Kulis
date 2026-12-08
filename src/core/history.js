@@ -123,6 +123,9 @@ export function createHistory({ home, now = Date.now }) {
         }
       }
       const out = JSON.stringify({ v: 1, savedAt: now(), stats: data?.stats ?? null, limits: data?.limits ?? null, ...extra });
+      // load() refuses a file over MAX_BYTES and the next save would move the whole history aside: never write one.
+      // The last good file stays (it fit), and the newest days are rebuilt from transcripts by the rescan.
+      if (Buffer.byteLength(out) > MAX_BYTES) { saveFailed = 'too large'; return false; }
       fs.writeFileSync(tmp, out, { mode: 0o600, flag: 'w' });
       // The data must be on disk before the rename publishes it: after a power loss a renamed-but-empty file would
       // be moved aside as unreadable and every day older than the rescan window lost.
@@ -142,6 +145,7 @@ export function createHistory({ home, now = Date.now }) {
 
   /** Health view of the file: {state:'ok'|'unusable', reason?, movedTo?}. No paths, only a file name. */
   function status() {
+    if (!issue && saveFailed === 'too large') return { state: 'unusable', reason: 'history too large to save (last saved file kept)', savingFailed: true };
     if (!issue) return saveFailed ? { state: 'unusable', reason: 'save failed (read-only or full)', savingFailed: true } : { state: 'ok' };
     return { state: 'unusable', reason: issue, ...(movedTo ? { movedTo } : {}), ...(saveDisabled ? { savingDisabled: true } : {}) };
   }
