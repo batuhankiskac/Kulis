@@ -478,6 +478,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R76-02 | src/core/tailer.js missing file / registry | STATE | A file unlinked between plan and open dropped the tailer state with reset:false, so the recreated file re-read from 0 continued the old adapter state (double totals) | confirmed by test R76-02, fixed: the tailer reports reset when it drops an existing state for a missing file |
 | R76-03 | src/core/registry.js pending-reset early return / goose padded epoch | BND | Bad lines of a rewritten file with no valid records yet were not counted; ' 1700000000 ' text epoch unread | fixed (reading): tailBad counted on the early return; digits trimmed before toMs |
 | R76-04 | pricing/context.json / src/core/perf.js | BND | Provider-prefixed ids get no window; base id on a 1M run reads 200k; '-1m' glob wide; 1-token calls in speed samples | rejected: safe degradation (tokens only) / id-dependent / no real id affected / design |
+| R77-01 | src/core/liveness.js pidAlive | STATE | A zombie (exited, unreaped) pid answered kill(0), so a dead agent counted as alive and its session never finished | confirmed by test R77-01, fixed: on linux /proc/<pid>/stat state Z is dead |
+| R77-02 | src/core/liveness.js mergeHints pid reuse rank | STATE | A stale registry file whose pid was reused outranks a newer dead entry | rejected/deferred: same class as R50-05 (pid identity), no start-time source |
+| R77-03 | src/core/live-limits.js all-null windows / app close during poll | ERR | A 200 body with only null windows is backed off as badjson; close() does not await an in-flight poll | rejected: API shape unconfirmed (speculative); close race only emits on a closed app |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -567,3 +570,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 74 | 4 | 6 | 4 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R73 (2), heatmap (1), pi/kilo/copilot (1 + 2 rejected); NOT low-yield (4 confirmed) |
 | 75 | 4 | 9 | 6 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R74 (3), goose (3 as one row + 2 rejected), score/weekly (0, 1 rejected); NOT low-yield (6 confirmed) |
 | 76 | 4 | 8 | 4 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R75 (1 older gap + 2 low), vault/net (1), context/perf (0, 4 rejected); NOT low-yield (4 confirmed, half rejected) |
+| 77 | 4 | 4 | 1 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R76 (NONE), liveness (1 + 1 deferred), live-limits (0, 2 rejected); LOW-YIELD (1st: <3 confirmed, nothing critical, 75% rejected) |
