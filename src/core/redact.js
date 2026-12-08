@@ -286,6 +286,8 @@ const MYSQL_CMD = /(?<![\w.-])(?:mysql|mariadb)[\w-]{0,32}(?![\w.-])/g;
 // A quoted value may be unclosed at the end of the text (a clipped head): it is still the password.
 const GLUED_P = /(^|[ \t])-p(?!\[redacted\])((?:"(?:[^"\n]{1,256}(?:"|$)|")|'(?:[^'\n]{1,256}(?:'|$)|')|\\[^\n]|[^\s"'`|;&\\]{1,256}){1,16})/g;
 const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)((?:"(?:[^"\n]{1,256}(?:"|$)|")|'(?:[^'\n]{1,256}(?:'|$)|')|\\[^\n]|[^\s"'`|;&\\]{1,256}){1,16})/g;
+// A -p value that is exactly one variable reference ($PW, "${PW}", '$PW'): not a secret. "$U"literal is.
+const VAR_ONLY = /^(["']?)\$(?:\w+|\{\w+\})\1$/;
 const LONG_FLAG = /(?<![\w-])--([A-Za-z][\w-]{0,63})([ \t]+)/g;
 const FLAG_SKIP_WORDS = new Set(['no', 'stdin', 'stdout', 'interactive', 'skip', 'disable', 'without', 'show', 'hide', 'change', 'update',
   'command', 'cmd', 'helper', 'store', 'cache', 'manager', 'min', 'prompt']);
@@ -365,7 +367,7 @@ function scrubFlags(s) {
     GLUED_P.lastIndex = 0;
     for (let g; (g = GLUED_P.exec(seg)) !== null;) {
       const val = g[2];
-      if (/^["']?\$/.test(val)) continue; // a $VAR reference, quoted or not
+      if (VAR_ONLY.test(val)) continue; // the whole value is one $VAR reference, quoted or not
       const vStart = start + g.index + g[1].length + 2;
       if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && /["']$/.test(val) ? 1 : 0)]);
       else spans.push([vStart, vStart + val.length]);
@@ -375,7 +377,7 @@ function scrubFlags(s) {
   SSHPASS.lastIndex = 0;
   for (let m; (m = SSHPASS.exec(s)) !== null;) {
     const val = m[2];
-    if (val.startsWith('[redacted]') || isReference(val.replace(/^["']|["']$/g, ''))) continue;
+    if (val.startsWith('[redacted]') || VAR_ONLY.test(val)) continue;
     const vStart = m.index + m[1].length;
     if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && /["']$/.test(val) ? 1 : 0)]);
     else spans.push([vStart, vStart + val.length]);
@@ -425,7 +427,7 @@ const RUN_STOP = /[\s"'<>{}[\]()\\^`|/?#,]|[^\x00-\x7f]/;
  * host does not match. Exception: a JSON value boundary (`","` or `\",\"`) in the tail is data, not a password.
  */
 function unfinishedAuth(cut) {
-  const m = cut.match(/[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:[^\s/?#@]*$/i);
+  const m = cut.match(/[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:[^\s/?#]*$/i); // the password may hold '@' (the scrubber's does)
   if (!m || /\\?",\\?"/.test(m[0])) return -1;
   return m.index + m[0].indexOf('://') + 3;
 }

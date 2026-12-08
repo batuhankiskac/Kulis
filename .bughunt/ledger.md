@@ -464,6 +464,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R73-05 | src/core/store.js store-wide clamp map (R72-05 regression) | STATE | A new session carrying another session's corrupt far stamp took that session's hours-old clamp (live session shown idle) | confirmed by test R73-05, fixed: clamp map per session again; usage records keep the raw stamp (rec.raw) for copy/replay equality, so R72-05 still holds |
 | R73-06 | web/views/sessions.js loadDetail 404 | STATE | A session gone on the server (404) kept its stale timeline and growing waiting note in the open drawer | fixed (reading; no test): detail cleared on 404 for the open session |
 | R73-07 | web/views/timeline.js laneChart non-finite times | BND | Undefined lastActivityAt gives NaN end | rejected: needs a malformed session; no real path |
+| R74-01 | web/views/heatmap.js empty check | BND | Cost metric on a range with only unpriced usage showed "No activity" | confirmed by test R74-01 (heatmap), fixed: buildHeat reports `active` (any calls/tokens); total reads "unpriced" |
+| R74-02 | src/core/registry.js processItem on tailer reset | STATE | A rewritten/truncated file was re-read from 0 with the old adapter fileState: copilot's per-model streamed totals doubled and the shutdown remainder was lost (same class for st.model/lastTs in pi/omp) | confirmed by test R74-02 (adapters-more), fixed: fileState starts fresh when the tailer reports reset |
+| R74-03 | src/core/redact.js unfinishedAuth '@' / VAR skip (R73 regressions) | SEC | A URL password holding '@' cut before its real host was not rolled back (tail excluded '@'); "$VAR"literal and $'literal' -p values were skipped as references | confirmed by test R74-03, fixed: tail allows '@' like the scrubber; only a value that is exactly one $VAR / ${VAR} (optionally quoted) is skipped |
+| R74-04 | src/adapters/pi.js usage key on ts-less entries / batch-local fork header | STATE | Key drifts with the mtime fallback on re-read; copiedFrom missing in later batches | rejected: real entries always carry a timestamp; keys identical and ownsCopy settles copies |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -550,3 +554,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 71 | 3 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R70 (1 regression + 2 gaps), projects (1), watcher (0); NOT low-yield (4 confirmed) |
 | 72 | 4 | 8 | 6 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R71 (2 regressions + 2 gaps, 1 trade-off), models (2 + 1 rejected), session-facts/history (0); NOT low-yield (6 confirmed) |
 | 73 | 4 | 9 | 8 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R72 (4, redaction rules re-based on the scrubber), planning (2), timeline (2 + 1 rejected); NOT low-yield (8 confirmed) |
+| 74 | 4 | 6 | 4 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R73 (2), heatmap (1), pi/kilo/copilot (1 + 2 rejected); NOT low-yield (4 confirmed) |

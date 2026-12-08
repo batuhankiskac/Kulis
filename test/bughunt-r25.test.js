@@ -1587,3 +1587,17 @@ test('R73-05: a new session carrying another session\'s corrupt far stamp is cla
   st.apply([{ harness: 'claude', sessionId: 'B', ts: far, type: 'message', role: 'user', text: 'y', key: 'b1' }]);
   assert.equal(st.get('B').lastActivityAt, t);
 });
+
+test('R74-03: a URL password holding "@" cut before its real host rolls back; "$VAR"literal -p values are redacted', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const r = createRedactor({});
+  for (const s of ['https://admin:' + 'x@Hunter2Secret(abc' + 'q'.repeat(5000) + '@db.example.com/x', 'mysql://root:a@Tr0ub4dor"zz' + 'q'.repeat(5000) + '@db/x']) {
+    const out = r.str(clip(s, 60));
+    assert.ok(!/Hunter2|Tr0ub4|admin|root/.test(out), out);
+  }
+  assert.ok(!r.str('mysql -u root -p"$USER"Hunter2x -h db').includes('Hunter2x'));
+  assert.ok(!r.str('sshpass -p"$USER"Hunter2x ssh h').includes('Hunter2x'));
+  assert.ok(!r.str("mysql -u root -p$'Hunter2x' db").includes('Hunter2x'));
+  assert.equal(r.str('mysql -u root -p"${PW}" db'), 'mysql -u root -p"${PW}" db');
+  assert.equal(r.str('mysql -u root -p$PW db'), 'mysql -u root -p$PW db');
+});
