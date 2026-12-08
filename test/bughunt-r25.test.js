@@ -2150,3 +2150,20 @@ test('R90-03 a rotated refresh token without an expiry drops the old refreshToke
   const same = mergeCredentials(doc, { accessToken: 'b', refreshToken: 'r1', expiresAt: 5 });
   assert.equal(same.claudeAiOauth.refreshTokenExpiresAt, 2000000000000);
 });
+
+test('R90-04 a # line inside a block scalar is content, not a comment that trips the private net', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  const d = pf('---\ntitle: Plan\naliases: [plan]\nnotes: |\n  # Private section\n  stuff\n---\nb');
+  assert.equal(d.title, 'Plan');
+  assert.deepEqual(d.aliases, ['plan']);
+  assert.match(d.notes, /# Private section/);
+  assert.match(pf('---\nsummary: >\n  repos tagged #private\n  more\n---\nb').summary, /#private more/);
+});
+
+test('R90-05 the private net counts Turkish and fullwidth spellings that isPrivate accepts', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  for (const t of ['title: x\ntags: work\n  PRİVATE', 'tags: work\n  prıvate', ' title: x\n ｐｒｉｖａｔｅ: true']) {
+    assert.equal(pf(`---\n${t}\n---\nb`), null, `fails closed: ${JSON.stringify(t)}`);
+  }
+  assert.equal(pf('---\nPRİVATE: true\n---\nb')['PRİVATE'], true);
+});

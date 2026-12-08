@@ -170,7 +170,8 @@ function parseYamlSubset(block) {
         if (l.trim() && !/^\s/.test(l) && !/^#/.test(l) && !/^-\s/.test(l) && l.trim() !== '-' && !(inFlow && !matchKeyLine(l))) break; // a column-0 comment does not end the value (R89-04)
         const li = l.match(/^\s*-\s+(.*)$/);
         if (li && !folded) items.push(scalar(li[1]));
-        else if (l.trim() && !/^\s*#/.test(l)) text.push(stripComment(l.trim()));
+        else if (folded && /^\s/.test(l) && l.trim()) text.push(l.trim()); // block scalar: `# heading` is content (R90-04)
+        else if (!folded && l.trim() && !/^\s*#/.test(l)) text.push(stripComment(l.trim()));
       }
       i = j - 1;
       if (folded) data[key] = text.join(' ');
@@ -204,8 +205,9 @@ function parseYamlSubset(block) {
   // Fail-closed net (R89-06): this is a YAML SUBSET, and every construct it drops can hide a privacy flag. If the block
   // mentions "private" more often than the parsed keys and values do, something was not understood: treat the note as
   // bad (hidden when hidePrivate) rather than publish it. A note that only mentions it in a comment is over-hidden.
-  const said = (block.match(/private/gi) ?? []).length;
-  if (said && said > (JSON.stringify(data).match(/private/gi) ?? []).length) throw new Error('unexplained private');
+  // Counted after foldCase, as isPrivate compares: `PRİVATE`, `prıvate` and fullwidth spellings count too (R90-05).
+  const said = (foldCase(block).match(/private/g) ?? []).length;
+  if (said && said > (foldCase(JSON.stringify(data)).match(/private/g) ?? []).length) throw new Error('unexplained private');
   return data;
 }
 

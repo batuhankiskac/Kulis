@@ -530,6 +530,12 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R89-04 | src/core/vault.js empty-value branch column-0 comment | SEC | A column-0 comment between a key and its indented value ended the value (`private:\n# hide\n  true` -> null) | confirmed, fixed: column-0 comments do not end the value |
 | R89-05 | src/core/vault.js key properties, escaped keys, aliases, merge keys | SEC | `&k private: true`, `!!str private: true`, `"priv\\x61te": true`, `private: *y`, `<<: *b` all lost the private flag | confirmed, fixed: properties stripped from keys; escaped keys, aliases and merge keys fail closed |
 | R89-06 | src/core/vault.js parseYamlSubset (class) | SEC | Class: each unsupported YAML construct (R87-03, R88-01/02, R89-03..05) could drop a privacy flag | fixed structurally: if the block says "private" more often than the parsed keys/values do, the note fails closed (bad, hidden with hidePrivate); a comment-only mention over-hides, by design |
+| R90-01 | web/views/limits.js value multiple | BND | 0.01x printed `0.0×`, 9.96x printed `10.0×` | confirmed, fixed: fmtMultiple in web/lib/limits.js (`<0.1`, rounding at 9.95) |
+| R90-02 | web/views/limits.js boundary colour, stale "Full in 0s", "resetting now" for long-past resets | CONTRACT | cosmetic edge cases | rejected: matches spec or refreshes on the next poll |
+| R90-03 | src/core/claude-auth.js mergeCredentials | STATE | a rotated refresh token without its own expiry inherited the old refreshTokenExpiresAt, so refresh stopped once that passed | confirmed, fixed: the old expiry is dropped when the refresh token changes |
+| R90-03b | src/core/claude-auth.js number round-trip, no-floor expires_in | BND | huge integers lose precision; a tiny expires_in refreshes often | rejected: not reachable with real credentials or the real endpoint |
+| R90-04 | src/core/vault.js block scalars | CONTRACT | `notes: \|` with `# Private section` inside dropped the line as a comment, so the R89-06 net marked the note bad (title, aliases lost) | confirmed, fixed: indented lines of a block scalar are kept verbatim |
+| R90-05 | src/core/vault.js R89-06 net | SEC | the net counted ASCII `private` only; `PRİVATE`, `prıvate`, fullwidth spellings accepted by isPrivate slipped through when a construct dropped them | confirmed, fixed: both sides counted after foldCase |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -632,3 +638,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 87 | 3 | 4 | 3 | 1 | 1 | 3 reviewers (1 opus, 2 sonnet); regression of R86 history (1), codex (1 + 1 rejected), vault (1 privacy fail-open, counted critical); NOT low-yield |
 | 88 | 3 | 4 | 3 | 1 | 1 | 3 reviewers (1 opus, 2 sonnet); regression of R87 (3 vault YAML: one privacy fail-open, one regression), claude adapter (0, 1 rejected), stats aggregation (NONE, fuzz + tz round-trip); NOT low-yield |
 | 89 | 3 | 6 | 6 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); regression of R88 YAML (4, privacy fail-open: counted critical; plus a structural fail-closed net), registry (1), search (1); NOT low-yield |
+| 90 | 3 | 8 | 4 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R89 (2 vault net: one privacy fail-open, one over-hide; registry and search NONE), limits view (1 of 4), claude-auth (1 of 3); NOT low-yield (4 confirmed) |
