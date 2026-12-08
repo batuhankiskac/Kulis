@@ -1447,3 +1447,36 @@ test('R70-04: a head-split run with a URL port or a JSON URL value keeps its hea
   const url = clip('http://localhost:3000/api/v1/items?' + Array.from({ length: 900 }, (_, i) => `f${i}=v${i}`).join('&'), 160);
   assert.ok(url.startsWith('http://localhost:3000/api/v1/items?'), url);
 });
+
+test('R71-02: a quote glued to a short mysql option (-e"a; b") still hides the -p password after it', () => {
+  const r = createRedactor({});
+  const pw = 'Zq9' + 'xLmTr7';
+  for (const cmd of [`mysql -e"use app; select 1" -uroot -p${pw}`, `mysql -uroot -e'select 1;' -p${pw}`, `mysql -uroot -h"db;x" -p${pw}`, `mysql -Dapp -e"a|b" -p"${pw}" db`]) {
+    assert.ok(!r.str(cmd).includes(pw), r.str(cmd));
+  }
+});
+
+test('R71-03: a live skewed run keeps advancing after a corrupt or higher far stamp; long replays stay stable', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  let t = Date.parse('2026-12-08T10:00:00Z');
+  const st = createStore({ now: () => t });
+  st.apply([{ harness: 'claude', sessionId: 'S', ts: Date.parse('2099-01-01'), type: 'message', role: 'assistant', text: 'corrupt', key: 'c' }]);
+  for (let i = 0; i < 40; i++) {
+    st.apply([{ harness: 'claude', sessionId: 'S', ts: t + 30 * 60_000, type: 'message', role: 'assistant', text: 'step ' + i, key: 'k' + i }]);
+    st.tick(t);
+    t += 15_000;
+  }
+  assert.ok(t - st.get('S').lastActivityAt <= 15_000, 'live run advances');
+  assert.notEqual(st.get('S').status, 'finished');
+  // more than 512 far-stamped usage records, replayed: nothing changes
+  const st2 = createStore({ now: () => t });
+  const evs = Array.from({ length: 600 }, (_, i) => ({ harness: 'claude', sessionId: 'U', ts: t + 3_600_000 + i * 1000, type: 'usage', tokens: { in: 1, out: 1 }, key: 'u' + i }));
+  for (const e of evs) { st2.apply([e]); t += 1000; }
+  assert.deepEqual([...st2.apply(evs)], []);
+});
+
+test('R71-04: an unfinished URL password containing a double quote stays hidden', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const out = createRedactor({}).str(clip('https://admin:hun"ter' + '/ab'.repeat(2000) + '@host', 60));
+  assert.ok(!/admin|hun/.test(out), out);
+});

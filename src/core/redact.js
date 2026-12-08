@@ -346,6 +346,8 @@ function scrubFlags(s) {
     spans.push([vStart, vEnd]);
     USER_FLAG.lastIndex = Math.max(USER_FLAG.lastIndex, vEnd);
   }
+  // A quote glued to a short option (-e"...", -h'...', -p"..."): '-' + letter right after whitespace.
+  const shortOpt = (str, i) => i >= 2 && str[i - 2] === '-' && /[A-Za-z]/.test(str[i - 1]) && (i === 2 || /\s/.test(str[i - 3]));
   MYSQL_CMD.lastIndex = 0;
   for (let m; (m = MYSQL_CMD.exec(s)) !== null;) {
     const start = m.index + m[0].length;
@@ -355,7 +357,7 @@ function scrubFlags(s) {
       const c = s[end];
       if (c === '\n') break;
       // A quote opens only at a word start or right after -p/=: an apostrophe inside prose ("isn't") is not one.
-      if (q) { if (c === q) q = ''; } else if ((c === '"' || c === "'") && (end === start || /[\s=(]/.test(s[end - 1]) || s.slice(end - 2, end) === '-p')) q = c;
+      if (q) { if (c === q) q = ''; } else if ((c === '"' || c === "'") && (end === start || /[\s=(]/.test(s[end - 1]) || shortOpt(s, end))) q = c;
       else if (c === '|' || c === ';' || c === '&') break;
     }
     const seg = s.slice(start, end);
@@ -431,7 +433,7 @@ export function cutText(t, n, { more = false, split = false } = {}) {
     cut = cut.slice(0, i);
     // A '/' inside an unfinished 'scheme://user:pa/ss' is still the password: back to the '://' then.
     // (a ':port/' or a JSON '"' after the host is not a userinfo)
-    const auth = cut.match(/:\/\/[^\s/@"]*:(?!\d{1,5}\/)[^\s@"]*$/);
+    const auth = cut.match(/:\/\/[^\s/@"]*:(?!\d{1,5}[/"?#,])[^\s@]*$/);
     if (auth) cut = cut.slice(0, auth.index + 3);
     cut = cut.trimEnd();
   } else if (m) {

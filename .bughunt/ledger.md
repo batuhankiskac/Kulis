@@ -445,6 +445,11 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R70-04 | src/core/redact.js cutText '://' rollback (R69-01 gap) | CONTRACT | Any '://host:port' or JSON '"scheme://host","k":' was taken for a userinfo, so the head shrank to 'http://…' | confirmed by test R70-04, fixed: ':port/' and '"' after the host are not userinfo |
 | R70-05 | src/adapters/droid.js session_start / cline.js history_item ts | BND | Session event stamped with file mtime / last-activity ts | rejected: store takes min ts for start and max for activity; no visible effect |
 | R70-06 | src/core/notifier.js subagent backlog trim | BND | Count under-reports after trimming to 50 | rejected: cosmetic |
+| R71-01 | web/views/projects.js projectRows | BND | Two repos with the same folder name rendered as two identical "app" rows | confirmed by test R71-01 (web-views), fixed: '#hash' from the key appended when names collide |
+| R71-02 | src/core/redact.js mysql segment quote state (R70-03 regression) | SEC | A quote glued to a short option (-e"use a; select 1") no longer opened quote state, so ';' ended the segment and the following -p password showed in full | confirmed by test R71-02, fixed: a quote opens after '-'+letter at a word start too |
+| R71-03 | src/core/store.js clampTs (R70-02 gaps) | STATE | A new far stamp lower than an earlier one (corrupt 2099 record, NTP step back) froze at the old clamp: false "finished"; replay of >512 far stamps re-clamped evicted ones | confirmed by test R71-03, fixed: an unseen far stamp clamps to now(); seen ones keep their clamp; map cap 8192 |
+| R71-04 | src/core/redact.js cutText '://' rollback (R70-04 gap) | SEC | A URL password containing '"' escaped the rollback, showing its head | confirmed by test R71-04, fixed: '"' excluded only from the host part; ':port' followed by / " ? # , is not userinfo |
+| R71-05 | src/core/watcher.js | RES | birthtime in inode identity on filesystems without statx | rejected: not reproducible here (birthtime stable), speculative |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -528,3 +533,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 68 | 5 | 7 | 4 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); adversarial clip (2, rare triggers), drawer (2 as one row), amp (1 + 2 rejected); NOT low-yield (4 confirmed) |
 | 69 | 4 | 8 | 6 | 2 | 0 | 3 reviewers (2 opus, 1 sonnet); regression of R68 (2 regressions + 1 gap), store (2), list view (1 + rejects); NOT low-yield (6 confirmed) |
 | 70 | 5 | 7 | 4 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R69 (1 regression + 2 gaps), notifier (1), qwen/droid/cline (0, 2 rejected); NOT low-yield (4 confirmed) |
+| 71 | 3 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R70 (1 regression + 2 gaps), projects (1), watcher (0); NOT low-yield (4 confirmed) |

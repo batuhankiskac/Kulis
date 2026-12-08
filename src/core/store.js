@@ -469,16 +469,14 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
   /** A session the page shows at top level: no parent, or a parent that was never ingested (deleted, too old). */
   const rootLike = (s) => s.parentId === null || !sessions.has(s.parentId);
   /** An event time as applyOne stores it (far-future stamps clamped to now). */
-  // A stamp newer than any far-future stamp seen for the session is new activity (a live run on a clock that is
-  // ahead): now(). One not newer is a replay: the clamp value it got before, so re-reading changes nothing.
+  // A far-future stamp seen before for the session (a replay: restart, re-read) gets the clamp value it got then,
+  // so re-reading changes nothing; an unseen one is new activity (a live run on a clock that is ahead): now().
   const clampTs = (t, sid) => {
     if (!(t > now() + MAX_SKEW_MS)) return t;
     const m = meta.get(sid);
-    const seen = m?.futureSeen?.get(t);
-    if (seen !== undefined) return seen;
-    return m?.futureTs !== undefined && t <= m.futureRaw ? m.futureTs : now();
+    return m?.futureSeen?.get(t) ?? now();
   };
-  const FUTURE_SEEN_MAX = 512;
+  const FUTURE_SEEN_MAX = 8192;
 
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
@@ -739,7 +737,6 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     const s = ensure(ev);
     const m = meta.get(s.id);
     if (far) {
-      if (!(rawTs <= m.futureRaw)) (m.futureRaw = rawTs), (m.futureTs = ts);
       const fs = (m.futureSeen ??= new Map());
       if (!fs.has(rawTs)) { fs.set(rawTs, ts); if (fs.size > FUTURE_SEEN_MAX) fs.delete(fs.keys().next().value); }
     }
