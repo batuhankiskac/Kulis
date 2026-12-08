@@ -402,6 +402,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R63-04 | src/adapters/safe.js clip, src/core/store.js 200-char cuts | SEC | Text was clipped before redaction, so a cut-off key (26 of 40 chars) no longer matched any pattern, and collapsed whitespace hid YAML `password:` lines from the config-line rule | confirmed by test R63-04, fixed: clip scrubs secrets first (scrubSecretText), every cut drops a split long token (cutText) |
 | R63-05 | src/core/redact.js ASSIGN / HEADER_BEFORE | SEC | Escaped-JSON secrets (`{\"password\":\"x\"}`, `\"Authorization\":\"Bearer ..\"`) were not redacted | confirmed by test R63-04, fixed: names and literals accept the \" form |
 | R63-06 | src/core/redact.js scrubBase64 | SEC | Slack webhook URLs passed (segments too short); bare AWS secret with '/' also passes | confirmed, webhook fixed by a dedicated pattern (test R63-05); bare '/'-split AWS secret left as the documented trade-off |
+| R64-01 | src/core/limits.js codex window, web/lib/limits.js planningRows / windowSourceText | BND | Codex 99.96% rounded to a full 100 (Claude was capped, R25-02); a full window read "Full in 0s at this pace"; window age was frozen at payload build time | confirmed by test R64-01, fixed: 99.9 cap, "Full. Waiting for the reset", age anchored to generatedAt |
+| R64-02 | web/lib/score.js scoreTicks | PERF | Loop spins on non-finite/huge tStart or offset | rejected: inputs the app cannot produce (Date.now, fixed windows, getTimezoneOffset) |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |

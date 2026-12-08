@@ -1126,3 +1126,17 @@ test('R63-05: a Slack webhook URL is redacted', async () => {
   assert.ok(!out.includes('B00000000'), out);
   assert.ok(out.includes('https://hooks.slack.com/services/[redacted]'), out);
 });
+
+test('R64-01: limits: Codex 99.96% is not full, a full window says so, and an old payload keeps ageing', async () => {
+  const { planWindow } = await import('../src/core/planning.js');
+  const { planningText, windowSourceText } = await import('../web/lib/limits.js');
+  const { createLimits } = await import('../src/core/limits.js');
+  const now = Date.UTC(2026, 5, 1, 12);
+  const text = planningText(planWindow({ usedPct: 100, resetsAt: now + 3600e3 }, { samples: [], now }), now);
+  assert.ok(!/Full in 0s/.test(text) && /Full\. Waiting for the reset/.test(text), text);
+  assert.match(windowSourceText({ source: 'live', ageMs: 120000 }, now + 600000, now), /12m ago/);
+  const L = createLimits({ now: () => now, config: { providers: { codex: { usage: [{ harness: 'codex' }] } }, rates: [] } });
+  L.observe({ ts: now - 1000, limits: { provider: 'codex', primary: { usedPct: 99.96, windowMinutes: 300, resetsAt: now + 3600e3 } } });
+  const w = L.compute(now).providers.find((p) => p.windows?.length)?.windows[0];
+  assert.ok(w && w.usedPct < 100, JSON.stringify(w));
+});

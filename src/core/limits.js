@@ -707,7 +707,8 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
           if (at - b.ts <= 30 * MIN && (fullAt === null || fullAt > at)) projection = { pctPerHour: r2(pctPerHour), fullAt };
         }
       }
-      const win = { id, label: windowLabel(w.windowMinutes), usedPct: r1(usedPct), estimated, resetsAt: reset, windowMs: W, projection, localUsd: r4(usd('codex', reset !== null ? reset - W : at - W, at)) };
+      // 99.96 must not round to a "full" 100 (as for Claude, R25-02).
+      const win = { id, label: windowLabel(w.windowMinutes), usedPct: usedPct < 100 ? Math.min(99.9, r1(usedPct)) : r1(usedPct), estimated, resetsAt: reset, windowMs: W, projection, localUsd: r4(usd('codex', reset !== null ? reset - W : at - W, at)) };
       const ageMs = Math.max(0, at - r.ts);
       win.source = sourceOf(estimated, r.origin === 'live', ageMs, estimated);
       win.ageMs = ageMs;

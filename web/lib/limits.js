@@ -99,11 +99,13 @@ export function mostUrgent(limits, now = Date.now()) {
 const SOURCE_WORD = { live: 'Live', cached: 'Cached', estimated: 'Estimated' };
 
 /** Where a window's percentage came from, with its age: 'Live · 2m ago', 'Cached · 3h ago', 'Estimated'. '' when unknown. */
-export function windowSourceText(w, now = Date.now()) {
+export function windowSourceText(w, now = Date.now(), generatedAt = null) {
   const word = SOURCE_WORD[w?.source];
   if (!word) return '';
   if (!ok(w?.ageMs) || w.ageMs < 0) return word;
-  return `${word} · ${fmtAgo(now - w.ageMs, now)}`;
+  // ageMs is relative to when the server built the payload: anchor it there, so an old payload keeps ageing.
+  const readAt = (ok(generatedAt) ? generatedAt : now) - w.ageMs;
+  return `${word} · ${fmtAgo(Math.min(readAt, now), now)}`;
 }
 
 /** Plan fragments for the planning panel: [{key, label, text}] in display order; empty when there is nothing to say. */
@@ -111,7 +113,9 @@ export function planningRows(planning, now = Date.now()) {
   if (!planning || typeof planning !== 'object') return [];
   const rows = [];
   if (ok(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${roundPct(clampPct(planning.remainingPct))}% left` });
-  if (ok(planning.projectedFullAt)) {
+  if (ok(planning.remainingPct) && planning.remainingPct <= 0) {
+    rows.push({ key: 'pace', label: 'Pace', text: 'Full. Waiting for the reset' }); // not "Full in 0s at this pace"
+  } else if (ok(planning.projectedFullAt)) {
     const toFull = fmtDuration(Math.max(0, planning.projectedFullAt - now));
     const text = planning.exhaustsBeforeReset === true ? `Full in ${toFull} at this pace, before the reset`
       : planning.exhaustsBeforeReset === false ? `Full in ${toFull} at this pace, after the reset (safe)` : `Full in ${toFull} at this pace`;
