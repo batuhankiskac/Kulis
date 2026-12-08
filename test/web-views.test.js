@@ -147,3 +147,42 @@ test('sessions view: cache savings are always labelled API-equiv., even when the
   assert.match(cacheSavedLabel({ basis: 'notional', savedUsd: 1 }), /API-equiv/);
   assert.doesNotMatch(cacheSavedLabel({ basis: 'billed', savedUsd: 1 }), /billed/i);
 });
+
+test('R68-01: a drawer refresh keeps keyboard focus, and a missing detail endpoint shows "—" files, not "…" forever', async () => {
+  const { summaryModel } = await import('../web/lib/drawer.js');
+  const s0 = { id: 's1', harness: 'claude', status: 'done', startedAt: NOW - 60_000, lastActivityAt: NOW, tokens: {}, cost: {}, activity: [] };
+  const filesStat = (d) => summaryModel(s0, d, () => null, NOW).stats.find((x) => /file/.test(x.label)).value;
+  assert.equal(filesStat(false), '—');
+  assert.equal(filesStat(null), '…');
+
+  const doc = { activeElement: null };
+  const mk = (tag) => {
+    const n = { tagName: String(tag).toUpperCase(), childNodes: [], parentNode: null, listeners: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: { setProperty() {}, removeProperty() {} }, dataset: {}, attrs: {},
+      append(...c) { for (const x of c) { if (x == null) continue; const k = typeof x === 'object' ? x : { t: String(x), childNodes: [], get textContent() { return this.t; } }; k.parentNode = this; this.childNodes.push(k); } },
+      replaceChildren(...c) { this.childNodes = []; this.append(...c); },
+      get textContent() { return this._text ?? this.childNodes.map((c) => c.textContent ?? c.t ?? '').join(''); }, set textContent(v) { this._text = String(v); this.childNodes = []; },
+      contains(o) { for (let p = o; p; p = p.parentNode) if (p === this) return true; return false; },
+      querySelectorAll(t) { const out = []; const walk = (x) => { for (const c of x.childNodes || []) { if (c.tagName && c.tagName.toLowerCase() === t) out.push(c); walk(c); } }; walk(this); return out; },
+      addEventListener(t, f) { (this.listeners[t] ??= []).push(f); }, removeEventListener() {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; },
+      focus() { doc.activeElement = this; }, remove() {} };
+    return new Proxy(n, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' ? () => null : undefined), set: (t, k, v) => ((t[k] = v), true) });
+  };
+  const saved = ['document', 'fetch', 'setTimeout', 'clearTimeout'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  Object.assign(doc, { hidden: false, createElement: mk, createElementNS: (_, t) => mk(t), createTextNode: (t) => ({ t: String(t), childNodes: [], get textContent() { return this.t; } }), createDocumentFragment: () => mk('#frag'), addEventListener() {} });
+  globalThis.document = doc;
+  globalThis.fetch = () => new Promise(() => {});
+  globalThis.setTimeout = () => 1; globalThis.clearTimeout = () => {};
+  try {
+    const { createDrawer } = await import('../web/views/sessions.js');
+    const root = mk('aside');
+    const drawer = createDrawer(root, { getSession: (id) => (id === 's1' ? s0 : null), select() {} });
+    drawer.open('s1');
+    const close = root.querySelectorAll('button').find((b) => b.textContent === 'Close');
+    close.focus();
+    drawer.update?.();
+    const now = root.querySelectorAll('button').find((b) => b.textContent === 'Close');
+    assert.ok(now && doc.activeElement === now, 'focus moved to the rebuilt Close button');
+  } finally {
+    for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+  }
+});

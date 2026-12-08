@@ -259,7 +259,29 @@ export function createDrawer(root, { getSession, select }) {
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 
+  // Every refresh rebuilds the drawer: keep keyboard focus on the same control (same tag, text and position).
+  function focusKey() {
+    try {
+      const ae = document.activeElement;
+      if (!ae || ae === root || !root.contains(ae)) return null;
+      const same = [...root.querySelectorAll(ae.tagName.toLowerCase())].filter((e) => e.textContent === ae.textContent);
+      return { tag: ae.tagName.toLowerCase(), text: ae.textContent, i: same.indexOf(ae) };
+    } catch { return null; }
+  }
+  function restoreFocus(k) {
+    if (!k) return;
+    try {
+      const same = [...root.querySelectorAll(k.tag)].filter((e) => e.textContent === k.text);
+      const t = same[Math.min(Math.max(0, k.i), same.length - 1)];
+      if (t && typeof t.focus === 'function') t.focus();
+    } catch { /* focus is a courtesy */ }
+  }
   function render() {
+    const k = focusKey();
+    renderNow();
+    restoreFocus(k);
+  }
+  function renderNow() {
     const s = openId ? getSession(openId) : null;
     if (!s) { if (openId) close(); return; }
     const now = Date.now();
@@ -269,7 +291,8 @@ export function createDrawer(root, { getSession, select }) {
     const head = el('div', 'row'); head.append(harnessChip(s.harness), el('span', `chip-status s-${s.status}`, `● ${s.status}`), costChip(s.cost));
     root.append(head);
     const dd = detail && detailId === s.id ? detail : null;
-    for (const card of [summaryCard(s, dd, getSession, now), vaultCard(dd, close)]) if (card) root.append(card);
+    // false = the detail endpoint is missing: the files stat reads '—' instead of waiting forever.
+    for (const card of [summaryCard(s, dd ?? (missing ? false : null), getSession, now), vaultCard(dd, close)]) if (card) root.append(card);
     const ak = attentionKind(s);
     if (ak) root.append(el('div', `attn-banner attn-${ak}`, attentionSentence(s, now)));
     for (const b of badgesOf(s, now)) root.append(el('div', `attn-banner banner-${b.kind}`, `${b.text}. ${b.title}`));

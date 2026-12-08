@@ -150,7 +150,7 @@ export function summaryModel(s, detail, getSession, now) {
   const stats = [
     { value: dur, label: live ? 'running so far' : 'run time' },
     { value: allCost === null ? 'unpriced' : fmtUsd(allCost) + (partialCost ? '+' : ''), label: (live ? 'spent so far' : 'spent') + (subs ? ' incl. subagents' : '') + ' (API-equiv.)' },
-    { value: nFiles === null ? '…' : String(nFiles), label: nFiles === 1 ? 'file edited' : 'files edited' },
+    { value: nFiles === null ? (detail === false ? '—' : '…') : String(nFiles), label: nFiles === 1 ? 'file edited' : 'files edited' },
     { value: String(subs) + (subsMore ? '+' : ''), label: subs === 1 && !subsMore ? 'subagent' : 'subagents' },
   ];
   return {

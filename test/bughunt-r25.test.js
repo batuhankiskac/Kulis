@@ -1290,3 +1290,15 @@ test('R67-05: a shrunk whitespace run keeps the config line rule, and a head-spl
   const out = r.str(clip('clone https://bob:' + 'q'.repeat(6000) + '@git.example.com/x', 160));
   assert.ok(!out.includes('qqqq'), out);
 });
+
+test('R68-02: amp usage without timestamps keeps its first-seen time across rewrites', async () => {
+  const amp = (await import('../src/adapters/amp.js')).default;
+  const ref = { adapterId: 'amp', kind: 'json', sessionHint: 'T-1', path: '/x/T-1.json' };
+  const obj = { messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }, { role: 'assistant', messageId: 1, usage: { inputTokens: 10, outputTokens: 2 }, content: [] }] };
+  const fileState = {};
+  const ts = (mtimeMs) => amp.parse(ref, [{ obj }], { stat: { mtimeMs }, fileState }).filter((e) => e.type === 'usage').map((e) => e.ts);
+  const a = ts(1.7e12);
+  const b = ts(1.7e12 + 3 * 86400e3);
+  assert.ok(a.length === 1, JSON.stringify(a));
+  assert.deepEqual(b, a);
+});

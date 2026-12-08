@@ -426,6 +426,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R67-04 | src/adapters/vibe.js meta.json usage | BND | The usage guard tested raw counts, so "abc"/-5 emitted an all-zero phantom usage record; cached tokens above the prompt inflated cacheRead | confirmed by test R67-04, fixed: counts cleaned before the guard, cached capped at the prompt |
 | R67-05 | src/adapters/safe.js shrinkRuns | SEC | Leftover of R66-05: a shrunk run became '\n' + 511 spaces, so the next line's text sat beyond the 64-char line look-back and `password: hunterxyz` on its own line was shown | confirmed by test R67-05, fixed: the run's own last 512 chars are kept, plus one line break if the dropped part had one |
 | R67-06 | src/core/redact.js cutText | SEC | A head-split token that also crossed the visible cut was judged on its prefix (URL password of 6000 chars: 153 chars shown) | confirmed by test R67-05, fixed: a split token running from the cut to the end of t is dropped whole |
+| R68-01 | web/views/sessions.js drawer render / web/lib/drawer.js summary | STATE | Every refresh rebuilt the drawer and dropped keyboard focus to body; with the detail endpoint missing the files stat read "…" forever | confirmed by test R68-01 (web-views), fixed: focus restored to the same control after a rebuild; '—' when the endpoint is missing |
+| R68-02 | src/adapters/amp.js thread time | STATE | With no thread/message time, usage took the file mtime, so each rewrite re-dated old usage (day/hour/project attribution drift) | confirmed by test R68-02, fixed: first-seen mtime kept in fileState |
+| R68-03 | src/adapters/amp.js messageId | STATE | Object messageId or index fallback colliding with a real id collapses message keys | rejected: corrupt data / theoretical |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
