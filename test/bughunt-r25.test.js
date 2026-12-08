@@ -2212,3 +2212,16 @@ test('R92-03 a Windows file:///C:/ URI maps to a drive path', async () => {
   assert.equal(uriToPath('file:///C:/Users/me/proj'), 'C:/Users/me/proj');
   assert.equal(uriToPath('file:///home/a%20b/p'), '/home/a b/p');
 });
+
+test('R92-02 a ts-less Cline record keeps its first-seen time when the file is rewritten', async () => {
+  const { parseTask } = await import('../src/adapters/cline.js');
+  const ref = { sessionHint: 'abc12345', path: '/x/abc12345/abc12345.messages.json', kind: 'json' };
+  const rec = [{ obj: { messages: [{ role: 'assistant', id: 'm1', metrics: { inputTokens: 5, outputTokens: 5 } }] } }];
+  const fileState = {};
+  const a = parseTask('cline', ref, rec, { stat: { mtimeMs: 1.7e12 }, fileState });
+  const b = parseTask('cline', ref, rec, { stat: { mtimeMs: 1.7e12 + 5 * 86400000 }, fileState });
+  const ua = a.find((e) => e.type === 'usage');
+  const ub = b.find((e) => e.type === 'usage');
+  assert.equal(ua.key, ub.key);
+  assert.equal(ub.ts, 1.7e12);
+});
