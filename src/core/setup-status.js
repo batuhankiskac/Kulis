@@ -64,8 +64,9 @@ function skillsRow(home, fs) {
     const v = pluginVersion(JSON.parse(text));
     if (v === null) return row('skills', label, 'missing', 'not installed', hint);
     return row('skills', label, 'ok', v === 'unknown' ? 'installed' : `installed, version ${v}`);
-  } catch {
-    return row('skills', label, 'missing', 'not installed', hint);
+  } catch (e) {
+    // Only a missing file means "not installed": a corrupt or unreadable list must not send the user to reinstall.
+    return row('skills', label, 'missing', e && e.code === 'ENOENT' ? 'not installed' : 'plugin list unreadable', hint);
   }
 }
 

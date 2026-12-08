@@ -1160,3 +1160,16 @@ test('R64-03: clip keeps CJK text and long paths, never leaks or drops text past
   for (let i = 0; i < 200; i++) clip(big, 160);
   assert.ok((performance.now() - t0) / 200 < 0.5, 'clip stays cheap on long text');
 });
+
+test('R65-01: a corrupt plugin list is reported as unreadable, not as "not installed"', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { readSetup } = await import('../src/core/setup-status.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r65-'));
+  try {
+    const skills = async () => { const r = await readSetup({ home }); return (r.rows ?? r).find?.((x) => x.id === 'skills') ?? JSON.stringify(r); };
+    assert.equal((await skills()).detail, 'not installed');
+    fs.mkdirSync(path.join(home, '.claude', 'plugins'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), '{"plugins":{"my-skills@m":[{"vers');
+    assert.equal((await skills()).detail, 'plugin list unreadable');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

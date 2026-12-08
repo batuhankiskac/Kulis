@@ -408,6 +408,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R64-04 | src/adapters/safe.js clip window | SEC | Regression of R63-04: a whitespace-heavy head left the 16 KB window short, so a token split by the window showed unredacted and without "…"; a prompt after 16 K newlines clipped to "" and was dropped | confirmed by test R64-03, fixed: long whitespace runs shrink first, the window (n*4+512) ends at whitespace and always ends in "…" |
 | R64-05 | src/adapters/safe.js clip | PERF | Regression of R63-04: every clip scrubbed up to 16 KB (1-4 ms per call on backfill) | confirmed (timed in test R64-03), fixed by the small window |
 | R64-06 | src/core/redact.js escaped-literal branch | SEC | `\\\"` (a quote inside an escaped-JSON value) ended the scrub early and showed the tail | confirmed by test R64-03, fixed: two escape levels decoded |
+| R65-01 | src/core/setup-status.js skillsRow | ERR | A truncated/corrupt or unreadable installed_plugins.json reported "not installed" and told the user to reinstall | confirmed by test R65-01, fixed: only ENOENT means not installed |
+| R65-02 | src/core/net.js fetchJson timeout | RES | timeoutMs over 2^31-1 fires after 1 ms | rejected: the only caller passes a fixed constant |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
