@@ -82,9 +82,14 @@ export function createContextTable(table = { entries: [], warnings: [] }) {
     lookup(model, provider) {
       if (typeof model !== 'string' || !model) return null;
       const p = norm(provider);
-      for (const e of entries) {
-        if (e._providers && p && !e._providers.includes(p)) continue;
-        if (e._re.test(model)) return e.window;
+      // A vendor-routed id (`anthropic/claude-opus-4-8`, `us.anthropic.claude-sonnet-4-5-...-v1:0`,
+      // `vertex_ai/claude-3-5-sonnet@20240620`) is the bare model behind a prefix; pricing matches it, so must we (R94-01).
+      const bare = model.slice(model.lastIndexOf('/') + 1).replace(/^(?:[a-z]{2,6}\.)?anthropic\./i, '').replace(/@[^@]*$/, '');
+      for (const id of bare && bare !== model ? [model, bare] : [model]) {
+        for (const e of entries) {
+          if (e._providers && p && !e._providers.includes(p)) continue;
+          if (e._re.test(id)) return e.window;
+        }
       }
       return null;
     },

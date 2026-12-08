@@ -2320,3 +2320,13 @@ test('R93-06 unclosed quotes, continued flow lists and quote runs in a flow list
   pf('---\ntags: [a' + "'".repeat(M) + ']\n---\nb');
   assert.ok(performance.now() - t0 < 3000, `${Math.round(performance.now() - t0)} ms`); // quadratic: minutes
 });
+
+// ---- R94 ----
+test('R94-01 vendor-prefixed Claude ids get the same context window as the bare id', async () => {
+  const { loadContext, createContextTable } = await import('../src/core/context.js');
+  const t = createContextTable(loadContext({ bundledPath: new URL('../pricing/context.json', import.meta.url).pathname }));
+  const bare = t.lookup('claude-opus-4-8');
+  assert.ok(bare > 0);
+  for (const m of ['anthropic/claude-opus-4-8', 'us.anthropic.claude-opus-4-8-v1:0', 'vertex_ai/claude-opus-4-8@20260101']) assert.equal(t.lookup(m), bare, m);
+  assert.equal(t.lookup('openrouter/unknown-model'), null);
+});
