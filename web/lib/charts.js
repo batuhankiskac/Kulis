@@ -43,8 +43,8 @@ export function costChip(cost, { both = false } = {}) {
     return e;
   }
   if (c.basis === 'notional') {
-    const e = el('span', 'chip chip-notional', `API-equiv. ${fmtUsd(c.apiEquivalentUsd)}`);
-    e.title = 'Notional: this provider is free or flat-rate. This is what the same tokens would cost at API prices.';
+    const e = el('span', 'chip chip-notional', `API-equiv. ${fmtUsd(c.apiEquivalentUsd)}${c.partial ? '+' : ''}`);
+    e.title = 'Notional: this provider is free or flat-rate. This is what the same tokens would cost at API prices.' + (c.partial ? ' Some calls are unpriced, so this is a lower bound.' : '');
     return e;
   }
   if (c.basis === 'unpriced') {

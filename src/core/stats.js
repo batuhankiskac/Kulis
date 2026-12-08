@@ -669,6 +669,8 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
         tokens,
         // null = no call of the row was priced (UI shows the 'unpriced' chip); a mix sums the priced part only.
         apiEquivalentUsd: a.apiPricedCalls > 0 ? r9(a.api) : null,
+        // Some calls priced, some not: the sum is a lower bound.
+        partial: a.apiPricedCalls > 0 && a.apiPricedCalls < a.calls,
         billedUsd: r9(a.billed),
         lastErrorAt: a.lastErrorTs || null,
       });

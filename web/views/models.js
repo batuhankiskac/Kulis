@@ -18,8 +18,9 @@ const tokTotal = (t) => (t && typeof t === 'object' ? ['in', 'out', 'cacheRead',
 
 /** Cost chip kind from a comparison row: billed money wins, then notional API-equivalent, else unpriced (never $0). */
 export function rowCost(r) {
-  if (num(r.billedUsd) > 0) return { basis: 'billed', billedUsd: r.billedUsd };
-  if (num(r.apiEquivalentUsd) !== null) return { basis: 'notional', apiEquivalentUsd: r.apiEquivalentUsd };
+  const partial = r.partial === true;
+  if (num(r.billedUsd) > 0) return { basis: 'billed', billedUsd: r.billedUsd, partial };
+  if (num(r.apiEquivalentUsd) !== null) return { basis: 'notional', apiEquivalentUsd: r.apiEquivalentUsd, partial };
   return { basis: 'unpriced' };
 }
 
@@ -120,7 +121,10 @@ export function createModelsView(root, { fetchJson, fetchStatus = null }) {
     let d = null;
     try { d = await fetchJson(`/api/models?window=${encodeURIComponent(w)}`); } catch { /* keep the previous table */ }
     // Best-effort and independent: the endpoint may be absent (older server) or have nothing cached yet.
-    if (fetchStatus) { try { const st = await fetchStatus(); if (st && typeof st === 'object') status = st; } catch { /* no chip */ } }
+    // It never holds the table back: a stalled status request would otherwise leave "Loading…" up for good.
+    if (fetchStatus) {
+      Promise.resolve().then(fetchStatus).then((st) => { if (st && typeof st === 'object') { status = st; if (data) draw(); } }, () => { /* no chip */ });
+    }
     inflight = false;
     if (my === gen && w === win && d && Array.isArray(d.rows)) { data = d; failed = false; draw(); }
     else if (w !== win) refetch(true);
