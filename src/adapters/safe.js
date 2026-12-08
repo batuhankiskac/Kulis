@@ -580,6 +580,24 @@ export function isBusyError(e) {
   return /database (table )?is (locked|busy)|SQLITE_(BUSY|LOCKED)/i.test(String(e.message || e.code || ''));
 }
 
+const isWs = (s, i) => {
+  const c = s.charCodeAt(i);
+  return c <= 32 ? c === 32 || (c >= 9 && c <= 13) : c > 127 && /\s/.test(s[i]);
+};
+
+/** Raw index where the whitespace-collapsed text reaches `target` chars (one linear pass, no copies). */
+function headEnd(s, target) {
+  let len = 0;
+  let inWs = true;
+  for (let i = 0; i < s.length; i++) {
+    if (isWs(s, i)) { if (!inWs) { len++; inWs = true; } } else { len++; inWs = false; }
+    if (len >= target) return i + 1;
+  }
+  return s.length;
+}
+
+const TOKEN_REACH = 4096; // how far the head may grow to end at whitespace instead of inside a token
+
 /**
  * Collapse whitespace and truncate to at most n chars (with an ellipsis). Secrets are scrubbed first, while the
  * text still has its line structure and whole tokens: the output redactor only sees the clipped text, where a
@@ -587,19 +605,24 @@ export function isBusyError(e) {
  */
 export function clip(s, n = 160) {
   if (s === null || s === undefined) return '';
-  // Long whitespace runs shrink first (keeping a line break), so the scanned head is real text.
-  let raw = (typeof s === 'string' ? s : String(s)).replace(/\s{32,}/g, '\n').trimStart();
-  // Only the head can be shown: scan a window a few times the shown length, ending at whitespace so no token
-  // (a secret) is split by the window itself; the cut then always ends in an ellipsis.
-  const scan = n * 4 + 512;
-  let more = false;
-  if (raw.length > scan) {
-    const ws = raw.slice(0, scan).search(/\s\S*$/);
-    raw = raw.slice(0, ws > 0 ? ws : scan);
-    more = true;
+  const raw = typeof s === 'string' ? s : String(s);
+  // Only the head can be shown: scrub a head a few times the shown length, measured in collapsed chars and ended at
+  // whitespace (so the head itself splits no token), with its line structure intact for the secret rules.
+  let end = headEnd(raw, n * 4 + 512);
+  let split = false;
+  if (end < raw.length) {
+    let j = end;
+    while (j < raw.length && j < end + TOKEN_REACH && !isWs(raw, j)) j++;
+    split = j < raw.length && !isWs(raw, j);
+    end = j;
   }
-  const t = scrubSecretText(raw).replace(/\s+/g, ' ').trim();
-  return more && t.length < n ? `${t}…` : cutText(t, n); // the window ended at whitespace: no token is split
+  let k = end;
+  while (k < raw.length && isWs(raw, k)) k++;
+  const more = k < raw.length; // only trailing whitespace dropped is not "more"
+  // Very long whitespace runs keep only their last 128 chars: still a gap for `name:   value` alignment, cheap to scan.
+  const head = raw.slice(0, end).replace(/\s{256,}/g, (m) => m.slice(-128));
+  const t = scrubSecretText(head).replace(/\s+/g, ' ').trim();
+  return cutText(t, n, { more, split });
 }
 
 /**

@@ -1186,3 +1186,25 @@ test('R65-03: gpt-5-codex, gpt-5-codex-mini and the chat-latest ids are priced',
   assert.equal(m('gpt-5-codex-mini'), 0.25);
   assert.equal(m('gpt-5.1-codex-mini'), 0.25);
 });
+
+test('R65-06: clip keeps name/value alignment for the secret rules, never shows a window-split token, and always marks a cut', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const { createRedactor } = await import('../src/core/redact.js');
+  const r = createRedactor({});
+  for (const s of ['db_password:' + ' '.repeat(34) + 'fakePw9x7Q', '--password' + ' '.repeat(40) + 'fakePw9x7Q', 'API_KEY =' + ' '.repeat(40) + 'fakePw9x7Q']) {
+    assert.ok(!clip(s, 160).includes('fakePw9x7Q'), clip(s, 160));
+  }
+  // An all-letter value is only scrubbed on a YAML-shaped line (camelCase ones are kept by design): the line must survive.
+  const yaml = 'x'.repeat(120) + ' pw: x\npassword:' + ' '.repeat(36) + 'fakesecretpasswordvaluelongertail';
+  assert.ok(!/fakesecret/.test(r.str(clip(yaml, 160))), r.str(clip(yaml, 160)));
+  const secret = 'FAKEq9Zr7Lm2Xc8Vb4Nn6Tt1Yy3Uu5Ii0Oo2Pp4Q';
+  const json = '{"data":"' + 'QUJD'.repeat(279) + '","key":"' + secret + '","x":"' + 'y'.repeat(4000) + '"}';
+  assert.ok(!r.str(clip(json, 160)).includes('FAKEq9Zr7Lm2'), r.str(clip(json, 160)));
+  const exact = 'x'.repeat(125) + ' ' + 'Ab1'.repeat(300) + ' ' + ('wwwww' + ' '.repeat(31)).repeat(40) + 'end';
+  assert.ok(clip(exact, 160).endsWith('…'), clip(exact, 160));
+  assert.equal(clip('short text   ', 160), 'short text');
+  const t0 = performance.now();
+  const huge = 'word '.repeat(4e6);
+  clip(huge, 160);
+  assert.ok(performance.now() - t0 < 50, 'clip does not scan a 20 MB string');
+});

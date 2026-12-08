@@ -413,6 +413,7 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R65-03 | pricing/pricing.json gpt-5 family | CONTRACT | gpt-5-codex (Codex CLI's own model), gpt-5-codex-mini and the gpt-5/5.1 chat-latest ids matched no entry, so Codex usage showed unpriced | confirmed by test R65-03, fixed: gpt-5 rule takes -codex / -chat-latest, codex-mini priced as gpt-5-mini; demo's deliberately unpriced session now uses an unlisted id |
 | R65-04 | pricing/pricing.json claude-3-haiku / claude-3-sonnet | CONTRACT | The two oldest Claude 3 ids match no entry (unpriced, not mispriced) | deferred: legacy models, unpriced is the honest fallback |
 | R65-05 | src/core/pricing.js long-context tiers | CONTRACT | >200k prompt surcharges (Gemini 3.1 pro, grok-4.x, 1M context) not applied | rejected: documented lowest-tier-only table |
+| R65-06 | src/adapters/safe.js clip / src/core/redact.js cutText | SEC | Regression of R64-04: shrinking 32+ whitespace runs to '\n' cut `name:   value` alignment so the secret rules missed the value; a window without whitespace was cut mid-token and shown without the token drop; an exactly-n cut had no ellipsis; the whole-string replace scanned multi-MB lines | confirmed by test R65-06, fixed: clip redesigned (head measured in collapsed chars by one linear pass, ended at whitespace or flagged split, runs over 256 keep 128 chars, cutText({more, split}) always marks a cut and drops a split token) |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -490,3 +491,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 62 | 7 | 8 | 8 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R61 regression (3: batch hang, batch memory, vault quotes/keys), registry (3), brain/sessions/graph (1); NOT low-yield |
 | 63 | 6 | 7 | 7 | 0 | 2 | 3 reviewers (2 opus, 1 sonnet); R62 regression (2), redact/share (4 incl. partial-secret leak; share NONE), insights/extras (1: replay OOM via one local request); NOT low-yield |
 | 64 | 6 | 8 | 7 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R63 regression (4: clip/cutText), limits (3 grouped as R64-01), score (1 rejected, unreachable); NOT low-yield |
+| 65 | 6 | 8 | 5 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R64 regression (3 + perf, clip redesign), net/setup-status (1 + 1 rejected), pricing/models (1 + 1 deferred + 1 rejected); NOT low-yield |

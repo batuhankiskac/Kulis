@@ -396,17 +396,22 @@ export function scrubSecretText(s) {
   return typeof s === 'string' ? scrubBase64(scrubSecrets(s)) : s;
 }
 
+const TOKEN_CHAR = /[A-Za-z0-9+/_=-]/;
+
 /**
- * Cuts `t` to at most n chars with an ellipsis. A long token the cut would split is dropped whole: a secret's
- * first half no longer matches any pattern, so showing it would leak most of the secret.
+ * Cuts `t` to at most n chars with an ellipsis. A token-shaped run (ASCII token characters with a letter and a
+ * digit) that the cut splits is dropped whole: a secret's first half no longer matches any pattern, so showing it
+ * would leak most of the secret. CJK text, prose and plain paths keep their head.
+ * opts.more: text was already dropped after `t` (always end in an ellipsis); opts.split: that drop split the last
+ * token of `t`.
  */
-export function cutText(t, n) {
-  if (typeof t !== 'string' || t.length <= n) return t;
-  let cut = t.slice(0, Math.max(0, n - 1));
+export function cutText(t, n, { more = false, split = false } = {}) {
+  if (typeof t !== 'string') return t;
+  if (!more && t.length <= n) return t;
+  let cut = t.length > n - 1 ? t.slice(0, Math.max(0, n - 1)) : t;
+  const continues = cut.length < t.length ? TOKEN_CHAR.test(t[cut.length]) : split;
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // do not leave half a surrogate pair
-  if (/[A-Za-z0-9+/_=-]/.test(t[cut.length] || ' ')) {
-    // Only a token-shaped run (ASCII token characters with a letter and a digit) is dropped: CJK text, prose and
-    // plain paths keep their head.
+  if (continues) {
     const m = cut.match(/[A-Za-z0-9+/_=-]{8,}$/);
     if (m && /[A-Za-z]/.test(m[0]) && /[0-9]/.test(m[0])) cut = cut.slice(0, m.index).trimEnd();
   }
