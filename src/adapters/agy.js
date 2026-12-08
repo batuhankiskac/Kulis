@@ -141,7 +141,8 @@ const sqliteSource = {
           break;
         }
         lastDone = Number(r.idx);
-        if (isResp && r.metadata instanceof Uint8Array) resp.push({ idx: Number(r.idx), md: pbFields(r.metadata) });
+        // Every response step holds a gen_metadata ordinal, even one whose metadata blob is missing (R66-01).
+        if (isResp) resp.push({ idx: Number(r.idx), md: r.metadata instanceof Uint8Array ? pbFields(r.metadata) : null });
       }
       // gen_metadata row k <-> k-th model-response step (ordinal), fetched in one range.
       const gens = resp.length ? safeSelect(db, 'gen_metadata', ['idx', 'data'], { afterRowid: cur.n - 1, limit: resp.length, adapterId: ID }) : [];
@@ -155,8 +156,8 @@ const sqliteSource = {
             if (text(kv, 1) === 'root_cascade_id') cur.parent = text(kv, 2) || null;
           }
         }
-        const u = sub(s.md, 9);
-        const ts = tsAt(s.md, 8) ?? tsAt(s.md, 1) ?? dbMtime;
+        const u = s.md ? sub(s.md, 9) : null;
+        const ts = (s.md && (tsAt(s.md, 8) ?? tsAt(s.md, 1))) ?? dbMtime;
         if (u) {
           const tokens = { in: int(u, 2), out: int(u, 3), cacheRead: int(u, 5), cacheWrite: int(u, 4) };
           events.push({ harness: ID, sessionId: cid, ts, key: `${ID}:${cid}:step:${s.idx}`, type: 'usage', ...(model ? { model, provider: 'google' } : {}), tokens });

@@ -1208,3 +1208,21 @@ test('R65-06: clip keeps name/value alignment for the secret rules, never shows 
   clip(huge, 160);
   assert.ok(performance.now() - t0 < 50, 'clip does not scan a 20 MB string');
 });
+
+test('R66-01: an agy response step without metadata still takes its gen_metadata ordinal', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const agy = (await import('../src/adapters/agy.js')).default;
+  const db = new DatabaseSync(':memory:');
+  db.exec('create table steps(idx integer primary key, step_type, status, metadata blob, step_payload blob); create table gen_metadata(idx integer primary key, data blob)');
+  const msg = (inT, outT) => Buffer.from([0x4a, 4, 0x10, inT, 0x18, outT]);
+  const gen = (m) => { const s = Buffer.from(m); const g = Buffer.concat([Buffer.from([0x9a, 1, s.length]), s]); return Buffer.concat([Buffer.from([0x0a, g.length]), g]); };
+  const ins = db.prepare('insert into steps values(?,?,?,?,?)');
+  ins.run(0, 15, 3, null, null);
+  ins.run(1, 15, 3, msg(10, 20), null);
+  const g = db.prepare('insert into gen_metadata values(?,?)');
+  g.run(0, gen('model-A')); g.run(1, gen('model-B'));
+  const r = agy.sqlite.read(db, null, { path: '/nonexistent/11111111-1111-1111-1111-111111111111.db' });
+  const u = r.events.find((e) => e.type === 'usage');
+  assert.equal(u?.model, 'model-B', JSON.stringify(r.events));
+  assert.equal(r.cursor.n, 2);
+});

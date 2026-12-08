@@ -414,6 +414,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R65-04 | pricing/pricing.json claude-3-haiku / claude-3-sonnet | CONTRACT | The two oldest Claude 3 ids match no entry (unpriced, not mispriced) | deferred: legacy models, unpriced is the honest fallback |
 | R65-05 | src/core/pricing.js long-context tiers | CONTRACT | >200k prompt surcharges (Gemini 3.1 pro, grok-4.x, 1M context) not applied | rejected: documented lowest-tier-only table |
 | R65-06 | src/adapters/safe.js clip / src/core/redact.js cutText | SEC | Regression of R64-04: shrinking 32+ whitespace runs to '\n' cut `name:   value` alignment so the secret rules missed the value; a window without whitespace was cut mid-token and shown without the token drop; an exactly-n cut had no ellipsis; the whole-string replace scanned multi-MB lines | confirmed by test R65-06, fixed: clip redesigned (head measured in collapsed chars by one linear pass, ended at whitespace or flagged split, runs over 256 keep 128 chars, cutText({more, split}) always marks a cut and drops a split token) |
+| R66-01 | src/adapters/agy.js read | STATE | A model-response step with NULL metadata was dropped from the ordinal list, so the next step took the previous step's gen_metadata model and the cursor stayed one short (permanent shift; a reproduced trigger of R9-11) | confirmed by test R66-01, fixed: every response step keeps its ordinal |
+| R66-02 | src/adapters/agy.js discover brain dirs | PERF | Up to 200 child stats per brain dir run before the age cutoff, and readdir order picks which 200 | deferred: by reading only; skipping on dir mtime would miss in-place file updates |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
