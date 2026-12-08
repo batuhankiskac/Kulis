@@ -252,6 +252,9 @@ export function createRegistry(
         a.badLines++;
       }
     }
+    // A rewritten/truncated file is re-read from offset 0: the adapter's running state (per-model totals, last ts,
+    // model) described the old content and would count it twice, so it starts fresh with the re-read.
+    if (reset) entry.fileState = { unknown: 0 };
     const unknownBefore = entry.fileState.unknown || 0;
     let events;
     try {

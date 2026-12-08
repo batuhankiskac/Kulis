@@ -614,3 +614,24 @@ test('garbage never throws from detect/discover/parse for any new adapter', () =
     }
   }
 });
+
+test('R74-02: a rewritten copilot events.jsonl starts the adapter state fresh, so the shutdown remainder is not lost', async () => {
+  const { home, done } = tmpHome();
+  try {
+    const f = path.join(home, '.copilot/session-state/sess-r74/events.jsonl');
+    const live = [
+      { id: 'a', type: 'session.start', timestamp: iso(), data: { selectedModel: 'gpt-5' } },
+      { id: 'b', type: 'assistant.message', timestamp: iso(1000), data: { messageId: 'm1', outputTokens: 100 } },
+      { id: 'c', type: 'assistant.message', timestamp: iso(2000), data: { messageId: 'm2', outputTokens: 100 } },
+    ];
+    put(f, jl(live));
+    const { reg, events } = await run(['copilot'], home);
+    const all = [...events];
+    // rewritten in place (smaller first, so the tailer sees a truncation), then the shutdown appended
+    put(f, jl(live.slice(0, 1)));
+    all.push(...(await reg.scan()));
+    put(f, jl([...live, { id: 'z', type: 'session.shutdown', timestamp: iso(3000), data: { modelMetrics: { 'gpt-5': { usage: { inputTokens: 5, outputTokens: 300 } } } } }]));
+    all.push(...(await reg.scan()));
+    assert.equal(sum(all, 'out'), 300);
+  } finally { done(); }
+});
