@@ -66,9 +66,9 @@ export function createHealthView(root) {
       body.append(top);
       if (health.history?.state === 'unusable') {
         const hc = el('div', 'card');
-        hc.append(el('h3', '', 'History file could not be read'));
+        hc.append(el('h3', '', health.history.savingFailed ? 'History file could not be saved' : 'History file could not be read'));
         const h = health.history;
-        hc.append(el('div', 'note', `Reason: ${h.reason ?? 'unknown'}. ${h.savingDisabled ? 'Saving history is disabled for this run.' : h.movedTo ? `The old file was kept as ${h.movedTo} next to the new one.` : 'The old file is kept aside before the first save, never overwritten.'}`));
+        hc.append(el('div', 'note', `Reason: ${h.reason ?? 'unknown'}. ${h.savingFailed ? 'Days older than the rescan window are not being kept; check the state folder is writable and has space.' : h.savingDisabled ? 'Saving history is disabled for this run.' : h.movedTo ? `The old file was kept as ${h.movedTo} next to the new one.` : 'The old file is kept aside before the first save, never overwritten.'}`));
         body.append(hc);
       }
 

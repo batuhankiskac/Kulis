@@ -691,25 +691,29 @@ test('R56-03: a FIFO at the credentials path is refused instead of blocking fore
   } finally { fsm.rmSync(h, { recursive: true, force: true }); }
 });
 
-test('R56-04: when the rename-replace cannot work the credentials file is rewritten in place', async () => {
+test('R56-04/R57-01: a stale temp is retried atomically; the in-place writer is all-or-nothing; canWrite gates refresh', async () => {
   const fsm = await import('node:fs');
   const { join: j } = await import('node:path');
   const { tmpdir: td } = await import('node:os');
-  const { writeClaudeCredentials, createClaudeCredentialStore } = await import('../src/core/credentials.js');
+  const { writeClaudeCredentials, createClaudeCredentialStore, _writeInPlaceForTest } = await import('../src/core/credentials.js');
   const h = fsm.mkdtempSync(j(td(), 'kulis-r56w-'));
   try {
     fsm.mkdirSync(j(h, '.claude'));
     const file = j(h, '.claude', '.credentials.json');
     fsm.writeFileSync(file, JSON.stringify({ claudeAiOauth: { refreshToken: 'old' } }), { mode: 0o600 });
-    fsm.mkdirSync(j(h, '.claude', `.credentials.json.kulis-${process.pid}.tmp`)); // the temp sibling cannot be created
-    const ok = await writeClaudeCredentials('file', { claudeAiOauth: { refreshToken: 'new' } }, { home: h });
-    assert.equal(ok, true);
+    fsm.writeFileSync(j(h, '.claude', `.credentials.json.kulis-${process.pid}.tmp`), 'stale'); // left by a crash
+    assert.equal(await writeClaudeCredentials('file', { claudeAiOauth: { refreshToken: 'new' } }, { home: h }), true);
     assert.equal(JSON.parse(fsm.readFileSync(file, 'utf8')).claudeAiOauth.refreshToken, 'new');
+    assert.equal(fsm.existsSync(j(h, '.claude', `.credentials.json.kulis-${process.pid}.tmp`)), false);
+    assert.equal(_writeInPlaceForTest(file, JSON.stringify({ claudeAiOauth: { refreshToken: 'inplace' } })), true);
+    assert.equal(JSON.parse(fsm.readFileSync(file, 'utf8')).claudeAiOauth.refreshToken, 'inplace');
     const store = createClaudeCredentialStore({ platform: 'linux', home: h });
     assert.equal(store.fitsWrite('file', {}), true);
+    assert.equal(store.canWrite('file'), true);
     fsm.rmSync(file);
     fsm.mkdirSync(file);
-    assert.equal(store.fitsWrite('file', {}), false, 'no refresh when the file cannot be written');
+    assert.equal(store.canWrite('file'), false, 'no refresh when the file cannot be rewritten');
+    assert.equal(store.fitsWrite('file', {}), true, 'size check is separate (no misleading too_large)');
   } finally { fsm.rmSync(h, { recursive: true, force: true }); }
 });
 
@@ -745,4 +749,69 @@ test('R56-06: vault watcher ignores ctime-as-birthtime and rescans once when the
     await tick(80);
     assert.equal(revs, 1, 'exactly one rescan for the swapped root');
   } finally { w2.close(); }
+});
+
+test('R57-03: a vault root gaining its first entry (birthtime appears) is not treated as swapped', async () => {
+  const { createVaultWatcher } = await import('../src/core/vault-watch.js');
+  const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+  let st = { dev: 1, ino: 7, birthtimeMs: 100, ctimeMs: 100 };
+  const handles = [];
+  let revs = 0;
+  const w = createVaultWatcher({ root: '/v', vault: { invalidate: () => 1 }, onRev: () => revs++, watch: () => { const h = { on() {}, close() {} }; handles.push(h); return h; }, stat: async () => st, checkMs: 15, debounceMs: 1 });
+  try {
+    await tick(40);
+    st = { dev: 1, ino: 7, birthtimeMs: 100, ctimeMs: 200 }; // first note written
+    await tick(60);
+    assert.equal(handles.length, 1);
+    assert.equal(revs, 0);
+    st = { dev: 1, ino: 7, birthtimeMs: 300, ctimeMs: 400 }; // rm -rf + mkdir + a note: same inode, new birth
+    await tick(60);
+    assert.equal(handles.length, 2, 'a real swap is still caught');
+  } finally { w.close(); }
+});
+
+test('R57-04: archive days written under another UTC offset never add to overlapping live days', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const H = 3600e3, base = Date.UTC(2026, 5, 10, 0, 0), NOW = base + 72 * H;
+  const evs = Array.from({ length: 72 }, (_, i) => ({ key: 'k' + i, ts: base + i * H + 1, harness: 'claude', tokens: { in: 100, out: 0 }, apiEquivalentUsd: 1 }));
+  const a = createStats({ now: () => NOW, tzOffsetMin: 0 }); for (const e of evs) a.addUsage(e);
+  const arch = JSON.parse(JSON.stringify(a.exportArchive(NOW)));
+  assert.equal(arch.tz, 0, 'the archive records its offset');
+  const b = createStats({ now: () => NOW, tzOffsetMin: 600 }); for (const e of evs) b.addUsage(e);
+  b.loadArchive(arch);
+  let t = 0; for (const d of Object.values(b.exportArchive(NOW).days)) for (const h of Object.values(d)) t += h.tokens;
+  assert.equal(t, 7200);
+});
+
+test('R57-05: search keeps the newest hits by ts past 5000 matches and matches NFD text with an NFC query', async () => {
+  const { createSearch } = await import('../src/core/search.js');
+  const s = createSearch();
+  s.index({ sessionId: 'new', type: 'message', role: 'user', text: 'needle here', ts: 9e12, key: 'n' });
+  for (let i = 1; i <= 6000; i++) s.index({ sessionId: 'old' + (i % 50), type: 'message', role: 'user', text: 'needle ' + i, ts: i, key: 'o' + i });
+  const r = s.query('needle', { limit: 50, budgetMs: 1e9 });
+  assert.equal(r.results[0].ts, 9e12);
+  assert.equal(r.truncated, true);
+  s.index({ sessionId: 'x', type: 'message', role: 'user', text: 'résumé.md updated', ts: 1e13, key: 'nfd' });
+  assert.equal(s.query('résumé', { budgetMs: 1e9 }).results.length, 1);
+});
+
+test('R57-06: a failing history save is reported in status() instead of "ok"', async () => {
+  const fsm = await import('node:fs');
+  const { join: j } = await import('node:path');
+  const { tmpdir: td } = await import('node:os');
+  const { createHistory } = await import('../src/core/history.js');
+  const h = fsm.mkdtempSync(j(td(), 'kulis-r57h-'));
+  try {
+    fsm.mkdirSync(j(h, '.config'));
+    const hist = createHistory({ home: h });
+    hist.load(); // no file yet: ok
+    assert.equal(hist.status().state, 'ok');
+    fsm.writeFileSync(j(h, '.config', 'kulis'), 'not a folder'); // now the state dir cannot be created
+    assert.equal(hist.save({ stats: { days: {} }, limits: null }), false);
+    assert.equal(hist.status().state, 'unusable');
+    assert.equal(hist.status().savingFailed, true);
+    fsm.rmSync(j(h, '.config', 'kulis'));
+    assert.equal(hist.save({ stats: { days: { a: 1 } }, limits: null }), true);
+    assert.equal(hist.status().state, 'ok', 'recovers after a successful save');
+  } finally { fsm.rmSync(h, { recursive: true, force: true }); }
 });

@@ -233,6 +233,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     // A deadline further ahead than any backoff (6 h, or a Retry-After up to a day) means the clock stepped back.
     if (t < back.nextAt && back.nextAt - t <= Math.max(BACKOFF_MAX_MS, 86_400_000) && !(back.setAt > t)) return gate('backoff', 'refresh_failed');
     if (typeof store.fitsWrite === 'function' && !store.fitsWrite(cur.source, mergeCredentials(cur.doc, eff), GROWTH_CHARS)) return gate('too_large');
+    if (typeof store.canWrite === 'function' && !store.canWrite(cur.source)) return gate('not_writable');
 
     // 2) Re-read right before the POST: the CLI may have refreshed meanwhile.
     const pre = await readStore();

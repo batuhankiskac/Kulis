@@ -207,9 +207,9 @@ test('AC16 the only filesystem writes in src are core/history.js (guarded), the 
       // sibling at 0600 (fsynced), atomic rename over the existing file, chmod 0600; when the rename cannot work (a
       // single-file bind mount), an in-place rewrite of that same regular file (O_NOFOLLOW, inode re-checked).
       assert.match(c, /assertClaudeCredentialsWritable\(file, home\)[\s\S]*assertClaudeCredentialsWritable\(tmp, home\)[\s\S]*openSync\(tmp, 'wx', 0o600\)[\s\S]*writeFileSync\(fd, text\)[\s\S]*renameSync\(tmp, file\)[\s\S]*chmodSync\(file, 0o600\)[\s\S]*writeInPlace\(file, text, st\)/);
-      assert.match(c, /function writeInPlace\(file, text, st\) \{[\s\S]*?openSync\(file, c\.O_WRONLY \| \(c\.O_NOFOLLOW \?\? 0\)\)[\s\S]*?now\.ino !== st\.ino[\s\S]*?ftruncateSync\(fd, 0\)[\s\S]*?writeSync\(fd, text, 0, 'utf8'\)/);
+      assert.match(c, /function writeInPlace\(file, text, st\) \{[\s\S]*?openSync\(file, c\.O_RDWR \| \(c\.O_NOFOLLOW \?\? 0\)\)[\s\S]*?now\.ino !== st\.ino[\s\S]*?ftruncateSync\(fd, 0\)[\s\S]*?writeSync\(fd, buf, off, buf\.length - off, off\)/);
       const writes = [...c.matchAll(new RegExp(WRITE.source, 'g'))].map((m) => m[1]);
-      assert.deepEqual(writes.sort(), ['chmodSync', 'ftruncateSync', 'openSync', 'openSync', 'renameSync', 'unlinkSync', 'writeFileSync', 'writeSync'], 'credentials.js write calls');
+      assert.deepEqual(writes.sort(), ['chmodSync', 'ftruncateSync', 'openSync', 'openSync', 'renameSync', 'unlinkSync', 'unlinkSync', 'writeFileSync', 'writeSync'], 'credentials.js write calls');
       assert.match(c, /function writeCredentialsFile\(text, home\) \{[\s\S]*?path\.join\(path\.resolve\(home\), '\.claude', '\.credentials\.json'\)/, 'the only write target is ~/.claude/.credentials.json');
       continue;
     }

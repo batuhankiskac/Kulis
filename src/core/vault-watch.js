@@ -93,7 +93,10 @@ export function createVaultWatcher({ root, vault, onRev, watch = fsWatch, deboun
   // dev:ino alone is not enough: ext4/tmpfs hand the same inode back after rm -rf + mkdir (same class as R16-03), so
   // the birth time joins it, but only a real one: without statx libuv reports ctime as birthtime, and a directory's
   // ctime changes with every entry created in it (that would re-attach and rescan every check).
-  const idOf = (st) => `${st.dev}:${st.ino}:${st.birthtimeMs && st.birthtimeMs !== st.ctimeMs ? st.birthtimeMs : ''}`;
+  // A new directory also has birthtime == ctime until its first entry: the birth part is compared only when both
+  // sides have one, so a root that merely gained its first file is not seen as swapped.
+  const idOf = (st) => ({ key: `${st.dev}:${st.ino}`, birth: st.birthtimeMs && st.birthtimeMs !== st.ctimeMs ? st.birthtimeMs : null });
+  const same = (a, b) => a.key === b.key && (a.birth === null || b.birth === null || a.birth === b.birth);
   stat(root).then((st) => { ident = idOf(st); }, () => {});
   const check = setInterval(async () => {
     if (closed || checking) return;
@@ -106,8 +109,8 @@ export function createVaultWatcher({ root, vault, onRev, watch = fsWatch, deboun
         now = null;
       }
       if (closed || now === null) return;
-      if (handle && !broken && now === ident) return;
-      const swapped = ident !== null && now !== ident;
+      if (handle && !broken && ident && same(now, ident)) { if (now.birth !== null) ident = now; return; }
+      const swapped = ident !== null && !same(now, ident);
       ident = now;
       try {
         handle?.close();

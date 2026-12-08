@@ -177,6 +177,7 @@ export function claudeAuthText(a, now = Date.now()) {
     case 'expired':
       if (!a.enabled) return 'The stored Claude Code login has expired and automatic renewal is off (network.claudeTokenRefresh / KULIS_CLAUDE_TOKEN_REFRESH), so live Claude limits pause until the claude CLI renews it.';
       if (a.reason === 'refresh_token_expired' || a.reason === 'no_refresh_token') return 'The stored Claude Code login has expired and cannot be renewed. Run /login in the claude CLI to sign in again.';
+      if (a.reason === 'not_writable') return 'The stored Claude Code login has expired; its file cannot be rewritten (read-only), so Kulis does not renew it. Running the claude CLI once renews it.';
       if (a.reason === 'too_large') return 'The stored Claude Code login has expired; it is unusually large (over 256 KiB), so Kulis does not renew it. Running the claude CLI once renews it.';
       return 'The stored Claude Code login has expired.';
     default:

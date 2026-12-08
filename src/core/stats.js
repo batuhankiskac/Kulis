@@ -97,6 +97,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   /** @type {Map<string, {day:number, harness:string, calls:number, tokens:number, roots:number, agents:number, buckets:object[]}>} */
   let archive = new Map();
   let archiveRecords = {};
+  let archiveTz = null; // UTC offset (min) the archive's day labels were written in; null = unknown (older file)
   let anon = 0;
   let version = 0;
   let cache = { version: -1 };
@@ -377,7 +378,14 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
     const richer = (a, l) => a.calls !== l.calls ? a.calls > l.calls : a.tokens !== l.tokens ? a.tokens > l.tokens : a.agents > l.agents;
     const fromArchive = new Set();
-    for (const [k, a] of archive) if (!live.has(k) || richer(a, live.get(k))) fromArchive.add(k);
+    // Archive days written under another UTC offset (travel, DST change while stopped, TZ changed) label different
+    // instants than live days: next to live data the same hours would count twice, so there only live data is used.
+    const shifted = archiveTz !== null && archiveTz !== tz;
+    const nearLive = (a) => [-1, 0, 1].some((d) => live.has(`${a.day + d}|${a.harness}`));
+    for (const [k, a] of archive) {
+      if (shifted && nearLive(a)) continue;
+      if (!live.has(k) || richer(a, live.get(k))) fromArchive.add(k);
+    }
     const effBuckets = [];
     for (const b of buckets.values()) if (!fromArchive.has(`${b.day}|${b.harness}`)) effBuckets.push(b);
     const counts = new Map(); // day|harness -> {day, harness, roots, agents}
@@ -896,6 +904,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
           next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs, models: [], projects: [] });
         }
       }
+      archiveTz = data && Number.isFinite(data.tz) ? data.tz : null;
       loadModelCells(data && data.models, next);
       loadProjectCells(data && data.projects, next);
       const recs = data && data.records && typeof data.records === 'object' ? data.records : {};
@@ -958,7 +967,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     const records = {};
     for (const k of RECORD_KEYS) if (r.records[k]) records[k] = r.records[k];
     records.streakBest = r.streak.best;
-    return { days, records, models, projects: projectsOut };
+    return { days, records, models, projects: projectsOut, tz };
   }
 
   /** Hour-of-day activity for the last `days` local days (see ACTIVITY in the header). */

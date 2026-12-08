@@ -280,44 +280,79 @@ function writeCredentialsFile(text, home) {
     if (!st.isFile()) return false;
     tmp = path.join(path.dirname(file), `.credentials.json.kulis-${process.pid}.tmp`);
     assertClaudeCredentialsWritable(tmp, home);
-    try {
-      const fd = fsSync.openSync(tmp, 'wx', 0o600);
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        fsSync.writeFileSync(fd, text);
-        fsSync.fsyncSync(fd); // the rename must never publish a file whose data is not on disk yet
-      } finally {
-        fsSync.closeSync(fd);
-      }
-      fsSync.renameSync(tmp, file);
-      tmp = null;
-      fsSync.chmodSync(file, 0o600);
-      return true;
-    } catch {
-      if (tmp) {
-        try { assertClaudeCredentialsWritable(tmp, home); fsSync.unlinkSync(tmp); } catch { /* leave it; it is 0600 */ }
+        const fd = fsSync.openSync(tmp, 'wx', 0o600);
+        try {
+          fsSync.writeFileSync(fd, text);
+          fsSync.fsyncSync(fd); // the rename must never publish a file whose data is not on disk yet
+        } finally {
+          fsSync.closeSync(fd);
+        }
+        fsSync.renameSync(tmp, file);
         tmp = null;
+        fsSync.chmodSync(file, 0o600);
+        return true;
+      } catch (e) {
+        lastErr = e;
+        const stale = e && e.code === 'EEXIST' && attempt === 0; // a temp left by a crash (pids are reused in containers)
+        try { assertClaudeCredentialsWritable(tmp, home); fsSync.unlinkSync(tmp); } catch { /* leave it; it is 0600 */ }
+        if (!stale) break;
       }
-      // A rename-replace can fail where an in-place write works (a single-file bind mount: EBUSY; a folder the user
-      // cannot write): write the same regular file in place, as the CLI itself does.
-      return writeInPlace(file, text, st);
     }
+    tmp = null;
+    // A rename-replace can fail where an in-place write works: a single-file bind mount (EBUSY/EXDEV) or a folder
+    // the user cannot write (EACCES/EPERM). Never on ENOSPC/EDQUOT/EIO: an in-place write there would cut the file.
+    if (lastErr && IN_PLACE_OK.has(lastErr.code)) return writeInPlace(file, text, st);
+    return false;
   } catch {
+    if (tmp) {
+      try { assertClaudeCredentialsWritable(tmp, home); fsSync.unlinkSync(tmp); } catch { /* leave it; it is 0600 */ }
+    }
     return false;
   }
 }
 
-/** In-place rewrite of the regular file `file` (same inode as `st`, no symlink followed). Never throws. */
+const IN_PLACE_OK = new Set(['EBUSY', 'EXDEV', 'EACCES', 'EPERM']);
+/** Tests only. */
+export const _writeInPlaceForTest = (file, text) => { try { return writeInPlace(file, text, fsSync.lstatSync(file)); } catch { return false; } };
+
+/**
+ * In-place rewrite of the regular file `file` (same inode as `st`, no symlink followed), all bytes or none: the old
+ * bytes are read first and written back if the new ones cannot all be written. Never throws.
+ */
 function writeInPlace(file, text, st) {
   let fd = null;
   try {
     const c = fsSync.constants;
-    fd = fsSync.openSync(file, c.O_WRONLY | (c.O_NOFOLLOW ?? 0));
+    fd = fsSync.openSync(file, c.O_RDWR | (c.O_NOFOLLOW ?? 0));
     const now = fsSync.fstatSync(fd);
-    if (!now.isFile() || now.ino !== st.ino || now.dev !== st.dev) return false;
-    fsSync.ftruncateSync(fd, 0);
-    fsSync.writeSync(fd, text, 0, 'utf8');
-    fsSync.fsyncSync(fd);
-    return true;
+    if (!now.isFile() || now.ino !== st.ino || now.dev !== st.dev || now.size > MAX_FILE_BYTES) return false;
+    const old = Buffer.alloc(now.size);
+    let got = 0;
+    while (got < old.length) {
+      const n = fsSync.readSync(fd, old, got, old.length - got, got);
+      if (n <= 0) return false;
+      got += n;
+    }
+    const put = (buf) => {
+      fsSync.ftruncateSync(fd, 0);
+      let off = 0;
+      while (off < buf.length) {
+        const n = fsSync.writeSync(fd, buf, off, buf.length - off, off);
+        if (n <= 0) throw new Error('short write');
+        off += n;
+      }
+      fsSync.fsyncSync(fd);
+    };
+    try {
+      put(Buffer.from(text, 'utf8'));
+      return true;
+    } catch {
+      try { put(old); } catch { /* nothing more can be done */ }
+      return false;
+    }
   } catch {
     return false;
   } finally {
@@ -325,14 +360,17 @@ function writeInPlace(file, text, st) {
   }
 }
 
-/** Could ~/.claude/.credentials.json be rewritten at all (regular file, writable)? Checked BEFORE a refresh rotates the token. */
+/**
+ * Could ~/.claude/.credentials.json be rewritten at all? A regular file whose folder is writable (rename-replace) or
+ * that is writable itself (in place). Checked BEFORE a refresh rotates the token away.
+ */
 function credentialsFileWritable(home) {
   try {
     const file = path.join(path.resolve(home), '.claude', '.credentials.json');
     const st = fsSync.lstatSync(file);
     if (!st.isFile()) return false;
-    fsSync.accessSync(file, fsSync.constants.W_OK);
-    return true;
+    const ok = (p) => { try { fsSync.accessSync(p, fsSync.constants.W_OK); return true; } catch { return false; } };
+    return ok(path.dirname(file)) || ok(file);
   } catch {
     return false;
   }
@@ -378,13 +416,14 @@ export function createClaudeCredentialStore({ platform = process.platform, execF
      * Would a write of `doc` grown by `extraChars` JSON chars be accepted? Only the sanity bound MAX_FILE_BYTES
      * (256 KiB of JSON) applies to both sources: the Keychain path switches to argv above MAX_SECURITY_LINE.
      */
+    /** A refresh that could not be persisted would rotate the CLI's refresh token away: can `source` be rewritten? */
+    canWrite(source) {
+      return source === 'keychain' || (source === 'file' && credentialsFileWritable(home ?? env?.home ?? os.homedir()));
+    },
     fitsWrite(source, doc, extraChars = 0) {
       try {
         const text = JSON.stringify(doc);
-        if (typeof text !== 'string' || text.length + extraChars > MAX_FILE_BYTES) return false;
-        if (source === 'keychain') return true;
-        // A refresh that could not be persisted would rotate the CLI's refresh token away: the file must be writable.
-        return source === 'file' && credentialsFileWritable(home ?? env?.home ?? os.homedir());
+        return typeof text === 'string' && (source === 'keychain' || source === 'file') && text.length + extraChars <= MAX_FILE_BYTES;
       } catch {
         return false;
       }

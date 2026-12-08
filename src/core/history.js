@@ -55,6 +55,7 @@ export function createHistory({ home, now = Date.now }) {
   let issue = null;
   let movedTo = null;
   let saveDisabled = false;
+  let saveFailed = false; // the last save attempt threw (read-only or full state dir): surfaced in status()
 
   function load() {
     const empty = { stats: null, limits: null, net: null, alerts: null, savedAt: null };
@@ -123,19 +124,25 @@ export function createHistory({ home, now = Date.now }) {
       }
       const out = JSON.stringify({ v: 1, savedAt: now(), stats: data?.stats ?? null, limits: data?.limits ?? null, ...extra });
       fs.writeFileSync(tmp, out, { mode: 0o600, flag: 'w' });
+      // The data must be on disk before the rename publishes it: after a power loss a renamed-but-empty file would
+      // be moved aside as unreadable and every day older than the rescan window lost.
+      const fd = fs.openSync(tmp, 'r');
+      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(tmp, file);
       fs.chmodSync(file, 0o600);
       lastWritten = body;
+      saveFailed = false;
       return true;
     } catch {
       if (tmpPath) try { fs.rmSync(tmpPath, { force: true }); } catch { /* best effort */ }
+      saveFailed = true;
       return false;
     }
   }
 
   /** Health view of the file: {state:'ok'|'unusable', reason?, movedTo?}. No paths, only a file name. */
   function status() {
-    if (!issue) return { state: 'ok' };
+    if (!issue) return saveFailed ? { state: 'unusable', reason: 'save failed (read-only or full)', savingFailed: true } : { state: 'ok' };
     return { state: 'unusable', reason: issue, ...(movedTo ? { movedTo } : {}), ...(saveDisabled ? { savingDisabled: true } : {}) };
   }
 
