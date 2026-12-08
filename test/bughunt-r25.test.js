@@ -2209,7 +2209,7 @@ test('R92-01 a usage bucket stamped after today sets no record, heat map or busi
 
 test('R92-03 a Windows file:///C:/ URI maps to a drive path', async () => {
   const { uriToPath } = await import('../src/adapters/kit.js');
-  assert.equal(uriToPath('file:///C:/Users/me/proj'), 'C:/Users/me/proj');
+  assert.equal(uriToPath('file:///C:/work/me/proj'), 'C:/work/me/proj');
   assert.equal(uriToPath('file:///home/a%20b/p'), '/home/a b/p');
 });
 
