@@ -623,3 +623,40 @@ test('R55-01: an unparseable codex reset_at falls back to reset_after_seconds', 
     assert.equal(r?.primary?.resetsAt, at + 600_000, String(reset_at));
   }
 });
+
+test('R55-02: list children past the depth cap are kept as text, not dropped', async () => {
+  const { parse } = await import('../web/lib/md.js');
+  const src = Array.from({ length: 12 }, (_, k) => '  '.repeat(k) + '- level' + k).join('\n');
+  const all = JSON.stringify(parse(src));
+  for (let k = 0; k < 12; k++) assert.ok(all.includes('level' + k), 'level' + k);
+});
+
+test('R55-03: a stray [[ does not swallow the rest of the paragraph', async () => {
+  const { parse } = await import('../web/lib/md.js');
+  const tree = parse('Use x[[0] as index.\nSee [docs](https://e.com) and **bold**.\nAlso [[Note]].');
+  const flat = JSON.stringify(tree);
+  assert.match(flat, /"t":"wiki","target":"Note"/);
+  assert.match(flat, /https:\/\/e\.com/);
+  assert.ok(!/"target":"0\]/.test(flat), flat);
+});
+
+test('R55-04: the vault watcher sees a re-created root with the same inode and never rescans while unattached', async () => {
+  const { createVaultWatcher } = await import('../src/core/vault-watch.js');
+  const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+  let birth = 1;
+  const handles = [];
+  const watch = () => { const h = { on() {}, close() {} }; handles.push(h); return h; };
+  const w = createVaultWatcher({ root: '/v', vault: { invalidate: () => 1 }, watch, stat: async () => ({ dev: 1, ino: 7, birthtimeMs: birth }), checkMs: 20, debounceMs: 5 });
+  try {
+    await tick(60);
+    birth = 2; // rm -rf + mkdir: same inode, new birth time
+    await tick(80);
+    assert.equal(handles.length, 2, 're-attached');
+  } finally { w.close(); }
+  let revs = 0;
+  const w2 = createVaultWatcher({ root: '/v', vault: { invalidate: () => 1 }, onRev: () => revs++, watch: () => { throw new Error('ENOSPC'); }, stat: async () => ({ dev: 1, ino: 7, birthtimeMs: 1 }), checkMs: 10, debounceMs: 1 });
+  try {
+    await tick(150);
+    assert.equal(revs, 0, 'no rescan while the watch cannot attach');
+  } finally { w2.close(); }
+});

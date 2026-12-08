@@ -15,6 +15,8 @@ const isAlnum = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
 // Bound every look-ahead so a crafted note cannot make inline parsing quadratic.
 const MAX_SPAN = 2000;
+/** A wikilink/embed body: no nested [[, no ] and no line break, so a stray [[ never swallows following text. */
+const wikiOk = (inner) => !/\[\[|\]|[\r\n]/.test(inner);
 
 /**
  * Matching close for every open bracket of `s`, in ONE pass (stack, backslash aware): the same partner a
@@ -79,11 +81,11 @@ function parseInline(s, depth = 0) {
     }
     if (c === '!' && s[i + 1] === '[' && s[i + 2] === '[') {
       const j = find(']]', i + 3);
-      if (j > i + 3) { flush(); out.push({ t: 'embed', target: s.slice(i + 3, j).split('|')[0].trim() }); i = j + 2; continue; }
+      if (j > i + 3 && wikiOk(s.slice(i + 3, j))) { flush(); out.push({ t: 'embed', target: s.slice(i + 3, j).split('|')[0].trim() }); i = j + 2; continue; }
     }
     if (c === '[' && s[i + 1] === '[') {
       const j = find(']]', i + 2);
-      if (j > i + 2) {
+      if (j > i + 2 && wikiOk(s.slice(i + 2, j))) {
         const inner = s.slice(i + 2, j);
         const bar = inner.indexOf('|');
         const target = (bar < 0 ? inner : inner.slice(0, bar)).trim();
@@ -248,7 +250,10 @@ function parseBlocks(lines, depth) {
           if (RE_LIST.test(l) || startsBlock(l)) break;
           childLines.push(l.trim()); i++; // lazy continuation
         }
-        items.push({ task, inline: parseInline(first), children: depth < MAX_DEPTH && childLines.length ? parseBlocks(childLines, depth + 1) : [] });
+        // Past MAX_DEPTH the children are kept as plain text (as quotes do), never dropped.
+        const kids = !childLines.length ? [] : depth < MAX_DEPTH ? parseBlocks(childLines, depth + 1)
+          : [{ type: 'para', inline: [{ t: 'text', v: childLines.map((x) => x.trim()).filter(Boolean).join(' ') }] }];
+        items.push({ task, inline: parseInline(first), children: kids });
       }
       blocks.push({ type: 'list', ordered, items });
       continue;

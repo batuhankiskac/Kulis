@@ -346,6 +346,12 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R54-02 | src/app.js drawerFacts | ERR | Regression of R53-02: hidePrivate off + no vault view (hung/slow/rejected build) dereferenced null pv; the catch dropped the whole file list | confirmed (test), fixed: pv null-safe, hidePrivate off hides nothing; test R54-02 |
 | R54-03 | web/views/records.js:16 cache rate | BND | Own rounding shows 99.996% as "100%" (class R13-04) | deferred: cosmetic; use fmtPct when touching records.js |
 | R54-04 | web/views/records.js:16 percent guess | BND | v<=1 ? v*100 : v misreads a percent value of 1 | rejected: server always sends 0..1 |
+| R55-01 | src/core/live-limits.js codexWindow | BND | An unparseable reset_at (0, numeric string) never fell back to reset_after_seconds, so resetsAt null and the window never rolled over | confirmed (test), fixed: fall back when resetMs gives null; test R55-01 |
+| R55-02 | web/lib/md.js list depth cap | BND | List children past MAX_DEPTH were dropped silently (quotes fall back to text) | confirmed (test), fixed: kept as a text paragraph; test R55-02 |
+| R55-03 | web/lib/md.js wikilink/embed close search | BND | A stray [[ swallowed everything to the next ]] in the paragraph (links, emphasis, a valid [[Note]]) | confirmed (test), fixed: a wikilink body has no [[, ] or line break; test R55-03 |
+| R55-04 | src/core/vault-watch.js root identity | RES | Regression of R54-01: dev:ino alone misses rm -rf + mkdir on ext4/tmpfs (same inode back), so the dead watch was never re-attached | confirmed (repro), fixed: dev:ino:birthtime; test R55-04 |
+| R55-05 | src/core/vault-watch.js re-attach | RES/PERF | Regression of R54-01: a watch that cannot attach (ENOSPC/EMFILE) fired a full vault rescan + client refresh every 30 s | confirmed (repro), fixed: rescan only when a handle was attached; test R55-04 |
+| R55-06 | Node recursive fs.watch on Linux | ERR | An unreadable (mode 000) subfolder appearing in the vault throws an uncaught EACCES inside Node's recursive watcher and crashes the process | deferred: pre-existing, inside Node internals; needs a process-level guard or non-recursive fallback design |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -413,3 +419,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 52 | 4 | 3 | 2 | 1 | 0 | 3 reviewers (2 opus, 1 sonnet); R51 regression (2), server.js SEC NONE (1 rejected note), gemini/goose/droid NONE; fewer than 3 confirmed, nothing critical, but only 1 of 3 rejected, so NOT low-yield |
 | 53 | 4 | 4 | 3 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R52 regression (2), notifier (1), project/perf NONE (1 rejected note); NOT low-yield (3 confirmed) |
 | 54 | 4 | 4 | 2 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R53 regression (1), watchers (1), records/models (1 deferred + 1 rejected); fewer than 3 confirmed and nothing critical, but only 1 of 4 rejected, so NOT low-yield; paused at user request |
+| 55 | 4 | 6 | 5 | 0 | 0 | 3 reviewers (2 opus, 1 sonnet); R54 regression (2 + 1 deferred pre-existing), live-limits (1), md.js (2); NOT low-yield |

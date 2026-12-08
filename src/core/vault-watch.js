@@ -90,7 +90,8 @@ export function createVaultWatcher({ root, vault, onRev, watch = fsWatch, deboun
   // or a handle that errored leaves the watch dead: every checkMs the root's identity is compared (async stat, at most
   // one in flight) and the watch re-attached with a rescan, so live updates resume without a restart.
   let checking = false;
-  const idOf = (st) => `${st.dev}:${st.ino}`;
+  // dev:ino alone is not enough: ext4/tmpfs hand the same inode back after rm -rf + mkdir (same class as R16-03).
+  const idOf = (st) => `${st.dev}:${st.ino}:${st.birthtimeMs ?? ''}`;
   stat(root).then((st) => { ident = idOf(st); }, () => {});
   const check = setInterval(async () => {
     if (closed || checking) return;
@@ -112,7 +113,9 @@ export function createVaultWatcher({ root, vault, onRev, watch = fsWatch, deboun
       }
       handle = null;
       attach();
-      onEvent('rename', null);
+      // Rescan only once a watch is attached again: a watch that cannot attach (inotify limit, EMFILE) must not
+      // turn into a full vault refresh for every client every checkMs.
+      if (handle) onEvent('rename', null);
     } finally {
       checking = false;
     }
