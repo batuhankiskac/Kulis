@@ -393,6 +393,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R62-01 | src/core/registry.js processItem catch | STATE | A transient tailer error dropped the adapter's fileState but kept the tailer offset, so new lines were parsed without their context (model/provider lost, cost misattributed) | confirmed by test R62-01, fixed: forgetFile (state and offset together) |
 | R62-02 | src/core/registry.js processItem / src/app.js ingest | ERR | A null element in an adapter's events made ingest throw mid-batch, so later events never reached limits/usage | confirmed by test R62-01, fixed: non-object events filtered, ingest guards null |
 | R62-03 | src/core/registry.js processItem | STATE | Tailer bad lines were counted before parse(); a failing parse re-reads from 0, so Health badLines grew on every retry | confirmed by test R62-01 (4 -> 0), fixed: counted after parse accepts the batch |
+| R62-04 | web/views/brain.js showNote | STATE | A live refresh re-opened the open note's folders, undoing the user's collapse on every vault event | confirmed by test R62-04 (brain-view), fixed: openAncestors only when not refreshing |
+| R62-05 | src/core/tailer.js / registry.js batches | RES | Regression of R61-01: a 0-byte read with stat ahead of data returned more=true without progress, so processItem recursed forever and every later scan queued behind it; batch events also piled up until the file ended | confirmed by test R62-05, fixed: more only at the byte cap, doScan loops and delivers each batch |
+| R62-06 | src/core/vault.js splitInline / isPrivate keys | SEC | A mid-word apostrophe opened a quote in flow lists ([o'brien,private] stayed visible, aliases merged); keys were lowered without the İ fold (PRİVATE: true stayed visible) | confirmed by test R62-06, fixed: quotes open only at an item start, keys use foldCase |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -467,3 +470,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 59 | 5 | 2 | 1 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); cline/roo/copilot NONE, projects/health NONE, R58 regression 2 (1 fixed, 1 deferred); confirmed <3, critical 0, false positives 0% -> not low-yield (FP rule fails) |
 | 60 | 9 | 7 | 7 | 0 | 1 | 3 reviewers (2 opus, 1 sonnet); R59 regression (2, one permanent history loss), vault privacy parser (4, private notes leaked), opencode/kilo (1); NOT low-yield |
 | 61 | 6 | 4 | 4 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R60 regression (3, vault parser), tailer (1), planning/context/toast NONE (2 weak notes not counted); NOT low-yield |
+| 62 | 7 | 8 | 8 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R61 regression (3: batch hang, batch memory, vault quotes/keys), registry (3), brain/sessions/graph (1); NOT low-yield |

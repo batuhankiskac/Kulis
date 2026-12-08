@@ -110,7 +110,8 @@ function splitInline(inner) {
     if (q) {
       cur += ch;
       if (ch === q) q = '';
-    } else if (ch === '"' || ch === "'") {
+    } else if ((ch === '"' || ch === "'") && !cur.trim()) {
+      // A quote opens a string only at the start of an item: [o'brien, private] is two plain items.
       q = ch;
       cur += ch;
     } else if (ch === ',') {
@@ -245,7 +246,7 @@ const foldCase = (v) => v.normalize('NFKC').replace(/[İı]/g, 'i').toLowerCase(
 function isPrivate(raw) {
   if (!raw || typeof raw !== 'object') return false;
   // Keys are case-insensitive, and every spelling counts (Visibility: public + visibility: private stays hidden).
-  const all = (name) => Object.keys(raw).filter((k) => k.toLowerCase() === name).map((k) => raw[k]);
+  const all = (name) => Object.keys(raw).filter((k) => foldCase(k) === name).map((k) => raw[k]);
   const low = (v) => (typeof v === 'string' ? foldCase(v.trim()) : v);
   if (all('visibility').some((v) => low(v) === 'private')) return true;
   if (all('private').some((v) => v === true || low(v) === 'true')) return true;

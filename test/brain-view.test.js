@@ -581,3 +581,16 @@ test('R15-05 a live refresh after the open note was deleted says it is not avail
     assert.doesNotMatch(s.root.textContent, /UNIQUE-BODY-MARKER/, 'deleted note body still displayed');
   } finally { s.restore(); }
 });
+
+test('R62-04: a live vault refresh keeps a folder the user collapsed collapsed', async () => {
+  const s = setup();
+  try {
+    await s.view.show('Projects/Alpha note.md'); await flush();
+    const head = () => walkEls(s.root).filter((e) => e.className.includes('brain-fhead')).find((e) => e.textContent.includes('Projects'));
+    assert.equal(head().getAttribute('aria-expanded'), 'true');
+    head().listeners.click[0]({});
+    assert.equal(head().getAttribute('aria-expanded'), 'false');
+    await s.view.onVaultEvent({ rev: 99 }); await flush();
+    assert.equal(head().getAttribute('aria-expanded'), 'false');
+  } finally { s.restore(); }
+});

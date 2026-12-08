@@ -208,7 +208,10 @@ export function createRegistry(
     }
   }
 
-  /** Phase 2: process one work item. Returns events (never throws). */
+  /**
+   * Phase 2: process one work item, or one bounded batch of a huge jsonl file. Returns { events, more } (never
+   * throws); `more` means the tailer stopped at its byte cap and the caller should deliver these and call again.
+   */
   async function processItem({ a, ref, st }) {
     const ad = a.ad;
     let entry = a.files.get(ref.path);
@@ -229,7 +232,7 @@ export function createRegistry(
         // Denied path or I/O error: skip this file for now (retry on next change). The tailer offset goes with the
         // adapter's fileState: resuming mid-file with a fresh state would parse new lines without their context.
         forgetFile(a, ref.path);
-        return [];
+        return { events: [], more: false };
       }
     }
     if (ref.kind === 'json') {
@@ -242,7 +245,7 @@ export function createRegistry(
       } catch (e) {
         if (e && e.code === 'KULIS_DENIED') {
           a.files.delete(ref.path);
-          return [];
+          return { events: [], more: false };
         }
         a.badLines++;
       }
@@ -254,7 +257,7 @@ export function createRegistry(
     } catch (e) {
       forgetFile(a, ref.path);
       degrade(a, 'parse failed: ' + errMsg(e));
-      return [];
+      return { events: [], more: false };
     }
     a.badLines += Math.max(0, (entry.fileState.unknown || 0) - unknownBefore);
     entry.mtimeMs = st.mtimeMs;
@@ -262,13 +265,7 @@ export function createRegistry(
     a.badLines += tailBad;
     events = Array.isArray(events) ? events.filter((ev) => ev && typeof ev === 'object') : [];
     for (const ev of events) if (ev.sessionId) a.sessions.add(ev.sessionId);
-    if (more) {
-      // A huge file is read in bounded batches: parse each and drop its raw records before reading the next.
-      records = null;
-      const rest = await processItem({ a, ref, st });
-      for (const ev of rest) events.push(ev);
-    }
-    return events;
+    return { events, more };
   }
 
   /**
@@ -387,7 +384,11 @@ export function createRegistry(
       const a = item.a;
       if (!(a.state === 'degraded' && waiting(a.degradedUntil, now()))) {
         try {
-          deliver(await processItem(item));
+          // A huge file comes in bounded batches, each delivered (and its records dropped) before the next is read.
+          for (let r = await processItem(item); ; r = await processItem(item)) {
+            deliver(r.events);
+            if (!r.more) break;
+          }
         } catch (e) {
           degrade(a, 'scan failed: ' + errMsg(e));
         }

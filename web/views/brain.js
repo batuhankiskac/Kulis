@@ -294,7 +294,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   async function showNote(rel, { refresh = false } = {}) {
     const my = ++token;
     current = rel;
-    openAncestors(rel);
+    if (!refresh) openAncestors(rel); // a live refresh must not undo the user collapsing a folder
     renderTree();
     graph?.setHighlight(rel);
     if (localOn) graph?.local(rel);

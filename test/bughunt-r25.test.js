@@ -1018,3 +1018,45 @@ test('R62-01: a transient tailer error re-reads the file with its context; null 
     assert.ok(n <= 1, `badLines ${n} after repeated failing parses`);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
+
+test('R62-05: a short read never loops the batch reader; each batch is delivered before the next is read', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { open } = await import('node:fs/promises');
+  const { createTailer } = await import('../src/core/tailer.js');
+  const { createRegistry } = await import('../src/core/registry.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r62-'));
+  const f = path.join(dir, 's.jsonl');
+  fs.writeFileSync(f, Array.from({ length: 50 }, (_, i) => JSON.stringify({ i })).join('\n') + '\n');
+  const ad = { id: 'x', detect: () => ({ state: 'active', reason: '' }), discover: () => [{ path: f, kind: 'jsonl' }],
+    parse: (ref, recs) => recs.map((r) => ({ sessionId: 's', key: 'k' + r.offset, type: 'message', ts: 1 })) };
+  // Batches are streamed: onBatch sees several deliveries, not one at the end.
+  const batches = [];
+  await createRegistry([ad], { env: {}, tailer: createTailer({ maxChunk: 64, maxLine: 100, maxBytes: 1 }) }).scan({ onBatch: (e) => batches.push(e.length) });
+  assert.ok(batches.length > 1, `deliveries ${batches}`);
+  assert.equal(batches.reduce((a, b) => a + b, 0), 50);
+  // A filesystem whose stat runs ahead of the readable bytes (stale NFS attributes) must not spin forever.
+  const fh0 = await open(f); const P = Object.getPrototypeOf(fh0); await fh0.close();
+  const orig = P.read;
+  P.read = async function (buf, o, len, pos) { if (pos >= 200) return { bytesRead: 0, buffer: buf }; return orig.call(this, buf, o, Math.min(len, 200 - pos), pos); };
+  try {
+    const reg = createRegistry([ad], { env: {}, tailer: createTailer({ maxChunk: 64, maxLine: 100, maxBytes: 1 }) });
+    const res = await Promise.race([reg.scan(), new Promise((r) => setTimeout(() => r('timeout'), 2000))]);
+    assert.notEqual(res, 'timeout');
+  } finally { P.read = orig; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('R62-06: a mid-word apostrophe in a flow list and Turkish-cased keys still mark a note private', async () => {
+  const { parseFrontmatter } = await import('../src/core/vault.js');
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createVault } = await import('../src/core/vault.js');
+  assert.deepEqual(parseFrontmatter("---\naliases: [Don't Panic, Guide]\n---\n").aliases, ["Don't Panic", 'Guide']);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r62-'));
+  try {
+    fs.writeFileSync(path.join(root, 'f1.md'), "---\ntags: [o'brien,private]\n---\nSECRET");
+    fs.writeFileSync(path.join(root, 'k1.md'), '---\nPRİVATE: true\n---\nSECRET');
+    fs.writeFileSync(path.join(root, 'k2.md'), '---\nVİSİBİLİTY: private\n---\nSECRET');
+    fs.writeFileSync(path.join(root, 'ok.md'), 'visible');
+    const idx = await createVault({ root, hidePrivate: true }).index();
+    assert.deepEqual(idx.nodes.map((n) => n.id), ['ok.md']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
