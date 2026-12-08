@@ -40,6 +40,10 @@ export function compileMatcher(match) {
 
 function readJson(p) {
   try {
+    // A FIFO or device at the path would block the synchronous read (and startup) forever; 4 MiB is far above any real table.
+    const st = fs.statSync(p);
+    if (!st.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'EINVAL' });
+    if (st.size > 4 * 1024 * 1024) throw Object.assign(new Error('file too large'), { code: 'EFBIG' });
     return { value: JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')) }; // tolerate a UTF-8 BOM
   } catch (err) {
     return { error: err };

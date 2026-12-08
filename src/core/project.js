@@ -58,7 +58,8 @@ const hex6 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0,
 export function makeProject(root) {
   const name = path.basename(root) || root;
   // A Windows drive letter's case varies by tool (C:\Repo from a CLI, c:\Repo from VS Code): one key for both.
-  const id = /^[A-Za-z]:[\\/]/.test(root) ? root[0].toLowerCase() + root.slice(1) : root;
+  // Upper case, the common spelling, so keys already saved in the archive stay the same.
+  const id = /^[A-Za-z]:[\\/]/.test(root) ? root[0].toUpperCase() + root.slice(1) : root;
   return { key: `${name}#${hex6(id)}`, name, root };
 }
 

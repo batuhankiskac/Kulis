@@ -101,7 +101,8 @@ function isAllowedProjectGit(abs) {
   } catch {
     return true; // nonexistent: nothing to read
   }
-  if (lst.isSymbolicLink()) return false;
+  // Only a regular file or a directory: a FIFO, socket or device would block the synchronous read forever.
+  if (lst.isSymbolicLink() || !(lst.isFile() || lst.isDirectory())) return false;
   if (lst.isFile() && lst.size > GIT_FILE_MAX) return false;
   try {
     const real = fs.realpathSync(abs); // parents may legitimately be links (/tmp, /var); the shape must survive

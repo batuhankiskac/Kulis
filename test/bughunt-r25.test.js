@@ -1736,3 +1736,45 @@ test('R78-04 demo mode ignores the home pricing/context overrides', async () => 
     fsR78.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// ---- R79 ----
+import { execFileSync as execFileSyncR79 } from 'node:child_process';
+import cryptoR79 from 'node:crypto';
+
+test('R79-01 a FIFO at .git/HEAD is refused (a synchronous read would block forever)', { skip: process.platform === 'win32' }, () => {
+  const dir = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r79-'));
+  try {
+    const git = pathR78.join(dir, 'app', '.git');
+    fsR78.mkdirSync(pathR78.join(git, 'worktrees', 'wt'), { recursive: true });
+    execFileSyncR79('mkfifo', [pathR78.join(git, 'HEAD'), pathR78.join(git, 'worktrees', 'wt', 'HEAD')]);
+    assert.throws(() => assertReadableR78('project-git', pathR78.join(git, 'HEAD'), { home: dir }));
+    assert.throws(() => assertReadableR78('project-git', pathR78.join(git, 'worktrees', 'wt', 'HEAD'), { home: dir }));
+    assert.doesNotThrow(() => assertReadableR78('project-git', git, { home: dir }));
+  } finally {
+    fsR78.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R79-02 the usual upper-case drive spelling keeps its pre-R78 project key', () => {
+  const old = (root) => `${pathR78.basename(root) || root}#${cryptoR79.createHash('sha256').update(root).digest('hex').slice(0, 6)}`;
+  const hexOld = makeProjectR78('C:/Work/Repo').key;
+  assert.equal(makeProjectR78('c:/Work/Repo').key, hexOld);
+  assert.equal(makeProjectR78('/work/repo').key.split('#')[0], 'repo');
+  assert.equal(makeProjectR78('C:/Work/Repo').key, old('C:/Work/Repo'));
+});
+
+test('R79-03 a FIFO at the pricing/context override path does not block loading', { skip: process.platform === 'win32' }, async () => {
+  const { loadPricing } = await import('../src/core/pricing.js');
+  const { loadContext } = await import('../src/core/context.js');
+  const dir = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r79f-'));
+  try {
+    const f = pathR78.join(dir, 'p.json');
+    execFileSyncR79('mkfifo', [f]);
+    const p = loadPricing({ overridePath: f });
+    assert.ok(p.warnings.some((w) => /override ignored/.test(w)));
+    const c = loadContext({ overridePath: f });
+    assert.ok(c.warnings.length >= 1);
+  } finally {
+    fsR78.rmSync(dir, { recursive: true, force: true });
+  }
+});

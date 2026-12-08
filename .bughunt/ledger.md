@@ -490,6 +490,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R78-07 | web drawer records "…" on 500 | ERR | A failed records fetch leaves the ellipsis placeholder | rejected: low, next refresh replaces it |
 | R78-08 | web drawer empty link name | BND | A link with empty text renders an empty anchor | rejected: low, source data never has empty names in practice |
 | R78-09 | src/core/types.js NormalizedEvent doc | CONTRACT | The typedef lists outdated fields | rejected: documentation only, no runtime effect |
+| R79-01 | src/adapters/safe.js isAllowedProjectGit | RES | A FIFO at .git/HEAD (or worktrees/<n>/HEAD) passed the guard and project.js read it with readFileSync on the main thread, freezing the whole server | confirmed by test R79-01, fixed: only a regular file or directory passes; class sweep: pricing/context override readJson had the same blocking read, fixed with a regular-file and 4 MiB check (test R79-03); credentials/registry/history/limits/config already safe |
+| R79-02 | src/core/project.js makeProject | STATE | R78-02 lowercased the drive letter, changing the key of every C:\\ project and splitting saved history into two rows (R78-02 regression) | confirmed by test R79-02, fixed: upper-case normalisation keeps the common spelling's existing key |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -581,3 +583,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 76 | 4 | 8 | 4 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R75 (1 older gap + 2 low), vault/net (1), context/perf (0, 4 rejected); NOT low-yield (4 confirmed, half rejected) |
 | 77 | 4 | 4 | 1 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R76 (NONE), liveness (1 + 1 deferred), live-limits (0, 2 rejected); LOW-YIELD (1st: <3 confirmed, nothing critical, 75% rejected) |
 | 78 | 4 | 9 | 4 | 5 | 0 | 3 reviewers (1 opus, 2 sonnet); project/safe (2 + 2 rejected), liveness regression (1), demo override (1), web/types (0, 3 rejected); not low-yield (4 confirmed): streak reset |
+| 79 | 3 | 2 | 2 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R78 (2: FIFO guard + class sweep, drive-key regression), vault-routes/vault-demo/nav (NONE), session-facts/progress/attention (NONE); not low-yield by the rule (<3 confirmed and nothing critical, but 0% rejected, not mostly false positives); streak stays 0 |
