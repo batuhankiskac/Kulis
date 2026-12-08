@@ -86,13 +86,34 @@ function parseInline(s, depth = 0) {
     if (j < 0) miss.add(m);
     return j;
   };
+  // A code span closes at the next backtick run of the same length (CommonMark). Runs are indexed once per string:
+  // looking each opener's fence up with indexOf rescanned the text per distinct length (1 MiB: ~50 s) (R94-02).
+  let runs = null;
+  const closeRun = (k, from) => {
+    if (!runs) {
+      runs = new Map();
+      for (let x = 0; x < n;) {
+        if (s[x] !== '`') { x++; continue; }
+        let y = x;
+        while (s[y] === '`') y++;
+        let r = runs.get(y - x);
+        if (!r) runs.set(y - x, (r = { pos: [], at: 0 }));
+        r.pos.push(x);
+        x = y;
+      }
+    }
+    const r = runs.get(k);
+    if (!r) return -1;
+    while (r.at < r.pos.length && r.pos[r.at] < from) r.at++;
+    return r.at < r.pos.length ? r.pos[r.at] : -1;
+  };
   while (i < n) {
     const c = s[i];
     if (c === '\\' && i + 1 < n && ESCAPABLE.test(s[i + 1])) { buf += s[i + 1]; i += 2; continue; }
     if (c === '`') {
       let k = 1; while (s[i + k] === '`') k++;
       const fence = '`'.repeat(k);
-      const close = find(fence, i + k);
+      const close = closeRun(k, i + k);
       if (close > i + k) { flush(); out.push({ t: 'code', v: s.slice(i + k, close).replace(/^ (.*) $/, '$1') }); i = close + k; continue; }
       buf += fence; i += k; continue;
     }

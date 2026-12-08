@@ -2330,3 +2330,20 @@ test('R94-01 vendor-prefixed Claude ids get the same context window as the bare 
   for (const m of ['anthropic/claude-opus-4-8', 'us.anthropic.claude-opus-4-8-v1:0', 'vertex_ai/claude-opus-4-8@20260101']) assert.equal(t.lookup(m), bare, m);
   assert.equal(t.lookup('openrouter/unknown-model'), null);
 });
+
+test('R94-02 code spans close on an equal-length run, in linear time for distinct run lengths', async () => {
+  const { parse } = await import('../web/lib/md.js');
+  const N = 1400;
+  const t = Array.from({ length: N }, (_, i) => '`'.repeat(N - i)).join(' ');
+  const t0 = performance.now();
+  parse(t);
+  assert.ok(performance.now() - t0 < 1000, `${Math.round(performance.now() - t0)} ms`); // was ~50 s
+  const inl = parse('a ``b ` c`` d `e`')[0].inline;
+  assert.deepEqual(inl.filter((x) => x.t === 'code').map((x) => x.v), ['b ` c', 'e']);
+});
+
+test('R94-03 the brain view memoizes note resolution per catalog', () => {
+  const src = fsR78.readFileSync(new URL('../web/views/brain.js', import.meta.url), 'utf8');
+  assert.match(src, /if \(resolved\.has\(k\)\) return resolved\.get\(k\);/);
+  assert.match(src, /imgPaths = new Set\(\); resolved = new Map\(\);/);
+});

@@ -77,6 +77,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   let graph = null, loading = null, localOn = false, filter = '', filterTimer = null;
   let textHits = null, searchTimer = null, searchGen = 0;
   let aliasTo = new Map(), titles = new Map(), byPath = new Map(), byBase = new Map(), imgByBase = new Map(), imgPaths = new Set();
+  let resolved = new Map(); // target -> note (or null), per catalog: a note repeating a pathed link scanned every candidate each time (R94-03)
   const prefs = readPrefs(storage);
   const groupsOff = new Set(Array.isArray(prefs.off) ? prefs.off.filter((x) => typeof x === 'string').slice(0, 200) : []);
   const knobs = {};
@@ -142,7 +143,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
 
   // ---- catalog (resolves [[names]] against the index; the server only ever sees vault-relative paths)
   function buildCatalog() {
-    aliasTo = new Map(); titles = new Map(); byPath = new Map(); byBase = new Map(); imgByBase = new Map(); imgPaths = new Set();
+    aliasTo = new Map(); titles = new Map(); byPath = new Map(); byBase = new Map(); imgByBase = new Map(); imgPaths = new Set(); resolved = new Map();
     for (const nd of index?.nodes ?? []) {
       titles.set(nd.id, nd.t || nd.id);
       const key = nfc(nd.id).replace(/\.(md|markdown)$/, '');
@@ -160,6 +161,13 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     if (index?.tree) walk(index.tree);
   }
   function resolveNote(target) {
+    const k = String(target);
+    if (resolved.has(k)) return resolved.get(k);
+    const r = resolveNoteUncached(k);
+    if (resolved.size < 50000) resolved.set(k, r);
+    return r;
+  }
+  function resolveNoteUncached(target) {
     const t = nfc(String(target).split('#')[0].trim());
     if (!t) return null;
     const key = t.replace(/\.(md|markdown)$/, '');
