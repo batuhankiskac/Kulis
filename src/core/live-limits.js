@@ -82,7 +82,8 @@ function codexWindow(w, atMs) {
   if (usedPct === null || !isNum(secs) || secs <= 0) return null;
   let resetsAt = null;
   if (w.reset_at !== undefined && w.reset_at !== null) resetsAt = resetMs(w.reset_at);
-  else if (isNum(atMs) && isNum(w.reset_after_seconds) && w.reset_after_seconds >= 0) resetsAt = Math.round(atMs + w.reset_after_seconds * 1000);
+  // An unparseable reset_at (0, a numeric string) falls back to reset_after_seconds: a null reset never rolls over.
+  if (resetsAt === null && isNum(atMs) && isNum(w.reset_after_seconds) && w.reset_after_seconds >= 0) resetsAt = Math.round(atMs + w.reset_after_seconds * 1000);
   return { usedPct, windowMinutes: Math.max(1, Math.round(secs / 60)), resetsAt };
 }
 

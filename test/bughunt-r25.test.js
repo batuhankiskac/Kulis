@@ -614,3 +614,12 @@ test('R54-01: the vault watcher re-attaches when the root is re-created or the h
   await tick(60);
   assert.equal(handles.length, n, 'closed watcher never re-attaches');
 });
+
+test('R55-01: an unparseable codex reset_at falls back to reset_after_seconds', async () => {
+  const { parseCodexUsage } = await import('../src/core/live-limits.js');
+  const at = 1_800_000_000_000;
+  for (const reset_at of [0, '1780000000', 'soon']) {
+    const r = parseCodexUsage({ rate_limit: { primary_window: { used_percent: 40, limit_window_seconds: 18000, reset_at, reset_after_seconds: 600 } } }, at);
+    assert.equal(r?.primary?.resetsAt, at + 600_000, String(reset_at));
+  }
+});
