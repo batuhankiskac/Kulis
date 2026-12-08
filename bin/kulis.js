@@ -39,8 +39,9 @@ function parse(argv) {
   o.command = COMMANDS.includes(argv[0]) ? argv.shift() : 'app';
   o.flags = [...argv];
   const numArg = (name, v) => {
+    // Plain decimal digits only: Number() would also take 0x10, 1e3, +5 or ' 8081' and bind a port nobody typed.
     const n = Number(v);
-    if (v === undefined || String(v).trim() === '' || !Number.isFinite(n) || n < 0) { console.error(`kulis: ${name} needs a non-negative number`); process.exit(2); }
+    if (v === undefined || !/^\d+(?:\.\d+)?$/.test(String(v)) || !Number.isFinite(n)) { console.error(`kulis: ${name} needs a non-negative number`); process.exit(2); }
     return n;
   };
   for (let i = 0; i < argv.length; i++) {

@@ -1842,3 +1842,17 @@ test('R82-01 the weekly card ranks top models by tokens, so an unpriced heavy mo
   ] } } });
   assert.deepEqual(m.models.map((x) => x.tokens), [9e6, 100, 80]);
 });
+
+test('R82-02 kulis numeric flags take plain decimal digits only (no hex, exponent, sign or spaces)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'kulis-r82-'));
+  try {
+    for (const [flag, v] of [['--port', '0x10'], ['--port', '8e3'], ['--port', '+5'], ['--port', ' 8081'], ['--idle-ms', '0b1'], ['--finish-ms', '1e3']]) {
+      const r = spawnSync(process.execPath, [new URL('../bin/kulis.js', import.meta.url).pathname, 'serve', '--demo', flag, v], { env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 10000 });
+      assert.equal(r.status, 2, `${flag} ${v}: ${r.stdout} ${r.stderr}`);
+      assert.match(r.stderr, new RegExp(`${flag} needs`));
+    }
+  } finally {
+    fsR78.rmSync(home, { recursive: true, force: true });
+  }
+});
