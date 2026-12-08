@@ -43,9 +43,10 @@ const TEXT_MAX = 200;
 const normId = (s) => (typeof s === 'string' ? s.trim().toLowerCase().replace(/\./g, '-') : '');
 /** Kulis provider ids -> OpenRouter vendor prefixes (identity for everything else). */
 const VENDOR = { claude: 'anthropic', codex: 'openai', gemini: 'google' };
+/** USD per token -> a finite per-1M rate, or null: plain decimals only (no 0x10), and no overflow to Infinity at *1e6. */
 const rate = (v) => {
-  const x = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-  return Number.isFinite(x) && x >= 0 ? x : null;
+  const x = typeof v === 'string' ? (/^\s*\d+(?:\.\d+)?(?:e[-+]?\d+)?\s*$/i.test(v) ? Number(v) : NaN) : v;
+  return Number.isFinite(x) && x >= 0 && Number.isFinite(x * 1e6) ? x : null;
 };
 
 export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = null } = {}) {

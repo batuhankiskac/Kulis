@@ -29,6 +29,7 @@ function entries(by) {
 export function createStatsView(root) {
   let metric = 'cost';
   let last = null;
+  let lastModels = null; // kept so a metric toggle (draw) redraws the cache line too
 
   const head = el('div', 'toolbar');
   const seg = el('div', 'seg');
@@ -115,13 +116,14 @@ export function createStatsView(root) {
     hm.append(el('h3', '', 'When agents work'));
     hm.append(heatmap(s.heatmap));
     hm.append(el('div', 'sub', `Busiest hour: ${Number.isFinite(bhNum) ? String(bhNum).padStart(2, '0') + ':00' : '—'} (local time) · Streak: ${n(st.current)} day${n(st.current) === 1 ? '' : 's'} (best ${n(st.best)})`));
-    const hs = entries(s.by?.harness).filter((e) => (metric === 'cost' ? e.api : e.tokens) > 0);
+    // Every harness with usage stays listed: an unpriced one (cost null, not $0) shows 'unpriced' in cost mode (R7-04).
+    const hs = entries(s.by?.harness).filter((e) => e.tokens > 0 || e.api > 0);
     const dn = el('div', 'card');
     dn.append(el('h3', '', 'Share by harness'));
     const wrap = el('div', 'row');
     wrap.append(donut(hs.map((e) => ({ label: `${hLabel(e.label)}`, value: metric === 'cost' ? e.api : e.tokens, color: hColor(e.label) }))));
     const leg = el('div');
-    for (const e of hs) { const r = el('div', 'row'); const i = el('i'); i.style.cssText = `width:8px;height:8px;border-radius:1px;background:${hColor(e.label)};display:inline-block`; r.append(i, el('span', '', hLabel(e.label)), el('span', 'sub', metric === 'cost' ? fmtUsd(e.api) : fmtTokens(e.tokens))); leg.append(r); }
+    for (const e of hs) { const r = el('div', 'row'); const i = el('i'); i.style.cssText = `width:8px;height:8px;border-radius:1px;background:${hColor(e.label)};display:inline-block`; r.append(i, el('span', '', hLabel(e.label)), el('span', 'sub', metric === 'cost' ? (e.unpriced && !(e.api > 0) ? 'unpriced' : fmtUsd(e.api)) : fmtTokens(e.tokens))); leg.append(r); }
     if (!hs.length) leg.append(el('div', 'empty', 'No usage yet'));
     wrap.append(leg); dn.append(wrap);
     g2.append(hm, dn);
@@ -130,6 +132,8 @@ export function createStatsView(root) {
     const g3 = el('div', 'grid g2'); g3.style.marginTop = '14px';
     g3.append(breakdown('By model', s.by?.model), breakdown('By provider', s.by?.provider), breakdown('By project', s.by?.project), breakdown('By harness', s.by?.harness, hColor));
     body.append(g3);
+    const line = cacheLine(lastModels);
+    if (line) body.append(line);
   }
 
   // Cache efficiency over the last 30 days, summed from the /api/models rows (fetched by app.js). Absent -> no line.
@@ -145,5 +149,5 @@ export function createStatsView(root) {
     return el('div', 'sub', `Cache efficiency, last 30 days: ${fmtPct(read / prompt)} of prompt tokens came from cache${priced ? ` · saved about ${fmtUsd(saved)} (API-equiv., notional)` : ' · no saving estimate (models without a cache-read price)'}.`);
   }
 
-  return { update(s, models) { if (!s) return; last = s; draw(s); const line = cacheLine(models); if (line) body.append(line); } };
+  return { update(s, models) { if (!s) return; last = s; lastModels = models; draw(s); } };
 }

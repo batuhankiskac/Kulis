@@ -1912,3 +1912,25 @@ test('R84-01b an oversize archive drops its oldest days to fit, keeping the newe
     fsR78.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// ---- R85 ----
+test('R85-01 an OpenRouter price that overflows or is not a decimal leaves the model unpriced', async () => {
+  const p = createOpenRouterPrices({ now: () => 1e12, fetchJson: async () => ({ ok: true, json: { data: [
+    { id: 'a/over', pricing: { prompt: '1e303', completion: '0.000002' } },
+    { id: 'a/hex', pricing: { prompt: '0x10', completion: '0.000002' } },
+    { id: 'a/ok', pricing: { prompt: '1e-6', completion: '0.000002' } },
+  ] } }) });
+  await p.refresh();
+  assert.equal(p.lookup('over', 'a'), null);
+  assert.equal(p.lookup('hex', 'a'), null);
+  const ok = p.lookup('ok', 'a');
+  assert.ok(ok && Math.abs(ok.in - 1) < 1e-9 && Math.abs(ok.out - 2) < 1e-9, JSON.stringify(ok));
+});
+
+test('R85-02 the stats view keeps the cache line across a metric toggle and lists an unpriced harness', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../web/views/stats.js', import.meta.url), 'utf8');
+  assert.match(src, /const line = cacheLine\(lastModels\);\n    if \(line\) body\.append\(line\);\n  \}/, 'draw() itself appends the cache line');
+  assert.match(src, /update\(s, models\) \{ if \(!s\) return; last = s; lastModels = models; draw\(s\); \}/);
+  assert.match(src, /const hs = entries\(s\.by\?\.harness\)\.filter\(\(e\) => e\.tokens > 0 \|\| e\.api > 0\);/);
+});
