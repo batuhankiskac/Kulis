@@ -1356,3 +1356,37 @@ test('R69-01b: an unfinished URL password with quote, comma or bracket character
     assert.ok(!/deploy|Ab1|Zq9/.test(out), out);
   }
 });
+
+test('R69-05: replaying a batch with a far-future stamp does not wake an old session or report a change', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  let t = Date.parse('2026-12-08T10:00:00Z');
+  const st = createStore({ now: () => t });
+  const DAY = 86_400_000;
+  const evs = [
+    { harness: 'claude', sessionId: 'S', ts: t - 3 * DAY, type: 'message', role: 'user', text: 'hi', key: 'k1' },
+    { harness: 'claude', sessionId: 'S', ts: t - 3 * DAY + 1000, type: 'usage', tokens: { in: 10, out: 5 }, stopReason: 'end_turn', key: 'u1' },
+    { harness: 'claude', sessionId: 'S', ts: Date.parse('2099-01-01'), type: 'usage', tokens: { in: 1, out: 1 }, key: 'u2' },
+  ];
+  st.apply(evs);
+  for (let i = 0; i < 6; i++) { t += 20 * 60_000; st.tick(t); }
+  const last = st.get('S').lastActivityAt;
+  const changed = [...st.apply(evs)];
+  assert.deepEqual(changed, [], 'the identical batch changes nothing');
+  assert.equal(st.get('S').lastActivityAt, last);
+  t += 60_000;
+  assert.deepEqual(st.tick(t).filter((x) => x.id === 'S' || x.sessionId === 'S'), []);
+});
+
+test('R69-06: a session whose recorded parent was never ingested gets root attention, like a root', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  let t = Date.parse('2026-12-08T10:00:00Z');
+  const st = createStore({ now: () => t });
+  const tr = [];
+  for (const [sid, par] of [['R', undefined], ['C', 'P-gone']]) st.apply([{ harness: 'qwen', sessionId: sid, ts: t, type: 'message', role: 'user', text: 'go', key: sid + '1', ...(par ? { parentSessionId: par } : {}) }]);
+  tr.push(...st.tick(t + 500));
+  t += 5000;
+  for (const sid of ['R', 'C']) st.apply([{ harness: 'qwen', sessionId: sid, ts: t, type: 'usage', tokens: { in: 1, out: 1 }, stopReason: 'end_turn', key: sid + 'u' }]);
+  for (let i = 0; i < 6; i++) { t += 30_000; tr.push(...st.tick(t)); }
+  const att = tr.filter((x) => x.to === 'attention').map((x) => [x.id, x.isRoot]).sort();
+  assert.deepEqual(att, [['C', true], ['R', true]]);
+});

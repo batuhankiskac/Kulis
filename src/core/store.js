@@ -466,8 +466,10 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
   const usageOwner = (key) => usages.get(key)?.sessionId ?? null;
   /** Time of the record the store kept for a usage key (a replay older than it was dropped). */
   const usageTs = (key) => usages.get(key)?.ts ?? null;
+  /** A session the page shows at top level: no parent, or a parent that was never ingested (deleted, too old). */
+  const rootLike = (s) => s.parentId === null || !sessions.has(s.parentId);
   /** An event time as applyOne stores it (far-future stamps clamped to now). */
-  const clampTs = (t) => (t > now() + MAX_SKEW_MS ? now() : t);
+  const clampTs = (t, sid) => (t > now() + MAX_SKEW_MS ? (meta.get(sid)?.futureTs ?? now()) : t);
 
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
@@ -720,11 +722,14 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (ev.type === 'tool_error') return; // insights-only signal (core/insights.js): no session, activity or status change
     const validTs = Number.isFinite(ev.ts);
     // A ts far ahead of the store clock (corrupt file, wrong machine clock) would keep the session running and first forever.
-    const ts = validTs ? (ev.ts > now() + MAX_SKEW_MS ? now() : ev.ts) : 0;
+    // The clamp value is remembered per session, so replaying the same batch (restart, re-read) does not move it again.
+    const far = validTs && ev.ts > now() + MAX_SKEW_MS;
+    const ts = validTs ? (far ? clampTs(ev.ts, ev.sessionId) : ev.ts) : 0;
     ev = ev.ts === ts ? ev : { ...ev, ts };
     const existed = sessions.has(ev.sessionId);
     const s = ensure(ev);
     const m = meta.get(s.id);
+    if (far) m.futureTs ??= ts;
     if (!existed) {
       changed.add(s.id);
       changed.adopt.add(s.harness); // a new session may be the child an earlier spawn hint is waiting for
@@ -978,7 +983,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
           id: s.id,
           from: m.wasActive ? m.lastActive : 'idle',
           to: 'finished',
-          isRoot: s.parentId === null,
+          isRoot: rootLike(s),
           lastActivityAt: s.lastActivityAt,
           midTurn,
         });
@@ -997,7 +1002,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
             id: s.id,
             from: m.wasActive ? m.lastActive : 'idle',
             to: 'finished',
-            isRoot: s.parentId === null,
+            isRoot: rootLike(s),
             lastActivityAt: s.lastActivityAt,
             midTurn,
           });
@@ -1028,7 +1033,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
           else if (!v.started && (!unstarted || v.ts < unstarted.ts)) unstarted = v;
         }
         pend = p;
-        if (s.parentId === null && !liveQuiet && (computed === 'waiting' || (isTerminalStop(m.stopReason) && !exited))) kind = 'input'; // a subagent's turn end is its parent's business
+        if (rootLike(s) && !liveQuiet && (computed === 'waiting' || (isTerminalStop(m.stopReason) && !exited))) kind = 'input'; // a subagent's turn end is its parent's business
         else if (unstarted && m.startMarkers && quiet >= conf.permissionMs) (kind = 'permission'), (pend = unstarted);
         else if (quiet >= conf.stallMs && !longTool && (alive === true || p)) kind = 'stalled';
         else if (p && quiet >= conf.permissionMs && !longTool) kind = 'tool-quiet';
@@ -1047,7 +1052,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         if (at - s.attention.since >= hold && m.attNotified !== stamp) {
           m.attNotified = stamp;
           m.sawRunning = false;
-          transitions.push({ id: s.id, from: 'running', to: 'attention', kind, isRoot: s.parentId === null, lastActivityAt: s.lastActivityAt, ...(withTool ? { tool: pend.name } : {}) });
+          transitions.push({ id: s.id, from: 'running', to: 'attention', kind, isRoot: rootLike(s), lastActivityAt: s.lastActivityAt, ...(withTool ? { tool: pend.name } : {}) });
         }
       }
     }
