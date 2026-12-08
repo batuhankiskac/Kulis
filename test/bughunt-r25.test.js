@@ -2071,3 +2071,17 @@ test('R87-04 the load-time trim cutoff is not re-applied at save (a tz shift mov
     fsR78.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// ---- R88 ----
+test('R88-01 YAML comments, block-scalar indicators and node properties do not hide a private flag; column-0 flow lines parse', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  assert.deepEqual(pf('---\ntags: # my tags\n  - private\n---\nb').tags, ['private']);
+  assert.equal(pf('---\nprivate: # hide\n  true\n---\nb').private, true);
+  assert.equal(pf('---\nprivate: > # note\n  true\n---\nb').private, 'true');
+  assert.equal(pf('---\nprivate: |2\n  true\n---\nb').private, 'true');
+  assert.deepEqual(pf('---\ntags: &t\n  - private\n---\nb').tags, ['private']);
+  assert.equal(pf('---\nprivate: !!bool true\n---\nb').private, true);
+  assert.equal(pf('---\n? private\n: true\n---\nb'), null, 'explicit key: fails closed');
+  assert.deepEqual(pf('---\ntags: [a,\nb]\n---\nb').tags, ['a', 'b'], 'column-0 continuation (R88-03)');
+  assert.equal(pf('---\nsummary:\n  [WIP] long text\nprivate: false\n---\nb').summary, '[WIP] long text', 'not a list: plain text, not bad');
+});

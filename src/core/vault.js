@@ -144,19 +144,26 @@ function parseYamlSubset(block) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim() || /^\s*#/.test(line) || /^\s/.test(line)) continue;
+    // An explicit key (`? private\n: true`) is beyond this subset: fail closed rather than drop it (R88-02).
+    if (/^\?(\s|$)/.test(line)) throw new Error('explicit key');
     const m = matchKeyLine(line);
     if (!m) continue;
     const key = unquote(m[1].trim());
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-    const rest = (m[2] ?? '').trim();
-    if (rest === '' || rest === '|' || rest === '>' || /^[|>][+-]?$/.test(rest)) {
+    // A trailing comment and leading node properties (`&anchor`, `!!bool`) do not change the value (R88-01/02):
+    // `private: # hide\n  true` and `tags: &t\n  - private` must not read as text and publish a private note.
+    const raw = (m[2] ?? '').trim();
+    const rest = (/^#(\s|$)/.test(raw) ? '' : stripComment(raw)).replace( // `#ff0000` stays a value (R9-05)
+      /^(?:[&!][^\s,[\]{}]*\s*)+/, '');
+    if (rest === '' || /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(rest)) {
       const folded = rest !== '';
       const items = [];
       const text = [];
       let j = i + 1;
       for (; j < lines.length; j++) {
         const l = lines[j];
-        if (l.trim() && !/^\s/.test(l) && !/^-\s/.test(l) && l.trim() !== '-' && !(text.length && text[0][0] === '[' && /^\]/.test(l))) break;
+        const inFlow = text.length && text[0][0] === '[' && !text.join(' ').trimEnd().endsWith(']');
+        if (l.trim() && !/^\s/.test(l) && !/^-\s/.test(l) && l.trim() !== '-' && !(inFlow && !matchKeyLine(l))) break;
         const li = l.match(/^\s*-\s+(.*)$/);
         if (li && !folded) items.push(scalar(li[1]));
         else if (l.trim() && !/^\s*#/.test(l)) text.push(stripComment(l.trim()));
@@ -167,17 +174,16 @@ function parseYamlSubset(block) {
       else if (text.length) {
         // The value on the following, indented line(s): `private:\n  true`, `tags: [\n  work,\n  private\n]` (R87-03).
         const v = text.join(' ').trim();
-        if (v[0] === '[') {
-          if (!v.endsWith(']')) throw new Error('unclosed flow list'); // fail closed: the caller marks the note bad
-          data[key] = splitInline(v.slice(1, -1));
-        } else data[key] = scalar(v);
+        if (v[0] === '[' && v.endsWith(']')) data[key] = splitInline(v.slice(1, -1));
+        else if (v[0] === '[' && !v.includes(']')) throw new Error('unclosed flow list'); // fail closed: the note is bad
+        else data[key] = scalar(v); // `[WIP] long text`: not a list (invalid YAML), plain text
       } else data[key] = null;
     } else if (rest[0] === '[' && !stripComment(rest).endsWith(']')) {
       // A flow list continued on indented lines (`tags: [work,\n  private]`): join until the closing bracket.
       let v = stripComment(rest);
       let j = i + 1;
       for (; j < lines.length && !v.endsWith(']'); j++) {
-        if (lines[j].trim() && !/^\s/.test(lines[j]) && !/^\]/.test(lines[j])) break; // a closing `]` may sit in column 0
+        if (lines[j].trim() && !/^\s/.test(lines[j]) && matchKeyLine(lines[j])) break; // flow lines may sit in column 0
         if (lines[j].trim()) v += ' ' + stripComment(lines[j].trim());
       }
       if (!v.endsWith(']')) throw new Error('unclosed flow list'); // fail closed: a dropped `private` would publish the note
