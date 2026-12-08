@@ -39,8 +39,12 @@ import { assertKulisWritable, kulisStateDir } from '../adapters/safe.js';
 
 const FILE = 'history.json';
 const MAX_BYTES = 32 * 1024 * 1024; // write cap: save() never writes more
-/** Read cap: a larger file written before the write cap existed (R84-01) is still loaded, and the next save trims it. */
-const READ_MAX_BYTES = 256 * 1024 * 1024;
+/**
+ * Read cap: a file between MAX_BYTES and this (written before the write cap existed, R84-01) is still loaded and
+ * trimmed AT LOAD, so only what fits ever reaches the in-memory archive. Parsing costs several times the file size in
+ * heap: 3x the write cap keeps that well inside a small machine (a 220 MiB file crash-looped a 1.5 GB heap, R86-02).
+ */
+const READ_MAX_BYTES = 96 * 1024 * 1024;
 
 const plainObj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 
@@ -99,6 +103,12 @@ export function createHistory({ home, now = Date.now }) {
       if (st.size > READ_MAX_BYTES) return (issue = 'file too large'), empty;
       const j = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!j || typeof j !== 'object' || j.v !== 1) return (issue = 'unknown version'), empty;
+      if (st.size > MAX_BYTES && j.stats && typeof j.stats === 'object') {
+        // Trim here, not at the first save: the dropped days must never reach the in-memory archive (every stats
+        // compute and every save would walk them all session long, R86-03).
+        const cut = trimCutoff(j.stats, st.size - MAX_BYTES * 0.9);
+        if (cut) { j.stats = dropBefore(j.stats, cut); trimFrom = cut; }
+      }
       return {
         stats: j.stats && typeof j.stats === 'object' ? j.stats : null,
         limits: j.limits && typeof j.limits === 'object' ? j.limits : null,
@@ -143,13 +153,14 @@ export function createHistory({ home, now = Date.now }) {
       // load() refuses a file over READ_MAX_BYTES and anything over MAX_BYTES must never be written: drop the oldest
       // days (cutoff remembered, so later saves skip the measuring), and keep the last file if even that cannot fit.
       // Sized BEFORE any move-aside below, so a 'too large' outcome never leaves the directory without a history file.
-      let stats = dropBefore(data?.stats ?? null, trimFrom);
+      let from = trimFrom; // committed only once a trimmed archive fits (a failed attempt must not advance it)
+      let stats = dropBefore(data?.stats ?? null, from);
       let out = pack(stats);
       for (let tries = 0; Buffer.byteLength(out) > MAX_BYTES; tries++) {
         const cut = tries < 4 ? trimCutoff(stats, Buffer.byteLength(out) - MAX_BYTES * 0.9) : null;
         if (!cut) { saveFailed = 'too large'; return false; }
-        trimFrom = trimFrom && trimFrom > cut ? trimFrom : cut;
-        stats = dropBefore(stats, trimFrom);
+        from = from && from > cut ? from : cut;
+        stats = dropBefore(stats, from);
         out = pack(stats);
       }
       if (issue && movedTo === null && !stillUnusable()) movedTo = ''; // replaced meanwhile (another instance): nothing to keep
@@ -176,6 +187,7 @@ export function createHistory({ home, now = Date.now }) {
       fs.renameSync(tmp, file);
       fs.chmodSync(file, 0o600);
       lastWritten = body;
+      trimFrom = from;
       saveFailed = false;
       return true;
     } catch {

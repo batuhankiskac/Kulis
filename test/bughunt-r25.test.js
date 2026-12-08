@@ -1954,7 +1954,9 @@ test('R85-03 a pre-fix history file over the write cap still loads, and the next
     const h = createHistory({ home });
     const got = h.load();
     assert.equal(h.status().state, 'ok');
-    assert.equal(Object.keys(got.stats.days).length, 1100);
+    // R86-03: trimmed at load, so the dropped days never reach the in-memory archive
+    const loaded = Object.keys(got.stats.days);
+    assert.ok(loaded.length < 1100 && loaded.length >= 800 && loaded.includes(labels.at(-1)), String(loaded.length));
     assert.equal(h.save({ stats: got.stats }), true);
     assert.ok(fsR78.statSync(h.path).size <= 32 * 1024 * 1024);
     const kept = Object.keys(createHistory({ home }).load().stats.days);
@@ -1994,4 +1996,35 @@ test('R86-01 a five-hour window opened by a call exactly on the hour counts that
   const w = l.compute(now).providers[0].windows.find((x) => x.id === 'five_hour');
   assert.equal(w.localUsd, 5);
   assert.equal(w.resetsAt, t0 + 5 * H);
+});
+
+test('R86-02 a history file over the 96 MiB read cap is refused before parsing (no crash loop on small heaps)', async () => {
+  const { createHistory } = await import('../src/core/history.js');
+  const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r86h-'));
+  try {
+    const h0 = createHistory({ home });
+    fsR78.mkdirSync(pathR78.dirname(h0.path), { recursive: true });
+    fsR78.writeFileSync(h0.path, '{"v":1}');
+    fsR78.truncateSync(h0.path, 97 * 1024 * 1024); // sparse
+    const h = createHistory({ home });
+    assert.equal(h.load().stats, null);
+    assert.equal(h.status().reason, 'file too large');
+  } finally {
+    fsR78.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('R86-04 a save that fails as too large does not advance the trim cutoff', async () => {
+  const { createHistory } = await import('../src/core/history.js');
+  const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r86j-'));
+  try {
+    const h = createHistory({ home });
+    const days = {};
+    for (let i = 1; i <= 9; i++) days[`2026-01-0${i}`] = { claude: { tokens: i } };
+    assert.equal(h.save({ stats: { days, blob: 'x'.repeat(33 * 1024 * 1024) } }), false);
+    assert.equal(h.save({ stats: { days } }), true);
+    assert.equal(Object.keys(createHistory({ home }).load().stats.days).length, 9);
+  } finally {
+    fsR78.rmSync(home, { recursive: true, force: true });
+  }
 });
