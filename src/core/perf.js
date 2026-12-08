@@ -94,7 +94,10 @@ export function sanitizeError(text, status) {
   let s = getRedactor().str(t, 10000);
   s = s.replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return null;
-  return s.length > MAX_ERR_CHARS ? `${s.slice(0, MAX_ERR_CHARS - 1)}…` : s;
+  if (s.length <= MAX_ERR_CHARS) return s;
+  let cut = MAX_ERR_CHARS - 1;
+  if (/[\uD800-\uDBFF]/.test(s[cut - 1])) cut--; // never end on half of a surrogate pair (R93-01)
+  return `${s.slice(0, cut)}…`;
 }
 
 // ------------------------------------------------------------------ cache + context

@@ -2248,3 +2248,34 @@ test('R92-07/08 undecodable escapes and text glued after a closing quote fail cl
   assert.equal(pf('---\nvisibility: "private" # hide\n---\nb').visibility, 'private');
   assert.equal(pf('---\ntitle: "a\\tb"\n---\nb').title, 'a\tb');
 });
+
+// ---- R93 ----
+test('R93-01 sanitizeError never ends on half of a surrogate pair', async () => {
+  const { sanitizeError } = await import('../src/core/perf.js');
+  const out = sanitizeError('upstream failed '.repeat(8).slice(0, 118) + '😀 tail '.repeat(5));
+  assert.ok(out.endsWith('…'));
+  assert.ok(!/[\uD800-\uDBFF]…$/.test(out), JSON.stringify(out.slice(-4)));
+  assert.ok(out.length <= 120);
+});
+
+test('R93-02 a restored limit window that reset days ago sends no reset notice; a fresh reset still does', async () => {
+  const { createLimitAlerts } = await import('../src/core/planning.js');
+  const H = 3600e3;
+  let T = Date.UTC(2026, 0, 1, 10);
+  const out = [];
+  const mk = (state) => createLimitAlerts({ alert: (k, t) => out.push(t), now: () => T, state });
+  const pl = (u, r) => ({ providers: [{ id: 'claude', label: 'Claude', windows: [{ id: 'five_hour', label: '5h', usedPct: u, resetsAt: r }] }] });
+  const a = mk(null);
+  a.observe(pl(96, T + H));
+  const st = JSON.parse(JSON.stringify(a.exportState()));
+  out.length = 0;
+  T += 3 * 24 * H;
+  mk(st).observe(pl(5, T + 4 * H));
+  assert.deepEqual(out.filter((t) => /reset/.test(t)), []);
+  const c = mk(null);
+  T += 10 * H;
+  c.observe(pl(96, T + H));
+  T += H + 60e3;
+  c.observe(pl(2, T + 5 * H));
+  assert.equal(out.filter((t) => /reset/.test(t)).length, 1);
+});

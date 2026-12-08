@@ -24,6 +24,8 @@ const MAX_INSTANCES = 50;
 const HOUR = 3_600_000;
 /** resets_at of one window instance never differs by more than this between readings. */
 const INSTANCE_TOL_MS = 120_000;
+/** A reset notice older than this (after a restart) is dropped, as insights drop alerts past 15 min (R12-01). */
+const STALE_RESET_MS = 15 * 60_000;
 /** Below this pace (percentage points per hour) a "time to 100%" is meaningless noise. */
 const PACE_FLOOR_PCT_PER_H = 0.05;
 const r1 = (x) => Math.round(x * 10) / 10;
@@ -147,7 +149,8 @@ export function createLimitAlerts({ alert = () => null, now = Date.now, state = 
             const prev = instances.get(prevKey);
             if (prev && prev.max >= ALERT_LEVELS[0] && !prev.resetNotified) {
               prev.resetNotified = true;
-              fire(`limit-reset:${prevKey}`, `${prev.label} limit reset`, `The ${prev.label} window reset after reaching ${Math.round(prev.max)}%. Full capacity is available again.`);
+              // A reset long past (the app was off: a restored instance) is not news: mark it, do not alert (R93-02).
+              if (t - prev.resetsAt <= STALE_RESET_MS) fire(`limit-reset:${prevKey}`, `${prev.label} limit reset`, `The ${prev.label} window reset after reaching ${Math.round(prev.max)}%. Full capacity is available again.`);
             }
           }
           let inst = instances.get(k);
