@@ -411,9 +411,14 @@ export function cutText(t, n, { more = false, split = false } = {}) {
   let cut = t.length > n - 1 ? t.slice(0, Math.max(0, n - 1)) : t;
   const continues = cut.length < t.length ? TOKEN_CHAR.test(t[cut.length]) : split;
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // do not leave half a surrogate pair
-  if (continues) {
-    const m = cut.match(/[A-Za-z0-9+/_=-]{8,}$/);
-    if (m && /[A-Za-z]/.test(m[0]) && /[0-9]/.test(m[0])) cut = cut.slice(0, m.index).trimEnd();
+  const m = continues ? cut.match(/[A-Za-z0-9+/_=-]+$/) : null;
+  if (m && split && cut.length === t.length) {
+    cut = cut.slice(0, m.index).trimEnd(); // the head itself split this token: nothing of it can be judged safe
+  } else if (m) {
+    // Judge the last path segment only, and keep slug-like runs of short words (fix-login-bug-2024, handler_v2).
+    const seg = m[0].slice(m[0].lastIndexOf('/') + 1);
+    const parts = seg.split(/[-_]/).length;
+    if (seg.length >= 8 && /[A-Za-z]/.test(seg) && /[0-9]/.test(seg) && seg.length / parts > 6) cut = cut.slice(0, cut.length - seg.length).trimEnd();
   }
   return cut + '…';
 }

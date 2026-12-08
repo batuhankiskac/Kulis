@@ -1226,3 +1226,24 @@ test('R66-01: an agy response step without metadata still takes its gen_metadata
   assert.equal(u?.model, 'model-B', JSON.stringify(r.events));
   assert.equal(r.cursor.n, 2);
 });
+
+test('R66-05: clip keeps line breaks for the secret rules, is linear on whitespace runs, drops split tokens, keeps paths and slugs', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const { createRedactor } = await import('../src/core/redact.js');
+  const r = createRedactor({});
+  for (const s of ['config:\npassword: hunterxyz\n' + ' '.repeat(300) + 'next: line here', 'docker ps\n' + ' '.repeat(300) + 'curl -u alice:s3cretpass http://x',
+    'docker' + ' '.repeat(300) + 'curl -u alice:s3cretpass http://x', 'config:\npassword: hunterxyz\n' + ' '.repeat(3000) + 'next: line here']) {
+    const out = r.str(clip(s, 160));
+    assert.ok(!/hunterxyz|s3cretpass/.test(out), out);
+  }
+  const t0 = performance.now();
+  clip(('a' + ' '.repeat(255)).repeat(1000), 160);
+  clip(('a' + ' '.repeat(1023)).repeat(300), 160);
+  assert.ok(performance.now() - t0 < 30, 'linear in whitespace runs');
+  const img = '{"type":"image","data":"' + 'QUJD'.repeat(1300) + '","apiKeyHint":"qwertyuiopASDFGHJKLzxcvbnmQWERTY1234567890"}';
+  assert.ok(!r.str(clip(img, 160)).includes('qwertyuiop'), r.str(clip(img, 160)));
+  assert.ok(clip('/home/user/work/project-v2/packages/frontend/src/components/dashboard/widgets/charts/LineChartWithTooltip.tsx', 100).length > 60);
+  assert.ok(clip('packages/api-v2/src/handlers/user_profile_update_handler2_with_long_name.ts', 40).length > 20);
+  assert.ok(clip('fix-login-bug-2024-issue-1234-regression-in-auth-flow-handler-module', 40).length > 20);
+  assert.ok(!clip('token FAKEfake0123456789FAKEfake0123456789abcd tail ' + 'x'.repeat(200), 30).includes('FAKEfake0'));
+});

@@ -418,6 +418,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R66-02 | src/adapters/agy.js discover brain dirs | PERF | Up to 200 child stats per brain dir run before the age cutoff, and readdir order picks which 200 | deferred: by reading only; skipping on dir mtime would miss in-place file updates |
 | R66-03 | web/app.js live badge, web/views/health.js | BND | Progress 0.995-0.999 rounded to "indexing 100%" while still indexing | confirmed by test R66-03, fixed: floored and capped at 99 |
 | R66-04 | web/lib/format.js fmtLocalDate / >=1e21 values / limits value multiple / negative remainingUsd | BND | null epoch date, exponent notation, 9.96 shown as 10.0x, "-$5" budget | rejected: unreachable inputs or cosmetic / unverified |
+| R66-05 | src/adapters/safe.js clip run shrink | SEC/PERF | Regression of R65-06: /\s{256,}/ kept only a run's last 128 chars, dropping line breaks (YAML and -u line rules then missed `password: x` / `-u a:pw`) and was quadratic on runs just under 256 | confirmed by test R66-05, fixed: linear shrinkRuns, only runs of 1024+ shrink to 512 with a kept line break (above every 256-char look-back) |
+| R66-06 | src/core/redact.js cutText | SEC/CONTRACT | Regression of R65-06: a split head showed a digit-free partial token; one digit anywhere in a long path or slug at the cut collapsed the output to "…" | confirmed by test R66-05, fixed: a head-split token is dropped whole; otherwise only the last '/'-segment is judged and slug-like runs of short words are kept |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -496,3 +498,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 63 | 6 | 7 | 7 | 0 | 2 | 3 reviewers (2 opus, 1 sonnet); R62 regression (2), redact/share (4 incl. partial-secret leak; share NONE), insights/extras (1: replay OOM via one local request); NOT low-yield |
 | 64 | 6 | 8 | 7 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R63 regression (4: clip/cutText), limits (3 grouped as R64-01), score (1 rejected, unreachable); NOT low-yield |
 | 65 | 6 | 8 | 5 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R64 regression (3 + perf, clip redesign), net/setup-status (1 + 1 rejected), pricing/models (1 + 1 deferred + 1 rejected); NOT low-yield |
+| 66 | 6 | 11 | 6 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); adversarial clip review (4 grouped as R66-05/06; its vault-cost claim was wrong: vault has its own clip), agy/kit (1 + 1 deferred), format (1 + 4 rejected); NOT low-yield |

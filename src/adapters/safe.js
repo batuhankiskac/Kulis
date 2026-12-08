@@ -596,6 +596,30 @@ function headEnd(s, target) {
   return s.length;
 }
 
+/**
+ * Whitespace runs of RUN_MAX+ chars shrink to RUN_KEEP (a line break kept if the run had one), in one linear pass
+ * (a /\s{n,}/ regex rescans every start of a slightly shorter run). RUN_KEEP stays above every look-back of the
+ * secret rules (256 chars), so their line and distance logic sees the same text.
+ */
+const RUN_MAX = 1024;
+const RUN_KEEP = 512;
+function shrinkRuns(s) {
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < s.length;) {
+    if (!isWs(s, i)) { i++; continue; }
+    let j = i;
+    let nl = false;
+    while (j < s.length && isWs(s, j)) { if (s[j] === '\n') nl = true; j++; }
+    if (j - i >= RUN_MAX) {
+      out += s.slice(last, i) + (nl ? '\n' : ' ') + ' '.repeat(RUN_KEEP - 1);
+      last = j;
+    }
+    i = j;
+  }
+  return last === 0 ? s : out + s.slice(last);
+}
+
 const TOKEN_REACH = 4096; // how far the head may grow to end at whitespace instead of inside a token
 
 /**
@@ -619,8 +643,7 @@ export function clip(s, n = 160) {
   let k = end;
   while (k < raw.length && isWs(raw, k)) k++;
   const more = k < raw.length; // only trailing whitespace dropped is not "more"
-  // Very long whitespace runs keep only their last 128 chars: still a gap for `name:   value` alignment, cheap to scan.
-  const head = raw.slice(0, end).replace(/\s{256,}/g, (m) => m.slice(-128));
+  const head = shrinkRuns(raw.slice(0, end));
   const t = scrubSecretText(head).replace(/\s+/g, ' ').trim();
   return cutText(t, n, { more, split });
 }
