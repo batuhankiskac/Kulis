@@ -170,7 +170,9 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
     try {
       const lim = Math.max(1, Math.min(50, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 50));
       // NFC on both sides: a decomposed é (macOS file names) must match the precomposed é the user types.
-      const tokens = [...new Set(fold(String(q ?? '').normalize('NFC')).split(/\s+/).filter(Boolean))].slice(0, MAX_TOKENS);
+      // Every token filters (an AND of what was typed: the route caps q at 200 chars, so at most ~100 short includes per
+      // entry, each breaking early); only the first MAX_TOKENS are highlighted in the snippet (R89-02).
+      const tokens = [...new Set(fold(String(q ?? '').normalize('NFC')).split(/\s+/).filter(Boolean))].slice(0, 128);
       if (!tokens.length) return { results: [], truncated: false };
       const deadline = now() + (Number.isFinite(Number(budgetMs)) ? Number(budgetMs) : 150);
       const hits = [];
@@ -209,7 +211,7 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
       }
       if (matched > lim) truncated = true;
       const results = hits.slice(0, lim).map((e) => {
-        const { snippet, ranges } = windowed(scrub(e.text), tokens);
+        const { snippet, ranges } = windowed(scrub(e.text), tokens.slice(0, MAX_TOKENS));
         return { sid: e.sid, harness: e.harness, project: e.project, ts: e.ts, kind: e.kind, snippet, ranges };
       });
       return { results, truncated };

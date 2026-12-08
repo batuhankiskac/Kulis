@@ -2106,3 +2106,10 @@ test('R89-01 a hinted scan for a deleted transcript forgets its per-file state',
     fsR78.rmSync(d, { recursive: true, force: true });
   }
 });
+
+test('R89-02 search ANDs every typed token, not just the first eight', () => {
+  const s = createSearch();
+  s.index({ sessionId: 'a', type: 'message', role: 'user', text: 'one two three four five six seven eight nine', ts: 1 });
+  assert.equal(s.query('one two three four five six seven eight NOPE').results.length, 0);
+  assert.equal(s.query('one two three four five six seven eight nine').results.length, 1);
+});
