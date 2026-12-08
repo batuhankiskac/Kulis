@@ -1695,7 +1695,7 @@ test('R78-01 a repo inside a folder named oauth/credentials keeps its .git ident
 });
 
 test('R78-02 a Windows drive letter in either case gives one project key', () => {
-  // path.basename is the platform's: forward slashes keep the name the same on POSIX runners too.
+  // path.basename is the platform's: forward slashes keep the name the same on POSIX hosts too.
   assert.equal(makeProjectR78('C:/Work/Repo').key, makeProjectR78('c:/Work/Repo').key);
   assert.equal(makeProjectR78('D:/x/app').key, makeProjectR78('d:/x/app').key);
   assert.notEqual(makeProjectR78('C:/Work/Repo').key, makeProjectR78('C:/Work/Other').key);
