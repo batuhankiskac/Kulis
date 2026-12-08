@@ -15,6 +15,7 @@
  * - pidAlive(pid) only sends signal 0 (existence probe); EPERM means the process exists.
  * - No side effects, no network, never touches agent directories.
  */
+import { readFileSync } from 'node:fs';
 
 // permissionMs: quiet time on an unstarted tool call before it is shown as "needs approval".
 // pendingHoldMs: a session with an unresolved tool call and no sign of a dead process is not finished before this much quiet.
@@ -90,10 +91,24 @@ export function mergeHints(list, alive = pidAlive) {
 /** Existence probe for a pid. EPERM => exists but owned by someone else => alive. */
 export function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
+  let alive;
   try {
     process.kill(pid, 0);
-    return true;
+    alive = true;
   } catch (e) {
-    return !!e && e.code === 'EPERM';
+    alive = !!e && e.code === 'EPERM';
+  }
+  return alive && !isZombie(pid);
+}
+
+/** Linux: a zombie (exited, not yet reaped by its parent) still answers kill(0) but is not running. */
+function isZombie(pid) {
+  if (process.platform !== 'linux') return false;
+  try {
+    const st = readFileSync(`/proc/${pid}/stat`, 'latin1');
+    // Field 3 (state) follows the last ')' of the command name, which may itself hold spaces or ')'.
+    return st.slice(st.lastIndexOf(')') + 2, st.lastIndexOf(')') + 3) === 'Z';
+  } catch {
+    return false;
   }
 }

@@ -1647,3 +1647,22 @@ test('R76-02: a file unlinked between plan and open, then recreated, starts the 
     assert.deepEqual((await reg.scan()).map((e) => e.total), [5]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('R77-01: a zombie pid (exited, unreaped) is not alive', { skip: process.platform !== 'linux' }, async () => {
+  const { pidAlive } = await import('../src/core/liveness.js');
+  const { spawn } = await import('node:child_process');
+  const fs = await import('node:fs');
+  // The parent forks a child that exits, then execs sleep (which never reaps it): the child stays a zombie.
+  const parent = spawn('sh', ['-c', 'sh -c "exit 0" & echo $!; exec sleep 5'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const pid = Number(await new Promise((res) => parent.stdout.once('data', (d) => res(String(d).trim()))));
+    let zombie = false;
+    for (let i = 0; i < 50 && !zombie; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      try { zombie = /^State:\s*Z/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { break; }
+    }
+    if (!zombie) return; // could not observe a zombie on this host
+    assert.equal(pidAlive(pid), false);
+    assert.equal(pidAlive(parent.pid), true);
+  } finally { parent.kill(); }
+});
