@@ -1390,3 +1390,25 @@ test('R69-06: a session whose recorded parent was never ingested gets root atten
   const att = tr.filter((x) => x.to === 'attention').map((x) => [x.id, x.isRoot]).sort();
   assert.deepEqual(att, [['C', true], ['R', true]]);
 });
+
+test('R70-01: a title arriving after a turn ended does not revive the session or notify "finished" again', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  const { createNotifier } = await import('../src/core/notifier.js');
+  const T0 = 1_700_000_000_000;
+  let clock = T0;
+  const st = createStore({ now: () => clock, cfg: { idleMs: 90000, finishMs: 300000, graceMs: 20000 } });
+  const n = createNotifier({ send() {}, platform: 'linux' }); n.markReady();
+  const ev = (o) => ({ type: 'message', sessionId: 'a', harness: 'claude', ...o });
+  st.apply([{ type: 'session', sessionId: 'a', harness: 'claude', project: 'p', cwd: '/x', title: 't', ts: T0 }]);
+  st.apply([ev({ ts: T0 + 1000, text: 'hi' })]); clock = T0 + 2000;
+  const titles = [];
+  const log = (tr) => titles.push(...n.observe(tr.filter((t) => t.to === 'attention' || (t.to === 'finished' && t.from !== 'idle'))).map((x) => x.title));
+  log(st.tick(clock));
+  st.apply([ev({ ts: T0 + 5000, text: 'done', stopReason: 'end_turn' })]);
+  for (clock = T0 + 6000; clock < T0 + 700000; clock += 1000) {
+    if (clock === T0 + 40000) st.apply([{ type: 'title', sessionId: 'a', harness: 'claude', ts: T0 + 39000, title: 'new title' }]);
+    log(st.tick(clock));
+  }
+  assert.deepEqual(titles, ['Your turn']);
+  assert.equal(st.get('a').title, 'new title');
+});

@@ -744,7 +744,8 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       // A parentless session, or one adopted by a spawn hint, may now fit another hint's window (or none).
       if (s.parentId === null || s.inferredParent) changed.adopt.add(s.harness);
     }
-    if (ts > s.lastActivityAt) (s.lastActivityAt = ts), changed.add(s.id);
+    // A title (rename, generated summary) is metadata, not agent activity: it must not revive a finished turn.
+    if (ts > s.lastActivityAt && ev.type !== 'title') (s.lastActivityAt = ts), changed.add(s.id);
 
     if (ev.cwd) {
       // Shown cwd = the newest event's; the start cwd (earliest event's) is what spawn adoption compares, so
