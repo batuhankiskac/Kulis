@@ -1279,3 +1279,14 @@ test('R67-04: vibe meta usage: junk counts emit no phantom usage and cached neve
   assert.deepEqual(usage({ session_prompt_tokens: -5 }), []);
   assert.deepEqual(usage({ session_prompt_tokens: 100, session_completion_tokens: 5, session_cached_tokens: 500 })[0].tokens, { in: 0, out: 5, cacheRead: 100, cacheWrite: 0 });
 });
+
+test('R67-05: a shrunk whitespace run keeps the config line rule, and a head-split token across the cut is dropped', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const { createRedactor } = await import('../src/core/redact.js');
+  const r = createRedactor({});
+  for (const s of ['config dump:' + '\r\n'.repeat(600) + 'password: hunterxyz\nport: 5432', 'notes' + ' '.repeat(1100) + '\npassword: hunterxyz']) {
+    assert.ok(!r.str(clip(s, 160)).includes('hunterxyz'), r.str(clip(s, 160)));
+  }
+  const out = r.str(clip('clone https://bob:' + 'q'.repeat(6000) + '@git.example.com/x', 160));
+  assert.ok(!out.includes('qqqq'), out);
+});

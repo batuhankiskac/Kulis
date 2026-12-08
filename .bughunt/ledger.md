@@ -424,6 +424,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R67-02 | src/core/config.js hidePrivate | CONTRACT | `"hidePrivate": "true"` / "yes" / 1 read as false, so a typo showed private notes | confirmed by test R67-01, fixed: true-like strings and 1 hide |
 | R67-03 | config.js / limits.js / pricing.js / context.js readers | ERR | A UTF-8 BOM (Notepad's UTF-8) made every config file unparseable: vault never connected, limits off-switches (live/network) silently ignored | confirmed by test R67-01, fixed: leading U+FEFF stripped in all four |
 | R67-04 | src/adapters/vibe.js meta.json usage | BND | The usage guard tested raw counts, so "abc"/-5 emitted an all-zero phantom usage record; cached tokens above the prompt inflated cacheRead | confirmed by test R67-04, fixed: counts cleaned before the guard, cached capped at the prompt |
+| R67-05 | src/adapters/safe.js shrinkRuns | SEC | Leftover of R66-05: a shrunk run became '\n' + 511 spaces, so the next line's text sat beyond the 64-char line look-back and `password: hunterxyz` on its own line was shown | confirmed by test R67-05, fixed: the run's own last 512 chars are kept, plus one line break if the dropped part had one |
+| R67-06 | src/core/redact.js cutText | SEC | A head-split token that also crossed the visible cut was judged on its prefix (URL password of 6000 chars: 153 chars shown) | confirmed by test R67-05, fixed: a split token running from the cut to the end of t is dropped whole |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -503,3 +505,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 64 | 6 | 8 | 7 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R63 regression (4: clip/cutText), limits (3 grouped as R64-01), score (1 rejected, unreachable); NOT low-yield |
 | 65 | 6 | 8 | 5 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R64 regression (3 + perf, clip redesign), net/setup-status (1 + 1 rejected), pricing/models (1 + 1 deferred + 1 rejected); NOT low-yield |
 | 66 | 6 | 11 | 6 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); adversarial clip review (4 grouped as R66-05/06; its vault-cost claim was wrong: vault has its own clip), agy/kit (1 + 1 deferred), format (1 + 4 rejected); NOT low-yield |
+| 67 | 5 | 7 | 7 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); config loaders (3), vibe (2 as one row), adversarial clip (2, both rare triggers); NOT low-yield |

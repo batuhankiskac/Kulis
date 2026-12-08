@@ -597,7 +597,7 @@ function headEnd(s, target) {
 }
 
 /**
- * Whitespace runs of RUN_MAX+ chars shrink to RUN_KEEP (a line break kept if the run had one), in one linear pass
+ * Whitespace runs of RUN_MAX+ chars shrink to their last RUN_KEEP chars, in one linear pass
  * (a /\s{n,}/ regex rescans every start of a slightly shorter run). RUN_KEEP stays above every look-back of the
  * secret rules (256 chars), so their line and distance logic sees the same text.
  */
@@ -609,10 +609,12 @@ function shrinkRuns(s) {
   for (let i = 0; i < s.length;) {
     if (!isWs(s, i)) { i++; continue; }
     let j = i;
-    let nl = false;
-    while (j < s.length && isWs(s, j)) { if (s[j] === '\n') nl = true; j++; }
+    while (j < s.length && isWs(s, j)) j++;
     if (j - i >= RUN_MAX) {
-      out += s.slice(last, i) + (nl ? '\n' : ' ') + ' '.repeat(RUN_KEEP - 1);
+      // Keep the run's own last chars (the line break nearest the next text stays where the line rules look for it),
+      // plus one line break if the dropped part had one (it ends the previous line, for the line-end rules).
+      const nl = s.slice(i, j - RUN_KEEP).includes('\n');
+      out += s.slice(last, i) + (nl ? '\n' : '') + s.slice(j - RUN_KEEP, j);
       last = j;
     }
     i = j;
