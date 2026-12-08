@@ -474,6 +474,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R75-04 | web/views/heatmap.js unpriced-only summary (R74-01 regression) | BND | "Busiest hour of day" read 00:00 and the legend "max $0.00" when the cost view had only unpriced usage | confirmed by test R75-04 (heatmap), fixed: '—' and a plain "More" when the metric total is 0 |
 | R75-05 | src/adapters/goose.js schema drift / cross-db key collision | STATE | Ledger skipped when sessions lacks columns; two dbs with the same date-counter ids collide | rejected: speculative layouts, not reproduced against a real schema |
 | R75-06 | web/views/stats.js showCard blob URL | RES | A double click leaks one blob URL | rejected: tiny leak, no wrong output |
+| R76-01 | src/core/vault.js isPrivate | SEC | private: yes / on / 1 were not private (hidePrivate on, notes served and searchable), unlike the config reader's truthy set | confirmed by test R76-01, fixed: true/yes/on/1 (any case) count |
+| R76-02 | src/core/tailer.js missing file / registry | STATE | A file unlinked between plan and open dropped the tailer state with reset:false, so the recreated file re-read from 0 continued the old adapter state (double totals) | confirmed by test R76-02, fixed: the tailer reports reset when it drops an existing state for a missing file |
+| R76-03 | src/core/registry.js pending-reset early return / goose padded epoch | BND | Bad lines of a rewritten file with no valid records yet were not counted; ' 1700000000 ' text epoch unread | fixed (reading): tailBad counted on the early return; digits trimmed before toMs |
+| R76-04 | pricing/context.json / src/core/perf.js | BND | Provider-prefixed ids get no window; base id on a 1M run reads 200k; '-1m' glob wide; 1-token calls in speed samples | rejected: safe degradation (tokens only) / id-dependent / no real id affected / design |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -562,3 +566,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 73 | 4 | 9 | 8 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R72 (4, redaction rules re-based on the scrubber), planning (2), timeline (2 + 1 rejected); NOT low-yield (8 confirmed) |
 | 74 | 4 | 6 | 4 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R73 (2), heatmap (1), pi/kilo/copilot (1 + 2 rejected); NOT low-yield (4 confirmed) |
 | 75 | 4 | 9 | 6 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R74 (3), goose (3 as one row + 2 rejected), score/weekly (0, 1 rejected); NOT low-yield (6 confirmed) |
+| 76 | 4 | 8 | 4 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R75 (1 older gap + 2 low), vault/net (1), context/perf (0, 4 rejected); NOT low-yield (4 confirmed, half rejected) |

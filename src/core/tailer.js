@@ -51,8 +51,10 @@ export function createTailer({ maxChunk = 1 << 20, maxLine = 8 << 20, maxBytes =
       fh = await open(path, OPEN_FLAGS);
     } catch (e) {
       if (e && MISSING_CODES.has(e.code)) {
-        states.delete(path);
-        return { records: [], badLines: 0, reset: false };
+        // A file we were reading is gone: report it as a reset, so a recreated file (unlink + create) read from 0
+        // later does not continue the adapter's old running state.
+        const had = states.delete(path);
+        return { records: [], badLines: 0, reset: had };
       }
       throw e;
     }

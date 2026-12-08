@@ -1622,3 +1622,28 @@ test('R76-01: private: yes / on / 1 hide a note like private: true', async () =>
     assert.deepEqual(s.results.map((x) => x.id).sort(), ['no.md']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('R76-02: a file unlinked between plan and open, then recreated, starts the adapter state fresh', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createRegistry } = await import('../src/core/registry.js');
+  const { createTailer } = await import('../src/core/tailer.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r76b-'));
+  try {
+    const f = path.join(dir, 'a.jsonl');
+    fs.writeFileSync(f, '{"n":5}\n');
+    const ad = { id: 'acc', detect: () => ({ state: 'ok' }), discover: () => [{ path: f, kind: 'jsonl' }],
+      parse(ref, recs, ctx) { const st = ctx.fileState; st.total = st.total || 0; for (const r of recs) st.total += r.obj.n;
+        return [{ harness: 'acc', sessionId: 's', ts: Date.now(), key: 'acc:s:total', type: 'usage', total: st.total }]; } };
+    const real = createTailer();
+    let hook = null;
+    const tailer = { read: async (p, a) => { if (hook) { const h = hook; hook = null; await h(); } return real.read(p, a); }, forget: (p) => real.forget(p) };
+    const reg = createRegistry([ad], { env: { home: dir }, tailer });
+    await reg.scan();
+    fs.utimesSync(f, new Date(), new Date(Date.now() + 5000));
+    hook = async () => { fs.unlinkSync(f); };
+    await reg.scan();
+    fs.writeFileSync(f, '{"n":5}\n');
+    fs.utimesSync(f, new Date(), new Date(Date.now() + 10000));
+    assert.deepEqual((await reg.scan()).map((e) => e.total), [5]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

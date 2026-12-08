@@ -258,7 +258,7 @@ export function createRegistry(
     // a fresh state with nothing to parse would make adapters emit their filename-hint fallback session.
     if (reset) entry.resetPending = true;
     if (entry.resetPending) {
-      if (!records.length) return { events: [], more, reset };
+      if (!records.length) { a.badLines += tailBad; return { events: [], more, reset }; }
       entry.fileState = { unknown: 0 };
       entry.resetPending = false;
     }

@@ -29,7 +29,7 @@ const PAGE = 1000;
 function utcMs(v) {
   if (typeof v === 'number') return toMs(v);
   if (typeof v !== 'string' || !v) return null;
-  if (/^\s*\d+(\.\d+)?\s*$/.test(v)) return toMs(v); // epoch digits stored as TEXT: toMs reads them
+  if (/^\s*\d+(\.\d+)?\s*$/.test(v)) return toMs(v.trim()); // epoch digits stored as TEXT: toMs reads them
   return toMs(/[zZ]|[+-]\d\d:?\d\d$/.test(v) ? v : v.replace(' ', 'T') + 'Z');
 }
 const json = (s) => {
