@@ -5,7 +5,7 @@
 // the same way dashed cost chips mean "notional": the border style is information.
 import { el } from '../lib/charts.js';
 import { hColor, fmtUsd, fmtDuration } from '../lib/format.js';
-import { clampPct, roundPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple, windowSourceText, planningRows, claudeAuthText } from '../lib/limits.js';
+import { clampPct, roundPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple, windowSourceText, planningRows, claudeAuthText, fmtMultiple } from '../lib/limits.js';
 
 function gauge(pct, { level, estimated, elapsed }) {
   const g = el('div', `gauge lv-${level}${estimated ? ' est' : ''}`);
@@ -68,7 +68,7 @@ function valueBlock(v) {
   const box = el('div', 'lim-value');
   const mult = valueMultiple(v);
   const head = el('div', 'lim-head');
-  head.append(el('span', 'lim-label', 'Value over 30 days'), el('b', 'num', mult === null ? '—' : `${mult >= 10 ? Math.round(mult) : mult.toFixed(1)}× plan price`));
+  head.append(el('span', 'lim-label', 'Value over 30 days'), el('b', 'num', mult === null ? '—' : `${fmtMultiple(mult)}× plan price`));
   box.append(head);
   const top = Math.max(v.apiEquivalentUsd30d ?? 0, v.planUsd ?? 0, 1e-9);
   for (const [label, val, cls] of [['API-equivalent usage', v.apiEquivalentUsd30d, 'api'], ['Plan price', v.planUsd, 'plan']]) {

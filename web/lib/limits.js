@@ -5,6 +5,8 @@ import { fmtDuration, fmtAgo, fmtUsd } from './format.js';
 const ok = (n) => typeof n === 'number' && Number.isFinite(n);
 /** Whole percent for display that never shows 0 for a nonzero value or 100 short of full ('<1', '>99'). */
 export const roundPct = (p) => (p > 0 && p < 0.5 ? '<1' : p >= 99.5 && p < 100 ? '>99' : String(Math.round(p)));
+/** A value multiple for display: never '0.0' for real usage nor '10.0' for 9.96 (R90-01). */
+export const fmtMultiple = (m) => (!ok(m) ? '—' : m > 0 && m < 0.05 ? '<0.1' : m >= 9.95 ? String(Math.round(m)) : m.toFixed(1));
 export const clampPct = (p) => (ok(p) ? Math.max(0, Math.min(100, p)) : null);
 
 /** 'resets in 2h 10m' / 'reset time unknown' / 'resetting now'. */

@@ -2128,3 +2128,15 @@ test('R89-03..06 YAML comments inside values, key properties, aliases and merges
   assert.equal(pf('---\ntitle: x # was private once\n---\nb'), null, 'R89-06: an unexplained "private" fails closed');
   assert.deepEqual(pf('---\ntitle: Notes\ntags: [work]\nprivate: false\n---\nb'), { title: 'Notes', tags: ['work'], private: false });
 });
+
+// ---- R90 ----
+test('R90-01 the value multiple never reads 0.0x for real usage nor 10.0x for 9.96', async () => {
+  const { fmtMultiple } = await import('../web/lib/limits.js');
+  assert.equal(fmtMultiple(0.01), '<0.1');
+  assert.equal(fmtMultiple(0), '0.0');
+  assert.equal(fmtMultiple(9.96), '10');
+  assert.equal(fmtMultiple(2.34), '2.3');
+  assert.equal(fmtMultiple(12.6), '13');
+  const src = fsR78.readFileSync(new URL('../web/views/limits.js', import.meta.url), 'utf8');
+  assert.match(src, /\$\{fmtMultiple\(mult\)\}× plan price/);
+});
