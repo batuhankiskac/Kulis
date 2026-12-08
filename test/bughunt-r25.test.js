@@ -1203,8 +1203,8 @@ test('R65-06: clip keeps name/value alignment for the secret rules, never shows 
   const exact = 'x'.repeat(125) + ' ' + 'Ab1'.repeat(300) + ' ' + ('wwwww' + ' '.repeat(31)).repeat(40) + 'end';
   assert.ok(clip(exact, 160).endsWith('…'), clip(exact, 160));
   assert.equal(clip('short text   ', 160), 'short text');
-  const t0 = performance.now();
   const huge = 'word '.repeat(4e6);
+  const t0 = performance.now(); // after building the input: only clip is timed
   clip(huge, 160);
   assert.ok(performance.now() - t0 < 50, 'clip does not scan a 20 MB string');
 });
@@ -1236,10 +1236,12 @@ test('R66-05: clip keeps line breaks for the secret rules, is linear on whitespa
     const out = r.str(clip(s, 160));
     assert.ok(!/hunterxyz|s3cretpass/.test(out), out);
   }
+  clip(('a' + ' '.repeat(255)).repeat(50), 160); // warm up: the budget measures the algorithm, not the JIT
   const t0 = performance.now();
   clip(('a' + ' '.repeat(255)).repeat(1000), 160);
   clip(('a' + ' '.repeat(1023)).repeat(300), 160);
-  assert.ok(performance.now() - t0 < 30, 'linear in whitespace runs');
+  // ~20 ms here; the quadratic version took seconds. A shared CI runner gets head-room (a 30 ms budget failed on macOS).
+  assert.ok(performance.now() - t0 < 250, 'linear in whitespace runs');
   const img = '{"type":"image","data":"' + 'QUJD'.repeat(1300) + '","apiKeyHint":"qwertyuiopASDFGHJKLzxcvbnmQWERTY1234567890"}';
   assert.ok(!r.str(clip(img, 160)).includes('qwertyuiop'), r.str(clip(img, 160)));
   assert.ok(clip('/home/user/work/project-v2/packages/frontend/src/components/dashboard/widgets/charts/LineChartWithTooltip.tsx', 100).length > 60);
