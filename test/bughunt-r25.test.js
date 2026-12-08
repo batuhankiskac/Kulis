@@ -985,3 +985,36 @@ test('R61-02: aliases keep their spaces, duplicate-case keys err toward hiding, 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
   assert.deepEqual(bad, []);
 });
+
+test('R62-01: a transient tailer error re-reads the file with its context; null events and parse retries stay harmless', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createRegistry } = await import('../src/core/registry.js');
+  const { createTailer } = await import('../src/core/tailer.js');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r62-'));
+  try {
+    const f = path.join(d, 'a.jsonl'); fs.writeFileSync(f, '{"model":"M"}\n');
+    const real = createTailer();
+    let fail = false;
+    const tailer = { read: async (p) => { if (fail) { fail = false; throw Object.assign(new Error('EMFILE'), { code: 'EMFILE' }); } return real.read(p); }, forget: (p) => real.forget(p) };
+    const ad = { id: 'x', label: 'x', detect: () => ({ state: 'ok' }), discover: () => [{ path: f, kind: 'jsonl' }], roots: () => [d],
+      parse: (ref, recs, ctx) => { const st = ctx.fileState; const out = [null]; for (const r of recs) { if (r.obj.model) st.model = r.obj.model; else out.push({ sessionId: 's', model: st.model, key: 'k' + r.offset }); } return out; } };
+    const reg = createRegistry([ad], { env: {}, tailer, sinceMs: 1e12 });
+    await reg.scan();
+    fs.appendFileSync(f, '{"u":1}\n'); fail = true;
+    await reg.scan();
+    const evs = (await reg.scan()) || [];
+    const usage = evs.filter((e) => e && e.key === 'k14');
+    assert.ok(usage.length >= 1, `event re-emitted: ${JSON.stringify(evs)}`);
+    assert.ok(usage.every((e) => e.model === 'M'), `model context kept: ${JSON.stringify(usage)}`);
+    assert.ok(evs.every((e) => e && typeof e === 'object'), 'no null events reach the caller');
+
+    // A parse that keeps failing re-reads the file from 0 on each retry: its bad lines must not pile up.
+    const g = path.join(d, 'b.jsonl'); fs.writeFileSync(g, 'not json\n{"a":1}\n');
+    const bad = { id: 'y', label: 'y', detect: () => ({ state: 'ok' }), discover: () => [{ path: g, kind: 'jsonl' }], roots: () => [d], parse: () => { throw new Error('boom'); } };
+    const reg2 = createRegistry([bad], { env: {}, tailer: createTailer(), sinceMs: 1e12, now: (() => { let t = 1e12; return () => (t += 3600e3); })() });
+    for (let i = 0; i < 4; i++) await reg2.scan();
+    const h = reg2.health ? reg2.health() : null;
+    const n = Array.isArray(h) ? h.reduce((s, x) => s + (x.badLines || 0), 0) : h ? JSON.stringify(h).match(/"badLines":(\d+)/g)?.map((x) => +x.split(':')[1]).reduce((a, b) => a + b, 0) : 0;
+    assert.ok(n <= 1, `badLines ${n} after repeated failing parses`);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});

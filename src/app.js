@@ -711,6 +711,7 @@ export async function startApp(opts = {}) {
     }
     for (const id of touched) dirty.add(id);
     for (const ev of events) {
+      if (!ev) continue;
       if (ev.type === 'limits') { limits?.observe(ev); continue; }
       if (ev.type !== 'usage' || !ev.tokens) continue;
       applyUsageEvent(ev);

@@ -390,6 +390,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R61-02 | src/core/vault.js asList | STATE | Regression of R60-06: whitespace splitting also hit aliases, so [[Project Phoenix]] stopped resolving and [[Project]] matched a split alias | confirmed by test R61-02, fixed: whitespace split only for tags inside isPrivate |
 | R61-03 | src/core/vault.js isPrivate | SEC | Regression of R60-06: with keys differing only in case the first won, so `Visibility: public` + `visibility: private` became visible | confirmed by test R61-02, fixed: every spelling of a key is checked |
 | R61-04 | src/core/vault.js stripComment | BND | Regression of R60-04: a mid-value apostrophe (`Don't #1`) opened a quote and kept the comment | confirmed by test R61-02, fixed: quotes open only at a value or flow-item start |
+| R62-01 | src/core/registry.js processItem catch | STATE | A transient tailer error dropped the adapter's fileState but kept the tailer offset, so new lines were parsed without their context (model/provider lost, cost misattributed) | confirmed by test R62-01, fixed: forgetFile (state and offset together) |
+| R62-02 | src/core/registry.js processItem / src/app.js ingest | ERR | A null element in an adapter's events made ingest throw mid-batch, so later events never reached limits/usage | confirmed by test R62-01, fixed: non-object events filtered, ingest guards null |
+| R62-03 | src/core/registry.js processItem | STATE | Tailer bad lines were counted before parse(); a failing parse re-reads from 0, so Health badLines grew on every retry | confirmed by test R62-01 (4 -> 0), fixed: counted after parse accepts the batch |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |

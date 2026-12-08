@@ -218,15 +218,17 @@ export function createRegistry(
     }
     let records = [];
     let more = false;
+    let tailBad = 0; // counted only once parse() accepts the batch: a failing parse re-reads the file from 0
     if (ref.kind === 'jsonl') {
       try {
         const r = await tailer.read(ref.path);
         records = r.records;
         more = r.more === true;
-        a.badLines += r.badLines || 0;
+        tailBad = r.badLines || 0;
       } catch {
-        // Denied path or I/O error: skip this file for now (retry on next change).
-        a.files.delete(ref.path);
+        // Denied path or I/O error: skip this file for now (retry on next change). The tailer offset goes with the
+        // adapter's fileState: resuming mid-file with a fresh state would parse new lines without their context.
+        forgetFile(a, ref.path);
         return [];
       }
     }
@@ -257,8 +259,9 @@ export function createRegistry(
     a.badLines += Math.max(0, (entry.fileState.unknown || 0) - unknownBefore);
     entry.mtimeMs = st.mtimeMs;
     entry.size = st.size;
-    if (!Array.isArray(events)) events = [];
-    for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
+    a.badLines += tailBad;
+    events = Array.isArray(events) ? events.filter((ev) => ev && typeof ev === 'object') : [];
+    for (const ev of events) if (ev.sessionId) a.sessions.add(ev.sessionId);
     if (more) {
       // A huge file is read in bounded batches: parse each and drop its raw records before reading the next.
       records = null;
