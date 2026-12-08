@@ -574,7 +574,7 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     };
     const a = mk('claude', 'demo-claude-merge-a', 'acme-api', 'claude-sonnet-4-5', 'anthropic', 'Add pagination to orders endpoint', 'feature/csv-export');
     const b = mk('omp', 'demo-omp-merge-b', 'acme-api', 'claude-sonnet-4-5', 'anthropic', 'Fix flaky checkout test', 'feature/csv-export');
-    const c = mk('codex', 'demo-codex-loop-c', 'lantern-sandbox', 'gpt-5-codex', 'openai', 'Investigate memory leak in worker', 'main'); // own project: only an unpriced model, so its usd is null
+    const c = mk('codex', 'demo-codex-loop-c', 'lantern-sandbox', 'codex-preview-unlisted', 'openai', 'Investigate memory leak in worker', 'main'); // own project: only an unpriced model, so its usd is null
     evs.push(a.em.session(ts - 7 * MIN), a.em.title(ts - 7 * MIN + 1000), a.em.usage(ts - 6 * MIN, tok), a.em.call(ts - 90_000, 'Edit', 'src/routes/orders.ts', [CONFLICT_FILE]));
     evs.push(b.em.session(ts - 6 * MIN), b.em.title(ts - 6 * MIN + 1000), b.em.usage(ts - 5 * MIN, tok), b.em.call(ts - 40_000, 'edit', 'src/routes/orders.ts', [CONFLICT_FILE]));
     evs.push(c.em.session(ts - 6 * MIN), c.em.title(ts - 6 * MIN + 1000), c.em.usage(ts - 5 * MIN, tok));

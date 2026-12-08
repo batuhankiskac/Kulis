@@ -410,6 +410,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R64-06 | src/core/redact.js escaped-literal branch | SEC | `\\\"` (a quote inside an escaped-JSON value) ended the scrub early and showed the tail | confirmed by test R64-03, fixed: two escape levels decoded |
 | R65-01 | src/core/setup-status.js skillsRow | ERR | A truncated/corrupt or unreadable installed_plugins.json reported "not installed" and told the user to reinstall | confirmed by test R65-01, fixed: only ENOENT means not installed |
 | R65-02 | src/core/net.js fetchJson timeout | RES | timeoutMs over 2^31-1 fires after 1 ms | rejected: the only caller passes a fixed constant |
+| R65-03 | pricing/pricing.json gpt-5 family | CONTRACT | gpt-5-codex (Codex CLI's own model), gpt-5-codex-mini and the gpt-5/5.1 chat-latest ids matched no entry, so Codex usage showed unpriced | confirmed by test R65-03, fixed: gpt-5 rule takes -codex / -chat-latest, codex-mini priced as gpt-5-mini; demo's deliberately unpriced session now uses an unlisted id |
+| R65-04 | pricing/pricing.json claude-3-haiku / claude-3-sonnet | CONTRACT | The two oldest Claude 3 ids match no entry (unpriced, not mispriced) | deferred: legacy models, unpriced is the honest fallback |
+| R65-05 | src/core/pricing.js long-context tiers | CONTRACT | >200k prompt surcharges (Gemini 3.1 pro, grok-4.x, 1M context) not applied | rejected: documented lowest-tier-only table |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |

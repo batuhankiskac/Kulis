@@ -1173,3 +1173,16 @@ test('R65-01: a corrupt plugin list is reported as unreadable, not as "not insta
     assert.equal((await skills()).detail, 'plugin list unreadable');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('R65-03: gpt-5-codex, gpt-5-codex-mini and the chat-latest ids are priced', async () => {
+  const { loadPricing, matchModel } = await import('../src/core/pricing.js');
+  const path = await import('node:path'); const url = await import('node:url');
+  const table = loadPricing({ bundledPath: path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..', 'pricing', 'pricing.json'), overridePath: '/nonexistent/kulis-pricing.json' });
+  const m = (id) => matchModel(table, id)?.inputPerM ?? null;
+  assert.equal(m('gpt-5-codex'), 1.25);
+  assert.equal(m('openai/gpt-5-codex'), 1.25);
+  assert.equal(m('gpt-5-chat-latest'), 1.25);
+  assert.equal(m('gpt-5.1-chat-latest'), 1.25);
+  assert.equal(m('gpt-5-codex-mini'), 0.25);
+  assert.equal(m('gpt-5.1-codex-mini'), 0.25);
+});
