@@ -56,10 +56,10 @@ function lru(max, ttlMs, now) {
 const hex6 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 6);
 
 export function makeProject(root) {
-  const name = path.basename(root) || root;
   // A Windows drive letter's case varies by tool (C:\Repo from a CLI, c:\Repo from VS Code): one key for both.
   // Upper case, the common spelling, so keys already saved in the archive stay the same.
   const id = /^[A-Za-z]:[\\/]/.test(root) ? root[0].toUpperCase() + root.slice(1) : root;
+  const name = path.basename(id) || id; // from id: a drive root (C:\ vs c:\) must not split by its name either
   return { key: `${name}#${hex6(id)}`, name, root };
 }
 
@@ -83,10 +83,29 @@ export function parseHead(text) {
  * @param {(p:string)=>string} [o.readFile] sync, utf8
  * @param {(p:string)=>{isDirectory():boolean,isFile():boolean,size?:number}} [o.stat] sync, throws when missing
  */
+/**
+ * Reads a tiny .git pointer or HEAD by handle: O_NONBLOCK so a FIFO swapped in after the guard's lstat cannot block
+ * the main thread, O_NOFOLLOW for a leaf turned into a link, and fstat on the open handle for type and size (R80-01).
+ */
+function readGitFile(p) {
+  const c = fs.constants;
+  const fd = fs.openSync(p, c.O_RDONLY | (c.O_NONBLOCK ?? 0) | (c.O_NOFOLLOW ?? 0));
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size > 4096) return null;
+    const buf = Buffer.alloc(4097);
+    let n = 0;
+    for (let r; n < buf.length && (r = fs.readSync(fd, buf, n, buf.length - n, null)) > 0;) n += r;
+    return n > 4096 ? null : buf.toString('utf8', 0, n);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function createProjectResolver({
   guard = assertReadable,
   env = {},
-  readFile = (p) => fs.readFileSync(p, 'utf8'),
+  readFile = readGitFile,
   stat = (p) => fs.statSync(p),
   now = Date.now,
   fsAccess = true,

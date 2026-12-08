@@ -19,7 +19,7 @@ import { execFile as execFileCb, spawn as spawnCb } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -46,7 +46,8 @@ export function launchConfig({ node = stableNodePath(), script = SCRIPT, port = 
 export function stableNodePath(execPath = process.execPath, pathVar = process.env.PATH ?? '') {
   let real; try { real = realpathSync(execPath); } catch { return execPath; }
   for (const dir of pathVar.split(delimiter)) {
-    if (!dir) continue;
+    // A relative entry (bin, node_modules/.bin) would be stamped into launch.json and fail under LaunchServices (cwd /).
+    if (!dir || !isAbsolute(dir)) continue;
     const cand = join(dir, basename(execPath));
     try { if (realpathSync(cand) === real) return cand; } catch { /* not in this dir */ }
   }

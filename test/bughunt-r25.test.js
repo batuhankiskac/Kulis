@@ -1778,3 +1778,55 @@ test('R79-03 a FIFO at the pricing/context override path does not block loading'
     fsR78.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---- R80 ----
+import { stableNodePath as stableNodePathR80 } from '../src/desktop.js';
+import { readSetup as readSetupR80 } from '../src/core/setup-status.js';
+
+test('R80-01 a relative PATH entry is never stamped as the desktop app node path', () => {
+  const dir = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r80-'));
+  const cwd = process.cwd();
+  try {
+    fsR78.mkdirSync(pathR78.join(dir, 'bin'));
+    fsR78.symlinkSync(process.execPath, pathR78.join(dir, 'bin', pathR78.basename(process.execPath)));
+    process.chdir(dir);
+    const got = stableNodePathR80(process.execPath, 'bin');
+    assert.ok(pathR78.isAbsolute(got), got);
+    const abs = stableNodePathR80(process.execPath, pathR78.join(dir, 'bin'));
+    assert.equal(abs, pathR78.join(dir, 'bin', pathR78.basename(process.execPath)));
+  } finally {
+    process.chdir(cwd);
+    fsR78.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R80-02 a quoted Windows PATH entry still finds a helper', async () => {
+  const want = 'C:\\Tools\\ffmpeg.EXE'; // name + the PATHEXT entry as given
+  const fakeFs = { statSync: (f) => { if (f === want) return { isFile: () => true }; throw Object.assign(new Error('x'), { code: 'ENOENT' }); } };
+  const rows = (pe) => readSetupR80({ home: '/nonexistent-r80', pathEnv: pe, pathExt: '.EXE', platform: 'win32', fs: fakeFs }).then((r) => r.rows.find((x) => x.id === 'ffmpeg').state);
+  assert.equal(await rows('C:\\Tools'), 'ok');
+  assert.equal(await rows('"C:\\Tools"'), 'ok');
+  assert.equal(await rows('"relative"'), 'optional-missing');
+});
+
+test('R80-03 a FIFO swapped in at HEAD after the guard passed never blocks the resolver', { skip: process.platform === 'win32' }, () => {
+  const dir = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r80f-'));
+  try {
+    fsR78.mkdirSync(pathR78.join(dir, '.git'));
+    execFileSyncR79('mkfifo', [pathR78.join(dir, '.git', 'HEAD')]);
+    // The no-op guard stands in for a guard that lstat-ed a regular file just before the swap.
+    const src = `import { createProjectResolver } from ${JSON.stringify(new URL('../src/core/project.js', import.meta.url).href)};
+      const r = createProjectResolver({ guard: () => {} });
+      process.stdout.write(String(r.resolveBranch(${JSON.stringify(dir)})));`;
+    const out = execFileSyncR79(process.execPath, ['--input-type=module', '-e', src], { timeout: 10_000, encoding: 'utf8' });
+    assert.equal(out, 'null');
+  } finally {
+    fsR78.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R80-04 a drive root in either case gives one project key and name', () => {
+  assert.deepEqual(makeProjectR78('c:/').key, makeProjectR78('C:/').key);
+  assert.equal(makeProjectR78('c:/').name, makeProjectR78('C:/').name);
+  assert.equal(makeProjectR78('/work/Repo').name, 'Repo');
+});

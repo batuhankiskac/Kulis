@@ -213,6 +213,13 @@ test('AC16 the only filesystem writes in src are core/history.js (guarded), the 
       assert.match(c, /function writeCredentialsFile\(text, home\) \{[\s\S]*?path\.join\(path\.resolve\(home\), '\.claude', '\.credentials\.json'\)/, 'the only write target is ~/.claude/.credentials.json');
       continue;
     }
+    if (rel === 'src/core/project.js') {
+      // A read by handle (R80-03): the single openSync is read-only and non-blocking, and nothing else writes.
+      const writes = [...c.matchAll(new RegExp(WRITE.source, 'g'))].map((m) => m[1]);
+      assert.deepEqual(writes, ['openSync'], 'project.js write-shaped calls');
+      assert.match(c, /openSync\(p, c\.O_RDONLY \| \(c\.O_NONBLOCK \?\? 0\) \| \(c\.O_NOFOLLOW \?\? 0\)\)/);
+      continue;
+    }
     if (rel !== 'src/core/history.js') { bad.push(`${rel}: ${c.match(WRITE)[1]}`); continue; }
     // history.js: every write is preceded by the state-dir guard, and only Kulis' own directory is used.
     assert.match(c, /assertKulisWritable\(file, home\)[\s\S]*mkdirSync[\s\S]*writeFileSync\(tmp[\s\S]*renameSync\(tmp, file\)/);

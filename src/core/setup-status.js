@@ -91,7 +91,9 @@ function onPath(name, pathEnv, fs, platform = process.platform, pathExt = '') {
   const names = win
     ? [name, ...String(pathExt || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => name + e)]
     : [name];
-  for (const dir of String(pathEnv ?? '').split(win ? ';' : ':')) {
+  for (const raw of String(pathEnv ?? '').split(win ? ';' : ':')) {
+    // Windows accepts a quoted entry ("C:\\Program Files\\ffmpeg\\bin"); cmd.exe and CreateProcess strip the quotes.
+    const dir = win && /^".*"$/.test(raw) ? raw.slice(1, -1) : raw;
     if (!dir || !p.isAbsolute(dir)) continue;
     for (const n of names) {
       try {
