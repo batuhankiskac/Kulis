@@ -873,3 +873,17 @@ test('R59-01: a half-hour offset change neither inflates nor drops archive usage
   const got = total(c.exportArchive(NOW));
   assert.ok(got <= truth && got >= truth - 100, `older transcripts deleted: ${got} vs ${truth}`);
 });
+
+test('R60-01: an opencode session without time_created starts at its last update, not now', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const oc = (await import('../src/adapters/opencode.js')).default;
+  const db = new DatabaseSync(':memory:');
+  db.exec(`create table session(id text,parent_id text,directory text,title text,time_created int,time_updated int);
+create table message(id text,session_id text,time_created int,time_updated int,data text);
+create table part(id text,session_id text,time_updated int,data text);`);
+  db.exec(`insert into session values('s1',null,'/x','t',0,1700000000000)`);
+  const r = oc.sqlite.read(db, null);
+  const start = r.events.find((e) => e.key === 'opencode:s1:session');
+  assert.ok(start, 'session start event');
+  assert.equal(start.ts, 1700000000000);
+});

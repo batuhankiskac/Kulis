@@ -379,6 +379,7 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R58-08 | src/adapters/omp.js parentSession path / tool:${id} keys | STATE | Possible path-valued parent and call-id reuse across turns | deferred: real omp header/id formats unverified |
 | R59-01 | src/core/stats.js shiftArchive | STATE | Regression of R58-05: a half-hour offset change floored hour buckets into the wrong day, so per-day archive/live picks counted the same usage twice (8400 became 11300) | confirmed by test R59-01, fixed: misaligned buckets go to the later hour and are used only where live has no day |
 | R59-02 | src/core/stats.js shiftArchive model/project cells | STATE | Model/project cells follow the day's midday, so across a seam about one hour can land a day off | deferred: low severity, needs per-hour model data |
+| R60-01 | src/adapters/opencode.js session start | BND | A session row with time_created 0/NULL started at wall-clock now, after its last activity (kilo inherits) | confirmed by test R60-01, fixed: falls back to time_updated |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
