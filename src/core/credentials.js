@@ -63,7 +63,22 @@ const KEYCHAIN_MAX_BUFFER = MAX_FILE_BYTES * 2 + 1024;
 let defaultExec = null;
 const runDefaultExec = (...args) => (defaultExec ??= promisify(execFile))(...args);
 
-const defaultReadFile = (p) => fs.readFile(p, 'utf8');
+/**
+ * Regular files only, size checked before reading: a FIFO at the path would block open() forever (and with it the
+ * single-flight token promise), a device or a huge file would be read whole. O_NONBLOCK keeps open() of a FIFO
+ * from blocking; O_NOFOLLOW refuses a symlink swapped in after the guard. null when the target is not acceptable.
+ */
+async function defaultReadFile(p) {
+  const c = fsSync.constants;
+  const fh = await fs.open(p, c.O_RDONLY | (c.O_NONBLOCK ?? 0) | (c.O_NOFOLLOW ?? 0));
+  try {
+    const st = await fh.stat();
+    if (!st.isFile() || st.size > MAX_FILE_BYTES) return null;
+    return await fh.readFile('utf8');
+  } finally {
+    await fh.close();
+  }
+}
 
 /** String from a readFile/exec result that may be a string, Buffer or {stdout}. */
 function asText(v) {
@@ -265,15 +280,60 @@ function writeCredentialsFile(text, home) {
     if (!st.isFile()) return false;
     tmp = path.join(path.dirname(file), `.credentials.json.kulis-${process.pid}.tmp`);
     assertClaudeCredentialsWritable(tmp, home);
-    fsSync.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
-    fsSync.renameSync(tmp, file);
-    tmp = null;
-    fsSync.chmodSync(file, 0o600);
+    try {
+      const fd = fsSync.openSync(tmp, 'wx', 0o600);
+      try {
+        fsSync.writeFileSync(fd, text);
+        fsSync.fsyncSync(fd); // the rename must never publish a file whose data is not on disk yet
+      } finally {
+        fsSync.closeSync(fd);
+      }
+      fsSync.renameSync(tmp, file);
+      tmp = null;
+      fsSync.chmodSync(file, 0o600);
+      return true;
+    } catch {
+      if (tmp) {
+        try { assertClaudeCredentialsWritable(tmp, home); fsSync.unlinkSync(tmp); } catch { /* leave it; it is 0600 */ }
+        tmp = null;
+      }
+      // A rename-replace can fail where an in-place write works (a single-file bind mount: EBUSY; a folder the user
+      // cannot write): write the same regular file in place, as the CLI itself does.
+      return writeInPlace(file, text, st);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** In-place rewrite of the regular file `file` (same inode as `st`, no symlink followed). Never throws. */
+function writeInPlace(file, text, st) {
+  let fd = null;
+  try {
+    const c = fsSync.constants;
+    fd = fsSync.openSync(file, c.O_WRONLY | (c.O_NOFOLLOW ?? 0));
+    const now = fsSync.fstatSync(fd);
+    if (!now.isFile() || now.ino !== st.ino || now.dev !== st.dev) return false;
+    fsSync.ftruncateSync(fd, 0);
+    fsSync.writeSync(fd, text, 0, 'utf8');
+    fsSync.fsyncSync(fd);
     return true;
   } catch {
-    if (tmp) {
-      try { assertClaudeCredentialsWritable(tmp, home); fsSync.unlinkSync(tmp); } catch { /* leave it; it is 0600 */ }
-    }
+    return false;
+  } finally {
+    if (fd !== null) try { fsSync.closeSync(fd); } catch { /* closed */ }
+  }
+}
+
+/** Could ~/.claude/.credentials.json be rewritten at all (regular file, writable)? Checked BEFORE a refresh rotates the token. */
+function credentialsFileWritable(home) {
+  try {
+    const file = path.join(path.resolve(home), '.claude', '.credentials.json');
+    const st = fsSync.lstatSync(file);
+    if (!st.isFile()) return false;
+    fsSync.accessSync(file, fsSync.constants.W_OK);
+    return true;
+  } catch {
     return false;
   }
 }
@@ -321,7 +381,10 @@ export function createClaudeCredentialStore({ platform = process.platform, execF
     fitsWrite(source, doc, extraChars = 0) {
       try {
         const text = JSON.stringify(doc);
-        return typeof text === 'string' && (source === 'keychain' || source === 'file') && text.length + extraChars <= MAX_FILE_BYTES;
+        if (typeof text !== 'string' || text.length + extraChars > MAX_FILE_BYTES) return false;
+        if (source === 'keychain') return true;
+        // A refresh that could not be persisted would rotate the CLI's refresh token away: the file must be writable.
+        return source === 'file' && credentialsFileWritable(home ?? env?.home ?? os.homedir());
       } catch {
         return false;
       }

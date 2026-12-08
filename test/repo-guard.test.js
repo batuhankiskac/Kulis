@@ -195,7 +195,7 @@ test('AC16 server binds loopback only', () => {
 });
 
 test('AC16 the only filesystem writes in src are core/history.js (guarded), the Claude credentials write-back and the desktop installer', () => {
-  const WRITE = /\b(writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream|renameSync|rename|mkdirSync|mkdir|rmSync|rm|unlinkSync|unlink|chmodSync|chmod|copyFileSync|copyFile|symlinkSync|truncateSync|openSync)\s*\(/;
+  const WRITE = /\b(writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream|renameSync|rename|mkdirSync|mkdir|rmSync|rm|unlinkSync|unlink|chmodSync|chmod|copyFileSync|copyFile|symlinkSync|truncateSync|ftruncateSync|writeSync|openSync)\s*\(/;
   const bad = [];
   for (const f of src) {
     const c = code(f).replace(/\b(?:res|c\.res|sock)\.\w+\(/g, '');
@@ -204,10 +204,12 @@ test('AC16 the only filesystem writes in src are core/history.js (guarded), the 
     if (rel === 'src/desktop.js') continue; // owned by the macOS lane: writes its own app bundle only
     if (rel === 'src/core/credentials.js') {
       // Token-refresh write-back to ~/.claude/.credentials.json (non-Keychain platforms): guarded, exclusive temp
-      // sibling at 0600, atomic rename over the existing file, chmod 0600; nothing else is written.
-      assert.match(c, /assertClaudeCredentialsWritable\(file, home\)[\s\S]*assertClaudeCredentialsWritable\(tmp, home\)[\s\S]*writeFileSync\(tmp, text, \{ mode: 0o600, flag: 'wx' \}\)[\s\S]*renameSync\(tmp, file\)[\s\S]*chmodSync\(file, 0o600\)/);
+      // sibling at 0600 (fsynced), atomic rename over the existing file, chmod 0600; when the rename cannot work (a
+      // single-file bind mount), an in-place rewrite of that same regular file (O_NOFOLLOW, inode re-checked).
+      assert.match(c, /assertClaudeCredentialsWritable\(file, home\)[\s\S]*assertClaudeCredentialsWritable\(tmp, home\)[\s\S]*openSync\(tmp, 'wx', 0o600\)[\s\S]*writeFileSync\(fd, text\)[\s\S]*renameSync\(tmp, file\)[\s\S]*chmodSync\(file, 0o600\)[\s\S]*writeInPlace\(file, text, st\)/);
+      assert.match(c, /function writeInPlace\(file, text, st\) \{[\s\S]*?openSync\(file, c\.O_WRONLY \| \(c\.O_NOFOLLOW \?\? 0\)\)[\s\S]*?now\.ino !== st\.ino[\s\S]*?ftruncateSync\(fd, 0\)[\s\S]*?writeSync\(fd, text, 0, 'utf8'\)/);
       const writes = [...c.matchAll(new RegExp(WRITE.source, 'g'))].map((m) => m[1]);
-      assert.deepEqual(writes.sort(), ['chmodSync', 'renameSync', 'unlinkSync', 'writeFileSync'], 'credentials.js write calls');
+      assert.deepEqual(writes.sort(), ['chmodSync', 'ftruncateSync', 'openSync', 'openSync', 'renameSync', 'unlinkSync', 'writeFileSync', 'writeSync'], 'credentials.js write calls');
       assert.match(c, /function writeCredentialsFile\(text, home\) \{[\s\S]*?path\.join\(path\.resolve\(home\), '\.claude', '\.credentials\.json'\)/, 'the only write target is ~/.claude/.credentials.json');
       continue;
     }

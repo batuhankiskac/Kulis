@@ -675,3 +675,74 @@ test('R56-02: a clock stepped back does not mute ticker tool lines', async () =>
   assert.equal(t.push(ev, 1e12 - 3600e3), true);
   assert.equal(t.push(ev, 1e12 - 3600e3 + 100), false, 'throttle still applies after the step');
 });
+
+test('R56-03: a FIFO at the credentials path is refused instead of blocking forever', async () => {
+  const fsm = await import('node:fs');
+  const { join: j } = await import('node:path');
+  const { tmpdir: td } = await import('node:os');
+  const { execFileSync } = await import('node:child_process');
+  const { readClaudeCredentials } = await import('../src/core/credentials.js');
+  const h = fsm.mkdtempSync(j(td(), 'kulis-r56-'));
+  try {
+    fsm.mkdirSync(j(h, '.claude'));
+    execFileSync('mkfifo', [j(h, '.claude', '.credentials.json')]);
+    const r = await Promise.race([readClaudeCredentials({ platform: 'linux', home: h }), new Promise((res) => setTimeout(res, 3000, 'HUNG'))]);
+    assert.equal(r, null);
+  } finally { fsm.rmSync(h, { recursive: true, force: true }); }
+});
+
+test('R56-04: when the rename-replace cannot work the credentials file is rewritten in place', async () => {
+  const fsm = await import('node:fs');
+  const { join: j } = await import('node:path');
+  const { tmpdir: td } = await import('node:os');
+  const { writeClaudeCredentials, createClaudeCredentialStore } = await import('../src/core/credentials.js');
+  const h = fsm.mkdtempSync(j(td(), 'kulis-r56w-'));
+  try {
+    fsm.mkdirSync(j(h, '.claude'));
+    const file = j(h, '.claude', '.credentials.json');
+    fsm.writeFileSync(file, JSON.stringify({ claudeAiOauth: { refreshToken: 'old' } }), { mode: 0o600 });
+    fsm.mkdirSync(j(h, '.claude', `.credentials.json.kulis-${process.pid}.tmp`)); // the temp sibling cannot be created
+    const ok = await writeClaudeCredentials('file', { claudeAiOauth: { refreshToken: 'new' } }, { home: h });
+    assert.equal(ok, true);
+    assert.equal(JSON.parse(fsm.readFileSync(file, 'utf8')).claudeAiOauth.refreshToken, 'new');
+    const store = createClaudeCredentialStore({ platform: 'linux', home: h });
+    assert.equal(store.fitsWrite('file', {}), true);
+    fsm.rmSync(file);
+    fsm.mkdirSync(file);
+    assert.equal(store.fitsWrite('file', {}), false, 'no refresh when the file cannot be written');
+  } finally { fsm.rmSync(h, { recursive: true, force: true }); }
+});
+
+test('R56-05: rejected [[ openers stay linear and an alias may contain ]', async () => {
+  const { parse } = await import('../web/lib/md.js');
+  for (const src of ['[[]'.repeat(40000) + ']]', '![[]'.repeat(40000) + ']]', '[[a|b]'.repeat(30000) + ']]']) {
+    const t = Date.now();
+    parse(src);
+    assert.ok(Date.now() - t < 1500, 'parse took ' + (Date.now() - t) + ' ms');
+  }
+  const flat = JSON.stringify(parse('[[Note|alias ] x]] and [[Note|[x] y]] and ![[img.png|300]]'));
+  assert.match(flat, /"alias":"alias \] x"/);
+  assert.match(flat, /"alias":"\[x\] y"/);
+  assert.match(flat, /"t":"embed","target":"img.png"/);
+});
+
+test('R56-06: vault watcher ignores ctime-as-birthtime and rescans once when the root is swapped while unattached', async () => {
+  const { createVaultWatcher } = await import('../src/core/vault-watch.js');
+  const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+  let ctime = 1;
+  const handles = [];
+  const w = createVaultWatcher({ root: '/v', vault: { invalidate: () => 1 }, watch: () => { const h = { on() {}, close() {} }; handles.push(h); return h; }, stat: async () => ({ dev: 1, ino: 7, birthtimeMs: ctime, ctimeMs: ctime }), checkMs: 15, debounceMs: 1 });
+  try {
+    for (let k = 0; k < 6; k++) { ctime++; await tick(20); }
+    assert.equal(handles.length, 1, 'a moving ctime reported as birthtime does not re-attach');
+  } finally { w.close(); }
+  let ino = 7, revs = 0;
+  const w2 = createVaultWatcher({ root: '/v', vault: { invalidate: () => 1 }, onRev: () => revs++, watch: () => { throw new Error('ENOSPC'); }, stat: async () => ({ dev: 1, ino, birthtimeMs: 0, ctimeMs: 5 }), checkMs: 10, debounceMs: 1 });
+  try {
+    await tick(60);
+    assert.equal(revs, 0);
+    ino = 8;
+    await tick(80);
+    assert.equal(revs, 1, 'exactly one rescan for the swapped root');
+  } finally { w2.close(); }
+});

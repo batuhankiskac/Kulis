@@ -15,8 +15,25 @@ const isAlnum = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
 // Bound every look-ahead so a crafted note cannot make inline parsing quadratic.
 const MAX_SPAN = 2000;
-/** A wikilink/embed body: no nested [[, no ] and no line break, so a stray [[ never swallows following text. */
-const wikiOk = (inner) => !/\[\[|\]|[\r\n]/.test(inner);
+/**
+ * End of a wikilink/embed body starting at `i` (index of its closing ]]), or -1. One forward scan that stops at a
+ * line break, a nested [[ or (before the | alias) a lone ], so a stray [[ never swallows following text and every
+ * [[ is scanned at most up to the next [[ (linear overall). A ] inside the alias is allowed.
+ */
+function wikiEnd(s, i) {
+  let bar = false;
+  for (let k = i, end = Math.min(s.length, i + MAX_SPAN); k < end; k++) {
+    const ch = s[k];
+    if (ch === '\n' || ch === '\r') return -1;
+    if (ch === '[' && s[k + 1] === '[') return -1;
+    if (ch === '|') bar = true;
+    else if (ch === ']') {
+      if (s[k + 1] === ']') return k;
+      if (!bar) return -1;
+    }
+  }
+  return -1;
+}
 
 /**
  * Matching close for every open bracket of `s`, in ONE pass (stack, backslash aware): the same partner a
@@ -80,12 +97,12 @@ function parseInline(s, depth = 0) {
       buf += fence; i += k; continue;
     }
     if (c === '!' && s[i + 1] === '[' && s[i + 2] === '[') {
-      const j = find(']]', i + 3);
-      if (j > i + 3 && wikiOk(s.slice(i + 3, j))) { flush(); out.push({ t: 'embed', target: s.slice(i + 3, j).split('|')[0].trim() }); i = j + 2; continue; }
+      const j = wikiEnd(s, i + 3);
+      if (j > i + 3) { flush(); out.push({ t: 'embed', target: s.slice(i + 3, j).split('|')[0].trim() }); i = j + 2; continue; }
     }
     if (c === '[' && s[i + 1] === '[') {
-      const j = find(']]', i + 2);
-      if (j > i + 2 && wikiOk(s.slice(i + 2, j))) {
+      const j = wikiEnd(s, i + 2);
+      if (j > i + 2) {
         const inner = s.slice(i + 2, j);
         const bar = inner.indexOf('|');
         const target = (bar < 0 ? inner : inner.slice(0, bar)).trim();
