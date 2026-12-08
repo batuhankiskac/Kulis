@@ -105,7 +105,8 @@ export function createLimitAlerts({ alert = () => null, now = Date.now, state = 
         resetsAt: x.resetsAt,
         max: fin(x.max) ?? 0,
         fired: Array.isArray(x.fired) ? x.fired.filter((l) => ALERT_LEVELS.includes(l)) : [],
-        resetNotified: !!x.resetNotified,
+        // A window that reset long before this start (the app was off) is old news: no notice for it (R93-02/R94-05).
+        resetNotified: !!x.resetNotified || now() - x.resetsAt > STALE_RESET_MS,
         seen: fin(x.seen) ?? 0,
       });
     }
@@ -149,8 +150,7 @@ export function createLimitAlerts({ alert = () => null, now = Date.now, state = 
             const prev = instances.get(prevKey);
             if (prev && prev.max >= ALERT_LEVELS[0] && !prev.resetNotified) {
               prev.resetNotified = true;
-              // A reset long past (the app was off: a restored instance) is not news: mark it, do not alert (R93-02).
-              if (t - prev.resetsAt <= STALE_RESET_MS) fire(`limit-reset:${prevKey}`, `${prev.label} limit reset`, `The ${prev.label} window reset after reaching ${Math.round(prev.max)}%. Full capacity is available again.`);
+              fire(`limit-reset:${prevKey}`, `${prev.label} limit reset`, `The ${prev.label} window reset after reaching ${Math.round(prev.max)}%. Full capacity is available again.`);
             }
           }
           let inst = instances.get(k);

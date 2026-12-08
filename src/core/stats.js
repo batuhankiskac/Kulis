@@ -465,7 +465,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
         const d = s.lastActivityAt - s.startedAt;
         if (!longest || d > longest.durationMs) longest = { id: s.id, harness: s.harness ?? null, project: s.project ?? null, durationMs: d };
       }
-      if (s.parentId != null && sessions.has(s.parentId)) {
+      if (s.parentId != null && sessions.has(s.parentId) && !futureSession(s)) {
         let root = s;
         for (let i = 0; i < 64 && root.parentId != null && sessions.has(root.parentId); i++) root = sessions.get(root.parentId);
         if (root !== s) treeCount.set(root.id, (treeCount.get(root.id) || 0) + 1);
@@ -540,7 +540,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
     let allRoots = eff.undated.roots;
     let allAgents = eff.undated.agents;
-    for (const c of eff.counts.values()) { allRoots += c.roots; allAgents += c.agents; }
+    for (const c of eff.counts.values()) if (c.day <= today) { allRoots += c.roots; allAgents += c.agents; }
 
     const heatmap = Array.from({ length: 7 }, () => new Array(24).fill(0));
     const hourTotals = new Array(24).fill(0);

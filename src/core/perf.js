@@ -92,7 +92,7 @@ export function sanitizeError(text, status) {
     return Number.isFinite(status) ? `HTML error page (status ${Math.trunc(status)})` : 'HTML error page';
   }
   let s = getRedactor().str(t, 10000);
-  s = s.replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/<[^<>]*>/g, ' ') /* [^<>]: a run of `<` without `>` stays linear (R94-07) */.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return null;
   if (s.length <= MAX_ERR_CHARS) return s;
   let cut = MAX_ERR_CHARS - 1;

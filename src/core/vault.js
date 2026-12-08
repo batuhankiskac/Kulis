@@ -65,9 +65,11 @@ const baseOf = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
 const countPrivate = (v) => (foldCase(v).match(/private/g) ?? []).length;
 
 // YAML double-quoted escapes (YAML 1.2 5.7). JSON.parse knew only a subset, so `"\x41bc"` or `"\e"` failed (R93-05).
-const DQ_ESC = { 0: '\0', a: '\x07', b: '\b', t: '\t', '\t': '\t', n: '\n', v: '\v', f: '\f', r: '\r', e: '\x1b', ' ': ' ',
+const DQ_ESC = { 0: '\0', a: '\x07', b: '\b', t: '\t', '\t': '\t', n: '\n', v: '\v', f: '\f', r: '\r', e: '\x1b',
   '"': '"', '/': '/', '\\': '\\', N: '\x85', _: '\xa0', L: '\u2028', P: '\u2029' };
 const DQ_HEX = { x: 2, u: 4, U: 8 };
+// `\ ` (escaped space) is left out on purpose: joining a line that ends in `\` (an escaped line break) with a space
+// produces it, and decoding it as a space would turn `"priv\\n ate"` into "priv ate" (R94-04). It fails closed.
 function decodeDoubleQuoted(v) {
   const s = v.slice(1, -1);
   let out = '';
@@ -95,6 +97,8 @@ function unquote(v) {
     return out;
   }
   if (v.length >= 2 && v[0] === "'" && v[v.length - 1] === "'") return v.slice(1, -1).replace(/''/g, "'");
+  // An unterminated quote (`- "priv\` continued on a dropped line) is not text: fail closed (R94-04).
+  if (v[0] === '"' || v[0] === "'") throw new Error('unterminated quote');
   return v;
 }
 

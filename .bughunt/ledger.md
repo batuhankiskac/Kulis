@@ -556,6 +556,14 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R93-05 | src/core/vault.js unquote | CONTRACT | R92-07 failed closed on valid YAML escapes (`\x41`, `\e`, `\U...`, escaped line break), hiding notes and losing titles | confirmed, fixed: a YAML double-quote decoder; unknown escapes still fail closed |
 | R93-06 | src/core/vault.js quoted/flow continuation, splitInline | PERF | R92-04 was still quadratic (append then index); the top-level flow continuation and splitInline quote runs were too (1 MiB: minutes) | confirmed critical, fixed: per-line scan with joined pieces, a blank flag in splitInline; 1 MiB now < 300 ms |
 | R93-07 | src/core/vault-search.js, watcher.js | RES/STATE/PERF | one reviewer | NONE |
+| R94-01 | src/core/context.js lookup | BND | vendor-prefixed Claude ids (`anthropic/…`, `us.anthropic.…`, `vertex_ai/…@date`) were priced but got no context window | confirmed, fixed: the bare id is tried after the full one |
+| R94-01b | src/core/tailer.js oversize check with a split CRLF | BND | a line exactly maxLine (8 MiB) long split between `\r` and `\n` counts as oversized | rejected: theoretical |
+| R94-02 | web/lib/md.js code spans | PERF | indexOf per distinct backtick-run length: decreasing runs in a 1 MiB note took ~50 s | confirmed critical, fixed: runs indexed once, a span closes on an equal-length run (CommonMark) |
+| R94-03 | web/views/brain.js resolveNote | PERF | a pathed link not in byPath scanned every same-basename note per occurrence | confirmed, fixed: memoized per catalog |
+| R94-04 | src/core/vault.js escaped line break in next-line / flow values | SEC | R93-05 decoded `\ ` (escaped space), so `"priv\` + newline + `ate"` joined with a space read "priv ate" and published the note | confirmed critical (privacy regression), fixed: `\ ` fails closed; an unterminated quote throws |
+| R94-05 | src/core/planning.js R93-02 | CONTRACT | the 15-min staleness check also dropped the live 5h reset notice, which is only seen at the next use | confirmed, fixed: only instances restored from saved state are marked stale |
+| R94-06 | src/core/stats.js treeCount, all-time counts | BND | R93-03 still counted future-stamped subagents and count days | confirmed, fixed |
+| R94-07 | src/core/perf.js sanitizeError tag strip | PERF | `/<[^>]*>/g` was quadratic on a run of `<` (45 ms per call) | confirmed, fixed: `[^<>]*` |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -662,3 +670,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 91 | 7 | 3 | 3 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R90 (3, one crafted privacy bypass), two unit reviews NONE; all 3 fixed afterwards at the user's request; hunt stopped by the user |
 | 92 | 9 | 9 | 8 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R91 YAML (5: two quadratic parses, a privacy fail-open), stats records (1), cline/kit adapters (2 of 3); NOT low-yield |
 | 93 | 6 | 7 | 6 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R92 (4: privacy regression, still-quadratic parse, partial stats bound, escape over-hide), planning/perf (2), vault-search/watcher NONE; NOT low-yield |
+| 94 | 8 | 8 | 7 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R93 (4: a privacy regression, a suppressed live notice, partial stats bound, a quadratic regex), markdown renderer (2 PERF, SEC clean), tailer/context (1 of 2); NOT low-yield; last of the 3 rounds the user asked for |

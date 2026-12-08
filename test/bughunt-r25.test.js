@@ -2347,3 +2347,43 @@ test('R94-03 the brain view memoizes note resolution per catalog', () => {
   assert.match(src, /if \(resolved\.has\(k\)\) return resolved\.get\(k\);/);
   assert.match(src, /imgPaths = new Set\(\); resolved = new Map\(\);/);
 });
+
+test('R94-04 an escaped line break in a next-line or flow-list value cannot read as an escaped space', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  for (const t of ['private:\n  "tr\\\n  ue"', 'visibility:\n  "priv\\\n  ate"', 'tags: ["priv\\\n  ate"]', 'tags: [work, "priv\\\n  ate"]', 'tags:\n  - "priv\\\n    ate"']) {
+    assert.equal(pf(`---\n${t}\n---\nb`), null, `fails closed: ${JSON.stringify(t)}`);
+  }
+  assert.equal(pf('---\nvisibility: "priv\\\n  ate"\n---\nb').visibility, 'private', 'the inline form still decodes (R93-05)');
+});
+
+test('R94-05 a live 5h reset noticed after a quiet gap still sends the notice; a restored stale one does not', async () => {
+  const { createLimitAlerts } = await import('../src/core/planning.js');
+  const H = 3600e3;
+  let T = Date.UTC(2026, 0, 1, 10);
+  const out = [];
+  const pl = (u, r) => ({ providers: [{ id: 'claude', label: 'Claude', windows: [{ id: 'five_hour', label: '5h', usedPct: u, resetsAt: r }] }] });
+  const a = createLimitAlerts({ alert: (k, t) => out.push(t), now: () => T });
+  a.observe(pl(96, T + H));
+  T += H + 40 * 60e3; // reset, then 40 quiet minutes with no window
+  a.observe(pl(3, T + 5 * H));
+  assert.equal(out.filter((t) => /reset/.test(t)).length, 1);
+});
+
+test('R94-06 future-stamped subagents set no tree record and no all-time count', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const DAY = 864e5;
+  const now = Date.UTC(2026, 11, 8, 12);
+  const s = createStats({ now: () => now, tzOffsetMin: 0 });
+  s.upsertSession({ id: 'root', harness: 'h', startedAt: now - 3600e3, lastActivityAt: now - 60e3 });
+  for (let i = 0; i < 5; i++) s.upsertSession({ id: `c${i}`, parentId: 'root', harness: 'h', startedAt: now + 20 * DAY, lastActivityAt: now + 20 * DAY });
+  const r = s.compute();
+  assert.ok(!r.records.mostSubagents || r.records.mostSubagents.count === 0, JSON.stringify(r.records.mostSubagents));
+});
+
+test('R94-07 sanitizeError stays fast on a run of unclosed angle brackets', async () => {
+  const { sanitizeError } = await import('../src/core/perf.js');
+  const t0 = performance.now();
+  for (let i = 0; i < 20; i++) sanitizeError('a' + '<'.repeat(20000));
+  assert.ok(performance.now() - t0 < 200, `${Math.round(performance.now() - t0)} ms`); // was ~45 ms per call
+  assert.equal(sanitizeError('bad <b>gateway</b> x'), 'bad gateway x');
+});
