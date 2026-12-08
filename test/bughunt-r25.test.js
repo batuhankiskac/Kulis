@@ -1270,3 +1270,12 @@ test('R67-01: config files: null limits.json does not throw, hidePrivate typos h
     assert.ok(!pr.warnings.some((w) => /unreadable|Unexpected/.test(w)), JSON.stringify(pr.warnings));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('R67-04: vibe meta usage: junk counts emit no phantom usage and cached never exceeds the prompt', async () => {
+  const a = (await import('../src/adapters/vibe.js')).default;
+  const ref = { adapterId: 'vibe', kind: 'json', sessionHint: 'abcd1234', path: '/x/meta.json' };
+  const usage = (stats) => a.parse(ref, [{ obj: { session_id: 'abcd1234xx', stats } }], { stat: { mtimeMs: 1.7e12 } }).filter((e) => e.type === 'usage');
+  assert.deepEqual(usage({ session_prompt_tokens: 'abc' }), []);
+  assert.deepEqual(usage({ session_prompt_tokens: -5 }), []);
+  assert.deepEqual(usage({ session_prompt_tokens: 100, session_completion_tokens: 5, session_cached_tokens: 500 })[0].tokens, { in: 0, out: 5, cacheRead: 100, cacheWrite: 0 });
+});

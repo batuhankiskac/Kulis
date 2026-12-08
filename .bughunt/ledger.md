@@ -423,6 +423,7 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R67-01 | src/core/limits.js loadLimitsConfig | ERR | A limits.json of `null` threw on .providers and the server exited at startup ("never throws") | confirmed by test R67-01, fixed: non-object override ignored with a warning |
 | R67-02 | src/core/config.js hidePrivate | CONTRACT | `"hidePrivate": "true"` / "yes" / 1 read as false, so a typo showed private notes | confirmed by test R67-01, fixed: true-like strings and 1 hide |
 | R67-03 | config.js / limits.js / pricing.js / context.js readers | ERR | A UTF-8 BOM (Notepad's UTF-8) made every config file unparseable: vault never connected, limits off-switches (live/network) silently ignored | confirmed by test R67-01, fixed: leading U+FEFF stripped in all four |
+| R67-04 | src/adapters/vibe.js meta.json usage | BND | The usage guard tested raw counts, so "abc"/-5 emitted an all-zero phantom usage record; cached tokens above the prompt inflated cacheRead | confirmed by test R67-04, fixed: counts cleaned before the guard, cached capped at the prompt |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |

@@ -128,9 +128,12 @@ const adapter = {
           events.push({ ...b0, ts: t0, key: `${ID}:${hint}:meta`, type: 'session', ...(par && par !== hint ? { parentSessionId: par } : {}), ...(str(env_.working_directory) ? { cwd: env_.working_directory } : {}), ...(str(o.title) ? { title: clip(o.title, 120) } : {}) });
           if (model) events.push({ ...b0, key: `${ID}:${hint}:model`, type: 'model', model, provider: 'mistral' });
           const s = o.stats && typeof o.stats === 'object' ? o.stats : null;
-          if (s && (s.session_prompt_tokens || s.session_completion_tokens)) {
-            const cached = safeCount(s.session_cached_tokens);
-            events.push({ ...b0, key: `${ID}:${hint}:usage`, type: 'usage', ...(model ? { model } : {}), provider: 'mistral', tokens: { in: Math.max(0, safeCount(s.session_prompt_tokens) - cached), out: safeCount(s.session_completion_tokens), cacheRead: cached, cacheWrite: 0 } });
+          // Counts are cleaned before the guard (a string or negative count is no usage) and cached is part of the prompt.
+          const prompt = s ? safeCount(s.session_prompt_tokens) : 0;
+          const completion = s ? safeCount(s.session_completion_tokens) : 0;
+          if (prompt || completion) {
+            const cached = Math.min(prompt, safeCount(s.session_cached_tokens));
+            events.push({ ...b0, key: `${ID}:${hint}:usage`, type: 'usage', ...(model ? { model } : {}), provider: 'mistral', tokens: { in: prompt - cached, out: completion, cacheRead: cached, cacheWrite: 0 } });
           }
           continue;
         }
