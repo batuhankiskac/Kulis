@@ -2162,8 +2162,31 @@ test('R90-04 a # line inside a block scalar is content, not a comment that trips
 
 test('R90-05 the private net counts Turkish and fullwidth spellings that isPrivate accepts', async () => {
   const { parseFrontmatter: pf } = await import('../src/core/vault.js');
-  for (const t of ['title: x\ntags: work\n  PRİVATE', 'tags: work\n  prıvate', ' title: x\n ｐｒｉｖａｔｅ: true']) {
+  // Since R91-02 a continued plain scalar is read as YAML does: the tag string carries the flag (isPrivate splits it).
+  assert.equal(pf('---\ntitle: x\ntags: work\n  PRİVATE\n---\nb').tags, 'work PRİVATE');
+  assert.equal(pf('---\ntags: work\n  prıvate\n---\nb').tags, 'work prıvate');
+  for (const t of [' title: x\n ｐｒｉｖａｔｅ: true']) {
     assert.equal(pf(`---\n${t}\n---\nb`), null, `fails closed: ${JSON.stringify(t)}`);
   }
   assert.equal(pf('---\nPRİVATE: true\n---\nb')['PRİVATE'], true);
 });
+
+// ---- R91 ----
+test('R91-01 a decoded escape cannot balance a dropped private flag', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  assert.equal(pf('---\ntitle: "private"\nnotes: |\n  [draft\n? private\n: true\n---\nb'), null, 'block scalar is not a flow list');
+  assert.equal(pf('---\ntitle: "\\u0070rivate"\n---\nb'), null, 'an escape spelling private fails closed');
+  assert.equal(pf('---\ntitle: "Private notes"\n---\nb').title, 'Private notes');
+});
+
+test('R91-02 multi-line plain and quoted scalars keep their continuation lines', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  const d = pf('---\ntitle: Trip\naliases: [trip]\nsummary: notes about my\n  private life\n---\nb');
+  assert.deepEqual(d, { title: 'Trip', aliases: ['trip'], summary: 'notes about my private life' });
+  assert.equal(pf('---\nsummary: "This is\n  private stuff"\ntitle: T\n---\nb').summary, 'This is private stuff');
+  assert.equal(pf('---\nsummary: "never closed\n  private\n---\nb'), null);
+  assert.equal(pf('---\ntitle: x\n  private: true\n---\nb'), null, 'a mapping inside a plain scalar is invalid YAML');
+  assert.deepEqual(pf('---\na: 1\n\nb: two\n---\nx'), { a: '1', b: 'two' });
+});
+
+// R91-03: behavioural test in test/claude-auth.test.js.

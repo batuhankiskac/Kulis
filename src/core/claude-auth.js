@@ -266,6 +266,10 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     }
     const t1 = now();
     const nc = res && res.ok === true ? parseTokenResponse(res.json, eff.refreshToken, t1) : null;
+    // The kept refresh token keeps its own expiry (an unsaved held login has it only in memory) (R91-03).
+    if (nc && nc.refreshToken === eff.refreshToken && !isNum(nc.refreshTokenExpiresAt) && isNum(eff.refreshTokenExpiresAt)) {
+      nc.refreshTokenExpiresAt = eff.refreshTokenExpiresAt;
+    }
     if (!nc) {
       const status = res && res.ok === false && res.kind === 'http' ? res.status : null;
       if (status === 400 || status === 401) {

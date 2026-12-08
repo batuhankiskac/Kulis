@@ -62,11 +62,17 @@ const baseOf = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
 
 // ------------------------------------------------------------------ frontmatter
 
+const countPrivate = (v) => (foldCase(v).match(/private/g) ?? []).length;
+
 function unquote(v) {
   if (v.length >= 2 && v[0] === '"' && v[v.length - 1] === '"') {
     try {
-      return JSON.parse(v);
-    } catch {
+      const out = JSON.parse(v);
+      // An escape that spells "private" (`"\u0070rivate"`) would balance a dropped flag in the R89-06 net (R91-01).
+      if (countPrivate(out) > countPrivate(v)) throw new Error('escaped private');
+      return out;
+    } catch (e) {
+      if (e.message === 'escaped private') throw e;
       return v.slice(1, -1);
     }
   }
@@ -166,7 +172,7 @@ function parseYamlSubset(block) {
       let j = i + 1;
       for (; j < lines.length; j++) {
         const l = lines[j];
-        const inFlow = text.length && text[0][0] === '[' && !text.join(' ').trimEnd().endsWith(']');
+        const inFlow = !folded && text.length && text[0][0] === '[' && !text.join(' ').trimEnd().endsWith(']');
         if (l.trim() && !/^\s/.test(l) && !/^#/.test(l) && !/^-\s/.test(l) && l.trim() !== '-' && !(inFlow && !matchKeyLine(l))) break; // a column-0 comment does not end the value (R89-04)
         const li = l.match(/^\s*-\s+(.*)$/);
         if (li && !folded) items.push(scalar(li[1]));
@@ -199,7 +205,29 @@ function parseYamlSubset(block) {
     } else if (rest[0] === '{') {
       data[key] = rest;
     } else {
-      data[key] = scalar(rest);
+      // A plain or quoted scalar continued on indented lines (`summary: notes about my\n  private life`) (R91-02).
+      let v = rest;
+      const q = v[0] === '"' || v[0] === "'" ? v[0] : '';
+      const closed = (s) => (q === '"' ? /^"(?:[^"\\]|\\.)*"\s*(?:#.*)?$/ : /^'(?:[^']|'')*'\s*(?:#.*)?$/).test(s);
+      let j = i + 1;
+      if (!q || !closed(v)) {
+        for (; j < lines.length; j++) {
+          const l = lines[j];
+          if (l.trim() && !/^\s/.test(l)) break;
+          if (!l.trim()) continue;
+          if (q) {
+            v += ' ' + l.trim();
+            if (closed(v)) { j++; break; }
+          } else if (!/^\s*#/.test(l)) {
+            const t = stripComment(l.trim());
+            if (/:(\s|$)/.test(t)) throw new Error('mapping in plain scalar'); // invalid YAML: fail closed
+            v += ' ' + t;
+          }
+        }
+        if (q && !closed(v)) throw new Error('unclosed quoted scalar');
+      }
+      i = j - 1;
+      data[key] = scalar(v);
     }
   }
   // Fail-closed net (R89-06): this is a YAML SUBSET, and every construct it drops can hide a privacy flag. If the block
