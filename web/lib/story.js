@@ -210,7 +210,8 @@ export function createTicker({ max = 3, toolGapMs = 1800 } = {}) {
     push(ev, now) {
       const text = tickerText(ev);
       if (!text) return false;
-      if (ev.kind === 'tool') { if (now - lastTool < toolGapMs) return false; lastTool = now; }
+      // A clock stepped back must not keep lastTool in the future (that would mute tool lines until it caught up).
+      if (ev.kind === 'tool') { if (now >= lastTool && now - lastTool < toolGapMs) return false; lastTool = now; }
       lines.push({ text, kind: ev.kind, cat: ev.cat ?? null, attn: ev.attn ?? null, ts: now });
       while (lines.length > max) lines.shift();
       return true;
