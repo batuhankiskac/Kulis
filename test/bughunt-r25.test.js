@@ -1523,3 +1523,29 @@ test('R72-05: a fork copy of a far-stamped usage record gets the same clamped ti
   assert.equal(st.get('A').tokens.in, 100);
   assert.equal(st.get('B')?.tokens?.in ?? 0, 0);
 });
+
+test('R73-01: a slow pace that still fills before the reset is not "will not fill"; a past reset makes no claim', async () => {
+  const { planWindow } = await import('../src/core/planning.js');
+  const { planningRows } = await import('../web/lib/limits.js');
+  const now = Date.parse('2026-12-08T10:00:00Z'), H = 3_600_000;
+  const p = planWindow({ usedPct: 95, resetsAt: now + 160 * H }, { now, samples: [{ ts: now - 10 * H, usedPct: 94.6 }, { ts: now, usedPct: 95 }] });
+  assert.equal(p.exhaustsBeforeReset, true);
+  assert.equal(p.projectedFullAt, null, 'below the noise floor no ETA is shown');
+  assert.ok(!planningRows(p, now).some((r) => /Will not fill/.test(r.text)));
+  const stale = planWindow({ usedPct: 50, resetsAt: now - H }, { now, samples: [{ ts: now - 2 * H, usedPct: 40 }, { ts: now, usedPct: 50 }] });
+  assert.equal(stale.exhaustsBeforeReset, null);
+});
+
+test('R73-02: a timeline spanning days labels its ticks with the day', async () => {
+  const { timelineChart } = await import('../web/views/timeline.js');
+  const now = Date.parse('2026-12-08T10:00:00Z');
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const mk = (t) => ({ tag: t, kids: [], attrs: {}, textContent: '', append(...c) { this.kids.push(...c); }, setAttribute(k, v) { this.attrs[k] = v; }, style: { setProperty() {} }, classList: { add() {} } });
+  globalThis.document = { createElementNS: (_, t) => mk(t), createElement: mk, createTextNode: (t) => ({ textContent: String(t) }) };
+  try {
+    const root = timelineChart({ timeline: [{ ts: now - 96 * 3_600_000, type: 'user' }, { ts: now - 60_000, type: 'message' }] }, { status: 'idle', startedAt: now - 96 * 3_600_000 }, now);
+    const labels = []; const walk = (n) => { for (const k of n.kids || []) { if (k.tag === 'text' && k.attrs.class === 'axis' && /\d\d:\d\d/.test(k.textContent)) labels.push(k.textContent); walk(k); } }; walk(root);
+    assert.ok(labels.length >= 3, labels.join('|'));
+    assert.equal(new Set(labels).size, labels.length, labels.join('|'));
+  } finally { if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document; }
+});

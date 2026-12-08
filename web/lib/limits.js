@@ -121,7 +121,8 @@ export function planningRows(planning, now = Date.now()) {
       : planning.exhaustsBeforeReset === false ? `Full in ${toFull} at this pace, after the reset (safe)` : `Full in ${toFull} at this pace`;
     rows.push({ key: 'pace', label: 'Pace', text });
   } else if (ok(planning.remainingPct)) {
-    rows.push({ key: 'pace', label: 'Pace', text: planning.exhaustsBeforeReset === false ? 'Will not fill before it resets' : 'No pace yet' });
+    rows.push({ key: 'pace', label: 'Pace', text: planning.exhaustsBeforeReset === false ? 'Will not fill before it resets'
+      : planning.exhaustsBeforeReset === true ? 'Slow pace, but it fills before the reset' : 'No pace yet' });
   }
   if (ok(planning.resetsAt)) rows.push({ key: 'reset', label: 'Reset', text: fmtReset(planning.resetsAt, now).replace(/^resets/, 'Resets').replace(/^reset time/, 'Reset time') });
   if (ok(planning.remainingUsd)) rows.push({ key: 'usd', label: 'Budget left', text: `about ${fmtUsd(planning.remainingUsd)} API-equiv.` });

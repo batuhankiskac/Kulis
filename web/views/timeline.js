@@ -8,11 +8,14 @@ import { cleanEvents, timeScale, findGaps, axisTicks, laneLayout } from '../lib/
 const W = 420, PADL = 62, PADR = 10;
 const hhmm = (ts) => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const hhmmss = (ts) => new Date(ts).toLocaleTimeString('en-GB');
+// Spans of a day or more need the day too, or every tick of a multi-day axis reads the same.
+const dayHhmm = (ts) => `${new Date(ts).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })} ${hhmm(ts)}`;
+const span = (a, b) => (b - a >= 86_400_000 || new Date(a).toDateString() !== new Date(b).toDateString() ? dayHhmm : hhmm);
 const ROWS = [['user', 'You'], ['message', 'Agent'], ['tool', 'Tools']];
 
 function axis(root, sc, top, bottom) {
   const short = sc.t1 - sc.t0 < 10 * 60_000; // seconds on the axis for short spans, so ticks never repeat
-  const fmt = short ? hhmmss : hhmm;
+  const fmt = short ? hhmmss : sc.t1 - sc.t0 >= 86_400_000 ? dayHhmm : hhmm;
   const ticks = axisTicks(sc.t0, sc.t1, 4);
   ticks.forEach((t, i) => {
     const x = PADL + sc.x(t);
@@ -43,7 +46,7 @@ export function timelineChart(detail, s, now = Date.now()) {
   for (const g of findGaps(events, end)) {
     const x0 = X(g.from), x1 = X(g.to);
     const r = svg('rect', { x: x0, y: top, width: Math.max(1, x1 - x0), height: ROWS.length * rowH, class: 'tl-gap' });
-    const ti = svg('title'); ti.textContent = `Quiet for ${fmtDuration(g.to - g.from)} (${hhmm(g.from)} to ${hhmm(g.to)})`; r.append(ti);
+    const ti = svg('title'); ti.textContent = `Quiet for ${fmtDuration(g.to - g.from)} (${span(g.from, g.to)(g.from)} to ${span(g.from, g.to)(g.to)})`; r.append(ti);
     root.append(r);
   }
   for (const e of events) {
@@ -100,7 +103,7 @@ export function laneChart(s, getSession, select, now = Date.now()) {
     const label = svg('text', { x: 0, y: y + 12, class: 'axis lane-label' }); label.textContent = clip(l.s.title || shortModel(l.s.model), 11); g.append(label);
     const x0 = PADL + sc.x(l.start), x1 = PADL + sc.x(l.end);
     const bar = svg('rect', { x: x0, y: y + 3, width: Math.max(3, x1 - x0), height: 10, class: `lane-bar${l.live ? ' live' : ''}`, fill: hColor(l.s.harness) });
-    const ti = svg('title'); ti.textContent = `${l.s.title || shortModel(l.s.model)}: ${l.live ? 'running for' : 'ran for'} ${fmtDuration(l.end - l.start)} (${hhmm(l.start)}${l.live ? ' onward' : ' to ' + hhmm(l.end)})`; bar.append(ti);
+    const ti = svg('title'); ti.textContent = `${l.s.title || shortModel(l.s.model)}: ${l.live ? 'running for' : 'ran for'} ${fmtDuration(l.end - l.start)} (${span(l.start, l.end)(l.start)}${l.live ? ' onward' : ' to ' + span(l.start, l.end)(l.end)})`; bar.append(ti);
     g.append(bar);
     g.addEventListener('click', () => select(l.id));
     g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(l.id); } });

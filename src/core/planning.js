@@ -54,19 +54,24 @@ export function planWindow(window, { samples = [], usdPerPct = null, medianSessi
     .filter((s) => resetsAt === null || fin(s.resetsAt) === null || Math.abs(s.resetsAt - resetsAt) < INSTANCE_TOL_MS)
     .sort((a, b) => a.ts - b.ts);
   let projectedFullAt = null;
+  // fullAt: where any positive pace lands; shown as projectedFullAt only above the noise floor, but a slow pace
+  // that still fills before the reset must not read "Will not fill before it resets".
+  let fullAt = null;
   const enough = pts.length >= 2 && pts[pts.length - 1].ts > pts[0].ts;
   if (used !== null && fin(now) !== null) {
-    if (used >= 100) projectedFullAt = now;
+    if (used >= 100) projectedFullAt = fullAt = now;
     else if (enough) {
       const a = pts[0];
       const b = pts[pts.length - 1];
       const pacePerH = ((b.usedPct - a.usedPct) / (b.ts - a.ts)) * HOUR;
-      if (pacePerH >= PACE_FLOOR_PCT_PER_H) projectedFullAt = Math.round(now + ((100 - used) / pacePerH) * HOUR);
+      if (pacePerH > 0) fullAt = Math.round(now + ((100 - used) / pacePerH) * HOUR);
+      if (pacePerH >= PACE_FLOOR_PCT_PER_H) projectedFullAt = fullAt;
     }
   }
   let exhaustsBeforeReset = null;
-  if (resetsAt !== null && used !== null) {
-    if (projectedFullAt !== null) exhaustsBeforeReset = projectedFullAt < resetsAt;
+  // A reset already in the past: this reading is stale, so no claim about the reset either way.
+  if (resetsAt !== null && used !== null && !(fin(now) !== null && resetsAt <= now)) {
+    if (fullAt !== null) exhaustsBeforeReset = fullAt < resetsAt;
     else exhaustsBeforeReset = enough ? false : null;
   }
   const rate = fin(usdPerPct);

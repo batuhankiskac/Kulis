@@ -255,6 +255,8 @@ export function createDrawer(root, { getSession, select }) {
       try {
         const r = await fetch(`/api/session?id=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
         if (r.ok) d = await r.json(); else missing = r.status === 404 || r.status === 501;
+        // The session is gone on the server (evicted, restart): its old timeline and waiting note are stale.
+        if (r.status === 404 && openId === id && tok === gen && detailId === id && detail) { detail = null; render(); }
       } catch { /* offline or server restarting: keep what we have */ }
       if (openId !== id || tok !== gen) return; // the user moved on (or reopened) while the request was in flight
       if (d && Array.isArray(d.timeline)) { detail = d; detailId = id; missing = false; render(); }
