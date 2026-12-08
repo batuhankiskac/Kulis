@@ -1302,3 +1302,18 @@ test('R68-02: amp usage without timestamps keeps its first-seen time across rewr
   assert.ok(a.length === 1, JSON.stringify(a));
   assert.deepEqual(b, a);
 });
+
+test('R68-04: clipped heads keep unclosed -p passwords and head-split URL passwords redacted', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const { createRedactor } = await import('../src/core/redact.js');
+  const r = createRedactor({});
+  const jwt = 'eyJ' + 'a'.repeat(20) + '.' + 'QUJD'.repeat(203) + '.' + 'b'.repeat(43);
+  const my = `curl -s -H "Authorization: Bearer ${jwt}" https://api.example.com/v1/x && mysql -h db -u root -p"correct horse battery staple" appdb`;
+  assert.ok(!/correct horse/.test(r.str(clip(my, 120))), r.str(clip(my, 120)));
+  const sp = `curl -s -H "Authorization: Bearer ${jwt}" https://api.example.com/v1/x && sshpass -p "correct horse battery staple" ssh deploy@host`;
+  assert.ok(!/correct horse/.test(r.str(clip(sp, 120))), r.str(clip(sp, 120)));
+  const dsn = 'sha=' + 'a1'.repeat(2523) + ';url=mongodb://root:S3cr3t.Pa55.w0rd.zz@db.internal/app;' + 'x'.repeat(5000) + ' end';
+  assert.ok(!/S3cr3t/.test(r.str(clip(dsn, 120))), r.str(clip(dsn, 120)));
+  assert.ok(!/Kq7/.test(r.str(clip('postgres://admin:' + 'Kq7.zP3!'.repeat(700) + '@db', 80))));
+  assert.equal(r.str('mysql -u root -p"pw words" db'), 'mysql -u root -p"[redacted]" db');
+});

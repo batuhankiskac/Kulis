@@ -283,8 +283,9 @@ function scrubAssignments(s) {
 const USER_FLAG = /(?<![\w-])(?:-u|--user|--auth)(?:[ \t]+|=)(["']?)([^\s:"'$`]{1,128}):(?!\/\/)/g;
 const USER_FLAG_SKIP = /(?:^|[\s;|&(])(?:docker|podman|nerdctl|kubectl|sudo|runuser|su)(?=\s)/;
 const MYSQL_CMD = /(?<![\w.-])(?:mysql|mariadb)[\w-]{0,32}(?![\w.-])/g;
-const GLUED_P = /(^|[ \t])-p(?!\[redacted\])("[^"\n]{1,256}"|'[^'\n]{1,256}'|[^\s"'`|;&]{1,256})/g;
-const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)("[^"\n]{1,256}"|'[^'\n]{1,256}'|[^\s"'`|;&]{1,256})/g;
+// A quoted value may be unclosed at the end of the text (a clipped head): it is still the password.
+const GLUED_P = /(^|[ \t])-p(?!\[redacted\])("[^"\n]{1,256}(?:"|$)|'[^'\n]{1,256}(?:'|$)|[^\s"'`|;&]{1,256})/g;
+const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)("[^"\n]{1,256}(?:"|$)|'[^'\n]{1,256}(?:'|$)|[^\s"'`|;&]{1,256})/g;
 const LONG_FLAG = /(?<![\w-])--([A-Za-z][\w-]{0,63})([ \t]+)/g;
 const FLAG_SKIP_WORDS = new Set(['no', 'stdin', 'stdout', 'interactive', 'skip', 'disable', 'without', 'show', 'hide', 'change', 'update',
   'command', 'cmd', 'helper', 'store', 'cache', 'manager', 'min', 'prompt']);
@@ -356,7 +357,7 @@ function scrubFlags(s) {
       const val = g[2];
       if (val.startsWith('$')) continue;
       const vStart = start + g.index + g[1].length + 2;
-      if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - 1]);
+      if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && val.endsWith(val[0]) ? 1 : 0)]);
       else spans.push([vStart, vStart + val.length]);
     }
     MYSQL_CMD.lastIndex = Math.max(MYSQL_CMD.lastIndex, end);
@@ -366,7 +367,7 @@ function scrubFlags(s) {
     const val = m[2];
     if (val.startsWith('[redacted]') || isReference(val)) continue;
     const vStart = m.index + m[1].length;
-    if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - 1]);
+    if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && val.endsWith(val[0]) ? 1 : 0)]);
     else spans.push([vStart, vStart + val.length]);
   }
   LONG_FLAG.lastIndex = 0;
@@ -412,9 +413,11 @@ export function cutText(t, n, { more = false, split = false } = {}) {
   const continues = cut.length < t.length ? TOKEN_CHAR.test(t[cut.length]) : split;
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // do not leave half a surrogate pair
   const m = continues ? cut.match(/[A-Za-z0-9+/_=-]+$/) : null;
-  // A token the head split, reaching from the cut to the end of t, is judged by nothing: its tail is gone.
-  if (m && split && /^[A-Za-z0-9+/_=-]*$/.test(t.slice(cut.length))) {
-    cut = cut.slice(0, m.index).trimEnd();
+  if (split && !/\s/.test(t.slice(cut.length))) {
+    // The head split the last run of t and the visible cut is inside it: no rule saw its far end (a URL password
+    // needs its '@host'), so the whole run back to the last whitespace goes.
+    const ws = cut.search(/\s\S*$/);
+    cut = ws >= 0 ? cut.slice(0, ws).trimEnd() : '';
   } else if (m) {
     // Judge the last path segment only, and keep slug-like runs of short words (fix-login-bug-2024, handler_v2).
     const seg = m[0].slice(m[0].lastIndexOf('/') + 1);

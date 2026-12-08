@@ -429,6 +429,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R68-01 | web/views/sessions.js drawer render / web/lib/drawer.js summary | STATE | Every refresh rebuilt the drawer and dropped keyboard focus to body; with the detail endpoint missing the files stat read "…" forever | confirmed by test R68-01 (web-views), fixed: focus restored to the same control after a rebuild; '—' when the endpoint is missing |
 | R68-02 | src/adapters/amp.js thread time | STATE | With no thread/message time, usage took the file mtime, so each rewrite re-dated old usage (day/hour/project attribution drift) | confirmed by test R68-02, fixed: first-seen mtime kept in fileState |
 | R68-03 | src/adapters/amp.js messageId | STATE | Object messageId or index fallback colliding with a real id collapses message keys | rejected: corrupt data / theoretical |
+| R68-04 | src/core/redact.js GLUED_P / SSHPASS | SEC | A quoted -p password unclosed at the end of a clipped head (a long JWT earlier pulled the head end into view) matched neither alternative: `-p"correct horse batt…` shown | confirmed by test R68-04, fixed: quoted alternatives may end at the end of the text |
+| R68-05 | src/core/redact.js cutText split | SEC | Leftover of R67-06: a head-split run with '.', '!' or '%' fell to the last-segment rule, showing a URL password's head | confirmed by test R68-04, fixed: when the visible cut is inside the head-split last run, the run goes back to the last whitespace |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -509,3 +511,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 65 | 6 | 8 | 5 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); R64 regression (3 + perf, clip redesign), net/setup-status (1 + 1 rejected), pricing/models (1 + 1 deferred + 1 rejected); NOT low-yield |
 | 66 | 6 | 11 | 6 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); adversarial clip review (4 grouped as R66-05/06; its vault-cost claim was wrong: vault has its own clip), agy/kit (1 + 1 deferred), format (1 + 4 rejected); NOT low-yield |
 | 67 | 5 | 7 | 7 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); config loaders (3), vibe (2 as one row), adversarial clip (2, both rare triggers); NOT low-yield |
+| 68 | 5 | 7 | 4 | 3 | 0 | 3 reviewers (1 opus, 2 sonnet); adversarial clip (2, rare triggers), drawer (2 as one row), amp (1 + 2 rejected); NOT low-yield (4 confirmed) |
