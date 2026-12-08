@@ -130,7 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         let port = (cfg["port"] as? Int) ?? 4317
         let extra = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn") && !$0.hasPrefix("-NS") && !$0.hasPrefix("-Apple") }
-        let wantsOwn = extra.contains("--demo") || extra.contains("--port") || extra.contains(where: { $0 == "--vault" || $0.hasPrefix("--vault=") }) // explicit flags always get their own server
+        // `kulis` accepts both --flag value and --flag=value: match either spelling.
+        let has = { (f: String) in extra.contains(where: { $0 == f || $0.hasPrefix(f + "=") }) }
+        let wantsOwn = has("--demo") || has("--port") || has("--vault") // explicit flags always get their own server
         starting = true
         probe(port: port) { alive in
             self.starting = false
@@ -140,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             }
             var args = [script, "serve"] + extra
             // The usual port is taken by something that is not Kulis (or by a non-demo Kulis): let the OS pick one.
-            if !extra.contains("--port") && (alive || self.portBusy(port)) { args += ["--port", "0"] }
+            if !has("--port") && (alive || self.portBusy(port)) { args += ["--port", "0"] }
             self.spawn(node: node, args: args)
         }
     }

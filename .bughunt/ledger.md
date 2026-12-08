@@ -501,6 +501,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R82-02 | bin/kulis.js numArg | BND | --port/--idle-ms/--finish-ms took hex, exponent, signed and padded forms (0x10, 8e3, +5), binding a port nobody typed with no error | confirmed by test R82-02, fixed: plain decimal digits only |
 | R82-03 | bin/kulis.js --idle-ms vs --finish-ms; flags on install-app | CONTRACT | finish < idle accepted (idle state never reached); unrelated flags silently ignored by other commands | rejected: user-chosen tuning, documented as thresholds; ignored flags harmless |
 | R82-04 | web/stage.js computeLayout shelf age | STATE | A session that finished while drawn stays on the shelf past SHELF_MAX_AGE (ents.has exemption) | rejected: deliberate (a drawn session walks to the shelf instead of vanishing); shelf capped at 10, cosmetic |
+| R83-01 | native/KulisWindow.swift wantsOwn / --port 0 | CONTRACT | The app matched only the separate `--port` spelling: `kulis --port=5000` showed the running server on 4317 instead, or got `--port 0` appended (last wins) and bound a random port | confirmed by source test R83-01 (swiftc unavailable here), fixed: one `has` helper matches --flag and --flag=value for --demo/--port/--vault |
+| R83-02 | src/core/insights.js replay last frame | BND | When (hi-lo) is not a multiple of step the last frame ends up to one step short of hi | rejected: the app's own call (24 h / 720 steps) divides exactly; only hand-made API ranges |
+| R83-03 | src/core/insights.js addFrame/evictOld | STATE | An add that evicts its own oldest bucket leaves spawnFrame pointing at an orphan | rejected: needs far more than the 20000-frame ring cap; not realistic |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -596,3 +599,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 80 | 3 | 5 | 4 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R79 (2: FIFO race, drive-root key), qwen/opencode/kilo (NONE), setup-status/desktop (2 + 1 rejected); not low-yield (4 confirmed) |
 | 81 | 3 | 0 | 0 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R80 (NONE, repro covers BOM/worktree/dir/FIFO/symlinked parent), charts/toast/vault-search (NONE), copilot/gemini/droid (NONE, speculative candidates dropped by reviewers); LOW-YIELD (1st: 0 confirmed, nothing critical, no real findings) |
 | 82 | 3 | 4 | 2 | 2 | 0 | 3 reviewers (3 sonnet; no regression review, R81 changed no code); CLI (1 + 1 rejected), health/weekly/projects (1), stage (0, 1 rejected); <3 confirmed and nothing critical, but exactly 50% rejected (rule needs over half): NOT low-yield by the letter, streak resets |
+| 83 | 3 | 3 | 1 | 2 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R82 (NONE + 1 older Swift flag bug), server.js (NONE), insights (0, 2 rejected); LOW-YIELD (1st: 1 confirmed, nothing critical, 67% rejected) |

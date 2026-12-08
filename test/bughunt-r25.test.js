@@ -1856,3 +1856,12 @@ test('R82-02 kulis numeric flags take plain decimal digits only (no hex, exponen
     fsR78.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// ---- R83 ----
+test('R83-01 the macOS app treats --port=N like --port N (own server, no --port 0 override)', () => {
+  const src = fsR78.readFileSync(new URL('../native/KulisWindow.swift', import.meta.url), 'utf8');
+  assert.match(src, /let has = \{ \(f: String\) in extra\.contains\(where: \{ \$0 == f \|\| \$0\.hasPrefix\(f \+ "="\) \}\) \}/);
+  assert.match(src, /let wantsOwn = has\("--demo"\) \|\| has\("--port"\) \|\| has\("--vault"\)/);
+  assert.match(src, /if !has\("--port"\) && \(alive \|\| self\.portBusy\(port\)\)/);
+  assert.doesNotMatch(src, /extra\.contains\("--port"\)/);
+});
