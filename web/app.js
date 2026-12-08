@@ -249,7 +249,7 @@ function setLive(on) {
   state.connected = on;
   const live = $('live'); live.classList.toggle('on', on); live.classList.toggle('off', !on);
   const p = state.health?.progress;
-  $('live-text').textContent = !on ? 'reconnecting' : p != null && p < 1 ? `indexing ${Math.round(p * 100)}%` : 'live';
+  $('live-text').textContent = !on ? 'reconnecting' : p != null && p < 1 ? `indexing ${Math.min(99, Math.floor(p * 100))}%` : 'live';
 }
 
 function connect() {

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -139,4 +139,12 @@ test('R34-01 uptime advances between health frames (uptimeMs is as of when the f
   const view = createHealthView(root);
   view.update({ health: { adapters: [], uptimeMs: 2000, progress: 1, receivedAt: Date.now() - 3 * 3600_000 }, pricing: null, providers: null, status: null });
   assert.match(root.textContent, /up for 3h/);
+});
+
+test('R66-03: indexing progress never reads 100% while still indexing', () => {
+  const root = new Node_('section');
+  createHealthView(root).update({ health: { ...baseHealth, progress: 0.996 }, pricing: null, providers: null, status: null });
+  assert.match(root.textContent, /Indexing history… 99%/);
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  assert.ok(!/indexing \$\{Math\.round\(/.test(app), 'the live badge floors too');
 });
