@@ -106,11 +106,14 @@ function splitInline(inner) {
   const out = [];
   let cur = '';
   let q = '';
+  let closed = ''; // the quote that closed on the previous character ('' inside a single-quoted item is an escape)
   for (const ch of inner) {
+    const prev = closed;
+    closed = '';
     if (q) {
       cur += ch;
-      if (ch === q) q = '';
-    } else if ((ch === '"' || ch === "'") && !cur.trim()) {
+      if (ch === q) { q = ''; closed = ch; continue; }
+    } else if ((ch === '"' || ch === "'") && (!cur.trim() || (ch === "'" && prev === "'"))) {
       // A quote opens a string only at the start of an item: [o'brien, private] is two plain items.
       q = ch;
       cur += ch;

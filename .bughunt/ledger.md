@@ -397,6 +397,8 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R62-05 | src/core/tailer.js / registry.js batches | RES | Regression of R61-01: a 0-byte read with stat ahead of data returned more=true without progress, so processItem recursed forever and every later scan queued behind it; batch events also piled up until the file ended | confirmed by test R62-05, fixed: more only at the byte cap, doScan loops and delivers each batch |
 | R62-06 | src/core/vault.js splitInline / isPrivate keys | SEC | A mid-word apostrophe opened a quote in flow lists ([o'brien,private] stayed visible, aliases merged); keys were lowered without the İ fold (PRİVATE: true stayed visible) | confirmed by test R62-06, fixed: quotes open only at an item start, keys use foldCase |
 | R63-01 | src/core/insights.js replay | RES | `t += step` is lost to float spacing at huge |t|, so GET /api/replay?to=-1e30 looped forever and OOM-killed the server | confirmed by test R63-01 (OOM before), fixed: frame-count-driven loop capped at MAX_SNAPSHOTS |
+| R63-02 | src/core/vault.js splitInline | STATE | Regression of R62-06: the '' escape inside a single-quoted flow item no longer kept it together (['O''Brien, Pat'] split into junk aliases) | confirmed by test R63-02, fixed: a ' right after a closing ' reopens the quote |
+| R63-03 | src/core/registry.js doScan batch loop | RES | Regression of R62-05: a >cap file rewritten in place between batches reset to 0 each call with more=true, so the loop re-read it indefinitely | confirmed by test R63-03, fixed: a reset after the first batch ends the loop |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |

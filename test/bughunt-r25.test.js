@@ -1069,3 +1069,30 @@ test('R63-01: replay with a huge negative time ends with a bounded frame count',
   const normal = ins.replay(Date.now() - 60_000, Date.now(), 5000);
   assert.equal(normal.length, 13);
 });
+
+test("R63-02: a doubled quote inside a single-quoted flow item stays one item", async () => {
+  const { parseFrontmatter } = await import('../src/core/vault.js');
+  assert.deepEqual(parseFrontmatter("---\naliases: ['O''Brien, Pat', Guide]\n---\n").aliases, ["O'Brien, Pat", 'Guide']);
+  assert.deepEqual(parseFrontmatter("---\ntags: [o'brien,private]\n---\n").tags, ["o'brien", 'private']);
+});
+
+test('R63-03: a huge file rewritten in place between batches does not keep a scan re-reading it', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createTailer } = await import('../src/core/tailer.js');
+  const { createRegistry } = await import('../src/core/registry.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r63-'));
+  try {
+    const f = path.join(dir, 's.jsonl');
+    const mk = (g) => Array.from({ length: 400 }, (_, i) => JSON.stringify({ g, i, pad: 'x'.repeat(40) })).join('\n') + '\n';
+    fs.writeFileSync(f, mk(0));
+    let parses = 0, gen = 0;
+    const ad = { id: 'x', detect: () => ({ state: 'active', reason: '' }), discover: () => [{ path: f, kind: 'jsonl' }],
+      parse: (ref, recs) => {
+        parses++;
+        if (parses < 500) { const fd = fs.openSync(f, 'r+'); fs.writeSync(fd, mk(++gen % 10)); fs.closeSync(fd); } // same inode
+        return [];
+      } };
+    await createRegistry([ad], { env: {}, tailer: createTailer({ maxBytes: 4096, maxLine: 1024, maxChunk: 1024 }) }).scan();
+    assert.ok(parses < 20, `parse calls ${parses}`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

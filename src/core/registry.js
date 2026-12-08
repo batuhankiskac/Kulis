@@ -221,12 +221,14 @@ export function createRegistry(
     }
     let records = [];
     let more = false;
+    let reset = false;
     let tailBad = 0; // counted only once parse() accepts the batch: a failing parse re-reads the file from 0
     if (ref.kind === 'jsonl') {
       try {
         const r = await tailer.read(ref.path);
         records = r.records;
         more = r.more === true;
+        reset = r.reset === true;
         tailBad = r.badLines || 0;
       } catch {
         // Denied path or I/O error: skip this file for now (retry on next change). The tailer offset goes with the
@@ -265,7 +267,7 @@ export function createRegistry(
     a.badLines += tailBad;
     events = Array.isArray(events) ? events.filter((ev) => ev && typeof ev === 'object') : [];
     for (const ev of events) if (ev.sessionId) a.sessions.add(ev.sessionId);
-    return { events, more };
+    return { events, more, reset };
   }
 
   /**
@@ -385,9 +387,10 @@ export function createRegistry(
       if (!(a.state === 'degraded' && waiting(a.degradedUntil, now()))) {
         try {
           // A huge file comes in bounded batches, each delivered (and its records dropped) before the next is read.
-          for (let r = await processItem(item); ; r = await processItem(item)) {
+          // A reset after the first batch means the file is being rewritten under us: stop and let a later scan retry.
+          for (let r = await processItem(item), n = 0; ; r = await processItem(item), n++) {
             deliver(r.events);
-            if (!r.more) break;
+            if (!r.more || (n > 0 && r.reset)) break;
           }
         } catch (e) {
           degrade(a, 'scan failed: ' + errMsg(e));
