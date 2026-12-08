@@ -48,6 +48,18 @@ export const historyPath = (home) => path.join(kulisStateDir(home), FILE);
  * @param {{home:string, now?:()=>number}} o
  * @returns {{load:()=>{stats:object|null, limits:object|null, net:object|null, alerts:object|null, savedAt:number|null}, save:(data:{stats:object, limits:object, net?:object|null, alerts?:object|null})=>boolean, status:()=>object, path:string}}
  */
+/** Copy of an archive without its oldest tenth of day labels (days/models/projects keyed YYYY-MM-DD); null when none. */
+function dropOldestDays(stats) {
+  if (!stats || typeof stats !== 'object') return null;
+  const keyed = ['days', 'models', 'projects'].filter((k) => plainObj(stats[k]));
+  const labels = [...new Set(keyed.flatMap((k) => Object.keys(stats[k])))].filter((l) => /^\d{4}-\d{2}-\d{2}$/.test(l)).sort();
+  if (labels.length < 2) return null;
+  const drop = new Set(labels.slice(0, Math.max(1, Math.floor(labels.length / 10))));
+  const next = { ...stats };
+  for (const k of keyed) next[k] = Object.fromEntries(Object.entries(stats[k]).filter(([l]) => !drop.has(l)));
+  return next;
+}
+
 export function createHistory({ home, now = Date.now }) {
   const file = historyPath(home);
   let lastWritten = null;
@@ -122,10 +134,15 @@ export function createHistory({ home, now = Date.now }) {
           }
         }
       }
-      const out = JSON.stringify({ v: 1, savedAt: now(), stats: data?.stats ?? null, limits: data?.limits ?? null, ...extra });
+      const pack = (stats) => JSON.stringify({ v: 1, savedAt: now(), stats, limits: data?.limits ?? null, ...extra });
+      let out = pack(data?.stats ?? null);
       // load() refuses a file over MAX_BYTES and the next save would move the whole history aside: never write one.
-      // The last good file stays (it fit), and the newest days are rebuilt from transcripts by the rescan.
-      if (Buffer.byteLength(out) > MAX_BYTES) { saveFailed = 'too large'; return false; }
+      // Drop the oldest days first (a tenth at a time); if that cannot fit, keep the last good file untouched.
+      for (let stats = data?.stats; Buffer.byteLength(out) > MAX_BYTES;) {
+        stats = dropOldestDays(stats);
+        if (!stats) { saveFailed = 'too large'; return false; }
+        out = pack(stats);
+      }
       fs.writeFileSync(tmp, out, { mode: 0o600, flag: 'w' });
       // The data must be on disk before the rename publishes it: after a power loss a renamed-but-empty file would
       // be moved aside as unreadable and every day older than the rescan window lost.

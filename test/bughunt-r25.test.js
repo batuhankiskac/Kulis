@@ -1886,3 +1886,29 @@ test('R84-01 an archive over the load cap is never written, so the next start ke
     fsR78.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('R84-01b an oversize archive drops its oldest days to fit, keeping the newest', async () => {
+  const { createHistory } = await import('../src/core/history.js');
+  const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r84b-'));
+  try {
+    const h = createHistory({ home });
+    const big = { days: {}, models: {}, projects: {}, records: { streakBest: 3 } };
+    const t0 = Date.UTC(2023, 0, 1);
+    const labels = [];
+    for (let i = 0; i < 1100; i++) {
+      const l = new Date(t0 + i * 86400000).toISOString().slice(0, 10);
+      labels.push(l);
+      big.days[l] = { claude: { buckets: Array.from({ length: 520 }, (_, k) => [k % 24, 'anthropic', 'claude-sonnet-4', 'proj#abcdef', 1, 2, 3, 4, 0.1, 0.1, 1]) } };
+      big.models[l] = { 'claude|anthropic|m': [1] };
+    }
+    assert.equal(h.save({ stats: big }), true);
+    assert.ok(fsR78.statSync(h.path).size <= 32 * 1024 * 1024);
+    const got = createHistory({ home }).load().stats;
+    assert.ok(got.days[labels.at(-1)] && got.models[labels.at(-1)], 'newest day kept');
+    assert.equal(got.days[labels[0]], undefined, 'oldest day dropped');
+    assert.deepEqual(got.records, { streakBest: 3 });
+    assert.equal(h.status().state, 'ok');
+  } finally {
+    fsR78.rmSync(home, { recursive: true, force: true });
+  }
+});
