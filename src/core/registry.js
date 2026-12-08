@@ -195,6 +195,10 @@ export function createRegistry(
       for (const p of [...a.files.keys()]) {
         if (!seen.has(p)) forgetFile(a, p);
       }
+    } else {
+      // A hinted scan (the watcher's usual case) for a deleted / renamed-away file: discovery no longer lists it, so
+      // the loop above never reaches it. Forget it here, or its per-file state lingers until a full scan (R89-01).
+      for (const p of hint) if (a.files.has(p) && !seen.has(p)) forgetFile(a, p);
     }
     return items;
   }

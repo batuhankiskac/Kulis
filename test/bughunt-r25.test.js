@@ -2085,3 +2085,24 @@ test('R88-01 YAML comments, block-scalar indicators and node properties do not h
   assert.deepEqual(pf('---\ntags: [a,\nb]\n---\nb').tags, ['a', 'b'], 'column-0 continuation (R88-03)');
   assert.equal(pf('---\nsummary:\n  [WIP] long text\nprivate: false\n---\nb').summary, '[WIP] long text', 'not a list: plain text, not bad');
 });
+
+// ---- R89 ----
+test('R89-01 a hinted scan for a deleted transcript forgets its per-file state', async () => {
+  const d = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r89-'));
+  try {
+    const forgot = [];
+    const tailer = { read: async () => ({ records: [{ x: 1 }] }), forget: (p) => forgot.push(p) };
+    const ad = { id: 't', label: 't', detect: () => ({ state: 'ok' }), roots: () => [d],
+      discover: () => fsR78.readdirSync(d).map((f) => ({ path: pathR78.join(d, f), kind: 'jsonl' })),
+      parse: (ref) => [{ sessionId: ref.path, type: 'x' }] };
+    const reg = createRegistry([ad], { env: {}, tailer });
+    const f = pathR78.join(d, 'a.jsonl');
+    fsR78.writeFileSync(f, '{}\n');
+    await reg.scan();
+    fsR78.rmSync(f);
+    await reg.scan({ paths: [f] });
+    assert.deepEqual(forgot, [f]);
+  } finally {
+    fsR78.rmSync(d, { recursive: true, force: true });
+  }
+});
