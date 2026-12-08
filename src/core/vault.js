@@ -74,15 +74,24 @@ function unquote(v) {
   return v;
 }
 
-function scalar(raw) {
-  const v = raw.trim();
-  if (v[0] === '"' || v[0] === "'") return unquote(v);
-  // Strip a ' # comment' with an index scan: /\s+#.*$/ is quadratic on a long whitespace run (frontmatter is note text).
-  let cut = -1;
-  for (let k = v.indexOf('#', 1); k > 0; k = v.indexOf('#', k + 1)) {
-    if (/\s/.test(v[k - 1])) { cut = k; break; }
+/** Drops a ' # comment' outside quotes, in one linear scan (a regex is quadratic on long whitespace runs). */
+function stripComment(v) {
+  let q = '';
+  for (let k = 0; k < v.length; k++) {
+    const ch = v[k];
+    if (q) {
+      if (q === '"' && ch === '\\') k++;
+      else if (ch === q) q = '';
+    } else if (ch === '"' || ch === "'") q = ch;
+    else if (ch === '#' && k > 0 && /\s/.test(v[k - 1])) return v.slice(0, k).trimEnd();
   }
-  const bare = cut >= 0 ? v.slice(0, cut).trimEnd() : v;
+  return v;
+}
+
+function scalar(raw) {
+  const v = stripComment(raw.trim());
+  if (v[0] === '"' || v[0] === "'") return unquote(v);
+  const bare = v;
   if (bare === 'true') return true;
   if (bare === 'false') return false;
   if (bare === 'null' || bare === '~' || bare === '') return null;
@@ -146,8 +155,8 @@ function parseYamlSubset(block) {
       }
       i = j - 1;
       data[key] = folded ? text.join(' ') : items.length ? items : null;
-    } else if (rest[0] === '[' && rest[rest.length - 1] === ']') {
-      data[key] = splitInline(rest.slice(1, -1));
+    } else if (rest[0] === '[' && stripComment(rest).endsWith(']')) {
+      data[key] = splitInline(stripComment(rest).slice(1, -1));
     } else if (rest[0] === '{') {
       data[key] = rest;
     } else {
@@ -222,17 +231,22 @@ export function parseFrontmatter(text) {
 
 const asList = (v) => {
   if (Array.isArray(v)) return v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
-  if (typeof v === 'string' && v.trim()) return v.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(/[,\s]+/).filter(Boolean); // Obsidian also splits a tag string on spaces
   return [];
 };
 
-function isPrivate(fm) {
-  if (!fm) return false;
-  const low = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : v);
+// Turkish dotted/dotless i fold to plain i, as in vault-search, so 'PRİVATE' typed with a Turkish caps lock still counts.
+const foldCase = (v) => v.normalize('NFKC').replace(/[İı]/g, 'i').toLowerCase();
+
+function isPrivate(raw) {
+  if (!raw || typeof raw !== 'object') return false;
+  const fm = {};
+  for (const [k, v] of Object.entries(raw)) { const lk = k.toLowerCase(); if (!(lk in fm)) fm[lk] = v; } // keys are case-insensitive
+  const low = (v) => (typeof v === 'string' ? foldCase(v.trim()) : v);
   if (low(fm.visibility) === 'private') return true;
   if (fm.private === true || low(fm.private) === 'true') return true;
   if (low(fm.kulis) === 'private') return true;
-  const tags = [...asList(fm.tags), ...asList(fm.tag)].map((t) => t.replace(/^#/, '').toLowerCase());
+  const tags = [...asList(fm.tags), ...asList(fm.tag)].map((t) => foldCase(t.replace(/^#/, '')));
   return tags.includes('private');
 }
 

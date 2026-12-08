@@ -916,3 +916,30 @@ test('R60-03: going back and forth between half-hour-apart offsets does not drif
   }
   assert.equal(JSON.stringify(arch.days), first);
 });
+
+test('R60-04: frontmatter that marks a note private through comments, spaced tags, key case or Turkish caps hides it', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createVault } = await import('../src/core/vault.js');
+  const { vaultRoutes } = await import('../src/core/vault-routes.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r60-'));
+  try {
+    const cases = {
+      'quoted-comment': '---\nvisibility: "private" # hide\n---\nSECRETWORD a',
+      'inline-list-comment': '---\ntags: [work, private] # hide\n---\nSECRETWORD b',
+      'block-item-quoted-comment': '---\ntags:\n  - "private" # hide\n---\nSECRETWORD c',
+      'space-tags': '---\ntags: work private\n---\nSECRETWORD d',
+      'cap-key': '---\nTags: [private]\n---\nSECRETWORD e',
+      'turkish-caps': '---\nvisibility: PRİVATE\n---\nSECRETWORD f',
+      'single-quoted-comment': "---\nprivate: 'true' # x\n---\nSECRETWORD h",
+      'hash-in-quotes': '---\nvisibility: "a # b"\n---\nvisible note',
+    };
+    for (const [k, v] of Object.entries(cases)) fs.writeFileSync(path.join(root, k + '.md'), v);
+    const r = vaultRoutes(createVault({ root, hidePrivate: true }), {});
+    const s = JSON.parse((await r['/api/vault/search'](new URL('http://x/api/vault/search?q=secretword'))).body);
+    assert.deepEqual(s.results.map((x) => x.id), []);
+    const st = JSON.parse((await r['/api/vault'](new URL('http://x/'))).body);
+    assert.equal(st.hidden, 7);
+    const n = await r['/api/vault/note'](new URL('http://x/?path=inline-list-comment.md'));
+    assert.notEqual(n.status, 200);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

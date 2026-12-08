@@ -382,6 +382,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R60-01 | src/adapters/opencode.js session start | BND | A session row with time_created 0/NULL started at wall-clock now, after its last activity (kilo inherits) | confirmed by test R60-01, fixed: falls back to time_updated |
 | R60-02 | src/core/stats.js effective() | STATE | Regression of R59-01: a misaligned archive day always lost to any live cell, so after transcript cleanup the re-save wrote the poorer live day to disk (1000 became 100) | confirmed by test R60-02, fixed: richer() rule restored for every archive cell |
 | R60-03 | src/core/stats.js shiftArchive | BND | Rounding half-hour shifts one way (floor, then ceil) moved buckets an hour per round trip between two offsets, without bound | confirmed by test R60-03, fixed: shift rounds to the nearest hour, ties toward no move, so it is symmetric |
+| R60-04 | src/core/vault.js scalar | SEC | A quoted value followed by '# comment' kept its quotes and comment, so `visibility: "private" # hide` (and quoted block tags) did not hide the note from search or the note route | confirmed by test R60-04, fixed: quote-aware stripComment before unquoting |
+| R60-05 | src/core/vault.js parseYamlSubset | SEC | A flow list with a trailing comment (`tags: [work, private] # x`) was read as a string and split into "[work" / "private]" | confirmed by test R60-04, fixed: comment stripped before the flow-list check |
+| R60-06 | src/core/vault.js asList / isPrivate | SEC | Space-separated tag strings and capitalised keys (`Tags:`) were not seen as private | confirmed by test R60-04, fixed: tags split on whitespace, keys matched case-insensitively (errs toward hiding) |
+| R60-07 | src/core/vault.js isPrivate | SEC | `PRİVATE` (Turkish caps lock) lowered to "i̇" and missed; vault-search already folds İ | confirmed by test R60-04, fixed: shared İ/ı fold |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -454,3 +458,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 57 | 6 | 8 | 8 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); R56 regression (3, one data loss), search (2), history/stats (3); NOT low-yield |
 | 58 | 6 | 8 | 7 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); R57 regression (4, one data loss), adapters (1 + 1 deferred), weekly/heatmap (2); NOT low-yield |
 | 59 | 5 | 2 | 1 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); cline/roo/copilot NONE, projects/health NONE, R58 regression 2 (1 fixed, 1 deferred); confirmed <3, critical 0, false positives 0% -> not low-yield (FP rule fails) |
+| 60 | 9 | 7 | 7 | 0 | 1 | 3 reviewers (2 opus, 1 sonnet); R59 regression (2, one permanent history loss), vault privacy parser (4, private notes leaked), opencode/kilo (1); NOT low-yield |
