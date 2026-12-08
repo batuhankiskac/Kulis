@@ -210,3 +210,16 @@ test('R15-03 view: breakdown shares stay within 100% when a project is selected'
   for (const p of pcts) assert.ok(/^(<1|>99|\d+)%$/.test(p) && (parseInt(p.replace(/\D/g, ''), 10) <= 100), p);
   v.hide();
 });
+
+test('R74-01: the cost metric on unpriced-only usage still draws the grid (total "unpriced"), not "No activity"', async () => {
+  const root = new Node_('section');
+  const P = { days: 3, from: '2025-06-13', tz: 0, projects: ['alpha'], models: ['m-x'], rows: [[1, 5, 0, 0, 1000, 0, 2]] };
+  const v = createHeatmapView(root, { fetchJson: async () => P });
+  v.show(); await tick(); await tick();
+  const seg = root.all((n) => n.tag === 'button' && /Cost/.test(n.textContent))[0];
+  seg.listeners.click();
+  assert.doesNotMatch(root.textContent, /No activity for this selection/);
+  assert.match(root.textContent, /unpriced/);
+  assert.equal(root.all((n) => n.className.includes('hm-cell') && n.attrs.role === 'gridcell').length, 3 * 24);
+  v.hide();
+});

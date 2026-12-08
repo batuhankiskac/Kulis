@@ -101,13 +101,13 @@ export function createHeatmapView(root, { fetchJson }) {
       el('span', 'sub', `Local time, hours of the day. Cost is API-equiv., not money billed.${data.projects.includes('other') ? ' “other” groups the smaller ones.' : ''}`),
     );
     const grid = buildHeat(data, { metric, project, model });
-    if (grid.total <= 0) { body.append(el('div', 'empty', 'No activity for this selection in the last ' + grid.days.length + ' days.')); return; }
+    if (grid.total <= 0 && !grid.active) { body.append(el('div', 'empty', 'No activity for this selection in the last ' + grid.days.length + ' days.')); return; }
 
     const sum = el('div', 'hm-sum');
     const pk = grid.peak;
     const busiest = grid.hourTotals.reduce((bi, v, h, a) => (v > a[bi] ? h : bi), 0);
     for (const [k, v] of [
-      ['Total', formatValue(metric, grid.total, fmt)],
+      ['Total', metric === 'usd' && grid.total <= 0 ? 'unpriced' : formatValue(metric, grid.total, fmt)],
       ['Peak hour', pk ? `${grid.days[pk.day].label ?? ''} ${String(pk.hour).padStart(2, '0')}:00 · ${formatValue(metric, pk.value, fmt)}` : '—'],
       ['Busiest hour of day', `${String(busiest).padStart(2, '0')}:00`],
     ]) { const s = el('div', 'hm-stat'); s.append(el('small', '', k), el('b', '', v)); sum.append(s); }
