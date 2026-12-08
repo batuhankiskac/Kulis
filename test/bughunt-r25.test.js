@@ -1480,3 +1480,46 @@ test('R71-04: an unfinished URL password containing a double quote stays hidden'
   const out = createRedactor({}).str(clip('https://admin:hun"ter' + '/ab'.repeat(2000) + '@host', 60));
   assert.ok(!/admin|hun/.test(out), out);
 });
+
+test('R72-03: the "://" rollback keeps escaped-JSON / bracketed URL heads and hides numeric URL password heads', async () => {
+  const { cutText } = await import('../src/core/redact.js');
+  const { clip } = await import('../src/adapters/safe.js');
+  const r = createRedactor({});
+  const items = Array.from({ length: 700 }, (_, i) => 'item' + i);
+  const esc = clip(JSON.stringify(JSON.stringify({ homepage: 'http://localhost:3000', items })), 160);
+  assert.ok(esc.includes('localhost:3000'), esc);
+  const paren = clip(JSON.stringify({ a: '(http://localhost:3000)', b: items }), 160);
+  assert.ok(paren.includes('localhost:3000'), paren);
+  const semi = clip(JSON.stringify({ u: 'http://localhost:3000;x', b: items }), 160);
+  assert.ok(semi.includes('localhost:3000'), semi);
+  for (const sep of ['?', '#', ',', '"']) {
+    const s = 'postgres://admin:4821' + sep + 'Qz9Lm' + 'x.'.repeat(2500) + '@db.example.com/app';
+    for (const out of [cutText(s, 60, { split: true }), r.str(clip(s, 60))]) assert.ok(!/admin|4821/.test(out), out);
+  }
+});
+
+test('R72-04: mysql quote state follows backslash escapes, $\'..\' and adjacent quotes; a glued quoted -p value is one word', () => {
+  const r = createRedactor({});
+  const pw = 'Zq9' + 'xLmTr7';
+  for (const cmd of [
+    `mysql -e "use a\\"; select 1" -uroot -p${pw}`,
+    `mysql -uroot -e $'use a; select 1' -p${pw}`,
+    `mysql -u root -e 'it'\\''s; x' -p${pw}`,
+    `mysql -uroot -e "use a"';select 1' -p${pw}`,
+    `mysql -uroot -p'ab'${pw} db`,
+  ]) assert.ok(!r.str(cmd).includes(pw), r.str(cmd));
+  assert.equal(r.str("mysql -e\"it's; ls -p\""), "mysql -e\"it's; ls -p\"");
+});
+
+test('R72-05: a fork copy of a far-stamped usage record gets the same clamped time, so the earlier session keeps the spend', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  let t = Date.parse('2026-12-08T10:00:00Z');
+  const st = createStore({ now: () => t });
+  const far = t + 3 * 3_600_000;
+  st.apply([{ harness: 'claude', sessionId: 'A', ts: t - 60_000, type: 'message', role: 'user', text: 'go', key: 'a0' }]);
+  st.apply([{ harness: 'claude', sessionId: 'A', ts: far, type: 'usage', tokens: { in: 100, out: 1 }, key: 'msg1' }]);
+  t += 5;
+  st.apply([{ harness: 'claude', sessionId: 'B', ts: far, type: 'usage', tokens: { in: 100, out: 1 }, key: 'msg1', copiedFrom: 'A' }]);
+  assert.equal(st.get('A').tokens.in, 100);
+  assert.equal(st.get('B')?.tokens?.in ?? 0, 0);
+});

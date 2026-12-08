@@ -284,8 +284,8 @@ const USER_FLAG = /(?<![\w-])(?:-u|--user|--auth)(?:[ \t]+|=)(["']?)([^\s:"'$`]{
 const USER_FLAG_SKIP = /(?:^|[\s;|&(])(?:docker|podman|nerdctl|kubectl|sudo|runuser|su)(?=\s)/;
 const MYSQL_CMD = /(?<![\w.-])(?:mysql|mariadb)[\w-]{0,32}(?![\w.-])/g;
 // A quoted value may be unclosed at the end of the text (a clipped head): it is still the password.
-const GLUED_P = /(^|[ \t])-p(?!\[redacted\])("[^"\n]{1,256}(?:"|$)|'[^'\n]{1,256}(?:'|$)|[^\s"'`|;&]{1,256})/g;
-const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)("[^"\n]{1,256}(?:"|$)|'[^'\n]{1,256}(?:'|$)|[^\s"'`|;&]{1,256})/g;
+const GLUED_P = /(^|[ \t])-p(?!\[redacted\])("[^"\n]{1,256}(?:"[^\s"'`|;&]{0,256}|$)|'[^'\n]{1,256}(?:'[^\s"'`|;&]{0,256}|$)|[^\s"'`|;&]{1,256})/g;
+const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)("[^"\n]{1,256}(?:"[^\s"'`|;&]{0,256}|$)|'[^'\n]{1,256}(?:'[^\s"'`|;&]{0,256}|$)|[^\s"'`|;&]{1,256})/g;
 const LONG_FLAG = /(?<![\w-])--([A-Za-z][\w-]{0,63})([ \t]+)/g;
 const FLAG_SKIP_WORDS = new Set(['no', 'stdin', 'stdout', 'interactive', 'skip', 'disable', 'without', 'show', 'hide', 'change', 'update',
   'command', 'cmd', 'helper', 'store', 'cache', 'manager', 'min', 'prompt']);
@@ -357,7 +357,8 @@ function scrubFlags(s) {
       const c = s[end];
       if (c === '\n') break;
       // A quote opens only at a word start or right after -p/=: an apostrophe inside prose ("isn't") is not one.
-      if (q) { if (c === q) q = ''; } else if ((c === '"' || c === "'") && (end === start || /[\s=(]/.test(s[end - 1]) || shortOpt(s, end))) q = c;
+      if (c === '\\' && q !== "'") { end++; continue; } // an escaped char (\" \; \') is literal
+      if (q) { if (c === q) q = ''; } else if ((c === '"' || c === "'") && (end === start || /[\s=($"'\\]/.test(s[end - 1]) || shortOpt(s, end))) q = c;
       else if (c === '|' || c === ';' || c === '&') break;
     }
     const seg = s.slice(start, end);
@@ -416,6 +417,21 @@ const RUN_STOP = /[\s"'<>{}[\]()\\^`|/?#,]|[^\x00-\x7f]/;
  * opts.more: text was already dropped after `t` (always end in an ellipsis); opts.split: that drop split the last
  * token of `t`.
  */
+/**
+ * Where to cut back to when `cut` ends inside a URL whose userinfo may be unfinished: the index right after the
+ * last '://', or -1. The URL has ended inside `cut` (so a rule saw all of it) at whitespace, at a char a URL never
+ * holds (\\ < > { } | ^ `) or at a quote that closes a string value (a quote followed by , : } ] or )). Otherwise
+ * the URL runs to the end of `cut`: a ':' in it may be 'user:pass' unless it reads 'host:port/'.
+ */
+function unfinishedAuth(cut) {
+  const i = cut.lastIndexOf('://');
+  if (i < 0) return -1;
+  const tail = cut.slice(i + 3);
+  if (/[\s\\<>{}|^`]|["'][,:}\])]/.test(tail)) return -1;
+  if (!tail.includes(':') || /^[^:/?#@]*:\d{1,5}\//.test(tail)) return -1;
+  return i + 3;
+}
+
 export function cutText(t, n, { more = false, split = false } = {}) {
   if (typeof t !== 'string') return t;
   if (!more && t.length <= n) return t;
@@ -432,9 +448,8 @@ export function cutText(t, n, { more = false, split = false } = {}) {
     while (i > 0 && !RUN_STOP.test(cut[i - 1])) i--;
     cut = cut.slice(0, i);
     // A '/' inside an unfinished 'scheme://user:pa/ss' is still the password: back to the '://' then.
-    // (a ':port/' or a JSON '"' after the host is not a userinfo)
-    const auth = cut.match(/:\/\/[^\s/@"]*:(?!\d{1,5}[/"?#,])[^\s@]*$/);
-    if (auth) cut = cut.slice(0, auth.index + 3);
+    const at = unfinishedAuth(cut);
+    if (at >= 0) cut = cut.slice(0, at);
     cut = cut.trimEnd();
   } else if (m) {
     // Judge the last path segment only, and keep slug-like runs of short words (fix-login-bug-2024, handler_v2).

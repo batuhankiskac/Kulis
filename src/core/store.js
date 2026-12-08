@@ -469,14 +469,13 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
   /** A session the page shows at top level: no parent, or a parent that was never ingested (deleted, too old). */
   const rootLike = (s) => s.parentId === null || !sessions.has(s.parentId);
   /** An event time as applyOne stores it (far-future stamps clamped to now). */
-  // A far-future stamp seen before for the session (a replay: restart, re-read) gets the clamp value it got then,
-  // so re-reading changes nothing; an unseen one is new activity (a live run on a clock that is ahead): now().
-  const clampTs = (t, sid) => {
-    if (!(t > now() + MAX_SKEW_MS)) return t;
-    const m = meta.get(sid);
-    return m?.futureSeen?.get(t) ?? now();
-  };
-  const FUTURE_SEEN_MAX = 8192;
+  // A far-future stamp seen before (a replay: restart, re-read; or the same message copied into a fork) gets the
+  // clamp value it got then, so re-reading changes nothing and copies stay equal; an unseen one is new activity (a
+  // live run on a clock that is ahead): now(). Trade-off: older unseen far stamps read after newer ones also get
+  // now(), so their order among themselves is arrival order.
+  const futureSeen = new Map();
+  const FUTURE_SEEN_MAX = 65536;
+  const clampTs = (t) => (t > now() + MAX_SKEW_MS ? futureSeen.get(t) ?? now() : t);
 
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
@@ -731,14 +730,13 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     // A ts far ahead of the store clock (corrupt file, wrong machine clock) would keep the session running and first forever.
     const far = validTs && ev.ts > now() + MAX_SKEW_MS;
     const rawTs = ev.ts;
-    const ts = validTs ? (far ? clampTs(rawTs, ev.sessionId) : rawTs) : 0;
+    const ts = validTs ? (far ? clampTs(rawTs) : rawTs) : 0;
     ev = ev.ts === ts ? ev : { ...ev, ts };
     const existed = sessions.has(ev.sessionId);
     const s = ensure(ev);
     const m = meta.get(s.id);
     if (far) {
-      const fs = (m.futureSeen ??= new Map());
-      if (!fs.has(rawTs)) { fs.set(rawTs, ts); if (fs.size > FUTURE_SEEN_MAX) fs.delete(fs.keys().next().value); }
+      if (!futureSeen.has(rawTs)) { futureSeen.set(rawTs, ts); if (futureSeen.size > FUTURE_SEEN_MAX) futureSeen.delete(futureSeen.keys().next().value); }
     }
     if (!existed) {
       changed.add(s.id);
