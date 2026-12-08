@@ -86,6 +86,9 @@ export function mergeCredentials(doc, nc) {
   const oauth = base.claudeAiOauth && typeof base.claudeAiOauth === 'object' ? base.claudeAiOauth : {};
   const next = { ...oauth, accessToken: nc.accessToken, refreshToken: nc.refreshToken, expiresAt: nc.expiresAt };
   if (isNum(nc.refreshTokenExpiresAt)) next.refreshTokenExpiresAt = nc.refreshTokenExpiresAt;
+  // A rotated refresh token without its own expiry must not inherit the old one: past that date the expiry gate would
+  // stop refreshing although the new token is valid (R90-03).
+  else if (nc.refreshToken !== oauth.refreshToken) delete next.refreshTokenExpiresAt;
   if (Array.isArray(nc.scopes)) next.scopes = [...nc.scopes];
   return { ...base, claudeAiOauth: next };
 }

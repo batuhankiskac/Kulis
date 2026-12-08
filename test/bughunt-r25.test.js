@@ -2140,3 +2140,13 @@ test('R90-01 the value multiple never reads 0.0x for real usage nor 10.0x for 9.
   const src = fsR78.readFileSync(new URL('../web/views/limits.js', import.meta.url), 'utf8');
   assert.match(src, /\$\{fmtMultiple\(mult\)\}× plan price/);
 });
+
+test('R90-03 a rotated refresh token without an expiry drops the old refreshTokenExpiresAt', async () => {
+  const { mergeCredentials } = await import('../src/core/claude-auth.js');
+  const doc = { claudeAiOauth: { accessToken: 'a', refreshToken: 'r1', expiresAt: 1, refreshTokenExpiresAt: 2000000000000, keep: 1 }, other: 2 };
+  const rotated = mergeCredentials(doc, { accessToken: 'b', refreshToken: 'r2', expiresAt: 5 });
+  assert.equal('refreshTokenExpiresAt' in rotated.claudeAiOauth, false);
+  assert.equal(rotated.claudeAiOauth.keep, 1);
+  const same = mergeCredentials(doc, { accessToken: 'b', refreshToken: 'r1', expiresAt: 5 });
+  assert.equal(same.claudeAiOauth.refreshTokenExpiresAt, 2000000000000);
+});
