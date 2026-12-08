@@ -197,10 +197,10 @@ test('history: an unusable file is moved aside, never overwritten, and reported'
       assert.match(h.status().movedTo, /^history\.json\.bad-/);
       fs.rmSync(path.join(kulisStateDir(home), 'history.json.bad-4242'));
     }
-    // too large
+    // too large: over the READ cap (256 MiB; a file between the 32 MiB write cap and it is loaded and trimmed, R85-03)
     fs.writeFileSync(historyPath(home), '{"v":1}');
     const h = createHistory({ home });
-    fs.truncateSync(historyPath(home), 33 * 1024 * 1024);
+    fs.truncateSync(historyPath(home), 257 * 1024 * 1024); // sparse: no real disk use
     assert.equal(h.load().stats, null);
     assert.equal(h.status().reason, 'file too large');
     // a missing file is simply fresh

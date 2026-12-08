@@ -38,7 +38,9 @@ import path from 'node:path';
 import { assertKulisWritable, kulisStateDir } from '../adapters/safe.js';
 
 const FILE = 'history.json';
-const MAX_BYTES = 32 * 1024 * 1024;
+const MAX_BYTES = 32 * 1024 * 1024; // write cap: save() never writes more
+/** Read cap: a larger file written before the write cap existed (R84-01) is still loaded, and the next save trims it. */
+const READ_MAX_BYTES = 256 * 1024 * 1024;
 
 const plainObj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 
@@ -48,16 +50,34 @@ export const historyPath = (home) => path.join(kulisStateDir(home), FILE);
  * @param {{home:string, now?:()=>number}} o
  * @returns {{load:()=>{stats:object|null, limits:object|null, net:object|null, alerts:object|null, savedAt:number|null}, save:(data:{stats:object, limits:object, net?:object|null, alerts?:object|null})=>boolean, status:()=>object, path:string}}
  */
-/** Copy of an archive without its oldest tenth of day labels (days/models/projects keyed YYYY-MM-DD); null when none. */
-function dropOldestDays(stats) {
-  if (!stats || typeof stats !== 'object') return null;
-  const keyed = ['days', 'models', 'projects'].filter((k) => plainObj(stats[k]));
-  const labels = [...new Set(keyed.flatMap((k) => Object.keys(stats[k])))].filter((l) => /^\d{4}-\d{2}-\d{2}$/.test(l)).sort();
-  if (labels.length < 2) return null;
-  const drop = new Set(labels.slice(0, Math.max(1, Math.floor(labels.length / 10))));
+const DAY_LABEL = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MAPS = ['days', 'models', 'projects'];
+
+/** Copy of an archive without the day labels (days/models/projects keyed YYYY-MM-DD) before `cutoff`. */
+function dropBefore(stats, cutoff) {
+  if (!cutoff || !stats || typeof stats !== 'object') return stats;
   const next = { ...stats };
-  for (const k of keyed) next[k] = Object.fromEntries(Object.entries(stats[k]).filter(([l]) => !drop.has(l)));
+  for (const k of DAY_MAPS) if (plainObj(stats[k])) next[k] = Object.fromEntries(Object.entries(stats[k]).filter(([l]) => !(DAY_LABEL.test(l) && l < cutoff)));
   return next;
+}
+
+/**
+ * The oldest day label to keep so the archive drops about `excess` bytes, measured per label in one pass (the
+ * newest days are the heaviest, so cutting a tenth of the labels at a time cost many full re-serialisations).
+ * null when no label can go (fewer than 2 labels).
+ */
+function trimCutoff(stats, excess) {
+  if (!stats || typeof stats !== 'object') return null;
+  const size = new Map();
+  for (const k of DAY_MAPS) {
+    if (!plainObj(stats[k])) continue;
+    for (const [l, v] of Object.entries(stats[k])) if (DAY_LABEL.test(l)) size.set(l, (size.get(l) ?? 0) + Buffer.byteLength(JSON.stringify(v) ?? '') + l.length + 4);
+  }
+  const labels = [...size.keys()].sort();
+  if (labels.length < 2) return null;
+  let freed = 0, i = 0;
+  while (i < labels.length - 1 && freed < excess) freed += size.get(labels[i++]);
+  return labels[i];
 }
 
 export function createHistory({ home, now = Date.now }) {
@@ -67,6 +87,7 @@ export function createHistory({ home, now = Date.now }) {
   let issue = null;
   let movedTo = null;
   let saveDisabled = false;
+  let trimFrom = null; // oldest day label still saved once the archive outgrew MAX_BYTES (memory only)
   let saveFailed = false; // the last save attempt threw (read-only or full state dir): surfaced in status()
 
   function load() {
@@ -75,7 +96,7 @@ export function createHistory({ home, now = Date.now }) {
     try {
       const st = fs.lstatSync(file);
       if (!st.isFile() || st.isSymbolicLink()) return (issue = 'not a plain file'), empty;
-      if (st.size > MAX_BYTES) return (issue = 'file too large'), empty;
+      if (st.size > READ_MAX_BYTES) return (issue = 'file too large'), empty;
       const j = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!j || typeof j !== 'object' || j.v !== 1) return (issue = 'unknown version'), empty;
       return {
@@ -95,7 +116,7 @@ export function createHistory({ home, now = Date.now }) {
   function stillUnusable() {
     try {
       const st = fs.lstatSync(file);
-      if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_BYTES) return true;
+      if (!st.isFile() || st.isSymbolicLink() || st.size > READ_MAX_BYTES) return true;
       const j = JSON.parse(fs.readFileSync(file, 'utf8'));
       return !j || typeof j !== 'object' || j.v !== 1;
     } catch (e) {
@@ -118,6 +139,19 @@ export function createHistory({ home, now = Date.now }) {
       assertKulisWritable(file, home); // re-check now that the directory exists (symlink / realpath checks)
       const tmp = (tmpPath = path.join(dir, `.${FILE}.${process.pid}.tmp`));
       assertKulisWritable(tmp, home);
+      const pack = (stats) => JSON.stringify({ v: 1, savedAt: now(), stats, limits: data?.limits ?? null, ...extra });
+      // load() refuses a file over READ_MAX_BYTES and anything over MAX_BYTES must never be written: drop the oldest
+      // days (cutoff remembered, so later saves skip the measuring), and keep the last file if even that cannot fit.
+      // Sized BEFORE any move-aside below, so a 'too large' outcome never leaves the directory without a history file.
+      let stats = dropBefore(data?.stats ?? null, trimFrom);
+      let out = pack(stats);
+      for (let tries = 0; Buffer.byteLength(out) > MAX_BYTES; tries++) {
+        const cut = tries < 4 ? trimCutoff(stats, Buffer.byteLength(out) - MAX_BYTES * 0.9) : null;
+        if (!cut) { saveFailed = 'too large'; return false; }
+        trimFrom = trimFrom && trimFrom > cut ? trimFrom : cut;
+        stats = dropBefore(stats, trimFrom);
+        out = pack(stats);
+      }
       if (issue && movedTo === null && !stillUnusable()) movedTo = ''; // replaced meanwhile (another instance): nothing to keep
       if (issue && movedTo === null) {
         // Never overwrite a file we could not read: keep it next to the new one.
@@ -133,15 +167,6 @@ export function createHistory({ home, now = Date.now }) {
             return false;
           }
         }
-      }
-      const pack = (stats) => JSON.stringify({ v: 1, savedAt: now(), stats, limits: data?.limits ?? null, ...extra });
-      let out = pack(data?.stats ?? null);
-      // load() refuses a file over MAX_BYTES and the next save would move the whole history aside: never write one.
-      // Drop the oldest days first (a tenth at a time); if that cannot fit, keep the last good file untouched.
-      for (let stats = data?.stats; Buffer.byteLength(out) > MAX_BYTES;) {
-        stats = dropOldestDays(stats);
-        if (!stats) { saveFailed = 'too large'; return false; }
-        out = pack(stats);
       }
       fs.writeFileSync(tmp, out, { mode: 0o600, flag: 'w' });
       // The data must be on disk before the rename publishes it: after a power loss a renamed-but-empty file would
@@ -162,7 +187,7 @@ export function createHistory({ home, now = Date.now }) {
 
   /** Health view of the file: {state:'ok'|'unusable', reason?, movedTo?}. No paths, only a file name. */
   function status() {
-    if (!issue && saveFailed === 'too large') return { state: 'unusable', reason: 'history too large to save (last saved file kept)', savingFailed: true };
+    if (saveFailed === 'too large') return { state: 'unusable', reason: 'history too large to save (last saved file kept)', savingFailed: true };
     if (!issue) return saveFailed ? { state: 'unusable', reason: 'save failed (read-only or full)', savingFailed: true } : { state: 'ok' };
     return { state: 'unusable', reason: issue, ...(movedTo ? { movedTo } : {}), ...(saveDisabled ? { savingDisabled: true } : {}) };
   }

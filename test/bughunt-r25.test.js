@@ -1934,3 +1934,51 @@ test('R85-02 the stats view keeps the cache line across a metric toggle and list
   assert.match(src, /update\(s, models\) \{ if \(!s\) return; last = s; lastModels = models; draw\(s\); \}/);
   assert.match(src, /const hs = entries\(s\.by\?\.harness\)\.filter\(\(e\) => e\.tokens > 0 \|\| e\.api > 0\);/);
 });
+
+test('R85-03 a pre-fix history file over the write cap still loads, and the next save trims it in place', async () => {
+  const { createHistory } = await import('../src/core/history.js');
+  const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r85h-'));
+  try {
+    const days = {};
+    const t0 = Date.UTC(2023, 0, 1);
+    const labels = [];
+    for (let i = 0; i < 1100; i++) {
+      const l = new Date(t0 + i * 86400000).toISOString().slice(0, 10);
+      labels.push(l);
+      days[l] = { claude: { buckets: Array.from({ length: 520 }, (_, k) => [k % 24, 'anthropic', 'claude-sonnet-4', 'proj#abcdef', 1, 2, 3, 4, 0.1, 0.1, 1]) } };
+    }
+    const h0 = createHistory({ home });
+    fsR78.mkdirSync(pathR78.dirname(h0.path), { recursive: true });
+    fsR78.writeFileSync(h0.path, JSON.stringify({ v: 1, savedAt: 1, stats: { days }, limits: null }));
+    assert.ok(fsR78.statSync(h0.path).size > 32 * 1024 * 1024);
+    const h = createHistory({ home });
+    const got = h.load();
+    assert.equal(h.status().state, 'ok');
+    assert.equal(Object.keys(got.stats.days).length, 1100);
+    assert.equal(h.save({ stats: got.stats }), true);
+    assert.ok(fsR78.statSync(h.path).size <= 32 * 1024 * 1024);
+    const kept = Object.keys(createHistory({ home }).load().stats.days);
+    assert.ok(kept.includes(labels.at(-1)) && !kept.includes(labels[0]));
+    assert.ok(kept.length >= 800, `kept ${kept.length} days: trimmed by measured size, not a tenth at a time`);
+    assert.deepEqual(fsR78.readdirSync(pathR78.dirname(h.path)).filter((f) => /\.bad-/.test(f)), []);
+  } finally {
+    fsR78.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('R85-04 a too-large save never moves an unreadable file aside first', async () => {
+  const { createHistory } = await import('../src/core/history.js');
+  const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'r85i-'));
+  try {
+    const h0 = createHistory({ home });
+    fsR78.mkdirSync(pathR78.dirname(h0.path), { recursive: true });
+    fsR78.writeFileSync(h0.path, '{broken');
+    const h = createHistory({ home });
+    h.load();
+    assert.equal(h.save({ stats: { blob: 'x'.repeat(33 * 1024 * 1024) } }), false);
+    assert.equal(fsR78.readFileSync(h.path, 'utf8'), '{broken');
+    assert.match(h.status().reason, /too large/);
+  } finally {
+    fsR78.rmSync(home, { recursive: true, force: true });
+  }
+});
