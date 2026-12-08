@@ -231,3 +231,11 @@ test('R69-03: the "N sub" count matches the children shown under the filter, and
     for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
   }
 });
+
+test('R71-01: two repos with the same folder name get distinct project rows', async () => {
+  const { projectRows } = await import('../web/views/projects.js');
+  const rows = projectRows({ projects: [{ key: 'app#a1b2c3', name: 'app' }, { key: 'app#d4e5f6', name: 'app' }, { key: 'web#000001', name: 'web' }] });
+  const names = rows.map((r) => r.name);
+  assert.equal(new Set(names).size, 3, names.join(','));
+  assert.equal(names[2], 'web');
+});

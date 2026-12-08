@@ -49,10 +49,18 @@ function rowOf(x, label) {
 
 /** Display model: one row per repo, each with `branches` rows of the same shape. Tolerates missing or malformed input. */
 export function projectRows(payload) {
-  const list = Array.isArray(payload?.projects) ? payload.projects : [];
-  return list.filter((p) => p && typeof p === 'object').map((p) => ({
+  const list = (Array.isArray(payload?.projects) ? payload.projects : []).filter((p) => p && typeof p === 'object');
+  const nameOf = (p) => String(p.name ?? p.key ?? 'unknown');
+  const count = new Map();
+  for (const p of list) count.set(nameOf(p), (count.get(nameOf(p)) ?? 0) + 1);
+  // Two repos with the same folder name (~/a/app, ~/b/app): the key's '#hash' tells them apart.
+  const label = (p) => {
+    const n = nameOf(p), k = String(p.key ?? '');
+    return count.get(n) > 1 && k.includes('#') ? `${n} #${k.slice(k.lastIndexOf('#') + 1)}` : n;
+  };
+  return list.map((p) => ({
     key: String(p.key ?? p.name ?? '?'),
-    ...rowOf(p, String(p.name ?? p.key ?? 'unknown')),
+    ...rowOf(p, label(p)),
     branches: (Array.isArray(p.branches) ? p.branches : []).filter((b) => b && typeof b === 'object').map((b) => ({ ...rowOf(b, String(b.branch ?? 'unknown')), key: `${p.key}|${b.branch}` })),
   }));
 }
