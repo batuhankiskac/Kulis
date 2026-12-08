@@ -1830,3 +1830,15 @@ test('R80-04 a drive root in either case gives one project key and name', () => 
   assert.equal(makeProjectR78('c:/').name, makeProjectR78('C:/').name);
   assert.equal(makeProjectR78('/work/Repo').name, 'Repo');
 });
+
+// ---- R82 ----
+test('R82-01 the weekly card ranks top models by tokens, so an unpriced heavy model is kept', async () => {
+  const { cardModel } = await import('../web/views/weekly.js');
+  const m = cardModel({ windows: { d7: { tokens: 1e7, apiEquivalentUsd: 0.5, calls: 5 } }, byWindow: { d7: { model: [
+    { name: 'claude-sonnet-4', tokens: 100, apiEquivalentUsd: 0.01 },
+    { name: 'claude-haiku-4', tokens: 50, apiEquivalentUsd: 0.005 },
+    { name: 'x', tokens: 80, apiEquivalentUsd: 0.004 },
+    { name: 'big-unpriced-model', tokens: 9e6, apiEquivalentUsd: null },
+  ] } } });
+  assert.deepEqual(m.models.map((x) => x.tokens), [9e6, 100, 80]);
+});

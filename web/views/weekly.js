@@ -26,7 +26,8 @@ export function cardModel(stats) {
   const rank = (list) => (Array.isArray(list) ? list : [])
     .map((e) => ({ name: String(e.name ?? e.key ?? '?'), tokens: tokensOf(e), usd: apiOf(e) }))
     .filter((e) => e.tokens > 0)
-    .sort((a, b) => b.usd - a.usd || b.tokens - a.tokens);
+    // Tokens first: the number printed and the bar drawn; an unpriced model (usd 0) must not drop off the card.
+    .sort((a, b) => b.tokens - a.tokens || b.usd - a.usd);
   // history.days counts days WITH data; the span the d7 window covers is from the first day to today.
   const first = stats?.history?.firstDay;
   const span = typeof first === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(first)
