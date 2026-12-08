@@ -420,6 +420,9 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R66-04 | web/lib/format.js fmtLocalDate / >=1e21 values / limits value multiple / negative remainingUsd | BND | null epoch date, exponent notation, 9.96 shown as 10.0x, "-$5" budget | rejected: unreachable inputs or cosmetic / unverified |
 | R66-05 | src/adapters/safe.js clip run shrink | SEC/PERF | Regression of R65-06: /\s{256,}/ kept only a run's last 128 chars, dropping line breaks (YAML and -u line rules then missed `password: x` / `-u a:pw`) and was quadratic on runs just under 256 | confirmed by test R66-05, fixed: linear shrinkRuns, only runs of 1024+ shrink to 512 with a kept line break (above every 256-char look-back) |
 | R66-06 | src/core/redact.js cutText | SEC/CONTRACT | Regression of R65-06: a split head showed a digit-free partial token; one digit anywhere in a long path or slug at the cut collapsed the output to "…" | confirmed by test R66-05, fixed: a head-split token is dropped whole; otherwise only the last '/'-segment is judged and slug-like runs of short words are kept |
+| R67-01 | src/core/limits.js loadLimitsConfig | ERR | A limits.json of `null` threw on .providers and the server exited at startup ("never throws") | confirmed by test R67-01, fixed: non-object override ignored with a warning |
+| R67-02 | src/core/config.js hidePrivate | CONTRACT | `"hidePrivate": "true"` / "yes" / 1 read as false, so a typo showed private notes | confirmed by test R67-01, fixed: true-like strings and 1 hide |
+| R67-03 | config.js / limits.js / pricing.js / context.js readers | ERR | A UTF-8 BOM (Notepad's UTF-8) made every config file unparseable: vault never connected, limits off-switches (live/network) silently ignored | confirmed by test R67-01, fixed: leading U+FEFF stripped in all four |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |

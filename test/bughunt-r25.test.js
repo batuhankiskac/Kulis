@@ -1247,3 +1247,26 @@ test('R66-05: clip keeps line breaks for the secret rules, is linear on whitespa
   assert.ok(clip('fix-login-bug-2024-issue-1234-regression-in-auth-flow-handler-module', 40).length > 20);
   assert.ok(!clip('token FAKEfake0123456789FAKEfake0123456789abcd tail ' + 'x'.repeat(200), 30).includes('FAKEfake0'));
 });
+
+test('R67-01: config files: null limits.json does not throw, hidePrivate typos hide, a UTF-8 BOM is tolerated', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { loadLimitsConfig } = await import('../src/core/limits.js');
+  const { readVaultConfig } = await import('../src/core/config.js');
+  const { loadPricing } = await import('../src/core/pricing.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r67-'));
+  try {
+    const f = (name, text) => { const p = path.join(dir, name); fs.writeFileSync(p, text); return p; };
+    const lim = loadLimitsConfig({ overridePath: f('limits.json', 'null') });
+    assert.ok(lim && Array.isArray(lim.warnings ?? []), 'no throw');
+    const bomLim = loadLimitsConfig({ overridePath: f('limits2.json', '﻿{"providers":{"x":{"live":false}}}') });
+    assert.ok(!(bomLim.warnings ?? []).some((w) => /unreadable/.test(w)), JSON.stringify(bomLim.warnings));
+    fs.mkdirSync(path.join(dir, 'notes'));
+    for (const v of ['"true"', '"yes"', '1', 'true']) {
+      assert.equal(readVaultConfig({ overridePath: f('v.json', `{"path":${JSON.stringify(path.join(dir, 'notes'))},"hidePrivate":${v}}`) }).hidePrivate, true, v);
+    }
+    assert.equal(readVaultConfig({ overridePath: f('v.json', `{"path":${JSON.stringify(path.join(dir, 'notes'))},"hidePrivate":false}`) }).hidePrivate, false);
+    assert.equal(readVaultConfig({ overridePath: f('v2.json', `﻿{"path":${JSON.stringify(path.join(dir, 'notes'))}}`) }).connected, true);
+    const pr = loadPricing({ overridePath: f('p.json', '﻿{"models":[]}') });
+    assert.ok(!pr.warnings.some((w) => /unreadable|Unexpected/.test(w)), JSON.stringify(pr.warnings));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

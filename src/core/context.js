@@ -15,7 +15,7 @@ const norm = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
 function readJson(p) {
   try {
-    return { value: JSON.parse(fs.readFileSync(p, 'utf8')) };
+    return { value: JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')) }; // tolerate a UTF-8 BOM
   } catch (err) {
     return { error: err };
   }

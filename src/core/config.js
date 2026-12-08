@@ -68,7 +68,7 @@ function readFile(file) {
   if (!st.isFile()) return { reason: 'unreadable' };
   if (st.size > CONFIG_MAX_BYTES) return { reason: 'too_large' };
   try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); // tolerate a UTF-8 BOM
     if (!data || typeof data !== 'object' || Array.isArray(data)) return { reason: 'bad_json' };
     return { data };
   } catch {
@@ -85,7 +85,9 @@ export function readVaultConfig({ home, overridePath, flag } = {}) {
     const file = overridePath || (home ? path.join(home, '.config', 'kulis', 'vault.json') : null);
     const f = file ? readFile(file) : { reason: 'none' };
     // A config file that exists but cannot be read fails closed: private notes stay hidden (R38-01).
-    const hidePrivate = f.data ? f.data.hidePrivate === true : f.reason !== 'none';
+    // "true"/"yes"/1 typed instead of true still mean hide: a typo must not show private notes.
+    const hp = f.data?.hidePrivate;
+    const hidePrivate = f.data ? hp === true || hp === 1 || (typeof hp === 'string' && /^(true|yes|on|1)$/i.test(hp.trim())) : f.reason !== 'none';
     if (typeof flag === 'string' && flag.trim()) {
       const r = resolveRoot(flag, home);
       return r.root ? { connected: true, root: r.root, hidePrivate } : { connected: false, reason: r.reason };

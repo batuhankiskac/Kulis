@@ -73,7 +73,10 @@ export function loadLimitsConfig({ bundledPath, overridePath } = {}) {
   const read = (p, label) => {
     if (!p) return {};
     try {
-      return JSON.parse(fs.readFileSync(p, 'utf8'));
+      const v = JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')); // a BOM (Notepad's UTF-8) is not a syntax error
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+      warnings.push(`${label} limits ignored: not a JSON object`); // `null` used to throw on .providers
+      return {};
     } catch (e) {
       if (!(e && e.code === 'ENOENT' && label === 'override')) warnings.push(`${label} limits unreadable: ${e && e.message}`);
       return {};
