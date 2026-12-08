@@ -404,6 +404,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R63-06 | src/core/redact.js scrubBase64 | SEC | Slack webhook URLs passed (segments too short); bare AWS secret with '/' also passes | confirmed, webhook fixed by a dedicated pattern (test R63-05); bare '/'-split AWS secret left as the documented trade-off |
 | R64-01 | src/core/limits.js codex window, web/lib/limits.js planningRows / windowSourceText | BND | Codex 99.96% rounded to a full 100 (Claude was capped, R25-02); a full window read "Full in 0s at this pace"; window age was frozen at payload build time | confirmed by test R64-01, fixed: 99.9 cap, "Full. Waiting for the reset", age anchored to generatedAt |
 | R64-02 | web/lib/score.js scoreTicks | PERF | Loop spins on non-finite/huge tStart or offset | rejected: inputs the app cannot produce (Date.now, fixed windows, getTimezoneOffset) |
+| R64-03 | src/core/redact.js cutText | CONTRACT | Regression of R63-04: any 8+ non-space run at the cut was dropped, so CJK messages, long paths and URLs clipped to just "…" (unsearchable, empty timeline rows) | confirmed by test R64-03, fixed: only ASCII token-shaped runs (letter + digit) are dropped |
+| R64-04 | src/adapters/safe.js clip window | SEC | Regression of R63-04: a whitespace-heavy head left the 16 KB window short, so a token split by the window showed unredacted and without "…"; a prompt after 16 K newlines clipped to "" and was dropped | confirmed by test R64-03, fixed: long whitespace runs shrink first, the window (n*4+512) ends at whitespace and always ends in "…" |
+| R64-05 | src/adapters/safe.js clip | PERF | Regression of R63-04: every clip scrubbed up to 16 KB (1-4 ms per call on backfill) | confirmed (timed in test R64-03), fixed by the small window |
+| R64-06 | src/core/redact.js escaped-literal branch | SEC | `\\\"` (a quote inside an escaped-JSON value) ended the scrub early and showed the tail | confirmed by test R64-03, fixed: two escape levels decoded |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -480,3 +484,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 61 | 6 | 4 | 4 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R60 regression (3, vault parser), tailer (1), planning/context/toast NONE (2 weak notes not counted); NOT low-yield |
 | 62 | 7 | 8 | 8 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R61 regression (3: batch hang, batch memory, vault quotes/keys), registry (3), brain/sessions/graph (1); NOT low-yield |
 | 63 | 6 | 7 | 7 | 0 | 2 | 3 reviewers (2 opus, 1 sonnet); R62 regression (2), redact/share (4 incl. partial-secret leak; share NONE), insights/extras (1: replay OOM via one local request); NOT low-yield |
+| 64 | 6 | 8 | 7 | 1 | 0 | 3 reviewers (1 opus, 2 sonnet); R63 regression (4: clip/cutText), limits (3 grouped as R64-01), score (1 rejected, unreachable); NOT low-yield |

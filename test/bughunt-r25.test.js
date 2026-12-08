@@ -1140,3 +1140,23 @@ test('R64-01: limits: Codex 99.96% is not full, a full window says so, and an ol
   const w = L.compute(now).providers.find((p) => p.windows?.length)?.windows[0];
   assert.ok(w && w.usedPct < 100, JSON.stringify(w));
 });
+
+test('R64-03: clip keeps CJK text and long paths, never leaks or drops text past a whitespace-heavy head, and scrubs escaped quotes', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const { createRedactor } = await import('../src/core/redact.js');
+  const cjk = '请帮我修复登录页面的错误，用户在输入密码后点击按钮没有任何反应，控制台也没有报错信息。'.repeat(4);
+  const c = clip(cjk, 160);
+  assert.ok(c.length > 100 && c.endsWith('…'), c);
+  const p = clip('/home/user/projects/acme/web/src/components/settings/security/panels/AccountSecurityPanelContainer.tsx', 100);
+  assert.ok(p.length > 50, p);
+  const key = 'FAKEfake0123456789FAKEfake0123456789abcd';
+  const leak = clip(' '.repeat(16360) + key, 160);
+  assert.ok(!leak.includes('FAKEfake0123'), leak);
+  assert.equal(clip('\n'.repeat(16384) + 'please fix the login bug', 160), 'please fix the login bug');
+  const out = createRedactor({}).str('curl -d "{\\"password\\":\\"abc\\\\\\"defghij123\\"}"', 500);
+  assert.ok(!out.includes('defghij123'), out);
+  const t0 = performance.now();
+  const big = 'const x = compute(value); // a line of ordinary code\n'.repeat(400);
+  for (let i = 0; i < 200; i++) clip(big, 160);
+  assert.ok((performance.now() - t0) / 200 < 0.5, 'clip stays cheap on long text');
+});

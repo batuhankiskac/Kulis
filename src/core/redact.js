@@ -213,7 +213,17 @@ function scrubAssignments(s) {
       const eq = s[vStart + 1];
       let i = vStart + 2;
       const lim = Math.min(s.length, vStart + 2 + QUOTED_MAX);
-      while (i < lim && s[i] !== '\n' && !(s[i] === '\\' && s[i + 1] === eq)) i++;
+      // Two escape levels: \\ and \" are the outer ones; a decoded backslash then escapes the next decoded char
+      // (`\\\"` is a quote inside the value, not its end).
+      let esc = false;
+      while (i < lim && s[i] !== '\n') {
+        const outer = s[i] === '\\' && (s[i + 1] === '\\' || s[i + 1] === eq);
+        const c = outer ? s[i + 1] : s[i];
+        if (esc) esc = false;
+        else if (c === '\\') esc = true;
+        else if (c === eq && outer) break;
+        i += outer ? 2 : 1;
+      }
       const inner = s.slice(vStart + 2, i);
       if (!(inner.trim() === '' || inner.startsWith('[redacted]') || isReference(inner))) {
         out += s.slice(last, vStart + 2) + '[redacted]';
@@ -394,9 +404,11 @@ export function cutText(t, n) {
   if (typeof t !== 'string' || t.length <= n) return t;
   let cut = t.slice(0, Math.max(0, n - 1));
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // do not leave half a surrogate pair
-  if (!/\s/.test(t[cut.length] || ' ')) {
-    const m = cut.match(/\S{8,}$/);
-    if (m) cut = cut.slice(0, m.index).trimEnd();
+  if (/[A-Za-z0-9+/_=-]/.test(t[cut.length] || ' ')) {
+    // Only a token-shaped run (ASCII token characters with a letter and a digit) is dropped: CJK text, prose and
+    // plain paths keep their head.
+    const m = cut.match(/[A-Za-z0-9+/_=-]{8,}$/);
+    if (m && /[A-Za-z]/.test(m[0]) && /[0-9]/.test(m[0])) cut = cut.slice(0, m.index).trimEnd();
   }
   return cut + '…';
 }

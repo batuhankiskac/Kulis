@@ -585,12 +585,21 @@ export function isBusyError(e) {
  * text still has its line structure and whole tokens: the output redactor only sees the clipped text, where a
  * cut-off key or a collapsed YAML line no longer matches.
  */
-const CLIP_SCAN = 16384; // only the head can be shown; a long tail is not worth scanning
 export function clip(s, n = 160) {
   if (s === null || s === undefined) return '';
-  const raw = typeof s === 'string' ? s : String(s);
-  const t = scrubSecretText(raw.length > CLIP_SCAN ? raw.slice(0, CLIP_SCAN) : raw).replace(/\s+/g, ' ').trim();
-  return cutText(t, n);
+  // Long whitespace runs shrink first (keeping a line break), so the scanned head is real text.
+  let raw = (typeof s === 'string' ? s : String(s)).replace(/\s{32,}/g, '\n').trimStart();
+  // Only the head can be shown: scan a window a few times the shown length, ending at whitespace so no token
+  // (a secret) is split by the window itself; the cut then always ends in an ellipsis.
+  const scan = n * 4 + 512;
+  let more = false;
+  if (raw.length > scan) {
+    const ws = raw.slice(0, scan).search(/\s\S*$/);
+    raw = raw.slice(0, ws > 0 ? ws : scan);
+    more = true;
+  }
+  const t = scrubSecretText(raw).replace(/\s+/g, ' ').trim();
+  return more && t.length < n ? `${t}…` : cutText(t, n); // the window ended at whitespace: no token is split
 }
 
 /**
