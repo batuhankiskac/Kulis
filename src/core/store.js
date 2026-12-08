@@ -469,13 +469,12 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
   /** A session the page shows at top level: no parent, or a parent that was never ingested (deleted, too old). */
   const rootLike = (s) => s.parentId === null || !sessions.has(s.parentId);
   /** An event time as applyOne stores it (far-future stamps clamped to now). */
-  // A far-future stamp seen before (a replay: restart, re-read; or the same message copied into a fork) gets the
-  // clamp value it got then, so re-reading changes nothing and copies stay equal; an unseen one is new activity (a
-  // live run on a clock that is ahead): now(). Trade-off: older unseen far stamps read after newer ones also get
-  // now(), so their order among themselves is arrival order.
-  const futureSeen = new Map();
-  const FUTURE_SEEN_MAX = 65536;
-  const clampTs = (t) => (t > now() + MAX_SKEW_MS ? futureSeen.get(t) ?? now() : t);
+  // A far-future stamp the session saw before (a replay: restart, re-read) gets the clamp value it got then, so
+  // re-reading changes nothing; an unseen one is new activity (a live run on a clock that is ahead): now().
+  // Usage copies and replays compare raw stamps (rec.raw), so a fork's copy matches its source whatever its clamp.
+  // Trade-off: older unseen far stamps read after newer ones also get now() (order among them = arrival order).
+  const FUTURE_SEEN_MAX = 8192;
+  const clampTs = (t, sid) => (t > now() + MAX_SKEW_MS ? meta.get(sid)?.futureSeen?.get(t) ?? now() : t);
 
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
@@ -486,6 +485,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       model: ev.model ?? null,
       provider: ev.provider ?? null,
       ts: ev.ts,
+      raw: Number.isFinite(ev.rawTs) ? ev.rawTs : ev.ts, // the stamp as written: replay/copy checks compare it
       tokens: normTokens(ev.tokens),
       reportedCost: safeCost(ev.reportedCost) ?? 0,
       durationMs: finPos(ev.durationMs),
@@ -505,17 +505,17 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     }
     const old = usages.get(key);
     if (old) {
-      if (rec.ts < old.ts) return; // stale replay of an older streaming snapshot
+      if (rec.ts < old.ts) return; // stale replay of an older streaming snapshot (as clamped: a far-future one loses)
       // The same message at the same time in another session is a copy (a forked/resumed transcript repeats
       // earlier records with their message ids). The owner must not depend on which file was read first (a cold
       // scan reads newest first, so the fork comes first): a record marked as copied loses to an unmarked one,
       // then the session that started earlier keeps it, and only a full tie keeps the first owner.
-      if (rec.ts === old.ts && old.sessionId !== rec.sessionId && !ownsCopy(s, rec, old)) return;
+      if (rec.raw === old.raw && old.sessionId !== rec.sessionId && !ownsCopy(s, rec, old)) return;
       const same =
         old.sessionId === rec.sessionId &&
         old.model === rec.model &&
         old.provider === rec.provider &&
-        old.ts === rec.ts &&
+        old.raw === rec.raw &&
         old.reportedCost === rec.reportedCost &&
         old.durationMs === rec.durationMs &&
         old.ttftMs === rec.ttftMs &&
@@ -730,13 +730,14 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     // A ts far ahead of the store clock (corrupt file, wrong machine clock) would keep the session running and first forever.
     const far = validTs && ev.ts > now() + MAX_SKEW_MS;
     const rawTs = ev.ts;
-    const ts = validTs ? (far ? clampTs(rawTs) : rawTs) : 0;
-    ev = ev.ts === ts ? ev : { ...ev, ts };
+    const ts = validTs ? (far ? clampTs(rawTs, ev.sessionId) : rawTs) : 0;
+    ev = ev.ts === ts ? ev : { ...ev, ts, rawTs: validTs ? rawTs : ts };
     const existed = sessions.has(ev.sessionId);
     const s = ensure(ev);
     const m = meta.get(s.id);
     if (far) {
-      if (!futureSeen.has(rawTs)) { futureSeen.set(rawTs, ts); if (futureSeen.size > FUTURE_SEEN_MAX) futureSeen.delete(futureSeen.keys().next().value); }
+      const fs = (m.futureSeen ??= new Map());
+      if (!fs.has(rawTs)) { fs.set(rawTs, ts); if (fs.size > FUTURE_SEEN_MAX) fs.delete(fs.keys().next().value); }
     }
     if (!existed) {
       changed.add(s.id);

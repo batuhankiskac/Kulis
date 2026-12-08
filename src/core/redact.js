@@ -284,8 +284,8 @@ const USER_FLAG = /(?<![\w-])(?:-u|--user|--auth)(?:[ \t]+|=)(["']?)([^\s:"'$`]{
 const USER_FLAG_SKIP = /(?:^|[\s;|&(])(?:docker|podman|nerdctl|kubectl|sudo|runuser|su)(?=\s)/;
 const MYSQL_CMD = /(?<![\w.-])(?:mysql|mariadb)[\w-]{0,32}(?![\w.-])/g;
 // A quoted value may be unclosed at the end of the text (a clipped head): it is still the password.
-const GLUED_P = /(^|[ \t])-p(?!\[redacted\])("[^"\n]{1,256}(?:"[^\s"'`|;&]{0,256}|$)|'[^'\n]{1,256}(?:'[^\s"'`|;&]{0,256}|$)|[^\s"'`|;&]{1,256})/g;
-const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)("[^"\n]{1,256}(?:"[^\s"'`|;&]{0,256}|$)|'[^'\n]{1,256}(?:'[^\s"'`|;&]{0,256}|$)|[^\s"'`|;&]{1,256})/g;
+const GLUED_P = /(^|[ \t])-p(?!\[redacted\])((?:"(?:[^"\n]{1,256}(?:"|$)|")|'(?:[^'\n]{1,256}(?:'|$)|')|\\[^\n]|[^\s"'`|;&\\]{1,256}){1,16})/g;
+const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)((?:"(?:[^"\n]{1,256}(?:"|$)|")|'(?:[^'\n]{1,256}(?:'|$)|')|\\[^\n]|[^\s"'`|;&\\]{1,256}){1,16})/g;
 const LONG_FLAG = /(?<![\w-])--([A-Za-z][\w-]{0,63})([ \t]+)/g;
 const FLAG_SKIP_WORDS = new Set(['no', 'stdin', 'stdout', 'interactive', 'skip', 'disable', 'without', 'show', 'hide', 'change', 'update',
   'command', 'cmd', 'helper', 'store', 'cache', 'manager', 'min', 'prompt']);
@@ -365,9 +365,9 @@ function scrubFlags(s) {
     GLUED_P.lastIndex = 0;
     for (let g; (g = GLUED_P.exec(seg)) !== null;) {
       const val = g[2];
-      if (val.startsWith('$')) continue;
+      if (/^["']?\$/.test(val)) continue; // a $VAR reference, quoted or not
       const vStart = start + g.index + g[1].length + 2;
-      if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && val.endsWith(val[0]) ? 1 : 0)]);
+      if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && /["']$/.test(val) ? 1 : 0)]);
       else spans.push([vStart, vStart + val.length]);
     }
     MYSQL_CMD.lastIndex = Math.max(MYSQL_CMD.lastIndex, end);
@@ -375,9 +375,9 @@ function scrubFlags(s) {
   SSHPASS.lastIndex = 0;
   for (let m; (m = SSHPASS.exec(s)) !== null;) {
     const val = m[2];
-    if (val.startsWith('[redacted]') || isReference(val)) continue;
+    if (val.startsWith('[redacted]') || isReference(val.replace(/^["']|["']$/g, ''))) continue;
     const vStart = m.index + m[1].length;
-    if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && val.endsWith(val[0]) ? 1 : 0)]);
+    if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && /["']$/.test(val) ? 1 : 0)]);
     else spans.push([vStart, vStart + val.length]);
   }
   LONG_FLAG.lastIndex = 0;
@@ -418,18 +418,16 @@ const RUN_STOP = /[\s"'<>{}[\]()\\^`|/?#,]|[^\x00-\x7f]/;
  * token of `t`.
  */
 /**
- * Where to cut back to when `cut` ends inside a URL whose userinfo may be unfinished: the index right after the
- * last '://', or -1. The URL has ended inside `cut` (so a rule saw all of it) at whitespace, at a char a URL never
- * holds (\\ < > { } | ^ `) or at a quote that closes a string value (a quote followed by , : } ] or )). Otherwise
- * the URL runs to the end of `cut`: a ':' in it may be 'user:pass' unless it reads 'host:port/'.
+ * Where to cut back to when `cut` ends inside a URL credential the scrubber has not seen whole: the index right
+ * after its '://', or -1. Mirrors the URL-credential rule in SECRET_PATTERNS (user `[^\s:/@]*`, password
+ * `[^\s/?#]+` before '@'): an unfinished one is 'scheme://user:' + password chars running to the end of `cut`.
+ * Passwords with '/', '?' or '#' are not caught whole either (shared trade-off). A ':' in a path or after an IPv6
+ * host does not match. Exception: a JSON value boundary (`","` or `\",\"`) in the tail is data, not a password.
  */
 function unfinishedAuth(cut) {
-  const i = cut.lastIndexOf('://');
-  if (i < 0) return -1;
-  const tail = cut.slice(i + 3);
-  if (/[\s\\<>{}|^`]|["'][,:}\])]/.test(tail)) return -1;
-  if (!tail.includes(':') || /^[^:/?#@]*:\d{1,5}\//.test(tail)) return -1;
-  return i + 3;
+  const m = cut.match(/[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:[^\s/?#@]*$/i);
+  if (!m || /\\?",\\?"/.test(m[0])) return -1;
+  return m.index + m[0].indexOf('://') + 3;
 }
 
 export function cutText(t, n, { more = false, split = false } = {}) {

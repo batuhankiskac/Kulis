@@ -1330,7 +1330,8 @@ test('R69-01: a head-split run keeps its CJK, JSON and URL-path head; only the c
   const path = clip('Please read this file: ' + '/very/long/path/'.repeat(500), 160);
   assert.ok(path.startsWith('Please read this file: /very/long/path/'), path);
   // still safe: an unfinished URL password never shows, even with a '/' inside it
-  for (const u of ['postgres://admin:' + 'Kq7.zP3!'.repeat(700) + '@db', 'https://user:pa/' + 'Kq7zP3'.repeat(1000) + '@h']) {
+  // (a password with '/' is not caught even when whole: shared trade-off, see unfinishedAuth)
+  for (const u of ['postgres://admin:' + 'Kq7.zP3!'.repeat(700) + '@db', 'https://user:pa^' + 'Kq7zP3'.repeat(1000) + '@h']) {
     const out = r.str(clip(u, 80));
     assert.ok(!/Kq7|user:pa/.test(out), out);
   }
@@ -1351,7 +1352,8 @@ test('R69-04: a quoted mysql -p password keeps whole when it contains ; & or |',
 test('R69-01b: an unfinished URL password with quote, comma or bracket characters stays hidden', async () => {
   const { clip } = await import('../src/adapters/safe.js');
   const r = createRedactor({});
-  for (const sep of ["'", ',', ')', '[', '?', '#']) {
+  // ('?' and '#' end a URL password for the scrubber too: shared trade-off, see unfinishedAuth)
+  for (const sep of ["'", ',', ')', '[']) {
     const out = r.str(clip('https://deploy:Ab1' + sep + 'Zq9'.repeat(3000) + '@host/x', 80));
     assert.ok(!/deploy|Ab1|Zq9/.test(out), out);
   }
@@ -1477,7 +1479,7 @@ test('R71-03: a live skewed run keeps advancing after a corrupt or higher far st
 
 test('R71-04: an unfinished URL password containing a double quote stays hidden', async () => {
   const { clip } = await import('../src/adapters/safe.js');
-  const out = createRedactor({}).str(clip('https://admin:hun"ter' + '/ab'.repeat(2000) + '@host', 60));
+  const out = createRedactor({}).str(clip('https://admin:hun"ter' + 'Ab1'.repeat(2000) + '@host', 60));
   assert.ok(!/admin|hun/.test(out), out);
 });
 
@@ -1492,7 +1494,7 @@ test('R72-03: the "://" rollback keeps escaped-JSON / bracketed URL heads and hi
   assert.ok(paren.includes('localhost:3000'), paren);
   const semi = clip(JSON.stringify({ u: 'http://localhost:3000;x', b: items }), 160);
   assert.ok(semi.includes('localhost:3000'), semi);
-  for (const sep of ['?', '#', ',', '"']) {
+  for (const sep of [',', '"', ';', '!']) {
     const s = 'postgres://admin:4821' + sep + 'Qz9Lm' + 'x.'.repeat(2500) + '@db.example.com/app';
     for (const out of [cutText(s, 60, { split: true }), r.str(clip(s, 60))]) assert.ok(!/admin|4821/.test(out), out);
   }
@@ -1548,4 +1550,40 @@ test('R73-02: a timeline spanning days labels its ticks with the day', async () 
     assert.ok(labels.length >= 3, labels.join('|'));
     assert.equal(new Set(labels).size, labels.length, labels.join('|'));
   } finally { if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document; }
+});
+
+test('R73-03: the URL-credential rollback mirrors the scrubber: path colons and IPv6 keep their head, symbol passwords roll back', async () => {
+  const { cutText } = await import('../src/core/redact.js');
+  const { clip } = await import('../src/adapters/safe.js');
+  const r = createRedactor({});
+  assert.match(cutText('docs at https://en.wikipedia.org/wiki/Special:Search/' + 'z'.repeat(60), 60, { more: true, split: true }), /Special:Search/);
+  assert.match(clip('GET https://en.wikipedia.org/wiki/Special:Search/' + 'a/'.repeat(3000), 80), /wikipedia/);
+  assert.match(cutText('see http://[::1]:8080/some/path/' + 'z'.repeat(60), 60, { more: true, split: true }), /\[::1\]:8080/);
+  for (const sym of ['^', '{', '|', '\\', '",', '")']) {
+    const s = 'connect postgres://admin:Xy9' + sym + 'kLmQ' + 'Ab1'.repeat(3000) + '@db.example.com/x';
+    for (const out of [cutText('connect postgres://admin:Xy9' + sym + 'kLmQ' + 'z'.repeat(50), 40, { more: true, split: true }), r.str(clip(s, 40))]) {
+      assert.ok(!/admin|Xy9/.test(out), sym + ' -> ' + out);
+    }
+  }
+});
+
+test('R73-04: a -p password written as adjacent quoted parts is redacted whole; a quoted $VAR stays', () => {
+  const r = createRedactor({});
+  assert.equal(r.str(`mysql -u root -p'Hunter2x'"more secret" db`), `mysql -u root -p'[redacted]" db`);
+  assert.equal(r.str(`mysql -u root -p'it'\\''s Hunter2x' db`), `mysql -u root -p'[redacted]' db`);
+  assert.equal(r.str(`mysql -u root -p'ab'cd'ef Hunter2x' db`), `mysql -u root -p'[redacted]' db`);
+  assert.equal(r.str(`sshpass -p'Hunter2x'"tail part" ssh h`), `sshpass -p'[redacted]" ssh h`);
+  assert.equal(r.str('mysql -u root -p"$PW" db'), 'mysql -u root -p"$PW" db');
+  assert.equal(r.str('sshpass -p"$PW" ssh h'), 'sshpass -p"$PW" ssh h');
+});
+
+test('R73-05: a new session carrying another session\'s corrupt far stamp is clamped to its own arrival time', async () => {
+  const { createStore } = await import('../src/core/store.js');
+  let t = Date.parse('2026-12-08T09:00:00Z');
+  const st = createStore({ now: () => t });
+  const far = Date.parse('2099-01-01T00:00:00Z');
+  st.apply([{ harness: 'claude', sessionId: 'A', ts: far, type: 'message', role: 'user', text: 'x', key: 'a1' }]);
+  t += 3 * 3_600_000;
+  st.apply([{ harness: 'claude', sessionId: 'B', ts: far, type: 'message', role: 'user', text: 'y', key: 'b1' }]);
+  assert.equal(st.get('B').lastActivityAt, t);
 });
