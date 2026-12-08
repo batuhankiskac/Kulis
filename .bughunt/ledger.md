@@ -536,6 +536,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R90-03b | src/core/claude-auth.js number round-trip, no-floor expires_in | BND | huge integers lose precision; a tiny expires_in refreshes often | rejected: not reachable with real credentials or the real endpoint |
 | R90-04 | src/core/vault.js block scalars | CONTRACT | `notes: \|` with `# Private section` inside dropped the line as a comment, so the R89-06 net marked the note bad (title, aliases lost) | confirmed, fixed: indented lines of a block scalar are kept verbatim |
 | R90-05 | src/core/vault.js R89-06 net | SEC | the net counted ASCII `private` only; `PRİVATE`, `prıvate`, fullwidth spellings accepted by isPrivate slipped through when a construct dropped them | confirmed, fixed: both sides counted after foldCase |
+| R91-01 | src/core/vault.js R89-06 net + block-scalar inFlow | SEC | a decoded escape in a quoted value (`title: "\u0070rivate"`) adds a mention on the data side only and balances a dropped `? private` swallowed after an unclosed `[` in a block scalar | open (deferred, user stopped the hunt): crafted input; fix by not applying inFlow to block scalars and failing closed when a quoted escape decodes to more "private" than its raw text |
+| R91-02 | src/core/vault.js multi-line plain/quoted scalars | CONTRACT | continuation lines are skipped; if they mention private the net hides the note and drops its title/aliases | open (deferred): fold indented continuation lines into the scalar |
+| R91-03 | src/core/claude-auth.js parseTokenResponse | STATE | refresh of an unsaved held login with no refresh_token in the response drops that token's own refresh expiry | open (deferred, low): carry eff.refreshTokenExpiresAt when the refresh token is kept |
+| R91-04 | web/lib share/progress/nav, session-facts; vault-routes, net | BND/SEC | two reviewers | NONE |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -639,3 +643,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 88 | 3 | 4 | 3 | 1 | 1 | 3 reviewers (1 opus, 2 sonnet); regression of R87 (3 vault YAML: one privacy fail-open, one regression), claude adapter (0, 1 rejected), stats aggregation (NONE, fuzz + tz round-trip); NOT low-yield |
 | 89 | 3 | 6 | 6 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); regression of R88 YAML (4, privacy fail-open: counted critical; plus a structural fail-closed net), registry (1), search (1); NOT low-yield |
 | 90 | 3 | 8 | 4 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R89 (2 vault net: one privacy fail-open, one over-hide; registry and search NONE), limits view (1 of 4), claude-auth (1 of 3); NOT low-yield (4 confirmed) |
+| 91 | 7 | 3 | 3 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R90 (3, one crafted privacy bypass), two unit reviews NONE; findings recorded, not fixed: hunt stopped by the user |
