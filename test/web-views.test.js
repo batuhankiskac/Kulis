@@ -186,3 +186,47 @@ test('R68-01: a drawer refresh keeps keyboard focus, and a missing detail endpoi
     for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
   }
 });
+
+test('R69-03: the "N sub" count matches the children shown under the filter, and a collapsed parent flags a child that needs the user', async () => {
+  const doc = { activeElement: null };
+  const mk = (tag) => {
+    const n = { tagName: String(tag).toUpperCase(), childNodes: [], parentNode: null, listeners: {}, className: '', classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: { setProperty() {}, removeProperty() {} }, dataset: {}, attrs: {},
+      append(...c) { for (const x of c) { if (x == null) continue; const k = typeof x === 'object' ? x : { t: String(x), childNodes: [], get textContent() { return this.t; } }; k.parentNode = this; this.childNodes.push(k); } },
+      replaceChildren(...c) { this.childNodes = []; this.append(...c); },
+      get children() { return this.childNodes.filter((c) => c.tagName); },
+      get textContent() { return this._text ?? this.childNodes.map((c) => c.textContent ?? c.t ?? '').join(''); }, set textContent(v) { this._text = String(v); this.childNodes = []; },
+      contains(o) { for (let p = o; p; p = p.parentNode) if (p === this) return true; return false; },
+      querySelectorAll(t) { const out = []; const walk = (x) => { for (const c of x.childNodes || []) { if (c.tagName && c.tagName.toLowerCase() === t) out.push(c); walk(c); } }; walk(this); return out; },
+      addEventListener(t, f) { (this.listeners[t] ??= []).push(f); }, removeEventListener() {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; },
+      insertBefore(x) { this.append(x); }, appendChild(x) { this.append(x); return x; }, removeChild(x) { this.childNodes = this.childNodes.filter((c) => c !== x); },
+      focus() { doc.activeElement = this; }, remove() { if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter((c) => c !== this); } };
+    return new Proxy(n, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' ? () => null : undefined), set: (t, k, v) => ((t[k] = v), true) });
+  };
+  const saved = ['document'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  Object.assign(doc, { hidden: false, createElement: mk, createElementNS: (_, t) => mk(t), createTextNode: (t) => ({ t: String(t), childNodes: [], get textContent() { return this.t; } }), createDocumentFragment: () => mk('#frag'), addEventListener() {} });
+  globalThis.document = doc;
+  try {
+    const { createSessionsView } = await import('../web/views/sessions.js');
+    const base = { harness: 'claude', startedAt: NOW - 60_000, lastActivityAt: NOW, tokens: {}, cost: {} };
+    const sessions = new Map([
+      ['p', { ...base, id: 'p', title: 'parent', status: 'running' }],
+      ['c1', { ...base, id: 'c1', parentId: 'p', title: 'live kid', status: 'running' }],
+      ['c2', { ...base, id: 'c2', parentId: 'p', title: 'done kid', status: 'finished' }],
+      ['c3', { ...base, id: 'c3', parentId: 'p', title: 'done kid 2', status: 'finished' }],
+    ]);
+    const root = mk('div');
+    const view = createSessionsView(root, { select() {}, getSessions: () => sessions });
+    view.update();
+    const subs = () => { const out = []; const walk = (x) => { for (const c of x.childNodes || []) { if (/(^| )sub( |$)/.test(c.className ?? '') && /sub$/.test(c.textContent)) out.push(c.textContent); walk(c); } }; walk(root); return out; };
+    assert.deepEqual(subs(), ['1 sub'], 'Active filter shows one child, so the parent says 1 sub');
+    // Collapse the parent while a child waits for approval: the parent's dot must say "needs".
+    sessions.set('c1', { ...sessions.get('c1'), status: 'waiting', attention: { kind: 'permission', since: NOW - 1000, tool: 'Bash' } });
+    const caret = (() => { let f; const walk = (x) => { for (const c of x.childNodes || []) { if (!f && /caret has/.test(c.className ?? '')) f = c; walk(c); } }; walk(root); return f; })();
+    caret.listeners.click[0]({ stopPropagation() {} });
+    const dots = []; const walk = (x) => { for (const c of x.childNodes || []) { if (/^dot /.test(c.className ?? '')) dots.push(c.className); walk(c); } }; walk(root);
+    assert.equal(dots.length, 1, 'collapsed: only the parent row');
+    assert.match(dots[0], /needs/, 'collapsed parent flags the hidden child that needs the user');
+  } finally {
+    for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+  }
+});

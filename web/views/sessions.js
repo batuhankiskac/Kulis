@@ -105,10 +105,15 @@ export function createSessionsView(root, { select, getSessions }) {
     const vis = roots.filter(treeOk).sort(sortFn);
     state.total = vis.length;
     const out = [];
+    // A hidden descendant that needs the user (parent collapsed) is flagged on the visible row.
+    const hiddenNeeds = (s) => (byParent.get(s.id) ?? []).some((c) => needsUser(c) || hiddenNeeds(c));
     const walk = (s, depth) => {
-      out.push({ s, depth, kids: (byParent.get(s.id) ?? []).length });
-      if (collapsed.has(s.id)) return;
-      for (const c of (byParent.get(s.id) ?? []).filter(treeOk).sort(sortFn)) walk(c, depth + 1);
+      // Count only the children this filter shows, so "N sub" matches the rows under it.
+      const kids = (byParent.get(s.id) ?? []).filter(treeOk).sort(sortFn);
+      const folded = collapsed.has(s.id);
+      out.push({ s, depth, kids: kids.length, needsBelow: folded && hiddenNeeds(s) });
+      if (folded) return;
+      for (const c of kids) walk(c, depth + 1);
     };
     for (const r of vis.slice(0, state.limit)) walk(r, 0);
     return out;
@@ -119,9 +124,9 @@ export function createSessionsView(root, { select, getSessions }) {
     return [...tr.children];
   }
 
-  function paint(tr, { s, depth, kids }, now) {
+  function paint(tr, { s, depth, kids, needsBelow }, now) {
     const ak = attentionKind(s);
-    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000)].join('|');
+    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, needsBelow, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000)].join('|');
     if (tr._sig === sig) return;
     const fresh = tr._sig !== undefined && tr._lastAct !== s.lastActivityAt;
     tr._sig = sig; tr._lastAct = s.lastActivityAt;
@@ -131,7 +136,7 @@ export function createSessionsView(root, { select, getSessions }) {
     name.style.paddingLeft = depth * 22 + 'px';
     const caret = el('span', 'caret' + (kids ? ' has' : ''), kids ? (collapsed.has(s.id) ? '▸' : '▾') : '');
     if (kids) caret.addEventListener('click', (ev) => { ev.stopPropagation(); collapsed.has(s.id) ? collapsed.delete(s.id) : collapsed.add(s.id); render(); });
-    const dot = el('span', `dot s-${s.status}${needsUser(s) ? ' needs' : ''}`); dot.title = needsUser(s) ? attentionShort(s) : s.status;
+    const dot = el('span', `dot s-${s.status}${needsUser(s) || needsBelow ? ' needs' : ''}`); dot.title = needsUser(s) ? attentionShort(s) : needsBelow ? 'A collapsed sub-session needs you' : s.status;
     const t = el('span', 't', s.title || s.project || s.id.slice(0, 8)); t.title = s.title || s.project || s.id;
     name.append(caret, dot, t);
     if (kids) name.append(el('span', 'sub', `${kids} sub`));
