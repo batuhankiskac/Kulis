@@ -39,6 +39,12 @@ export function level(value, max) {
   return Math.min(LEVELS, Math.max(1, Math.ceil(Math.sqrt(v / m) * LEVELS)));
 }
 
+/** Level of a grid cell: any activity is at least 1, also when the metric is cost and the calls were unpriced. */
+export function cellLevel(c, max) {
+  const l = level(c?.value, max);
+  return l > 0 ? l : fin(c?.calls) > 0 || fin(c?.tokens) > 0 ? 1 : 0;
+}
+
 /** Axis ticks: hours 0, 3, 6 ... as 2-digit strings. */
 export function hourTicks(step = 3) {
   const out = [];

@@ -27,8 +27,11 @@ export function cardModel(stats) {
     .map((e) => ({ name: String(e.name ?? e.key ?? '?'), tokens: tokensOf(e), usd: apiOf(e) }))
     .filter((e) => e.tokens > 0)
     .sort((a, b) => b.usd - a.usd || b.tokens - a.tokens);
-  const days = stats?.history?.days;
-  const covered = Number.isFinite(days) && days > 0 && days < 7 ? Math.max(1, Math.floor(days)) : 7;
+  // history.days counts days WITH data; the span the d7 window covers is from the first day to today.
+  const first = stats?.history?.firstDay;
+  const span = typeof first === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(first)
+    ? Math.floor((Date.parse(`${fmtLocalDate(Date.now())}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86400000) + 1 : NaN;
+  const covered = Number.isFinite(span) && span > 0 && span < 7 ? span : 7;
   // stats.records are ALL-TIME bests (not the last 7 days): the labels say so, the strip never implies a week.
   const rec = stats?.records ?? {};
   const facts = [];

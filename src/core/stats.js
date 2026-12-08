@@ -97,7 +97,6 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   /** @type {Map<string, {day:number, harness:string, calls:number, tokens:number, roots:number, agents:number, buckets:object[]}>} */
   let archive = new Map();
   let archiveRecords = {};
-  let archiveTz = null; // UTC offset (min) the archive's day labels were written in; null = unknown (older file)
   let anon = 0;
   let version = 0;
   let cache = { version: -1 };
@@ -378,14 +377,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
     const richer = (a, l) => a.calls !== l.calls ? a.calls > l.calls : a.tokens !== l.tokens ? a.tokens > l.tokens : a.agents > l.agents;
     const fromArchive = new Set();
-    // Archive days written under another UTC offset (travel, DST change while stopped, TZ changed) label different
-    // instants than live days: next to live data the same hours would count twice, so there only live data is used.
-    const shifted = archiveTz !== null && archiveTz !== tz;
-    const nearLive = (a) => [-1, 0, 1].some((d) => live.has(`${a.day + d}|${a.harness}`));
-    for (const [k, a] of archive) {
-      if (shifted && nearLive(a)) continue;
-      if (!live.has(k) || richer(a, live.get(k))) fromArchive.add(k);
-    }
+    for (const [k, a] of archive) if (!live.has(k) || richer(a, live.get(k))) fromArchive.add(k);
     const effBuckets = [];
     for (const b of buckets.values()) if (!fromArchive.has(`${b.day}|${b.harness}`)) effBuckets.push(b);
     const counts = new Map(); // day|harness -> {day, harness, roots, agents}
@@ -904,9 +896,13 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
           next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs, models: [], projects: [] });
         }
       }
-      archiveTz = data && Number.isFinite(data.tz) ? data.tz : null;
       loadModelCells(data && data.models, next);
       loadProjectCells(data && data.projects, next);
+      // Day labels written under another UTC offset (travel, a DST change between runs, TZ changed) name other
+      // instants than live days: each hour bucket is moved to the local day/hour of its instant now, so the
+      // per-(day, harness) choice compares the same hours (dropping or double counting nothing).
+      const archiveTz = data && Number.isFinite(data.tz) ? data.tz : null;
+      if (archiveTz !== null && archiveTz !== tz) shiftArchive(next, archiveTz);
       const recs = data && data.records && typeof data.records === 'object' ? data.records : {};
       archiveRecords = {};
       for (const k of RECORD_KEYS) if (recs[k] && typeof recs[k] === 'object' && !Array.isArray(recs[k])) archiveRecords[k] = recs[k];
@@ -916,6 +912,34 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
     archive = next;
     version++;
+  }
+
+  /** Re-label archive cells written at offset `from` into this process' offset, in place (see loadArchive). */
+  function shiftArchive(map, from) {
+    const out = new Map();
+    const get = (day, harness) => {
+      const k = `${day}|${harness}`;
+      let c = out.get(k);
+      if (!c) out.set(k, (c = { day, harness, calls: 0, tokens: 0, roots: 0, agents: 0, buckets: [], models: [], projects: [] }));
+      return c;
+    };
+    for (const e of map.values()) {
+      const mid = get(dayOf(e.day * DAY + 12 * HOUR - from * MIN), e.harness); // day-level facts follow the day's midday
+      mid.roots += e.roots;
+      mid.agents += e.agents;
+      for (const m of e.models) mid.models.push({ ...m, day: mid.day });
+      for (const p of e.projects) mid.projects.push({ ...p, day: mid.day });
+      if (!e.buckets.length) { mid.calls += e.calls; mid.tokens += e.tokens; continue; }
+      for (const b of e.buckets) {
+        const at = e.day * DAY + b.hour * HOUR - from * MIN;
+        const c = get(dayOf(at), e.harness);
+        c.buckets.push({ ...b, day: c.day, hour: hourOf(at) });
+        c.calls += b.calls;
+        c.tokens += b.in + b.out + b.cacheRead + b.cacheWrite;
+      }
+    }
+    map.clear();
+    for (const [k, v] of out) map.set(k, v);
   }
 
   /** The merged (effective) cells and best-ever records, in loadArchive()'s format. Newest maxDays days only. */

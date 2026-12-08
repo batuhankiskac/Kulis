@@ -663,7 +663,8 @@ export function toMs(v, maxAheadMs = MAX_FUTURE_MS) {
     const p = Date.parse(SQL_NAIVE.test(v) ? v.replace(' ', 'T') + 'Z' : v);
     t = Number.isNaN(p) ? null : p;
   }
-  if (t === null) return null;
+  // 0 / negative is an unset field (or corrupt), never real activity in 1970: callers fall back instead.
+  if (t === null || t <= 0) return null;
   return t > Date.now() + maxAheadMs ? null : t;
 }
 

@@ -101,7 +101,7 @@ export function createStatsView(root) {
   function draw(s) {
     body.replaceChildren();
     const hi = s.history;
-    histNote.textContent = hi && Number.isFinite(hi.days) && hi.days > 0 ? `History: ${hi.days} day${hi.days === 1 ? '' : 's'}${hi.firstDay ? ` since ${hi.firstDay}` : ''}.` : '';
+    histNote.textContent = hi && Number.isFinite(hi.days) && hi.days > 0 ? `History: ${hi.days} active day${hi.days === 1 ? '' : 's'}${hi.firstDay ? ` since ${hi.firstDay}` : ''}.` : '';
     const w = s.windows ?? {};
     const g1 = el('div', 'grid g3');
     g1.append(winCard('Today', w.today), winCard('Last 7 days', w.d7), winCard('Last 30 days', w.d30));

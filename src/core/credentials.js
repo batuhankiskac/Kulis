@@ -315,8 +315,16 @@ function writeCredentialsFile(text, home) {
 }
 
 const IN_PLACE_OK = new Set(['EBUSY', 'EXDEV', 'EACCES', 'EPERM']);
-/** Tests only. */
-export const _writeInPlaceForTest = (file, text) => { try { return writeInPlace(file, text, fsSync.lstatSync(file)); } catch { return false; } };
+/** Tests only: the in-place writer on ~/.claude/.credentials.json under `home` (same path and guard as the real write). */
+export function _writeInPlaceForTest(home, text) {
+  try {
+    const file = path.join(path.resolve(home), '.claude', '.credentials.json');
+    assertClaudeCredentialsWritable(file, home);
+    return writeInPlace(file, text, fsSync.lstatSync(file));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * In-place rewrite of the regular file `file` (same inode as `st`, no symlink followed), all bytes or none: the old
@@ -370,7 +378,8 @@ function credentialsFileWritable(home) {
     const st = fsSync.lstatSync(file);
     if (!st.isFile()) return false;
     const ok = (p) => { try { fsSync.accessSync(p, fsSync.constants.W_OK); return true; } catch { return false; } };
-    return ok(path.dirname(file)) || ok(file);
+    // Windows reports every folder as writable (only the read-only attribute is checked): there the file decides.
+    return process.platform === 'win32' ? ok(file) : ok(path.dirname(file)) || ok(file);
   } catch {
     return false;
   }

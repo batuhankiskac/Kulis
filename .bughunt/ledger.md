@@ -369,6 +369,14 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R57-06 | src/core/search.js fold | BND | No NFC: decomposed text (macOS names) never matched the precomposed query | confirmed (test), fixed: NFC on indexed text and query; test R57-05 |
 | R57-07 | src/core/history.js save | ERR | No fsync before rename: after power loss an empty history.json is moved aside and every day older than the rescan window lost | confirmed by reading, fixed: fsync the temp file before the rename |
 | R57-08 | src/core/history.js status | ERR | A failing save (read-only/full state dir) still reported state ok | confirmed (test), fixed: savingFailed surfaced in status() and the Health card; test R57-06 |
+| R58-01 | web/views/weekly.js cardModel; web/views/stats.js history note | BND | history.days counts active days, but the card used it as the span ("Last 3 days" over a 7-day window); the stats note read "3 days since" | confirmed (test), fixed: span from firstDay to today; note says "active days"; test R58-01 (web-views fixture made date-relative) |
+| R58-02 | web/lib/heatmap.js level (usd metric) | STATE | An unpriced cell with calls/tokens got level 0 (drawn as no activity) in the cost map | confirmed (test), fixed: cellLevel gives any activity at least level 1; test R58-02 |
+| R58-03 | src/adapters/safe.js toMs | BND | 0 / negative timestamps became 1970 dates and poisoned st.lastTs for later records (omp, amp) | confirmed (test), fixed: t <= 0 is null; test R58-03 |
+| R58-04 | src/core/stats.js archive tz | STATE | Regression of R57-04 (data loss): after any DST change, archive days within one day of live data were dropped and the loss persisted on the next save | confirmed (reviewer repro + test), fixed: archive buckets from another offset are re-bucketed by instant into local day/hour (day facts by midday), then the normal per-day choice applies; test R58-04 |
+| R58-05 | src/core/credentials.js _writeInPlaceForTest | CONTRACT | Regression of R57-01: a public export wrote any file without the credentials path guard | confirmed, fixed: takes home, fixed path + assertClaudeCredentialsWritable |
+| R58-06 | src/core/history.js fsync | ERR | Regression of R57-07: fsync on an 'r' fd fails on Windows (FlushFileBuffers), so every save failed | confirmed by reading, fixed: open 'r+' |
+| R58-07 | src/core/credentials.js canWrite | CONTRACT | Regression of R57-02: Windows reports folders as writable, so a read-only credentials file passed the gate and the refresh rotated the token away | confirmed by reading, fixed: on win32 the file itself decides |
+| R58-08 | src/adapters/omp.js parentSession path / tool:${id} keys | STATE | Possible path-valued parent and call-id reuse across turns | deferred: real omp header/id formats unverified |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -439,3 +447,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 55 | 4 | 6 | 5 | 0 | 0 | 3 reviewers (2 opus, 1 sonnet); R54 regression (2 + 1 deferred pre-existing), live-limits (1), md.js (2); NOT low-yield |
 | 56 | 6 | 12 | 9 | 3 | 0 | 3 reviewers (2 opus, 1 sonnet); R55 regression (4), credentials/claude-auth (2 + fsync), timeline/story (2 + 3 rejected); NOT low-yield |
 | 57 | 6 | 8 | 8 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); R56 regression (3, one data loss), search (2), history/stats (3); NOT low-yield |
+| 58 | 6 | 8 | 7 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); R57 regression (4, one data loss), adapters (1 + 1 deferred), weekly/heatmap (2); NOT low-yield |

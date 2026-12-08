@@ -705,7 +705,7 @@ test('R56-04/R57-01: a stale temp is retried atomically; the in-place writer is 
     assert.equal(await writeClaudeCredentials('file', { claudeAiOauth: { refreshToken: 'new' } }, { home: h }), true);
     assert.equal(JSON.parse(fsm.readFileSync(file, 'utf8')).claudeAiOauth.refreshToken, 'new');
     assert.equal(fsm.existsSync(j(h, '.claude', `.credentials.json.kulis-${process.pid}.tmp`)), false);
-    assert.equal(_writeInPlaceForTest(file, JSON.stringify({ claudeAiOauth: { refreshToken: 'inplace' } })), true);
+    assert.equal(_writeInPlaceForTest(h, JSON.stringify({ claudeAiOauth: { refreshToken: 'inplace' } })), true);
     assert.equal(JSON.parse(fsm.readFileSync(file, 'utf8')).claudeAiOauth.refreshToken, 'inplace');
     const store = createClaudeCredentialStore({ platform: 'linux', home: h });
     assert.equal(store.fitsWrite('file', {}), true);
@@ -814,4 +814,40 @@ test('R57-06: a failing history save is reported in status() instead of "ok"', a
     assert.equal(hist.save({ stats: { days: { a: 1 } }, limits: null }), true);
     assert.equal(hist.status().state, 'ok', 'recovers after a successful save');
   } finally { fsm.rmSync(h, { recursive: true, force: true }); }
+});
+
+test('R58-01: the weekly card covers the span since firstDay, not the count of active days', async () => {
+  const { cardModel } = await import('../web/views/weekly.js');
+  const r = cardModel({ history: { days: 3, firstDay: '2026-01-01' }, windows: { d7: { tokens: 5, calls: 1 } } }).range;
+  assert.match(String(r), /7/, String(r));
+  const { fmtLocalDate } = await import('../web/lib/format.js');
+  const twoDaysAgo = fmtLocalDate(Date.now() - 2 * 86400e3);
+  assert.match(String(cardModel({ history: { days: 1, firstDay: twoDaysAgo }, windows: { d7: {} } }).range), /3/);
+});
+
+test('R58-02: an unpriced cell with calls is not drawn as no activity in the cost heat map', async () => {
+  const { buildHeat, cellLevel } = await import('../web/lib/heatmap.js');
+  const g = buildHeat({ days: 7, from: '2026-12-02', projects: ['a'], models: ['m'], rows: [[0, 3, 0, 0, 5000, 0, 2]] }, { metric: 'usd' });
+  assert.equal(cellLevel(g.cells[0][3], g.max), 1);
+  assert.equal(cellLevel(g.cells[0][4], g.max), 0);
+});
+
+test('R58-03: toMs treats 0 and negative timestamps as missing', async () => {
+  const { toMs } = await import('../src/adapters/safe.js');
+  for (const v of [0, -1, '0', -1e12]) assert.equal(toMs(v), null, String(v));
+  assert.equal(toMs(1), 1000);
+});
+
+test('R58-04: archive buckets from another UTC offset are re-bucketed by instant: nothing dropped, nothing doubled', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const H = 3600e3, DAY = 86400e3, base = Date.UTC(2026, 2, 1), NOW = base + 40 * DAY;
+  const evs = Array.from({ length: 40 }, (_, d) => ({ key: 'k' + d, ts: base + d * DAY + 10 * H, harness: 'claude', tokens: { in: 100, out: 0 }, apiEquivalentUsd: 1 }));
+  const a = createStats({ now: () => NOW, tzOffsetMin: 60 }); for (const e of evs) a.addUsage(e);
+  const arch = JSON.parse(JSON.stringify(a.exportArchive(NOW)));
+  const b = createStats({ now: () => NOW, tzOffsetMin: 120 }); for (const e of evs.slice(20)) b.addUsage(e); // older transcripts deleted
+  b.loadArchive(arch);
+  const x = b.exportArchive(NOW);
+  let t = 0; for (const d of Object.values(x.days)) for (const h of Object.values(d)) t += h.tokens;
+  assert.equal(t, 4000);
+  assert.equal(Object.keys(x.days).length, 40);
 });

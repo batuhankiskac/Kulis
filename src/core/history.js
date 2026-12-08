@@ -126,7 +126,7 @@ export function createHistory({ home, now = Date.now }) {
       fs.writeFileSync(tmp, out, { mode: 0o600, flag: 'w' });
       // The data must be on disk before the rename publishes it: after a power loss a renamed-but-empty file would
       // be moved aside as unreadable and every day older than the rescan window lost.
-      const fd = fs.openSync(tmp, 'r');
+      const fd = fs.openSync(tmp, 'r+'); // Windows' FlushFileBuffers needs a writable handle
       try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(tmp, file);
       fs.chmodSync(file, 0o600);

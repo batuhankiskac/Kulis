@@ -10,7 +10,7 @@
 //  - Cost is API-equivalent (list price of the same tokens), not money billed; the note says so.
 import { el } from '../lib/charts.js';
 import { fmtTokens, fmtUsd } from '../lib/format.js';
-import { METRICS, RANGES, DEFAULT_DAYS, WEEKDAYS, buildHeat, level, hourTicks, formatValue, cellLines } from '../lib/heatmap.js';
+import { METRICS, RANGES, DEFAULT_DAYS, WEEKDAYS, buildHeat, level, cellLevel, hourTicks, formatValue, cellLines } from '../lib/heatmap.js';
 import { roundPct } from '../lib/limits.js';
 
 const fmt = { fmtTokens, fmtUsd };
@@ -123,7 +123,7 @@ export function createHeatmapView(root, { fetchJson }) {
       g.append(lab);
       for (let h = 0; h < 24; h++) {
         const c = grid.cells[day.idx][h];
-        const cell = el('span', `hm-cell hm-l${level(c.value, grid.max)}`);
+        const cell = el('span', `hm-cell hm-l${cellLevel(c, grid.max)}`);
         const lines = cellLines(grid, day.idx, h, fmt);
         cell.setAttribute('role', 'gridcell');
         cell.setAttribute('aria-label', lines.join(', '));

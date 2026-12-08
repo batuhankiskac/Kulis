@@ -86,7 +86,7 @@ test('weekly card: model holds aggregates only, no project names or paths', () =
   const stats = {
     windows: { d7: { tokens: { in: 1, out: 2, cacheRead: 3, cacheWrite: 4, total: 10 }, apiEquivalentUsd: 12.5, sessions: 3, agents: 5 } },
     byWindow: { d7: { model: [{ name: 'claude-opus-4-5', tokens: { total: 8, in: 8 }, apiEquivalentUsd: 9 }], harness: [{ name: 'claude', tokens: { in: 5 }, apiEquivalentUsd: 9 }], project: [{ name: 'secret-project', tokens: { in: 5 } }] } },
-    busiestHour: 18, streak: { current: 4, best: 9 }, history: { firstDay: '2026-11-30', days: 3 },
+    busiestHour: 18, streak: { current: 4, best: 9 }, history: { firstDay: new Date(Date.now() - 2 * 86400e3 - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 10), days: 2 }, // span 3 days, 2 active (R58-01)
     records: { longestSession: { durationMs: 7_200_000, project: 'secret-project', id: 'sess-1' }, peakParallel: { count: 6 } },
   };
   const m = cardModel(stats);
