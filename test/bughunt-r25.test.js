@@ -696,7 +696,7 @@ test('R56-04/R57-01: a stale temp is retried atomically; the in-place writer is 
   const { join: j } = await import('node:path');
   const { tmpdir: td } = await import('node:os');
   const { writeClaudeCredentials, createClaudeCredentialStore, _writeInPlaceForTest } = await import('../src/core/credentials.js');
-  const h = fsm.mkdtempSync(j(td(), 'kulis-r56w-'));
+  const h = fsm.realpathSync(fsm.mkdtempSync(j(td(), 'kulis-r56w-'))); // macOS tmpdir sits under the /var symlink
   try {
     fsm.mkdirSync(j(h, '.claude'));
     const file = j(h, '.claude', '.credentials.json');
