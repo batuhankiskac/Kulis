@@ -458,7 +458,10 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     const out = [];
     let i = 0; // first frame with ts > t - step
     let j = 0; // first frame with ts > t
-    for (let t = lo; t <= hi; t += step) {
+    // Counted frames: at a huge |t| (e.g. ?to=-1e30) `t += step` is lost to float spacing and a t-driven loop never ends.
+    const frames = Math.min(MAX_SNAPSHOTS, Math.floor((hi - lo) / step));
+    for (let n = 0; n <= frames; n++) {
+      const t = lo + n * step;
       while (j < flat.length && flat[j].ts <= t) j++;
       while (i < flat.length && flat[i].ts <= t - step) i++;
       const agents = new Map();
@@ -487,7 +490,6 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
         edges,
         conflicts: confs.map(({ a, b, path }) => ({ a, b, path })),
       });
-      if (step <= 0) break;
     }
     return out;
   }

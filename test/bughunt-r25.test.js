@@ -1060,3 +1060,12 @@ test('R62-06: a mid-word apostrophe in a flow list and Turkish-cased keys still 
     assert.deepEqual(idx.nodes.map((n) => n.id), ['ok.md']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('R63-01: replay with a huge negative time ends with a bounded frame count', async () => {
+  const { createInsights } = await import('../src/core/insights.js');
+  const ins = createInsights();
+  const out = ins.replay(-1e30 - 86400000, -1e30, 5000);
+  assert.ok(Array.isArray(out) && out.length <= 2001, `frames ${out.length}`);
+  const normal = ins.replay(Date.now() - 60_000, Date.now(), 5000);
+  assert.equal(normal.length, 13);
+});
