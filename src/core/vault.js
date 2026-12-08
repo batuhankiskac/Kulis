@@ -64,19 +64,35 @@ const baseOf = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
 
 const countPrivate = (v) => (foldCase(v).match(/private/g) ?? []).length;
 
+// YAML double-quoted escapes (YAML 1.2 5.7). JSON.parse knew only a subset, so `"\x41bc"` or `"\e"` failed (R93-05).
+const DQ_ESC = { 0: '\0', a: '\x07', b: '\b', t: '\t', '\t': '\t', n: '\n', v: '\v', f: '\f', r: '\r', e: '\x1b', ' ': ' ',
+  '"': '"', '/': '/', '\\': '\\', N: '\x85', _: '\xa0', L: '\u2028', P: '\u2029' };
+const DQ_HEX = { x: 2, u: 4, U: 8 };
+function decodeDoubleQuoted(v) {
+  const s = v.slice(1, -1);
+  let out = '';
+  for (let k = 0; k < s.length; k++) {
+    const ch = s[k];
+    if (ch === '"') throw new Error('stray quote');
+    if (ch !== '\\') { out += ch; continue; }
+    const e = s[++k];
+    if (Object.hasOwn(DQ_ESC, e)) { out += DQ_ESC[e]; continue; }
+    const n = Object.hasOwn(DQ_HEX, e) ? DQ_HEX[e] : 0;
+    const h = n ? s.slice(k + 1, k + 1 + n) : '';
+    // Anything else cannot be decoded: fail closed rather than keep raw text that may hide a flag (R92-07).
+    if (!n || h.length !== n || !/^[0-9a-fA-F]+$/.test(h) || parseInt(h, 16) > 0x10ffff) throw new Error('undecodable escape');
+    out += String.fromCodePoint(parseInt(h, 16));
+    k += n;
+  }
+  return out;
+}
+
 function unquote(v) {
   if (v.length >= 2 && v[0] === '"' && v[v.length - 1] === '"') {
-    try {
-      const out = JSON.parse(v);
-      // An escape that spells "private" (`"\u0070rivate"`) would balance a dropped flag in the R89-06 net (R91-01).
-      if (countPrivate(out) > countPrivate(v)) throw new Error('escaped private');
-      return out;
-    } catch (e) {
-      if (e.message === 'escaped private') throw e;
-      // A YAML-only escape (`"\x70rivate"`, an escaped line break) cannot be decoded here: fail closed (R92-07).
-      if (v.includes('\\')) throw new Error('undecodable escape');
-      return v.slice(1, -1);
-    }
+    const out = decodeDoubleQuoted(v);
+    // An escape that spells "private" (`"\u0070rivate"`) would balance a dropped flag in the R89-06 net (R91-01).
+    if (countPrivate(out) > countPrivate(v)) throw new Error('escaped private');
+    return out;
   }
   if (v.length >= 2 && v[0] === "'" && v[v.length - 1] === "'") return v.slice(1, -1).replace(/''/g, "'");
   return v;
@@ -90,6 +106,7 @@ function stripComment(v) {
     const ch = v[k];
     if (q) {
       if (q === '"' && ch === '\\') k++;
+      else if (q === "'" && ch === "'" && v[k + 1] === "'") k++; // '' is an escaped quote, not the end (R93-04)
       else if (ch === q) q = '';
       continue;
     }
@@ -116,20 +133,24 @@ function splitInline(inner) {
   let cur = '';
   let q = '';
   let closed = ''; // the quote that closed on the previous character ('' inside a single-quoted item is an escape)
+  let blank = true; // cur is all whitespace so far (re-trimming cur per quote was quadratic, R93-06)
   for (const ch of inner) {
     const prev = closed;
     closed = '';
     if (q) {
       cur += ch;
       if (ch === q) { q = ''; closed = ch; continue; }
-    } else if ((ch === '"' || ch === "'") && (!cur.trim() || (ch === "'" && prev === "'"))) {
+    } else if ((ch === '"' || ch === "'") && (blank || (ch === "'" && prev === "'"))) {
       // A quote opens a string only at the start of an item: [o'brien, private] is two plain items.
       q = ch;
       cur += ch;
     } else if (ch === ',') {
       out.push(cur);
       cur = '';
+      blank = true;
+      continue;
     } else cur += ch;
+    if (!/\s/.test(ch)) blank = false;
   }
   if (cur.trim()) out.push(cur);
   return out.map((s) => scalar(s)).filter((s) => s !== null && s !== '');
@@ -197,14 +218,21 @@ function parseYamlSubset(block) {
       } else data[key] = null;
     } else if (rest[0] === '[' && !stripComment(rest).endsWith(']')) {
       // A flow list continued on indented lines (`tags: [work,\n  private]`): join until the closing bracket.
-      let v = stripComment(rest);
+      // Pieces are joined once at the end: growing one string and re-testing it per line was quadratic (R93-06).
+      const parts = [stripComment(rest)];
+      let open = true;
       let j = i + 1;
-      for (; j < lines.length && !v.endsWith(']'); j++) {
+      for (; j < lines.length && open; j++) {
         if (lines[j].trim() && !/^\s/.test(lines[j]) && matchKeyLine(lines[j])) break; // flow lines may sit in column 0
-        if (lines[j].trim() && !/^\s*#/.test(lines[j])) v += ' ' + stripComment(lines[j].trim()); // a comment (`# old]`) never closes the list (R89-03)
+        if (lines[j].trim() && !/^\s*#/.test(lines[j])) { // a comment (`# old]`) never closes the list (R89-03)
+          const t = stripComment(lines[j].trim());
+          parts.push(t);
+          open = !t.endsWith(']');
+        }
       }
-      if (!v.endsWith(']')) throw new Error('unclosed flow list'); // fail closed: a dropped `private` would publish the note
+      if (open) throw new Error('unclosed flow list'); // fail closed: a dropped `private` would publish the note
       i = j - 1;
+      const v = parts.join(' ');
       data[key] = splitInline(v.slice(1, -1));
     } else if (rest[0] === '[' && stripComment(rest).endsWith(']')) {
       data[key] = splitInline(stripComment(rest).slice(1, -1));
@@ -214,45 +242,64 @@ function parseYamlSubset(block) {
       // A plain or quoted scalar continued on indented lines (`summary: notes about my\n  private life`) (R91-02).
       let v = rest;
       const q = v[0] === '"' || v[0] === "'" ? v[0] : '';
-      // The closing quote is found by one forward scan over the text added so far: re-testing the whole growing value
-      // after every line was quadratic (a 200 KB unclosed value took seconds) (R92-04).
-      let k = 1;
-      let closeAt = -1;
-      const scan = () => {
-        for (; k < v.length; k++) {
-          const ch = v[k];
-          if (q === '"' && ch === '\\') { k++; continue; }
-          if (ch !== q) continue;
-          if (q === "'" && v[k + 1] === "'") { k++; continue; } // '' is an escaped quote
-          closeAt = k;
-          return;
-        }
-      };
-      if (q) scan();
       let j = i + 1;
-      if (q && closeAt < 0) {
-        // Inside an open quote every line is content, a column-0 one included (R92-06): `title: "Meeting notes\nand more"`.
-        for (; j < lines.length; j++) {
-          if (!lines[j].trim()) continue;
-          v += ' ' + lines[j].trim();
-          scan();
-          if (closeAt >= 0) { j++; break; }
+      if (q) {
+        // Each line is scanned once for the closing quote and the pieces are joined once: growing one string and
+        // indexing it per line was quadratic (a 1 MiB unclosed value took minutes) (R92-04, R93-06).
+        let esc = false;
+        const close = (p, from) => {
+          for (let x = from; x < p.length; x++) {
+            if (esc) { esc = false; continue; }
+            const ch = p[x];
+            if (q === '"' && ch === '\\') { esc = true; continue; }
+            if (ch !== q) continue;
+            if (q === "'" && p[x + 1] === "'") { x++; continue; } // '' is an escaped quote
+            return x;
+          }
+          return -1;
+        };
+        let at = close(rest, 1);
+        let tail;
+        if (at >= 0) {
+          v = rest.slice(0, at + 1);
+          tail = rest.slice(at + 1);
+        } else {
+          // Inside an open quote every line is content, a column-0 one included (R92-06).
+          const parts = [rest];
+          for (; j < lines.length; j++) {
+            const t = lines[j].trim();
+            if (!t) continue;
+            let chunk = ' ' + t;
+            if (esc) { // an escaped line break (`"priv\` / `ate"`) joins without a space (R93-05)
+              parts[parts.length - 1] = parts[parts.length - 1].slice(0, -1);
+              esc = false;
+              chunk = t;
+            }
+            at = close(chunk, 0);
+            if (at >= 0) {
+              parts.push(chunk.slice(0, at + 1));
+              tail = chunk.slice(at + 1);
+              j++;
+              break;
+            }
+            parts.push(chunk);
+          }
+          if (at < 0) throw new Error('unclosed quoted scalar');
+          v = parts.join('');
         }
-        if (closeAt < 0) throw new Error('unclosed quoted scalar');
-      } else if (!q) {
+        // After the closing quote only a spaced comment may follow: `"private"#hide` is not YAML, fail closed (R92-08).
+        if (!/^(?:\s+#.*|\s*)$/.test(tail)) throw new Error('text after closing quote');
+      } else {
+        const parts = [v];
         for (; j < lines.length; j++) {
           const l = lines[j];
           if (l.trim() && !/^\s/.test(l)) break;
           if (!l.trim() || /^\s*#/.test(l)) continue;
           const t = stripComment(l.trim());
           if (/:(\s|$)/.test(t)) throw new Error('mapping in plain scalar'); // invalid YAML: fail closed
-          v += ' ' + t;
+          parts.push(t);
         }
-      }
-      if (q) {
-        // After the closing quote only a spaced comment may follow: `"private"#hide` is not YAML, fail closed (R92-08).
-        if (!/^(?:\s+#.*|\s*)$/.test(v.slice(closeAt + 1))) throw new Error('text after closing quote');
-        v = v.slice(0, closeAt + 1);
+        v = parts.join(' ');
       }
       i = j - 1;
       data[key] = scalar(v);

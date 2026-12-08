@@ -437,12 +437,16 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     return out;
   }
 
-  function derived() {
-    if (cache.version === version) return cache;
+  function derived(today) {
+    if (cache.version === version && cache.today === today) return cache;
+    // Like the windows, records ignore anything stamped after today (a skewed clock): a future call or session end
+    // would otherwise set a permanent record (R93-03).
+    const future = (ts) => Number.isFinite(ts) && dayOf(ts) > today;
+    const futureSession = (s) => future(s.startedAt) || future(s.lastActivityAt);
     // Parallelism sweep over session intervals (starts sort before ends at equal ts).
     const ev = [];
     for (const s of sessions.values()) {
-      if (!Number.isFinite(s.startedAt)) continue;
+      if (!Number.isFinite(s.startedAt) || futureSession(s)) continue;
       const end = Number.isFinite(s.lastActivityAt) ? Math.max(s.lastActivityAt, s.startedAt) : s.startedAt;
       ev.push([s.startedAt, 1], [end, -1]);
     }
@@ -457,7 +461,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     let longest = null;
     const treeCount = new Map();
     for (const s of sessions.values()) {
-      if (Number.isFinite(s.startedAt) && Number.isFinite(s.lastActivityAt)) {
+      if (Number.isFinite(s.startedAt) && Number.isFinite(s.lastActivityAt) && !futureSession(s)) {
         const d = s.lastActivityAt - s.startedAt;
         if (!longest || d > longest.durationMs) longest = { id: s.id, harness: s.harness ?? null, project: s.project ?? null, durationMs: d };
       }
@@ -478,6 +482,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     let biggest = null;
     let bestCache = null;
     for (const c of calls.values()) {
+      if (future(c.ts)) continue;
       const total = c.in + c.out + c.cacheRead + c.cacheWrite;
       if (total > 0 && (!biggest || total > biggest.tokens)) {
         biggest = { key: c.key, tokens: total, apiEquivalentUsd: c.apiEquivalentUsd === null ? null : r9(c.apiEquivalentUsd), model: c.model, provider: c.provider, harness: c.harness, project: c.project, ts: c.ts };
@@ -490,7 +495,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
         }
       }
     }
-    cache = { version, peak, longest, most, biggest, bestCache };
+    cache = { version, today, peak, longest, most, biggest, bestCache };
     return cache;
   }
 
@@ -550,7 +555,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       activeDays.add(b.day);
     }
     const dataDays = new Set(activeDays);
-    for (const c of eff.counts.values()) if (c.agents > 0 || c.calls > 0) dataDays.add(c.day);
+    for (const c of eff.counts.values()) if (c.day <= today && (c.agents > 0 || c.calls > 0)) dataDays.add(c.day);
     let busiestHour = null;
     let bestH = 0;
     hourTotals.forEach((v, h) => {
@@ -584,7 +589,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       d--;
     }
 
-    const dv = derived();
+    const dv = derived(today);
     const ar = archiveRecords;
     const firstDay = dataDays.size ? Math.min(...dataDays) : null;
     return {

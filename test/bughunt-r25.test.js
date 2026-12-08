@@ -2242,7 +2242,8 @@ test('R92-06 a quoted value continues on a column-0 line', async () => {
 
 test('R92-07/08 undecodable escapes and text glued after a closing quote fail closed', async () => {
   const { parseFrontmatter: pf } = await import('../src/core/vault.js');
-  for (const t of ['visibility: "\\x70rivate"', 'tags: ["\\x70rivate"]', 'visibility: "priv\\\n  ate"', 'visibility: "private"#hide']) {
+  // An escaped line break now decodes (R93-05: `"priv\\\n  ate"` reads private, so the note is hidden as private).
+  for (const t of ['visibility: "\\x70rivate"', 'tags: ["\\x70rivate"]', 'visibility: "private"#hide']) {
     assert.equal(pf(`---\n${t}\n---\nb`), null, `fails closed: ${JSON.stringify(t)}`);
   }
   assert.equal(pf('---\nvisibility: "private" # hide\n---\nb').visibility, 'private');
@@ -2278,4 +2279,44 @@ test('R93-02 a restored limit window that reset days ago sends no reset notice; 
   T += H + 60e3;
   c.observe(pl(2, T + 5 * H));
   assert.equal(out.filter((t) => /reset/.test(t)).length, 1);
+});
+
+test('R93-03 calls and sessions stamped after today set no records and no history day', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const DAY = 864e5;
+  const now = Date.UTC(2026, 11, 8, 12);
+  const s = createStats({ now: () => now, tzOffsetMin: 0 });
+  s.addUsage({ key: 'a', ts: now - 3600e3, harness: 'h', tokens: { in: 100, out: 10 } });
+  s.addUsage({ key: 'f', ts: now + 5 * DAY, harness: 'h', tokens: { in: 900000, out: 10, cacheRead: 5000 } });
+  s.upsertSession({ id: 'S', harness: 'h', startedAt: now - 3600e3, lastActivityAt: now + 20 * DAY });
+  const r = s.compute();
+  assert.equal(r.records.biggestCall.tokens, 110);
+  assert.ok(!r.records.longestSession || r.records.longestSession.durationMs < DAY);
+  assert.deepEqual(r.history, { firstDay: '2026-12-08', days: 1 });
+  assert.equal(s.exportArchive().records.biggestCall.tokens, 110);
+});
+
+test('R93-04 a doubled quote before " #" in a single-quoted value is not a comment', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  assert.deepEqual(pf("---\ntitle: 'Bob''s #1 pick'\nprivate: true\nauthor: the Smiths'\n---\nb"),
+    { title: "Bob's #1 pick", private: true, author: "the Smiths'" });
+  assert.deepEqual(pf("---\ntags: ['Bob''s #1', private]\n---\nb").tags, ["Bob's #1", 'private']);
+});
+
+test('R93-05 YAML double-quoted escapes are decoded; an escaped line break joins the word', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  assert.equal(pf('---\ntitle: "\\x41bc \\e\\_\\U0001F600"\n---\nb').title, 'Abc \x1b\xa0😀');
+  assert.equal(pf('---\nvisibility: "priv\\\n  ate"\n---\nb').visibility, 'private');
+  assert.equal(pf('---\ntitle: "\\q"\n---\nb'), null, 'an unknown escape still fails closed');
+  assert.equal(pf('---\nvisibility: "\\x70rivate"\n---\nb'), null, 'an escape spelling private fails closed (R91-01)');
+});
+
+test('R93-06 unclosed quotes, continued flow lists and quote runs in a flow list stay linear at 1 MiB', async () => {
+  const { parseFrontmatter: pf } = await import('../src/core/vault.js');
+  const M = 1 << 20;
+  const t0 = performance.now();
+  pf('---\ntitle: "x\n' + 'a\n'.repeat(M / 2) + '---\nb');
+  pf('---\ntags: [x,\n' + '  a,\n'.repeat(M / 5) + '---\nb');
+  pf('---\ntags: [a' + "'".repeat(M) + ']\n---\nb');
+  assert.ok(performance.now() - t0 < 3000, `${Math.round(performance.now() - t0)} ms`); // quadratic: minutes
 });

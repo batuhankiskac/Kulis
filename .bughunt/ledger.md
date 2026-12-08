@@ -549,6 +549,13 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R92-06 | src/core/vault.js quoted continuation | CONTRACT | a quoted value continued on a column-0 line was marked bad (title, aliases lost) | confirmed, fixed: inside an open quote every line is content |
 | R92-07 | src/core/vault.js unquote | SEC | a YAML-only escape (`"\x70rivate"`, escaped line break) fell back to raw text, so the privacy flag was lost and the net balanced | confirmed, fixed: an undecodable double-quoted escape fails closed |
 | R92-08 | src/core/vault.js quoted value tail | SEC | `visibility: "private"#hide` kept the quotes and comment in the value | confirmed, fixed: only a spaced comment may follow a closing quote, else fail closed |
+| R93-01 | src/core/perf.js sanitizeError | BND | the 120-char cut could end on half a surrogate pair, writing a lone surrogate into API JSON and history.json | confirmed, fixed |
+| R93-02 | src/core/planning.js limit-reset notice | CONTRACT | a restored window that reset days ago (app was off) sent a "limit reset" notice as news | confirmed, fixed: no notice past 15 min (as R12-01) |
+| R93-03 | src/core/stats.js derived(), history.days | BND | R92-01 was partial: biggestCall, longestSession, peakParallel and history.days still counted calls/sessions/days after today, and the archive kept them | confirmed, fixed: derived() bounded by today (memo keyed by day) |
+| R93-04 | src/core/vault.js stripComment | SEC | `''` inside a single-quoted value ended the quote, so ` #` cut it; with R92-06 the open quote then swallowed following keys (`private: true`) | confirmed critical (privacy regression), fixed |
+| R93-05 | src/core/vault.js unquote | CONTRACT | R92-07 failed closed on valid YAML escapes (`\x41`, `\e`, `\U...`, escaped line break), hiding notes and losing titles | confirmed, fixed: a YAML double-quote decoder; unknown escapes still fail closed |
+| R93-06 | src/core/vault.js quoted/flow continuation, splitInline | PERF | R92-04 was still quadratic (append then index); the top-level flow continuation and splitInline quote runs were too (1 MiB: minutes) | confirmed critical, fixed: per-line scan with joined pieces, a blank flag in splitInline; 1 MiB now < 300 ms |
+| R93-07 | src/core/vault-search.js, watcher.js | RES/STATE/PERF | one reviewer | NONE |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -654,3 +661,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 90 | 3 | 8 | 4 | 4 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R89 (2 vault net: one privacy fail-open, one over-hide; registry and search NONE), limits view (1 of 4), claude-auth (1 of 3); NOT low-yield (4 confirmed) |
 | 91 | 7 | 3 | 3 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); regression of R90 (3, one crafted privacy bypass), two unit reviews NONE; all 3 fixed afterwards at the user's request; hunt stopped by the user |
 | 92 | 9 | 9 | 8 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R91 YAML (5: two quadratic parses, a privacy fail-open), stats records (1), cline/kit adapters (2 of 3); NOT low-yield |
+| 93 | 6 | 7 | 6 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R92 (4: privacy regression, still-quadratic parse, partial stats bound, escape over-hide), planning/perf (2), vault-search/watcher NONE; NOT low-yield |
