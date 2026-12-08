@@ -43,7 +43,8 @@ export default {
           continue;
         }
         st.recognized++;
-        const created = toMs(o.created) ?? stamp;
+        // No thread time: the first-seen mtime, kept in fileState so a rewrite does not re-date old usage (R68-02).
+        const created = toMs(o.created) ?? (st.firstSeen ??= stamp);
         const trees = isObj(o.env) && isObj(o.env.initial) && Array.isArray(o.env.initial.trees) ? o.env.initial.trees : [];
         const cwd = trees.length && isObj(trees[0]) ? uriToPath(trees[0].uri) : undefined;
         events.push({ harness: ID, sessionId: sid, ts: created, key: `${ID}:${sid}:session`, type: 'session', ...(cwd ? { cwd } : {}) });

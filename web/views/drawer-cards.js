@@ -33,7 +33,8 @@ export function summaryCard(s, detail, getSession, now) {
     card.append(ul);
     const rest = m.files.length - Math.min(FILES_SHOWN, m.files.length) + m.filesMore;
     if (rest > 0) card.append(el('div', 'sub', `and ${rest} more file${rest === 1 ? '' : 's'}`));
-  } else if (m.files) card.append(el('div', 'sub', m.live ? 'No file edits yet.' : 'No file edits recorded.'));
+  } else if (m.files && m.filesMore > 0) card.append(el('div', 'sub', `${m.filesMore} file${m.filesMore === 1 ? '' : 's'} edited (not listed)`));
+  else if (m.files) card.append(el('div', 'sub', m.live ? 'No file edits yet.' : 'No file edits recorded.'));
   return card;
 }
 
@@ -57,7 +58,7 @@ export function costTreeCard(s, getSession, select, onChange) {
     const share = el('span', 'num dr-share');
     const bar = el('i'); bar.style.width = `${r.share === null ? 0 : Math.max(0, Math.min(100, r.share * 100))}%`;
     share.append(bar, el('span', '', r.share === null ? '—' : fmtPct(r.share)));
-    row.append(name, el('span', 'num', fmtUsd(r.own)), el('span', 'num', fmtUsd(r.total)), share);
+    row.append(name, el('span', 'num', fmtUsd(r.own)), el('span', 'num', fmtUsd(r.total) + (r.partial ? '+' : '')), share);
     card.append(row);
   }
   const cut = all ? 0 : Math.max(0, t.rows.length - TREE_ROWS);

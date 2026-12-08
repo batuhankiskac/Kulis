@@ -40,7 +40,11 @@ export function compileMatcher(match) {
 
 function readJson(p) {
   try {
-    return { value: JSON.parse(fs.readFileSync(p, 'utf8')) };
+    // A FIFO or device at the path would block the synchronous read (and startup) forever; 4 MiB is far above any real table.
+    const st = fs.statSync(p);
+    if (!st.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'EINVAL' });
+    if (st.size > 4 * 1024 * 1024) throw Object.assign(new Error('file too large'), { code: 'EFBIG' });
+    return { value: JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')) }; // tolerate a UTF-8 BOM
   } catch (err) {
     return { error: err };
   }
@@ -139,11 +143,17 @@ export function priceUsage(table, { model, provider, tokens, reportedCost } = {}
     const tin = t.in ?? t.input;
     const tout = t.out ?? t.output;
     const inP = entry.inputPerM;
+    // cacheWrite1h is the part of cacheWrite written with a one-hour TTL (Anthropic: 2x input, vs 1.25x for the
+    // five-minute default) (R44-04). An entry may name its own cacheWrite1hPerM.
+    const cw = n(t.cacheWrite);
+    const cw1h = Math.min(cw, n(t.cacheWrite1h));
     api =
       (n(tin) * inP +
         n(tout) * entry.outputPerM +
         n(t.cacheRead) * (rate(entry.cacheReadPerM) ?? inP) +
-        n(t.cacheWrite) * (rate(entry.cacheWritePerM) ?? inP)) /
+        (cw - cw1h) * (rate(entry.cacheWritePerM) ?? inP) +
+        // 2x input only for an entry with its own (Anthropic-style) cache-write price; otherwise no 1h surcharge (R45-05).
+        cw1h * (rate(entry.cacheWrite1hPerM) ?? (rate(entry.cacheWritePerM) !== null ? 2 * inP : inP))) /
       1e6;
   }
   if (billing === 'free') return { apiEquivalentUsd: api, billedUsd: 0, basis: entry ? 'notional' : 'unpriced' };

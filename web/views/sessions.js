@@ -6,6 +6,7 @@ import { el, harnessChip, costChip, sparkline } from '../lib/charts.js';
 import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTps, fmtMs, fmtPct, ctxLevelClass } from '../lib/format.js';
 import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence, badgesOf } from '../lib/attention.js';
 import { renderProgress } from '../lib/progress.js';
+import { roundPct } from '../lib/limits.js';
 import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.js';
 import { summaryCard, costTreeCard, vaultCard } from './drawer-cards.js';
 
@@ -29,7 +30,7 @@ export function ctxMeter(ctx) {
     return w;
   }
   const track = el('span', 'ctx-track'); const fill = el('i'); fill.style.width = `${Math.max(0, Math.min(100, ctx.pct))}%`; track.append(fill);
-  w.append(track, el('span', 'ctx-txt', `${Math.round(ctx.pct)}%`));
+  w.append(track, el('span', 'ctx-txt', `${roundPct(ctx.pct)}%`));
   w.title = `${fmtTokens(ctx.tokens)} of ${fmtTokens(ctx.window)} tokens in the last prompt${ctx.level === 'warn' || ctx.level === 'crit' ? ' (close to compaction)' : ''}`;
   return w;
 }
@@ -104,10 +105,15 @@ export function createSessionsView(root, { select, getSessions }) {
     const vis = roots.filter(treeOk).sort(sortFn);
     state.total = vis.length;
     const out = [];
+    // A hidden descendant that needs the user (parent collapsed) is flagged on the visible row.
+    const hiddenNeeds = (s) => (byParent.get(s.id) ?? []).some((c) => needsUser(c) || hiddenNeeds(c));
     const walk = (s, depth) => {
-      out.push({ s, depth, kids: (byParent.get(s.id) ?? []).length });
-      if (collapsed.has(s.id)) return;
-      for (const c of (byParent.get(s.id) ?? []).filter(treeOk).sort(sortFn)) walk(c, depth + 1);
+      // Count only the children this filter shows, so "N sub" matches the rows under it.
+      const kids = (byParent.get(s.id) ?? []).filter(treeOk).sort(sortFn);
+      const folded = collapsed.has(s.id);
+      out.push({ s, depth, kids: kids.length, needsBelow: folded && hiddenNeeds(s) });
+      if (folded) return;
+      for (const c of kids) walk(c, depth + 1);
     };
     for (const r of vis.slice(0, state.limit)) walk(r, 0);
     return out;
@@ -118,9 +124,9 @@ export function createSessionsView(root, { select, getSessions }) {
     return [...tr.children];
   }
 
-  function paint(tr, { s, depth, kids }, now) {
+  function paint(tr, { s, depth, kids, needsBelow }, now) {
     const ak = attentionKind(s);
-    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000)].join('|');
+    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, needsBelow, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000)].join('|');
     if (tr._sig === sig) return;
     const fresh = tr._sig !== undefined && tr._lastAct !== s.lastActivityAt;
     tr._sig = sig; tr._lastAct = s.lastActivityAt;
@@ -130,7 +136,7 @@ export function createSessionsView(root, { select, getSessions }) {
     name.style.paddingLeft = depth * 22 + 'px';
     const caret = el('span', 'caret' + (kids ? ' has' : ''), kids ? (collapsed.has(s.id) ? '▸' : '▾') : '');
     if (kids) caret.addEventListener('click', (ev) => { ev.stopPropagation(); collapsed.has(s.id) ? collapsed.delete(s.id) : collapsed.add(s.id); render(); });
-    const dot = el('span', `dot s-${s.status}${needsUser(s) ? ' needs' : ''}`); dot.title = needsUser(s) ? attentionShort(s) : s.status;
+    const dot = el('span', `dot s-${s.status}${needsUser(s) || needsBelow ? ' needs' : ''}`); dot.title = needsUser(s) ? attentionShort(s) : needsBelow ? 'A collapsed sub-session needs you' : s.status;
     const t = el('span', 't', s.title || s.project || s.id.slice(0, 8)); t.title = s.title || s.project || s.id;
     name.append(caret, dot, t);
     if (kids) name.append(el('span', 'sub', `${kids} sub`));
@@ -249,6 +255,8 @@ export function createDrawer(root, { getSession, select }) {
       try {
         const r = await fetch(`/api/session?id=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
         if (r.ok) d = await r.json(); else missing = r.status === 404 || r.status === 501;
+        // The session is gone on the server (evicted, restart): its old timeline and waiting note are stale.
+        if (r.status === 404 && openId === id && tok === gen && detailId === id && detail) { detail = null; render(); }
       } catch { /* offline or server restarting: keep what we have */ }
       if (openId !== id || tok !== gen) return; // the user moved on (or reopened) while the request was in flight
       if (d && Array.isArray(d.timeline)) { detail = d; detailId = id; missing = false; render(); }
@@ -258,7 +266,29 @@ export function createDrawer(root, { getSession, select }) {
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 
+  // Every refresh rebuilds the drawer: keep keyboard focus on the same control (same tag, text and position).
+  function focusKey() {
+    try {
+      const ae = document.activeElement;
+      if (!ae || ae === root || !root.contains(ae)) return null;
+      const same = [...root.querySelectorAll(ae.tagName.toLowerCase())].filter((e) => e.textContent === ae.textContent);
+      return { tag: ae.tagName.toLowerCase(), text: ae.textContent, i: same.indexOf(ae) };
+    } catch { return null; }
+  }
+  function restoreFocus(k) {
+    if (!k) return;
+    try {
+      const same = [...root.querySelectorAll(k.tag)].filter((e) => e.textContent === k.text);
+      const t = same[Math.min(Math.max(0, k.i), same.length - 1)];
+      if (t && typeof t.focus === 'function') t.focus({ preventScroll: true });
+    } catch { /* focus is a courtesy */ }
+  }
   function render() {
+    const k = focusKey();
+    renderNow();
+    restoreFocus(k);
+  }
+  function renderNow() {
     const s = openId ? getSession(openId) : null;
     if (!s) { if (openId) close(); return; }
     const now = Date.now();
@@ -268,7 +298,8 @@ export function createDrawer(root, { getSession, select }) {
     const head = el('div', 'row'); head.append(harnessChip(s.harness), el('span', `chip-status s-${s.status}`, `● ${s.status}`), costChip(s.cost));
     root.append(head);
     const dd = detail && detailId === s.id ? detail : null;
-    for (const card of [summaryCard(s, dd, getSession, now), vaultCard(dd, close)]) if (card) root.append(card);
+    // false = the detail endpoint is missing: the files stat reads '—' instead of waiting forever.
+    for (const card of [summaryCard(s, dd ?? (missing ? false : null), getSession, now), vaultCard(dd, close)]) if (card) root.append(card);
     const ak = attentionKind(s);
     if (ak) root.append(el('div', `attn-banner attn-${ak}`, attentionSentence(s, now)));
     for (const b of badgesOf(s, now)) root.append(el('div', `attn-banner banner-${b.kind}`, `${b.text}. ${b.title}`));
@@ -289,7 +320,7 @@ export function createDrawer(root, { getSession, select }) {
     const c = s.cost ?? {};
     const cost = el('div', 'card');
     cost.append(el('h3', '', 'Cost'));
-    const r1 = el('div', 'row'); r1.append(el('span', 'sub', 'API-equivalent'), el('b', 'num', fmtUsd(c.apiEquivalentUsd)));
+    const r1 = el('div', 'row'); r1.append(el('span', 'sub', 'API-equivalent'), el('b', 'num', c.basis === 'unpriced' ? 'unknown' : fmtUsd(c.apiEquivalentUsd) + (c.partial ? '+' : '')));
     const r2 = el('div', 'row'); r2.append(el('span', 'sub', 'Actually billed'), el('b', 'num', c.billedUsd == null ? 'unknown' : fmtUsd(c.billedUsd)));
     cost.append(r1, r2, el('div', 'note', c.basis === 'notional' ? 'Free or flat-rate provider: nothing was billed. API-equivalent is what these tokens would cost at list prices.' : c.basis === 'unpriced' ? 'This model is missing from pricing.json, so its cost is unknown (not zero).' : 'Billed costs come from paid providers only.'));
     root.append(cost);

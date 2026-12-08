@@ -82,3 +82,13 @@ test('A10 existing observe behaviour is unchanged by alert', () => {
   assert.equal(n.observe([fin('a', 7)]).length, 0);
   assert.ok(sends.length >= 1);
 });
+
+test('R53-01: osascript is spawned with a timeout so a hung child is killed', async () => {
+  const { osascriptSend, OSASCRIPT_TIMEOUT_MS } = await import('../src/core/notifier.js');
+  const calls = [];
+  osascriptSend('t', 'b', (...a) => { calls.push(a); return { on() {} }; });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'osascript');
+  assert.ok(calls[0][2] && calls[0][2].timeout === OSASCRIPT_TIMEOUT_MS && OSASCRIPT_TIMEOUT_MS > 0, 'options carry a timeout');
+  assert.equal(typeof calls[0][3], 'function');
+});

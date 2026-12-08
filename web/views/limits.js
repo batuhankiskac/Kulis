@@ -5,7 +5,7 @@
 // the same way dashed cost chips mean "notional": the border style is information.
 import { el } from '../lib/charts.js';
 import { hColor, fmtUsd, fmtDuration } from '../lib/format.js';
-import { clampPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple, windowSourceText, planningRows, claudeAuthText } from '../lib/limits.js';
+import { clampPct, roundPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple, windowSourceText, planningRows, claudeAuthText, fmtMultiple } from '../lib/limits.js';
 
 function gauge(pct, { level, estimated, elapsed }) {
   const g = el('div', `gauge lv-${level}${estimated ? ' est' : ''}`);
@@ -18,20 +18,20 @@ function gauge(pct, { level, estimated, elapsed }) {
   return g;
 }
 
-function windowRow(w, now) {
+function windowRow(w, now, generatedAt) {
   const pct = clampPct(w.usedPct);
   const level = windowLevel(w, now);
   const row = el('div', 'lim-win');
   const head = el('div', 'lim-head');
   head.append(el('span', 'lim-label', w.label ?? w.id ?? 'Window'));
-  const val = el('b', `num lim-pct lv-${level}`, pct === null ? '—' : `${Math.round(pct)}%`);
-  if (w.estimated && pct !== null) { val.textContent = `~${Math.round(pct)}%`; val.title = 'Estimated from local usage, not read from the provider.'; }
+  const val = el('b', `num lim-pct lv-${level}`, pct === null ? '—' : `${roundPct(pct)}%`);
+  if (w.estimated && pct !== null) { val.textContent = `~${roundPct(pct)}%`; val.title = 'Estimated from local usage, not read from the provider.'; }
   head.append(val);
   row.append(head, gauge(pct, { level, estimated: !!w.estimated, elapsed: elapsedFrac(w, now) }));
   const meta = el('div', 'lim-meta');
   meta.append(el('span', '', fmtReset(w.resetsAt, now)));
   // Per-window provenance: live (fetched from the provider just now), cached (older reading) or estimated (computed locally).
-  const srcText = windowSourceText(w, now);
+  const srcText = windowSourceText(w, now, generatedAt);
   if (srcText) { const t = el('span', `src-tag src-${w.source}`, srcText); t.title = w.source === 'live' ? 'Read from the provider with your existing login.' : w.source === 'cached' ? 'An older official reading (local cache or session log).' : 'Computed from local usage, not read from the provider.'; meta.append(t); }
   else if (w.estimated) meta.append(el('span', 'tag-est', 'estimate'));
   if (Number.isFinite(w.localUsd)) meta.append(el('span', '', `${fmtUsd(w.localUsd)} API-equiv. spent here`));
@@ -68,7 +68,7 @@ function valueBlock(v) {
   const box = el('div', 'lim-value');
   const mult = valueMultiple(v);
   const head = el('div', 'lim-head');
-  head.append(el('span', 'lim-label', 'Value over 30 days'), el('b', 'num', mult === null ? '—' : `${mult >= 10 ? Math.round(mult) : mult.toFixed(1)}× plan price`));
+  head.append(el('span', 'lim-label', 'Value over 30 days'), el('b', 'num', mult === null ? '—' : `${fmtMultiple(mult)}× plan price`));
   box.append(head);
   const top = Math.max(v.apiEquivalentUsd30d ?? 0, v.planUsd ?? 0, 1e-9);
   for (const [label, val, cls] of [['API-equivalent usage', v.apiEquivalentUsd30d, 'api'], ['Plan price', v.planUsd, 'plan']]) {
@@ -81,7 +81,7 @@ function valueBlock(v) {
   return box;
 }
 
-function providerCard(p, now, authNote = null) {
+function providerCard(p, now, authNote = null, generatedAt = null) {
   const c = el('div', 'card lim-card');
   c.style.setProperty('--hc', hColor(p.id));
   const h = el('h3', 'lim-title');
@@ -96,7 +96,7 @@ function providerCard(p, now, authNote = null) {
     return c;
   }
   c.append(el('div', `lim-src src-${p.source}`, sourceText(p, now)));
-  for (const w of p.windows ?? []) c.append(windowRow(w, now));
+  for (const w of p.windows ?? []) c.append(windowRow(w, now, generatedAt));
   if (p.rates?.length) { if (p.windows?.length) c.append(el('div', 'lim-sub', 'Request rate')); for (const r of p.rates) c.append(rateRow(r)); }
   if (p.windows?.some((w) => elapsedFrac(w, now) !== null)) c.append(el('div', 'sub lim-key', 'The tick on each meter marks how far through the window we are. Fill behind the tick is under pace.'));
   if (p.value) c.append(valueBlock(p.value));
@@ -125,12 +125,12 @@ export function createLimitsView(root) {
       const g = el('div', 'grid g2');
       const authText = claudeAuthText(health?.claudeAuth, now);
       const noteFor = (p) => (p.id === 'claude' && authText ? { text: authText, warn: !!health?.claudeAuth?.warning } : null);
-      for (const p of withData) g.append(providerCard(p, now, noteFor(p)));
+      for (const p of withData) g.append(providerCard(p, now, noteFor(p), limits.generatedAt));
       body.append(g);
       if (without.length) {
         body.append(el('div', 'section-title', 'No local limit data'));
         const g2 = el('div', 'grid g3');
-        for (const p of without) g2.append(providerCard(p, now, noteFor(p)));
+        for (const p of without) g2.append(providerCard(p, now, noteFor(p), limits.generatedAt));
         body.append(g2);
       }
       if (Number.isFinite(limits.generatedAt)) body.append(el('div', 'sub lim-foot', `Computed ${fmtDuration(Math.max(0, now - limits.generatedAt))} ago.`));

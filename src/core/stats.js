@@ -106,7 +106,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     const bk = `${rec.day}|${rec.hour}|${rec.harness}|${rec.provider}|${rec.model}|${rec.project}`;
     let b = buckets.get(bk);
     if (!b) {
-      b = { day: rec.day, hour: rec.hour, harness: rec.harness, provider: rec.provider, model: rec.model, project: rec.project, in: 0, out: 0, cacheRead: 0, cacheWrite: 0, api: 0, billed: 0, calls: 0 };
+      b = { day: rec.day, hour: rec.hour, harness: rec.harness, provider: rec.provider, model: rec.model, project: rec.project, in: 0, out: 0, cacheRead: 0, cacheWrite: 0, api: 0, billed: 0, calls: 0, priced: 0 };
       buckets.set(bk, b);
     }
     b.in += sign * rec.in;
@@ -116,6 +116,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     b.api += sign * rec.api;
     b.billed += sign * rec.billed;
     b.calls += sign;
+    if (rec.apiEquivalentUsd !== null) b.priced += sign; // api is 0 for unpriced: keep "unknown" apart from "free"
     if (b.calls <= 0) buckets.delete(bk);
   }
 
@@ -196,12 +197,30 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   const MAX_LAST_USAGE = 20000;
   const pcKey = (r) => `${r.day}|${r.harness}|${r.projectKey}|${r.branch}`;
 
-  function projectAdd(rec, sign) {
+  /** Cells whose newest call was replaced by an older one: lastTs is recomputed (one pass) before it is read. */
+  const lastDirty = new Set();
+  function settleProjects() {
+    if (!lastDirty.size) return;
+    const fresh = new Map();
+    for (const r of calls.values()) {
+      if (!r.projectKey) continue;
+      const k = pcKey(r);
+      if (lastDirty.has(k) && r.ts > (fresh.get(k) ?? 0)) fresh.set(k, r.ts);
+    }
+    for (const k of lastDirty) {
+      const c = pcells.get(k);
+      if (c) c.lastTs = fresh.get(k) ?? 0;
+    }
+    lastDirty.clear();
+  }
+
+  /** `by`: the record replacing `rec` (same key), when removing. */
+  function projectAdd(rec, sign, by = null) {
     if (!rec.projectKey) return;
     const ck = pcKey(rec);
     let c = pcells.get(ck);
     if (!c) {
-      c = { day: rec.day, harness: rec.harness, pk: rec.projectKey, name: rec.projectName, branch: rec.branch, tokens: 0, api: 0, priced: 0, unpriced: 0, calls: 0, activeMs: 0, lastTs: 0, sess: new Set() };
+      c = { day: rec.day, harness: rec.harness, pk: rec.projectKey, name: rec.projectName, branch: rec.branch, tokens: 0, api: 0, priced: 0, unpriced: 0, calls: 0, activeMs: 0, lastTs: 0, sess: new Set(), sc: new Map() };
       pcells.set(ck, c);
     }
     c.calls += sign;
@@ -211,9 +230,21 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     else c.unpriced += sign;
     if (sign > 0) {
       if (rec.ts > c.lastTs) c.lastTs = rec.ts;
-      if (rec.sessionId) c.sess.add(rec.sessionId);
+      if (rec.sessionId) {
+        c.sess.add(rec.sessionId);
+        c.sc.set(rec.sessionId, (c.sc.get(rec.sessionId) ?? 0) + 1);
+      }
+    } else {
+      // Undo what this call contributed: a call re-keyed under another session (resume, fork) must not count both.
+      if (rec.sessionId && c.sc.has(rec.sessionId)) {
+        const n = c.sc.get(rec.sessionId) - 1;
+        if (n > 0) c.sc.set(rec.sessionId, n);
+        else (c.sc.delete(rec.sessionId), c.sess.delete(rec.sessionId));
+      }
+      const kept = by && pcKey(by) === ck && by.ts >= rec.ts;
+      if (!kept && rec.ts >= c.lastTs && c.calls > 0) lastDirty.add(ck);
     }
-    if (c.calls <= 0) pcells.delete(ck);
+    if (c.calls <= 0) (pcells.delete(ck), lastDirty.delete(ck));
   }
 
   /** activeMs: credit the gap since the session's previous usage event (once per new key). */
@@ -273,7 +304,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     cellAdd(rec, 1);
     // Add before removing the old record so a same-cell re-add keeps its activeMs and session set.
     projectAdd(rec, 1);
-    if (old) projectAdd(old, -1);
+    if (old) projectAdd(old, -1, rec);
     if (!old) projectActive(rec);
     if (old && old.err) recomputeLastError(cellKey(old));
     version++;
@@ -290,7 +321,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   }
 
   function newAgg() {
-    return { tokens: emptyTok(), apiEquivalentUsd: 0, billedUsd: 0, calls: 0 };
+    return { tokens: emptyTok(), apiEquivalentUsd: 0, billedUsd: 0, calls: 0, priced: 0 };
   }
   function addTo(a, b) {
     a.tokens.in += b.in;
@@ -301,8 +332,16 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     a.apiEquivalentUsd += b.api;
     a.billedUsd += b.billed;
     a.calls += b.calls;
+    a.priced += b.priced ?? b.calls; // archives written before the count existed: as before, treated as priced
   }
-  const finish = (a) => ({ ...a, apiEquivalentUsd: r9(a.apiEquivalentUsd), billedUsd: r9(a.billedUsd) });
+  // apiEquivalentUsd is null when calls exist but none was priced: unpriced is unknown, never $0 (a mix sums the
+  // priced part only and says so with partial).
+  const finish = ({ priced, ...a }) => ({
+    ...a,
+    apiEquivalentUsd: a.calls > 0 && priced === 0 ? null : r9(a.apiEquivalentUsd),
+    billedUsd: r9(a.billedUsd),
+    ...(priced > 0 && priced < a.calls ? { partial: true } : {}),
+  });
 
   const startOf = (x) => (Number.isFinite(x.startedAt) ? x.startedAt : x.lastActivityAt);
 
@@ -349,12 +388,16 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       counts.set(k, { day: a.day, harness: a.harness, roots: a.roots, agents: a.agents, calls: a.calls, tokens: a.tokens });
     }
     settleLastErrors();
+    // A richer archive day replaces the live model/project cells only when it has such cells: an archive written
+    // without those sections (older release) would otherwise blank the day in Projects and Compare.
+    const archModels = new Set([...fromArchive].filter((k) => archive.get(k).models.length));
+    const archProjects = new Set([...fromArchive].filter((k) => archive.get(k).projects.length));
     const effModels = [];
-    for (const c of mcells.values()) if (!fromArchive.has(`${c.day}|${c.harness}`)) effModels.push(c);
-    for (const k of fromArchive) for (const c of archive.get(k).models) effModels.push(c);
+    for (const c of mcells.values()) if (!archModels.has(`${c.day}|${c.harness}`)) effModels.push(c);
+    for (const k of archModels) for (const c of archive.get(k).models) effModels.push(c);
     const effProjects = [];
-    for (const c of pcells.values()) if (!fromArchive.has(`${c.day}|${c.harness}`)) effProjects.push(c);
-    for (const k of fromArchive) for (const c of archive.get(k).projects) effProjects.push(c);
+    for (const c of pcells.values()) if (!archProjects.has(`${c.day}|${c.harness}`)) effProjects.push(c);
+    for (const k of archProjects) for (const c of archive.get(k).projects) effProjects.push(c);
     effCache = { version, buckets: effBuckets, counts, undated, fromArchive, models: effModels, projects: effProjects };
     return effCache;
   }
@@ -389,17 +432,21 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       }
       out[dim] = [...m.entries()]
         .map(([name, a]) => ({ name, ...finish(a), ...(dim === 'harness' ? sessionCounts(eff, name, minDay, maxDay) : {}) }))
-        .sort((x, y) => y.apiEquivalentUsd - x.apiEquivalentUsd || y.tokens.total - x.tokens.total || (x.name < y.name ? -1 : 1));
+        .sort((x, y) => (y.apiEquivalentUsd ?? -1) - (x.apiEquivalentUsd ?? -1) || y.tokens.total - x.tokens.total || (x.name < y.name ? -1 : 1));
     }
     return out;
   }
 
-  function derived() {
-    if (cache.version === version) return cache;
+  function derived(today) {
+    if (cache.version === version && cache.today === today) return cache;
+    // Like the windows, records ignore anything stamped after today (a skewed clock): a future call or session end
+    // would otherwise set a permanent record (R93-03).
+    const future = (ts) => Number.isFinite(ts) && dayOf(ts) > today;
+    const futureSession = (s) => future(s.startedAt) || future(s.lastActivityAt);
     // Parallelism sweep over session intervals (starts sort before ends at equal ts).
     const ev = [];
     for (const s of sessions.values()) {
-      if (!Number.isFinite(s.startedAt)) continue;
+      if (!Number.isFinite(s.startedAt) || futureSession(s)) continue;
       const end = Number.isFinite(s.lastActivityAt) ? Math.max(s.lastActivityAt, s.startedAt) : s.startedAt;
       ev.push([s.startedAt, 1], [end, -1]);
     }
@@ -414,11 +461,11 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     let longest = null;
     const treeCount = new Map();
     for (const s of sessions.values()) {
-      if (Number.isFinite(s.startedAt) && Number.isFinite(s.lastActivityAt)) {
+      if (Number.isFinite(s.startedAt) && Number.isFinite(s.lastActivityAt) && !futureSession(s)) {
         const d = s.lastActivityAt - s.startedAt;
         if (!longest || d > longest.durationMs) longest = { id: s.id, harness: s.harness ?? null, project: s.project ?? null, durationMs: d };
       }
-      if (s.parentId != null && sessions.has(s.parentId)) {
+      if (s.parentId != null && sessions.has(s.parentId) && !futureSession(s)) {
         let root = s;
         for (let i = 0; i < 64 && root.parentId != null && sessions.has(root.parentId); i++) root = sessions.get(root.parentId);
         if (root !== s) treeCount.set(root.id, (treeCount.get(root.id) || 0) + 1);
@@ -435,6 +482,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     let biggest = null;
     let bestCache = null;
     for (const c of calls.values()) {
+      if (future(c.ts)) continue;
       const total = c.in + c.out + c.cacheRead + c.cacheWrite;
       if (total > 0 && (!biggest || total > biggest.tokens)) {
         biggest = { key: c.key, tokens: total, apiEquivalentUsd: c.apiEquivalentUsd === null ? null : r9(c.apiEquivalentUsd), model: c.model, provider: c.provider, harness: c.harness, project: c.project, ts: c.ts };
@@ -447,7 +495,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
         }
       }
     }
-    cache = { version, peak, longest, most, biggest, bestCache };
+    cache = { version, today, peak, longest, most, biggest, bestCache };
     return cache;
   }
 
@@ -458,8 +506,20 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     return metric(old) > metric(live) ? old : live;
   }
 
+  /**
+   * The result depends on `at` only through its day, so it is memoized per (version, day): the server's 5 s tick
+   * and the summary poll no longer rescan every bucket of all history while nothing changed. Callers must treat
+   * the returned object as read-only.
+   */
+  let computeMemo = { version: -1, today: NaN, value: null };
   function compute(at = now()) {
     const today = dayOf(at);
+    if (computeMemo.version === version && computeMemo.today === today) return computeMemo.value;
+    const value = computeFresh(at, today);
+    computeMemo = { version, today, value };
+    return value;
+  }
+  function computeFresh(at, today) {
     const eff = effective();
     const spans = { today: 1, d7: 7, d30: 30 };
     const windows = {};
@@ -480,13 +540,14 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
     let allRoots = eff.undated.roots;
     let allAgents = eff.undated.agents;
-    for (const c of eff.counts.values()) { allRoots += c.roots; allAgents += c.agents; }
+    for (const c of eff.counts.values()) if (c.day <= today) { allRoots += c.roots; allAgents += c.agents; }
 
     const heatmap = Array.from({ length: 7 }, () => new Array(24).fill(0));
     const hourTotals = new Array(24).fill(0);
     const dayTokens = new Map();
     const activeDays = new Set();
     for (const b of eff.buckets) {
+      if (b.day > today) continue; // a future stamp (skewed clock) is outside every window: no record either (R92-01)
       const tok = b.in + b.out + b.cacheRead + b.cacheWrite;
       heatmap[weekdayOf(b.day)][b.hour] += tok;
       hourTotals[b.hour] += tok;
@@ -494,7 +555,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       activeDays.add(b.day);
     }
     const dataDays = new Set(activeDays);
-    for (const c of eff.counts.values()) if (c.agents > 0 || c.calls > 0) dataDays.add(c.day);
+    for (const c of eff.counts.values()) if (c.day <= today && (c.agents > 0 || c.calls > 0)) dataDays.add(c.day);
     let busiestHour = null;
     let bestH = 0;
     hourTotals.forEach((v, h) => {
@@ -528,7 +589,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       d--;
     }
 
-    const dv = derived();
+    const dv = derived(today);
     const ar = archiveRecords;
     const firstDay = dataDays.size ? Math.min(...dataDays) : null;
     return {
@@ -614,6 +675,8 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
         tokens,
         // null = no call of the row was priced (UI shows the 'unpriced' chip); a mix sums the priced part only.
         apiEquivalentUsd: a.apiPricedCalls > 0 ? r9(a.api) : null,
+        // Some calls priced, some not: the sum is a lower bound.
+        partial: a.apiPricedCalls > 0 && a.apiPricedCalls < a.calls,
         billedUsd: r9(a.billed),
         lastErrorAt: a.lastErrorTs || null,
       });
@@ -644,6 +707,9 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   }
 
   const RECORD_KEYS = ['longestSession', 'biggestCall', 'mostSubagents', 'mostTokensDay', 'peakParallel', 'bestCacheHit'];
+  // Bucket rows stay 11 fields so an older release still reads the archive; the priced-call count travels in a
+  // separate per-cell array `bp` (index-aligned with buckets, omitted when every call was priced), which older
+  // releases ignore.
   const BUCKET_FIELDS = ['hour', 'provider', 'model', 'project', 'in', 'out', 'cacheRead', 'cacheWrite', 'api', 'billed', 'calls'];
 
   const MODEL_CELLS_PER_DAY = 64;
@@ -761,7 +827,14 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
       const p = packProject(c);
       o.t += p.t; o.u = r9(o.u + p.u); o.pc += p.pc; o.uc += p.uc; o.s += p.s; o.a += p.a; o.lt = Math.max(o.lt, p.lt);
     }
-    for (const [h, o] of fold) out[`${h}|other|other`] = o;
+    for (const [h, o] of fold) {
+      // A kept real project named 'other' on branch 'other' has the overflow's key: fold it in rather than lose it
+      // (the same rule as the activity view, where a real 'other' joins the overflow bucket).
+      const k = `${h}|other|other`;
+      const cur = out[k];
+      if (cur) { o.t += cur.t; o.u = r9(o.u + cur.u); o.pc += cur.pc; o.uc += cur.uc; o.s += cur.s; o.a += cur.a; o.lt = Math.max(o.lt, cur.lt); }
+      out[k] = o;
+    }
     return out;
   }
 
@@ -770,6 +843,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
    * Same upper day bound as windows.* (future-dated usage is ignored).
    */
   function projects(range = '30d', at = now()) {
+    settleProjects();
     const eff = effective();
     const today = dayOf(at);
     const span = rangeDays[range];
@@ -802,7 +876,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
 
   /**
    * Replace the archive (persisted history). `data` = {days:{'YYYY-MM-DD':{<harness>:{calls,tokens,roots,agents,
-   * buckets:[[hour,provider,model,project,in,out,cacheRead,cacheWrite,api,billed,calls],...]}}}, records:{...}}.
+   * buckets:[[hour,provider,model,project,in,out,cacheRead,cacheWrite,api,billed,calls],...], bp?:[pricedCalls per bucket]}}}, records:{...}}.
    * Untrusted input: every number is sanitised, malformed cells are skipped, never throws.
    */
   function loadArchive(data) {
@@ -818,17 +892,25 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
         for (const [harness, c] of Object.entries(hs)) {
           if (!c || typeof c !== 'object' || harness.length > 64) continue;
           const bs = [];
-          for (const row of Array.isArray(c.buckets) ? c.buckets : []) {
-            if (!Array.isArray(row) || row.length !== BUCKET_FIELDS.length) continue;
+          const bp = Array.isArray(c.bp) ? c.bp : null;
+          for (const [ri, row] of (Array.isArray(c.buckets) ? c.buckets : []).entries()) {
+            // Priced count: from bp, or a 12th field (one short-lived format); absent = unknown, addTo treats as priced.
+            if (!Array.isArray(row) || (row.length !== BUCKET_FIELDS.length && row.length !== BUCKET_FIELDS.length + 1)) continue;
+            const pr = row.length > BUCKET_FIELDS.length ? row[11] : bp ? bp[ri] : undefined;
             const hour = Number.isInteger(row[0]) && row[0] >= 0 && row[0] < 24 ? row[0] : null;
             if (hour === null) continue;
-            bs.push({ day, hour, harness, provider: str(row[1]), model: str(row[2]), project: str(row[3]), in: fin(row[4]), out: fin(row[5]), cacheRead: fin(row[6]), cacheWrite: fin(row[7]), api: fin(row[8]), billed: fin(row[9]), calls: fin(row[10]) });
+            bs.push({ day, hour, harness, provider: str(row[1]), model: str(row[2]), project: str(row[3]), in: fin(row[4]), out: fin(row[5]), cacheRead: fin(row[6]), cacheWrite: fin(row[7]), api: fin(row[8]), billed: fin(row[9]), calls: fin(row[10]), ...(pr !== undefined ? { priced: Math.min(fin(pr), fin(row[10])) } : {}) });
           }
           next.set(`${day}|${harness}`, { day, harness, calls: fin(c.calls), tokens: fin(c.tokens), roots: fin(c.roots), agents: fin(c.agents), buckets: bs, models: [], projects: [] });
         }
       }
       loadModelCells(data && data.models, next);
       loadProjectCells(data && data.projects, next);
+      // Day labels written under another UTC offset (travel, a DST change between runs, TZ changed) name other
+      // instants than live days: each hour bucket is moved to the local day/hour of its instant now, so the
+      // per-(day, harness) choice compares the same hours (dropping or double counting nothing).
+      const archiveTz = data && Number.isFinite(data.tz) ? data.tz : null;
+      if (archiveTz !== null && archiveTz !== tz) shiftArchive(next, archiveTz);
       const recs = data && data.records && typeof data.records === 'object' ? data.records : {};
       archiveRecords = {};
       for (const k of RECORD_KEYS) if (recs[k] && typeof recs[k] === 'object' && !Array.isArray(recs[k])) archiveRecords[k] = recs[k];
@@ -840,8 +922,42 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     version++;
   }
 
+  /** Re-label archive cells written at offset `from` into this process' offset, in place (see loadArchive). */
+  function shiftArchive(map, from) {
+    const out = new Map();
+    const get = (day, harness) => {
+      const k = `${day}|${harness}`;
+      let c = out.get(k);
+      if (!c) out.set(k, (c = { day, harness, calls: 0, tokens: 0, roots: 0, agents: 0, buckets: [], models: [], projects: [] }));
+      return c;
+    };
+    // Buckets move by whole local hours: the offset change rounded to the nearest hour, a tie (a half-hour zone on one
+    // side) toward no move. The rounding is symmetric, so going back and forth between two offsets never drifts, and a
+    // bucket is at most 30 minutes from its true instant.
+    const d = (tz - from) / 60;
+    const shift = Math.sign(d) * Math.ceil(Math.abs(d) - 0.5) * HOUR - tz * MIN;
+    for (const e of map.values()) {
+      const mid = get(dayOf(e.day * DAY + 12 * HOUR + shift), e.harness); // day-level facts follow the day's midday
+      mid.roots += e.roots;
+      mid.agents += e.agents;
+      for (const m of e.models) mid.models.push({ ...m, day: mid.day });
+      for (const p of e.projects) mid.projects.push({ ...p, day: mid.day });
+      if (!e.buckets.length) { mid.calls += e.calls; mid.tokens += e.tokens; continue; }
+      for (const b of e.buckets) {
+        const at = e.day * DAY + b.hour * HOUR + shift;
+        const c = get(dayOf(at), e.harness);
+        c.buckets.push({ ...b, day: c.day, hour: hourOf(at) });
+        c.calls += b.calls;
+        c.tokens += b.in + b.out + b.cacheRead + b.cacheWrite;
+      }
+    }
+    map.clear();
+    for (const [k, v] of out) map.set(k, v);
+  }
+
   /** The merged (effective) cells and best-ever records, in loadArchive()'s format. Newest maxDays days only. */
   function exportArchive(at = now(), maxDays = 1100) {
+    settleProjects();
     const eff = effective();
     const today = dayOf(at);
     const days = {};
@@ -857,7 +973,14 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     }
     for (const b of eff.buckets) {
       if (b.day > today || b.day <= today - maxDays) continue;
-      cellOf(b.day, b.harness).buckets.push([b.hour, b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, r9(b.api), r9(b.billed), b.calls]);
+      const cell = cellOf(b.day, b.harness);
+      cell.buckets.push([b.hour, b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, r9(b.api), r9(b.billed), b.calls]);
+      (cell.bpAll ??= []).push(b.priced ?? b.calls);
+      if ((b.priced ?? b.calls) !== b.calls) cell.bpNeeded = true;
+    }
+    for (const hs of Object.values(days)) for (const cell of Object.values(hs)) {
+      if (cell.bpNeeded) cell.bp = cell.bpAll;
+      delete cell.bpAll; delete cell.bpNeeded;
     }
     const models = {};
     const perDay = new Map();
@@ -881,7 +1004,7 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     const records = {};
     for (const k of RECORD_KEYS) if (r.records[k]) records[k] = r.records[k];
     records.streakBest = r.streak.best;
-    return { days, records, models, projects: projectsOut };
+    return { days, records, models, projects: projectsOut, tz };
   }
 
   /** Hour-of-day activity for the last `days` local days (see ACTIVITY in the header). */

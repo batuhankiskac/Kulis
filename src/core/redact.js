@@ -20,6 +20,8 @@
 // Every pattern must stay linear on adversarial input (redaction runs on the server's event loop): no
 // unanchored `[..]*` prefix in front of a fixed word, which would rescan the same run from every start.
 const SECRET_PATTERNS = [
+  // Slack incoming-webhook URLs: the path IS the credential, and its '/'-split segments are too short for scrubBase64.
+  /(https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/)[A-Za-z0-9/_-]+/g,
   // PEM private key blocks (whole body), then a dangling BEGIN header whose END was clipped away.
   /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
   // password in URL credentials: scheme://user:PASSWORD@host (lookbehind, not \b: "a.a.a..." has a \b everywhere).
@@ -35,7 +37,8 @@ const SECRET_PATTERNS = [
   /\bhf_[A-Za-z]{30,}/g,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g,
-  /\b[0-9a-fA-F]{32,}\b/g,
+  // Alphanumeric bounds, not \b: '_' is a word character, so tok_<64 hex> / dop_v1_<hex> had no \b before the hex.
+  /(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])/g,
 ];
 const BASE64_RUN = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
 
@@ -49,7 +52,8 @@ function scrubBase64(s) {
 }
 
 /*
- * HTTP auth schemes: "Bearer <tok>" / "Basic <b64>". The label is kept ("Authorization: Bearer [redacted]").
+ * HTTP auth schemes: "Bearer <tok>" / "Basic <b64>". Other schemes (Token/ApiKey/Api-Key/Key/Bot) only right after "Authorization:" (HEADER_AUTH):
+ *    as general words they would swallow a following "Bearer <tok>" and match `grep -H token <path>`. The label is kept ("Authorization: Bearer [redacted]").
  *  - In a header context (right after an auth header name, "Authorization: ", or a curl-style `-H "`), any
  *    credential is scrubbed, whatever its case or shape.
  *  - Elsewhere the scheme word must be capitalised (Bearer/Basic) and the credential clearly token-shaped:
@@ -58,10 +62,16 @@ function scrubBase64(s) {
  *  Trade-off: a short unpadded credential outside a header context ("Bearer abc123") is not caught.
  */
 const AUTH_SCHEME = /\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/-]{1,4096}=*)(?![A-Za-z0-9._~+/=-])/gi;
-const HEADER_BEFORE = /(?:authorization["']?[ \t]*[:=]|(?:^|[\s"'])(?:-H|--header))[ \t]*["']?$/i;
+const HEADER_BEFORE = /(?:authorization\\?["']?[ \t]*[:=]|(?:^|[\s"'])(?:-H|--header))[ \t]*\\?["']?$/i;
 const tokenShaped = (v) => (v.length >= 16 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) && /[A-Za-z0-9]{12}/.test(v)) || /^[A-Za-z0-9+/]{8,}={1,2}$/.test(v);
 
+// Name forms: Authorization: / "Authorization": / \"Authorization\": / 'Authorization' => / "authorization":[ ...
+// The credential is the header value up to a newline, quote, backslash (escaped JSON), ',' or ';', plus a quoted
+// part right after '=' (Rails `Token token="x"`). One optional '[' only: two adjacent space runs went quadratic.
+const HEADER_AUTH = /(authorization\\?["']?[ \t]*(?:=>|[:=])[ \t]*(?:\[[ \t]*)?\\?["']?)(Token|ApiKey|Api-Key|Key|Bot)([ \t]+)[^\r\n\\"',;]+(?:(?<==)"[^"\r\n]*"[^\r\n\\"',;]*)*/gi;
+
 function scrubAuthSchemes(s) {
+  s = s.replace(HEADER_AUTH, (m, pre, label, ws) => `${pre}${label}${ws}[redacted]`);
   return s.replace(AUTH_SCHEME, (m, label, ws, cred, off) => {
     const header = HEADER_BEFORE.test(s.slice(Math.max(0, off - 40), off));
     if (!header && (!/^B(?:earer|asic)$/.test(label) || !tokenShaped(cred))) return m;
@@ -98,7 +108,7 @@ function scrubAuthSchemes(s) {
  *  not caught; long random ones still fall to the base64 heuristic. A tight value that happens to be a call
  *  (`pw=a(b`) is kept.
  */
-const ASSIGN = /(?<![\w.$-])([A-Za-z0-9_.-]{1,128})(["']?)([ \t]*)(=|:)(?![=>:])([ \t]*)/g;
+const ASSIGN = /(?<![\w.$-])([A-Za-z0-9_.-]{1,128})(\\?["']?)([ \t]*)(=|:)(?![=>:])([ \t]*)/g; // \" : escaped JSON
 const SECRET_WORDS = new Set(['password', 'passwd', 'pass', 'pwd', 'passphrase', 'secret', 'token', 'credential', 'credentials', 'apikey', 'secretkey', 'accesskey', 'privatekey', 'authkey']);
 // A concatenated word ending in one of these is a secret word too (no 'pass'/'pwd': bypass, compass).
 const SECRET_SUFFIXES = ['password', 'passwd', 'passphrase', 'secret', 'token', 'apikey', 'secretkey', 'accesskey', 'privatekey', 'authkey'];
@@ -198,6 +208,30 @@ function scrubAssignments(s) {
     const vStart = m.index + whole.length;
     if (!isSecretName(name) || s.startsWith('[redacted]', vStart)) continue;
     const q = s[vStart];
+    if (q === '\\' && (s[vStart + 1] === '"' || s[vStart + 1] === "'")) {
+      // Escaped-JSON literal (curl -d "{\"password\":\"x\"}"): scrub up to the matching \" or the end of the line.
+      const eq = s[vStart + 1];
+      let i = vStart + 2;
+      const lim = Math.min(s.length, vStart + 2 + QUOTED_MAX);
+      // Two escape levels: \\ and \" are the outer ones; a decoded backslash then escapes the next decoded char
+      // (`\\\"` is a quote inside the value, not its end).
+      let esc = false;
+      while (i < lim && s[i] !== '\n') {
+        const outer = s[i] === '\\' && (s[i + 1] === '\\' || s[i + 1] === eq);
+        const c = outer ? s[i + 1] : s[i];
+        if (esc) esc = false;
+        else if (c === '\\') esc = true;
+        else if (c === eq && outer) break;
+        i += outer ? 2 : 1;
+      }
+      const inner = s.slice(vStart + 2, i);
+      if (!(inner.trim() === '' || inner.startsWith('[redacted]') || isReference(inner))) {
+        out += s.slice(last, vStart + 2) + '[redacted]';
+        last = i;
+      }
+      ASSIGN.lastIndex = Math.max(ASSIGN.lastIndex, i);
+      continue;
+    }
     if (q === '"' || q === "'") {
       // Quoted literal: scrub everything up to the closing quote (same line, bounded, backslash escapes
       // skipped) or the end of the line.
@@ -249,8 +283,12 @@ function scrubAssignments(s) {
 const USER_FLAG = /(?<![\w-])(?:-u|--user|--auth)(?:[ \t]+|=)(["']?)([^\s:"'$`]{1,128}):(?!\/\/)/g;
 const USER_FLAG_SKIP = /(?:^|[\s;|&(])(?:docker|podman|nerdctl|kubectl|sudo|runuser|su)(?=\s)/;
 const MYSQL_CMD = /(?<![\w.-])(?:mysql|mariadb)[\w-]{0,32}(?![\w.-])/g;
-const GLUED_P = /(^|[ \t])-p(?!\[redacted\])("[^"\n]{1,256}"|'[^'\n]{1,256}'|[^\s"'`|;&]{1,256})/g;
-const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)("[^"\n]{1,256}"|'[^'\n]{1,256}'|[^\s"'`|;&]{1,256})/g;
+// A quoted value may be unclosed at the end of the text (a clipped head): it is still the password.
+const GLUED_P = /(^|[ \t])-p(?!\[redacted\])((?:"(?:[^"\n]{1,256}(?:"|$)|")|'(?:[^'\n]{1,256}(?:'|$)|')|\\[^\n]|[^\s"'`|;&\\]{1,256}){1,16})/g;
+const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)((?:"(?:[^"\n]{1,256}(?:"|$)|")|'(?:[^'\n]{1,256}(?:'|$)|')|\\[^\n]|[^\s"'`|;&\\]{1,256}){1,16})/g;
+// A -p value that is exactly one variable reference ($PW, "${PW}"): not a secret. "$U"literal is, and so is
+// '$PW' (single quotes stop expansion: a literal password that starts with '$').
+const VAR_ONLY = /^("?)\$(?:\w+|\{\w+\})\1$/;
 const LONG_FLAG = /(?<![\w-])--([A-Za-z][\w-]{0,63})([ \t]+)/g;
 const FLAG_SKIP_WORDS = new Set(['no', 'stdin', 'stdout', 'interactive', 'skip', 'disable', 'without', 'show', 'hide', 'change', 'update',
   'command', 'cmd', 'helper', 'store', 'cache', 'manager', 'min', 'prompt']);
@@ -311,18 +349,28 @@ function scrubFlags(s) {
     spans.push([vStart, vEnd]);
     USER_FLAG.lastIndex = Math.max(USER_FLAG.lastIndex, vEnd);
   }
+  // A quote glued to a short option (-e"...", -h'...', -p"..."): '-' + letter right after whitespace.
+  const shortOpt = (str, i) => i >= 2 && str[i - 2] === '-' && /[A-Za-z]/.test(str[i - 1]) && (i === 2 || /\s/.test(str[i - 3]));
   MYSQL_CMD.lastIndex = 0;
   for (let m; (m = MYSQL_CMD.exec(s)) !== null;) {
     const start = m.index + m[0].length;
     let end = start;
-    while (end < s.length && end - start < 4096 && !/[|;&\n]/.test(s[end])) end++;
+    // The command ends at | ; & or a newline outside quotes: a quoted -p password may contain them.
+    for (let q = ''; end < s.length && end - start < 4096; end++) {
+      const c = s[end];
+      if (c === '\n') break;
+      // A quote opens only at a word start or right after -p/=: an apostrophe inside prose ("isn't") is not one.
+      if (c === '\\' && q !== "'") { end++; continue; } // an escaped char (\" \; \') is literal
+      if (q) { if (c === q) q = ''; } else if ((c === '"' || c === "'") && (end === start || /[\s=($"'\\]/.test(s[end - 1]) || shortOpt(s, end))) q = c;
+      else if (c === '|' || c === ';' || c === '&') break;
+    }
     const seg = s.slice(start, end);
     GLUED_P.lastIndex = 0;
     for (let g; (g = GLUED_P.exec(seg)) !== null;) {
       const val = g[2];
-      if (val.startsWith('$')) continue;
+      if (VAR_ONLY.test(val)) continue; // the whole value is one $VAR reference, quoted or not
       const vStart = start + g.index + g[1].length + 2;
-      if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - 1]);
+      if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && /["']$/.test(val) ? 1 : 0)]);
       else spans.push([vStart, vStart + val.length]);
     }
     MYSQL_CMD.lastIndex = Math.max(MYSQL_CMD.lastIndex, end);
@@ -330,9 +378,9 @@ function scrubFlags(s) {
   SSHPASS.lastIndex = 0;
   for (let m; (m = SSHPASS.exec(s)) !== null;) {
     const val = m[2];
-    if (val.startsWith('[redacted]') || isReference(val)) continue;
+    if (val.startsWith('[redacted]') || VAR_ONLY.test(val)) continue;
     const vStart = m.index + m[1].length;
-    if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - 1]);
+    if (val[0] === '"' || val[0] === "'") spans.push([vStart + 1, vStart + val.length - (val.length > 1 && /["']$/.test(val) ? 1 : 0)]);
     else spans.push([vStart, vStart + val.length]);
   }
   LONG_FLAG.lastIndex = 0;
@@ -357,6 +405,62 @@ function scrubSecrets(s) {
   return scrubAssignments(scrubFlags(scrubAuthSchemes(out)));
 }
 
+/** Secret scrubbing alone (no home/user rewriting), for adapters that clip text before it reaches the redactor. */
+export function scrubSecretText(s) {
+  return typeof s === 'string' ? scrubBase64(scrubSecrets(s)) : s;
+}
+
+const TOKEN_CHAR = /[A-Za-z0-9+/_=-]/;
+const RUN_STOP = /[\s"'<>{}[\]()\\^`|/?#,]|[^\x00-\x7f]/;
+
+/**
+ * Cuts `t` to at most n chars with an ellipsis. A token-shaped run (ASCII token characters with a letter and a
+ * digit) that the cut splits is dropped whole: a secret's first half no longer matches any pattern, so showing it
+ * would leak most of the secret. CJK text, prose and plain paths keep their head.
+ * opts.more: text was already dropped after `t` (always end in an ellipsis); opts.split: that drop split the last
+ * token of `t`.
+ */
+/**
+ * Where to cut back to when `cut` ends inside a URL credential the scrubber has not seen whole: the index right
+ * after its '://', or -1. Mirrors the URL-credential rule in SECRET_PATTERNS (user `[^\s:/@]*`, password
+ * `[^\s/?#]+` before '@'): an unfinished one is 'scheme://user:' + password chars running to the end of `cut`.
+ * Passwords with '/', '?' or '#' are not caught whole either (shared trade-off). A ':' in a path or after an IPv6
+ * host does not match. Exception: a JSON value boundary (`","` or `\",\"`) in the tail is data, not a password.
+ */
+function unfinishedAuth(cut) {
+  const m = cut.match(/[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:[^\s/?#]*$/i); // the password may hold '@' (the scrubber's does)
+  if (!m || /\\?",\\?"/.test(m[0])) return -1;
+  return m.index + m[0].indexOf('://') + 3;
+}
+
+export function cutText(t, n, { more = false, split = false } = {}) {
+  if (typeof t !== 'string') return t;
+  if (!more && t.length <= n) return t;
+  let cut = t.length > n - 1 ? t.slice(0, Math.max(0, n - 1)) : t;
+  const continues = cut.length < t.length ? TOKEN_CHAR.test(t[cut.length]) : split;
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // do not leave half a surrogate pair
+  const m = continues ? cut.match(/[A-Za-z0-9+/_=-]+$/) : null;
+  if (split && !/\s/.test(t.slice(cut.length))) {
+    // The head split the last run of t and the visible cut is inside it: no rule saw its far end (a URL password
+    // needs its '@host'). Drop the trailing credential-shaped part, back to the last char a URL userinfo, token or
+    // quoted value cannot contain (whitespace, quotes, brackets, '/', '?', '#', non-ASCII). CJK text, JSON and
+    // paths keep their head.
+    let i = cut.length;
+    while (i > 0 && !RUN_STOP.test(cut[i - 1])) i--;
+    cut = cut.slice(0, i);
+    // A '/' inside an unfinished 'scheme://user:pa/ss' is still the password: back to the '://' then.
+    const at = unfinishedAuth(cut);
+    if (at >= 0) cut = cut.slice(0, at);
+    cut = cut.trimEnd();
+  } else if (m) {
+    // Judge the last path segment only, and keep slug-like runs of short words (fix-login-bug-2024, handler_v2).
+    const seg = m[0].slice(m[0].lastIndexOf('/') + 1);
+    const parts = seg.split(/[-_]/).length;
+    if (seg.length >= 8 && /[A-Za-z]/.test(seg) && /[0-9]/.test(seg) && seg.length / parts > 6) cut = cut.slice(0, cut.length - seg.length).trimEnd();
+  }
+  return cut + '…';
+}
+
 export function createRedactor({ home, username, showPaths = false, maxSnippet = 160 } = {}) {
   const homeNorm = typeof home === 'string' && home.length > 1 ? home.replace(/[\\/]+$/, '') : '';
   const user = typeof username === 'string' && username.length >= 3 ? username : '';
@@ -370,11 +474,7 @@ export function createRedactor({ home, username, showPaths = false, maxSnippet =
 
   function str(s, max = maxSnippet) {
     if (typeof s !== 'string') return s;
-    const out = clean(s);
-    if (out.length <= max) return out;
-    let cut = out.slice(0, max - 1);
-    if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
-    return `${cut}…`;
+    return cutText(clean(s), max);
   }
 
   /** Project/cwd label: basename only unless showPaths. */

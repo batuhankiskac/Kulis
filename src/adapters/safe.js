@@ -31,6 +31,7 @@
  *    pure parsers with one consistent, bounded, symlink-free directory walk.
  * Side effects: walkFiles() performs readdir/stat calls only.
  */
+import { scrubSecretText, cutText } from '../core/redact.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -75,7 +76,7 @@ export function isDeniedPath(p) {
 const EXACT_ID_ALLOWED = new Set(['claude-credentials', 'codex-auth']);
 /** Size caps for project-git reads: a `.git` pointer file / a HEAD file are tiny. */
 const GIT_FILE_MAX = 4096;
-const WORKTREE_NAME = /^[A-Za-z0-9._-]{1,128}$/;
+const WORKTREE_NAME = /^[A-Za-z0-9._+@,=-]{1,128}$/; // git keeps + @ , = in worktree names
 
 /** True for <dir>/.git, <dir>/.git/HEAD and <dir>/.git/worktrees/<name>/HEAD (absolute, lexical). */
 function isProjectGitPath(p) {
@@ -91,18 +92,21 @@ function isProjectGitPath(p) {
 
 /** project-git: shape check on the lexical path, the real target and a size cap; symlinked leaf refused. */
 function isAllowedProjectGit(abs) {
-  if (isDeniedPath(abs) || !isProjectGitPath(abs)) return false;
+  // Only the leaf shape matters here: a repo kept in a folder named 'oauth' or 'credentials' must still get its
+  // identity. The read is a tiny .git pointer or HEAD ref (size-capped, symlinked leaf refused), never a secret.
+  if (!isProjectGitPath(abs) || abs.includes('\0')) return false;
   let lst;
   try {
     lst = fs.lstatSync(abs);
   } catch {
     return true; // nonexistent: nothing to read
   }
-  if (lst.isSymbolicLink()) return false;
+  // Only a regular file or a directory: a FIFO, socket or device would block the synchronous read forever.
+  if (lst.isSymbolicLink() || !(lst.isFile() || lst.isDirectory())) return false;
   if (lst.isFile() && lst.size > GIT_FILE_MAX) return false;
   try {
     const real = fs.realpathSync(abs); // parents may legitimately be links (/tmp, /var); the shape must survive
-    return !isDeniedPath(real) && isProjectGitPath(real);
+    return isProjectGitPath(real);
   } catch {
     return false;
   }
@@ -579,14 +583,74 @@ export function isBusyError(e) {
   return /database (table )?is (locked|busy)|SQLITE_(BUSY|LOCKED)/i.test(String(e.message || e.code || ''));
 }
 
-/** Collapse whitespace and truncate to at most n chars (with an ellipsis). */
+const isWs = (s, i) => {
+  const c = s.charCodeAt(i);
+  return c <= 32 ? c === 32 || (c >= 9 && c <= 13) : c > 127 && /\s/.test(s[i]);
+};
+
+/** Raw index where the whitespace-collapsed text reaches `target` chars (one linear pass, no copies). */
+function headEnd(s, target) {
+  let len = 0;
+  let inWs = true;
+  for (let i = 0; i < s.length; i++) {
+    if (isWs(s, i)) { if (!inWs) { len++; inWs = true; } } else { len++; inWs = false; }
+    if (len >= target) return i + 1;
+  }
+  return s.length;
+}
+
+/**
+ * Whitespace runs of RUN_MAX+ chars shrink to their last RUN_KEEP chars, in one linear pass
+ * (a /\s{n,}/ regex rescans every start of a slightly shorter run). RUN_KEEP stays above every look-back of the
+ * secret rules (256 chars), so their line and distance logic sees the same text.
+ */
+const RUN_MAX = 1024;
+const RUN_KEEP = 512;
+function shrinkRuns(s) {
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < s.length;) {
+    if (!isWs(s, i)) { i++; continue; }
+    let j = i;
+    while (j < s.length && isWs(s, j)) j++;
+    if (j - i >= RUN_MAX) {
+      // Keep the run's own last chars (the line break nearest the next text stays where the line rules look for it),
+      // plus one line break if the dropped part had one (it ends the previous line, for the line-end rules).
+      const nl = s.slice(i, j - RUN_KEEP).includes('\n');
+      out += s.slice(last, i) + (nl ? '\n' : '') + s.slice(j - RUN_KEEP, j);
+      last = j;
+    }
+    i = j;
+  }
+  return last === 0 ? s : out + s.slice(last);
+}
+
+const TOKEN_REACH = 4096; // how far the head may grow to end at whitespace instead of inside a token
+
+/**
+ * Collapse whitespace and truncate to at most n chars (with an ellipsis). Secrets are scrubbed first, while the
+ * text still has its line structure and whole tokens: the output redactor only sees the clipped text, where a
+ * cut-off key or a collapsed YAML line no longer matches.
+ */
 export function clip(s, n = 160) {
   if (s === null || s === undefined) return '';
-  const t = (typeof s === 'string' ? s : String(s)).replace(/\s+/g, ' ').trim();
-  if (t.length <= n) return t;
-  let cut = t.slice(0, Math.max(0, n - 1));
-  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // do not leave half a surrogate pair
-  return cut + '…';
+  const raw = typeof s === 'string' ? s : String(s);
+  // Only the head can be shown: scrub a head a few times the shown length, measured in collapsed chars and ended at
+  // whitespace (so the head itself splits no token), with its line structure intact for the secret rules.
+  let end = headEnd(raw, n * 4 + 512);
+  let split = false;
+  if (end < raw.length) {
+    let j = end;
+    while (j < raw.length && j < end + TOKEN_REACH && !isWs(raw, j)) j++;
+    split = j < raw.length && !isWs(raw, j);
+    end = j;
+  }
+  let k = end;
+  while (k < raw.length && isWs(raw, k)) k++;
+  const more = k < raw.length; // only trailing whitespace dropped is not "more"
+  const head = shrinkRuns(raw.slice(0, end));
+  const t = scrubSecretText(head).replace(/\s+/g, ' ').trim();
+  return cutText(t, n, { more, split });
 }
 
 /**
@@ -651,14 +715,20 @@ export const MAX_FUTURE_MS = 31 * 24 * 3600e3;
  * future (beyond `maxAheadMs` from now). The default leaves room for clock skew and for legitimately
  * future values such as Codex's weekly limit `resets_at`; callers fall back (`toMs(x) ?? st.lastTs ?? stamp`).
  */
+const SQL_NAIVE = /^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d(\.\d+)?)?$/;
+
 export function toMs(v, maxAheadMs = MAX_FUTURE_MS) {
   let t = null;
+  // A digit-only string is an epoch like a number; Date.parse would read "5" or "12" as a 2001 date (R45-01).
+  if (typeof v === 'string' && /^\d+(\.\d+)?$/.test(v)) v = Number(v);
   if (typeof v === 'number' && Number.isFinite(v)) t = v < 1e11 ? Math.round(v * 1000) : v;
   else if (typeof v === 'string' && v) {
-    const p = Date.parse(v);
+    // SQLite's datetime('now') text ("2026-01-01 10:00:00[.sss]", no zone) is UTC; Date.parse reads it as local.
+    const p = Date.parse(SQL_NAIVE.test(v) ? v.replace(' ', 'T') + 'Z' : v);
     t = Number.isNaN(p) ? null : p;
   }
-  if (t === null) return null;
+  // 0 / negative is an unset field (or corrupt), never real activity in 1970: callers fall back instead.
+  if (t === null || t <= 0) return null;
   return t > Date.now() + maxAheadMs ? null : t;
 }
 
@@ -736,7 +806,7 @@ const AGENT_CLIS = {
 // are not agent runs. The argument tail is a lookahead so it never swallows the next command of the same line.
 // It runs on text where heredoc bodies are removed and quoted strings are blanked (see maskShell), so prose
 // that merely starts with an agent name ("claude fixed ...", "omp is great") is never in command position.
-const SPAWN_RE = /(?:^|[;&|(`\n])[ \t]*(?:(?:do|then|else|nohup|time|exec|caffeinate(?:[ \t]+-\w+)*|sudo|xargs|timeout[ \t]+\S+|env|\w+=\S+)[ \t]+)*(?:[\w.~-]*\/)*([a-z]+)(?=[ \t])(?=([^;&|\n]{0,300}))/g;
+const SPAWN_RE = /(?:^|[;&|(`\n])[ \t]*(?:(?:do|then|else|nohup|time|exec|caffeinate(?:[ \t]+-\w+)*|sudo|xargs|timeout[ \t]+\S+|env|\w+=(?:\$\(\([^\n]{0,200}?\)\)|\$\([^()\n]{0,200}\)|[^\s;&|$]|\$(?!\())+)[ \t]+)*(?:[\w.~-]*\/)*([a-z]+)(?=[ \t])(?=([^;&|\n]{0,300}))/g;
 // A run-style invocation: print/prompt flag, an exec/run subcommand, or a prompt as the first argument.
 // Everything else (`omp --version`, `claude mcp list`, `codex login`, a bare `gemini --help`) starts nothing.
 const RUN_STYLE = /(?:^|\s)(?:-p|--print|--prompt|-x|--execute)(?=[\s=]|$)|^(?:\s+-[\w-]+(?:=\S+)?)*\s+(?:exec|run|e)(?=\s|$)|^\s+["']/;

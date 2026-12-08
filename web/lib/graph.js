@@ -263,6 +263,10 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   const rad0 = (i) => 2 + Math.min(7, Math.sqrt(layout.degree[i]) * 1.1);
 
   function size() {
+    // A hidden canvas (display:none) reports no client size: keep the last size rather than reading the
+    // dpr-scaled backing store back as CSS pixels, which would compound devicePixelRatio on every redraw.
+    if (sized && (!canvas.clientWidth || !canvas.clientHeight)) return;
+    sized = true;
     const cw = canvas.clientWidth || canvas.width || 300, ch = canvas.clientHeight || canvas.height || 200;
     const d = globalThis.devicePixelRatio || 1;
     if (cw !== w || ch !== h || d !== dpr || canvas.width !== Math.round(cw * d)) {
@@ -270,7 +274,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     }
   }
-  let w = 300, h = 200, dpr = 1;
+  let w = 300, h = 200, dpr = 1, sized = false;
   const toWorld = (sx, sy) => [(sx - view.tx) / view.k, (sy - view.ty) / view.k];
 
   const onScreen = () => (canvas.offsetParent === undefined || canvas.offsetParent !== null) && !globalThis.document?.hidden;
@@ -606,7 +610,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   function setFloat(v) { floatAmt = Number.isFinite(v) ? Math.min(3, Math.max(0, v)) : 1; invalidate(); }
 
   // ---- interaction
-  let moved = false, lastOpen = 0;
+  let moved = false, lastOpen = -Infinity, lastPointerUp = -Infinity; // not 0: a clock that starts near 0 would swallow the first tap
   const pos = (e) => {
     const r = canvas.getBoundingClientRect?.() ?? { left: 0, top: 0 };
     return [(e.clientX ?? 0) - r.left, (e.clientY ?? 0) - r.top];
@@ -642,6 +646,10 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     const was = drag; drag = null;
     if (!was) return;
     layout.unpin();
+    // A tap fires pointerup and then a compat mouseup: skip only that mouseup (R44-03), so a quick tap on
+    // another node still opens it (R45-04).
+    if (e?.type === 'pointerup') lastPointerUp = now();
+    else if (e?.type === 'mouseup' && now() - lastPointerUp < 400) return;
     if (!moved) { const [px, py] = pos(e); open(px, py); }
     else if (was.node >= 0) { lastOpen = now(); invalidate(); } // a drag is not a click
   };

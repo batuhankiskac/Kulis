@@ -49,7 +49,10 @@ function toolSummary(text) {
 export function parseTask(id, ref, records, ctx = {}) {
   const events = [];
   const st = fileStateOf(ctx);
-  const stamp = ctx.stat?.mtimeMs ?? ctx.now ?? Date.now();
+  // A ts-less record keeps the time this file was first seen: the mtime moves on every rewrite, the key does not, so
+  // re-dating it would move the same spend to a later day (R92-02, as amp's R68-02).
+  const mtime = ctx.stat?.mtimeMs ?? ctx.now ?? Date.now();
+  const stamp = (st.firstSeen ??= mtime);
   const sid = ref.sessionHint || 'unknown';
   const file = path.basename(ref.path || '');
   const base = (ts, extra) => ({ harness: id, sessionId: sid, ts, ...extra });
@@ -136,7 +139,7 @@ export function parseTask(id, ref, records, ctx = {}) {
   } catch {
     st.unknown++;
   }
-  if (st.recognized === 0 || ref.kind === 'mtime') events.push(mtimeEvent(id, sid, stamp));
+  if (st.recognized === 0 || ref.kind === 'mtime') events.push(mtimeEvent(id, sid, mtime));
   return events;
 }
 

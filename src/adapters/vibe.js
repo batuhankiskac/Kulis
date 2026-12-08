@@ -104,6 +104,7 @@ const adapter = {
     st.recognized = st.recognized || 0;
     const stamp = ctx.stat?.mtimeMs ?? ctx.now ?? Date.now();
     const hint = ref.sessionHint || (ref.path ? path.basename(ref.path).replace(/\.jsonl?$/, '') : 'unknown');
+    let realInBatch = false;
     try {
       for (const rec of Array.isArray(records) ? records : []) {
         const o = rec && rec.obj;
@@ -127,9 +128,12 @@ const adapter = {
           events.push({ ...b0, ts: t0, key: `${ID}:${hint}:meta`, type: 'session', ...(par && par !== hint ? { parentSessionId: par } : {}), ...(str(env_.working_directory) ? { cwd: env_.working_directory } : {}), ...(str(o.title) ? { title: clip(o.title, 120) } : {}) });
           if (model) events.push({ ...b0, key: `${ID}:${hint}:model`, type: 'model', model, provider: 'mistral' });
           const s = o.stats && typeof o.stats === 'object' ? o.stats : null;
-          if (s && (s.session_prompt_tokens || s.session_completion_tokens)) {
-            const cached = safeCount(s.session_cached_tokens);
-            events.push({ ...b0, key: `${ID}:${hint}:usage`, type: 'usage', ...(model ? { model } : {}), provider: 'mistral', tokens: { in: Math.max(0, safeCount(s.session_prompt_tokens) - cached), out: safeCount(s.session_completion_tokens), cacheRead: cached, cacheWrite: 0 } });
+          // Counts are cleaned before the guard (a string or negative count is no usage) and cached is part of the prompt.
+          const prompt = s ? safeCount(s.session_prompt_tokens) : 0;
+          const completion = s ? safeCount(s.session_completion_tokens) : 0;
+          if (prompt || completion) {
+            const cached = Math.min(prompt, safeCount(s.session_cached_tokens));
+            events.push({ ...b0, key: `${ID}:${hint}:usage`, type: 'usage', ...(model ? { model } : {}), provider: 'mistral', tokens: { in: prompt - cached, out: completion, cacheRead: cached, cacheWrite: 0 } });
           }
           continue;
         }
@@ -142,7 +146,11 @@ const adapter = {
           continue;
         }
         st.recognized++;
-        const ts = toMs(o.timestamp ?? o.created_at ?? o.time) ?? st.lastTs ?? stamp;
+        // No timestamp: within this batch, inherit a real timestamp seen earlier in it (R40-03); otherwise (and
+        // for lines appended in a later scan) the file's mtime, never earlier than the line before (R39-02, R41-01).
+        const own = toMs(o.timestamp ?? o.created_at ?? o.time);
+        if (own !== null && own !== undefined) realInBatch = true;
+        const ts = own ?? (realInBatch ? st.lastTs : Math.max(st.lastTs ?? 0, stamp));
         st.lastTs = ts;
         const base = { harness: ID, sessionId: hint, ts };
         const idk = str(o.message_id) || str(o.id) || `o${rec.offset ?? 0}`;

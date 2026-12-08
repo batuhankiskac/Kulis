@@ -88,5 +88,19 @@ test('Projects view: empty payload and failed fetch degrade to a note', async ()
   const v2 = createProjectsView(root2, { fetchJson: async () => { throw new Error('x'); } });
   assert.doesNotThrow(() => v2.show());
   await new Promise((r) => setTimeout(r, 5));
-  assert.match(root2.textContent, /Loading/);
+  assert.match(root2.textContent, /Could not load/); // R27-02: a failed load says so
+});
+
+test('R27-02 a failed fetch after a range switch does not leave "Loading…" up for good', async () => {
+  const root = new Node_('section');
+  let fail = false;
+  const v = createProjectsView(root, { fetchJson: async () => { if (fail) throw new Error('down'); return PAYLOAD; } });
+  v.show();
+  await new Promise((r) => setTimeout(r, 5));
+  fail = true;
+  const seg = root.children[0].children.find((c) => c.className === 'seg');
+  seg.children[2].listeners.click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.doesNotMatch(root.textContent, /Loading/);
+  assert.match(root.textContent, /Could not load/);
 });

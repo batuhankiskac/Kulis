@@ -39,6 +39,12 @@ const MAX_SIGS = 128;
 const BURN_GAP_MS = 5 * 60000; // usage events further apart than this start a new burn period
 const MAX_SNAPSHOTS = 2000;
 const MAX_ALERT_KEYS = 2000;
+// Far-future timestamps are capped at now + 6 h: enough that the 24 h replay ring still admits current frames and a
+// stuck state goes stale within hours, loose enough for a host clock running somewhat behind its agents.
+const MAX_SKEW_MS = 6 * 3600e3;
+// Activity older than this (a late-found transcript, a resumed file replayed after ready) is analysed and kept in
+// the replay ring but never raises a desktop alert: it describes something that is already over.
+const ALERT_MAX_AGE_MS = 15 * 60000;
 const STALE_MS = 30 * 60000; // a session silent this long (by the injected clock) is no longer reported as stuck
 const FILES_PER_SESSION = 100;
 const DROPPED_TRACK_MAX = 2000;
@@ -81,20 +87,25 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
   let maxTs = 0;
   let lastEvictTs = 0;
 
+  /** True when the alert went out. A notifier that withholds it (null: not ready yet during the initial scan)
+   * does not use the key up, so the same episode can alert once the dashboard is ready. */
   const safeAlert = (key, title, body) => {
-    if (alerted.has(key)) return;
+    if (alerted.has(key)) return false;
+    let r;
+    try {
+      r = alert(key, title, body);
+    } catch {
+      return false; // a failing notifier must never break ingestion
+    }
+    if (r === null) return false;
     alerted.add(key);
     if (alerted.size > MAX_ALERT_KEYS) alerted.delete(alerted.values().next().value);
-    try {
-      alert(key, title, body);
-    } catch {
-      /* a failing notifier must never break ingestion */
-    }
+    return true;
   };
 
   // ---------------------------------------------------------------- replay ring
   function evictOld() {
-    const floor = Math.floor((maxTs - DAY_MS) / BUCKET_MS);
+    const floor = Math.floor((Math.min(maxTs, now()) - DAY_MS) / BUCKET_MS);
     for (const [b, m] of ring) {
       if (b < floor) {
         frameCount -= m.size;
@@ -113,7 +124,7 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
 
   /** Inserts/merges one frame; returns the stored frame (or null when too old). Order-independent merge. */
   function addFrame(f) {
-    if (f.ts < maxTs - DAY_MS) return null;
+    if (f.ts < Math.min(maxTs, now()) - DAY_MS) return null; // a skewed-ahead maxTs must not shorten the ring
     const b = Math.floor(f.ts / BUCKET_MS);
     let m = ring.get(b);
     if (!m) ring.set(b, (m = new Map()));
@@ -153,6 +164,7 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
   // ---------------------------------------------------------------- per-session state
   function stateOf(sid) {
     let st = sess.get(sid);
+    if (st) { sess.delete(sid); sess.set(sid, st); } // recency order: the cap evicts the least recently active (R47-04)
     if (!st) {
       st = {
         harness: '', parent: null, minTs: Infinity, spawnFrame: null, spawnKind: 'spawn',
@@ -187,10 +199,13 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     if (ts - base >= STUCK.burnMs && st.calls >= STUCK.minCalls) st.burn = st.burn || { reason: 'burn', since: base };
   }
 
-  function raise(sid, st, info) {
-    const key = `stuck:${sid}:${info.since}`;
+  /** Returns false when the alert was withheld (old activity): the caller may raise it again later. */
+  function raise(sid, st, info, ts) {
+    if (now() - ts > ALERT_MAX_AGE_MS) return false;
+    // The reason is part of the key: a repeat and an error episode can start at the same ts.
+    const key = `stuck:${sid}:${info.reason}:${info.since}`;
     const why = info.reason === 'repeat' ? 'repeating the same tool call' : info.reason === 'error' ? 'hitting the same error' : 'burning tokens without edits or new tool calls';
-    safeAlert(key, 'Agent may be stuck', `${label(sid)} is ${why}.`);
+    return safeAlert(key, 'Agent may be stuck', `${label(sid)} is ${why}.`);
   }
 
   function current(st) {
@@ -212,16 +227,25 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
       const [a, b] = sid < e.sid ? [sid, e.sid] : [e.sid, sid];
       const pk = `${a}|${b}|${file}`;
       const cur = pairs.get(pk);
+      // One alert per pair, file and window, measured from the last alert (a fixed clock bucket would alert twice
+      // for a conflict that straddles a bucket boundary).
+      let alertAt;
+      // An old (replayed) conflict raises no alert and does not start the alert window either.
+      const fresh = now() - ts <= ALERT_MAX_AGE_MS;
       if (cur) {
         if (ts > cur.lastTs) cur.lastTs = ts;
+        if (fresh && ts - cur.alertAt >= CONFLICT_WINDOW_MS) alertAt = cur.alertAt = ts;
         pairs.delete(pk); // refresh recency for the MAX_PAIRS cap
         pairs.set(pk, cur);
       } else {
-        pairs.set(pk, { a, b, path: file, lastTs: Math.max(ts, e.ts) });
+        if (fresh) alertAt = ts;
+        pairs.set(pk, { a, b, path: file, lastTs: Math.max(ts, e.ts), alertAt: fresh ? ts : -Infinity });
         if (pairs.size > MAX_PAIRS) pairs.delete(pairs.keys().next().value);
       }
-      const bucket = Math.floor(ts / CONFLICT_WINDOW_MS);
-      safeAlert(`conflict:${a}|${b}|${pathTag(file)}:${bucket}`, 'Edit conflict', `${label(a)} and ${label(b)} both edited ${shorten(file)}`);
+      if (alertAt !== undefined && !safeAlert(`conflict:${a}|${b}|${pathTag(file)}:${alertAt}`, 'Edit conflict', `${label(a)} and ${label(b)} both edited ${shorten(file)}`)) {
+        const p = pairs.get(pk);
+        if (p && p.alertAt === alertAt) p.alertAt = -Infinity; // withheld: the window has not started
+      }
       addFrame({ ts, sid, harness, kind: 'conflict', cat: 'conflict', peer: e.sid, path: file });
     }
     // Keep every edit (not just the latest per session): an out-of-order older edit of the other session must still
@@ -273,7 +297,9 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
       if (!ev || typeof ev.sessionId !== 'string' || !ev.sessionId || ev.sessionId === '@omp-db') return;
       if (!fin(ev.ts)) return;
       const sid = ev.sessionId;
-      const ts = ev.ts;
+      // Same skew cap as the store: one far-future ts (adapters accept up to 31 days ahead) would otherwise pin
+      // maxTs, evict the replay ring and reject every later real frame, and keep its session "fresh" forever.
+      const ts = Math.min(ev.ts, now() + MAX_SKEW_MS);
       const type = ev.type;
       if (type === 'limits') return;
       const st = stateOf(sid);
@@ -378,10 +404,7 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
           st.eps++;
         } else if (ts > st.ep.until) st.ep.until = ts;
         const key = `${cur.reason}:${cur.since}`;
-        if (st.alertedKey !== key) {
-          st.alertedKey = key;
-          raise(sid, st, cur);
-        }
+        if (st.alertedKey !== key && raise(sid, st, cur, ts)) st.alertedKey = key;
       }
     } catch {
       /* observe must never throw into ingest */
@@ -435,7 +458,10 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     const out = [];
     let i = 0; // first frame with ts > t - step
     let j = 0; // first frame with ts > t
-    for (let t = lo; t <= hi; t += step) {
+    // Counted frames: at a huge |t| (e.g. ?to=-1e30) `t += step` is lost to float spacing and a t-driven loop never ends.
+    const frames = Math.min(MAX_SNAPSHOTS, Math.floor((hi - lo) / step));
+    for (let n = 0; n <= frames; n++) {
+      const t = lo + n * step;
       while (j < flat.length && flat[j].ts <= t) j++;
       while (i < flat.length && flat[i].ts <= t - step) i++;
       const agents = new Map();
@@ -464,7 +490,6 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
         edges,
         conflicts: confs.map(({ a, b, path }) => ({ a, b, path })),
       });
-      if (step <= 0) break;
     }
     return out;
   }

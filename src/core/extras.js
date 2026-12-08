@@ -18,8 +18,8 @@
  *  - Provider status is fetched only when the caller reports a spike (recentErrorCount >= 3), at most once per 5 min
  *    per provider (failures count as attempts, so the throttle also bounds retries); a fetched value stays served from cache
  *    (get()) until it is replaced or ages out. Text is clipped
- *    to 200 chars and passed through the injected redact. get() hides entries older than 1 h so a stale incident never
- *    lingers in the UI. The status cache is memory only.
+ *    to 200 chars and passed through the injected redact. get() hides entries older than 15 min (STATUS_CACHE_MS) so a stale incident never
+ *    lingers in the UI (R47-03: the comment said 1 h). The status cache is memory only.
  */
 
 export const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
@@ -43,9 +43,10 @@ const TEXT_MAX = 200;
 const normId = (s) => (typeof s === 'string' ? s.trim().toLowerCase().replace(/\./g, '-') : '');
 /** Kulis provider ids -> OpenRouter vendor prefixes (identity for everything else). */
 const VENDOR = { claude: 'anthropic', codex: 'openai', gemini: 'google' };
+/** USD per token -> a finite per-1M rate, or null: plain decimals only (no 0x10), and no overflow to Infinity at *1e6. */
 const rate = (v) => {
-  const x = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-  return Number.isFinite(x) && x >= 0 ? x : null;
+  const x = typeof v === 'string' ? (/^\s*\d+(?:\.\d+)?(?:e[-+]?\d+)?\s*$/i.test(v) ? Number(v) : NaN) : v;
+  return Number.isFinite(x) && x >= 0 && Number.isFinite(x * 1e6) ? x : null;
 };
 
 export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = null } = {}) {
@@ -53,6 +54,7 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
   let catalog = new Map();
   let fetchedAt = null;
   let nextAt = 0;
+  let nextSetAt = 0; // when nextAt was set: later than now means the clock stepped back
   let failures = 0;
   let inflight = null;
   let state = 'idle';
@@ -72,6 +74,7 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
         const i = rate(p.inPerM);
         const o = rate(p.outPerM);
         if (i === null || o === null || typeof id !== 'string' || id.length > 200) continue;
+        if (i === 0 && o === 0) continue; // an older cache may hold a 0/0 promo price: stays unpriced (R48-01, as R47-02)
         const e = { id, in: i, out: o };
         const cr = rate(p.cacheReadPerM);
         if (cr !== null) e.cacheRead = cr;
@@ -82,6 +85,7 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
       if (c.fetchedAt >= 0 && c.fetchedAt <= t) {
         fetchedAt = c.fetchedAt;
         nextAt = c.fetchedAt + DAY;
+        nextSetAt = c.fetchedAt;
       }
       state = 'ok';
       partial = catalog.size > 0;
@@ -103,12 +107,14 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
       const p = rate(pr.prompt);
       const c = rate(pr.completion);
       if (p === null || c === null) continue;
+      if (p === 0 && c === 0) continue; // a 0/0 price is a promo or free tier, not an API price: stays unpriced (R47-02)
       const e = { id: m.id, in: p * 1e6, out: c * 1e6 };
       const cr = rate(pr.input_cache_read);
       if (cr !== null) e.cacheRead = cr * 1e6;
       out.set(normId(m.id), e);
     }
-    return out;
+    // An empty or unusable catalog (schema change, bad response) is a failure: keep the old prices, back off.
+    return out.size ? out : null;
   }
 
   async function doRefresh() {
@@ -119,13 +125,15 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
       catalog = parsed;
       fetchedAt = now();
       nextAt = fetchedAt + DAY;
+      nextSetAt = fetchedAt;
       failures = 0;
       state = 'ok';
       partial = false;
       missed = false;
     } catch {
       failures++;
-      nextAt = now() + Math.min(15 * MIN * 2 ** (failures - 1), DAY);
+      nextSetAt = now();
+      nextAt = nextSetAt + Math.min(15 * MIN * 2 ** (failures - 1), DAY);
       state = 'backoff';
     }
   }
@@ -134,9 +142,10 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
     try {
       if (inflight) return await inflight;
       const t = now();
-      if (t < nextAt) {
+      // nextAt is at most a day ahead; further means the clock stepped back since it was set: due now.
+      if (t < nextAt && nextAt - t <= DAY && !(nextSetAt > t)) {
         // failures > 0 means nextAt is a failure backoff: it must not be bypassed.
-        if (!(partial && missed && failures === 0 && t - lastEarlyAt >= EARLY_REFRESH_MS)) return;
+        if (!(partial && missed && failures === 0 && (t - lastEarlyAt >= EARLY_REFRESH_MS || lastEarlyAt > t))) return;
         lastEarlyAt = t;
       }
       missed = false;
@@ -191,7 +200,9 @@ export function createOpenRouterPrices({ fetchJson, now = Date.now, cached = nul
     } catch {
       /* partial export is fine */
     }
-    return { fetchedAt, prices };
+    // A cache whose stamp was rejected on load still carries prices: export 0 ("refresh now") rather than null,
+    // which loadCached would refuse after the next restart.
+    return { fetchedAt: fetchedAt ?? 0, prices };
   }
 
   return { refresh, lookup, exportCache, status: () => ({ state, fetchedAt }) };
@@ -203,11 +214,13 @@ export function createProviderStatus({ fetchJson, now = Date.now, redact = (s) =
   const lastTry = new Map();
   const inflight = new Map();
 
+  // Cut on a code-point boundary: a bare slice can leave half an emoji (R47-01).
+  const cut = (s) => { const t = s.slice(0, TEXT_MAX); return /[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t; };
   const clip = (v) => {
     if (typeof v !== 'string') return '';
-    let t = v.replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX);
+    let t = cut(v.replace(/\s+/g, ' ').trim());
     try {
-      t = String(redact(t)).slice(0, TEXT_MAX);
+      t = cut(String(redact(t)));
     } catch {
       t = '';
     }
@@ -242,7 +255,8 @@ export function createProviderStatus({ fetchJson, now = Date.now, redact = (s) =
       if (inflight.has(provider)) return await inflight.get(provider);
       const hit = cache.get(provider);
       if (hit && t >= hit.fetchedAt && t - hit.fetchedAt < STATUS_CACHE_MS) return; // fresh cache: no fetch
-      if (t - (lastTry.get(provider) ?? -Infinity) < STATUS_MIN_INTERVAL_MS) return;
+      const lt = lastTry.get(provider) ?? -Infinity;
+      if (lt <= t && t - lt < STATUS_MIN_INTERVAL_MS) return; // lt > t: the clock stepped back, try again
       lastTry.set(provider, t);
       const p = doFetch(provider).finally(() => inflight.delete(provider));
       inflight.set(provider, p);
@@ -256,7 +270,7 @@ export function createProviderStatus({ fetchJson, now = Date.now, redact = (s) =
     const out = {};
     const t = now();
     for (const [p, v] of cache) {
-      if (t - v.fetchedAt > STATUS_CACHE_MS) continue;
+      if (t - v.fetchedAt > STATUS_CACHE_MS || v.fetchedAt > t + 60_000) continue; // future: clock stepped back
       out[p] = { ...v, incidents: v.incidents.map((i) => ({ ...i })) };
     }
     return out;

@@ -218,3 +218,159 @@ test('drawer cards render through textContent only, link into Brain and close th
     if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document;
   }
 });
+
+test('R27-01 files not listed (only a count) are not reported as "no file edits"', async () => {
+  const mk = (tag) => ({ tag, children: [], style: {}, dataset: {}, textContent: '', className: '', listeners: {},
+    append(...x) { this.children.push(...x); }, addEventListener(k, f) { this.listeners[k] = f; }, setAttribute() {} });
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.document = { createElement: mk, createElementNS: (_, t) => mk(t), createTextNode: (t) => ({ textContent: t }) };
+  try {
+    const { summaryCard } = await import('../web/views/drawer-cards.js');
+    const text = (n) => [n.textContent, ...(n.children ?? []).map(text)].join(' ');
+    const sum = summaryCard(tree.r, { files: [], filesMore: 2, stuckLast: null }, get, NOW);
+    assert.doesNotMatch(text(sum), /No file edits/);
+    assert.match(text(sum), /2 files edited/);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document;
+  }
+});
+
+test('R49-02/R51-01: a private note edited through a symlinked vault spelling is never named (no I/O, no cap)', { timeout: 30000 }, async () => {
+  const { symlinkSync } = await import('node:fs');
+  const base = mkdtempSync(join(tmpdir(), 'kulis-card-sym-'));
+  const vreal = join(base, 'cloud', 'Vault');
+  mkdirSync(vreal, { recursive: true });
+  writeFileSync(join(vreal, 'diary-secret.md'), '---\nprivate: true\n---\nx\n');
+  writeFileSync(join(vreal, 'plan.md'), '# Plan\n');
+  symlinkSync(vreal, join(base, 'Beyin'));
+  const root = realpathSync(vreal);
+  const link = join(base, 'Beyin');
+  const sid = 'dddddddd-1111-4222-8333-444444444444';
+  const t0 = Date.now() - 120000;
+  const lines = [
+    claudeUser({ sid, ts: t0, cwd: '/srv/proj' }),
+    claudeToolUse({ sid, toolId: 't1', id: 'm1', ts: t0 + 1000, cwd: '/srv/proj', name: 'Write', input: { file_path: join(link, 'diary-secret.md'), content: 'x' } }),
+    claudeToolUse({ sid, toolId: 't2', id: 'm2', ts: t0 + 2000, cwd: '/srv/proj', name: 'Write', input: { file_path: join(link, 'plan.md'), content: 'x' } }),
+    claudeToolUse({ sid, toolId: 't3', id: 'm3', ts: t0 + 3000, cwd: '/srv/proj', input: { file_path: '/srv/proj/a.js', old_string: 'a', new_string: 'b' } }),
+  ];
+  const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-srv-proj/${sid}.jsonl`]: lines } } });
+  writeFileSync(join(base, 'vault.json'), JSON.stringify({ path: link, hidePrivate: true }));
+  const app = await startApp({ home, port: 0, notify: false, vaultConfigPath: join(base, 'vault.json') });
+  try {
+    let d = null;
+    for (let i = 0; i < 40; i++) {
+      const r = await getJson(app.port, `/api/session?id=${sid}`);
+      if (r.status === 200) { d = JSON.parse(r.body); if ((d.files?.length ?? 0) + (d.filesMore ?? 0) >= 3) break; }
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    assert.ok(d, 'session detail served');
+    assert.ok(!JSON.stringify(d.files).includes('diary-secret'), 'private note not named: ' + JSON.stringify(d.files));
+    assert.ok(JSON.stringify(d.files).includes('plan.md'), 'a public note is still listed as a file');
+  } finally {
+    await app.close();
+    await cleanup();
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('R52-01/02: the drawer fails closed on a truncated vault walk and never waits on a hung vault build', { timeout: 30000 }, async () => {
+  const fsm = await import('node:fs');
+  const { realFsSubset } = await import('../src/core/vault.js');
+  for (const mode of ['truncated', 'hung']) {
+    const base = mkdtempSync(join(tmpdir(), 'kulis-card-' + mode + '-'));
+    const vreal = join(base, 'Vault');
+    mkdirSync(join(vreal, 'a', 'b'), { recursive: true });
+    writeFileSync(join(vreal, 'a', 'b', 'Deep-Secret.md'), '---\nprivate: true\n---\nx\n');
+    fsm.symlinkSync(vreal, join(base, 'Link'));
+    const sid = mode === 'hung' ? 'eeeeeeee-1111-4222-8333-444444444444' : 'ffffffff-1111-4222-8333-444444444444';
+    const t0 = Date.now() - 120000;
+    const lines = [
+      claudeUser({ sid, ts: t0, cwd: '/srv/proj' }),
+      claudeToolUse({ sid, toolId: 't1', id: 'm1', ts: t0 + 1000, cwd: '/srv/proj', name: 'Write', input: { file_path: join(base, 'Link', 'a', 'b', 'Deep-Secret.md'), content: 'x' } }),
+      claudeToolUse({ sid, toolId: 't2', id: 'm2', ts: t0 + 2000, cwd: '/srv/proj', input: { file_path: '/srv/proj/a.js', old_string: 'a', new_string: 'b' } }),
+    ];
+    const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-srv-proj/${sid}.jsonl`]: lines } } });
+    writeFileSync(join(base, 'vault.json'), JSON.stringify({ path: vreal, hidePrivate: true }));
+    const real = realFsSubset;
+    const vaultOptions = mode === 'truncated' ? { maxDepth: 1 } : { fs: { ...real, readdir: () => new Promise(() => {}) } };
+    const app = await startApp({ home, port: 0, notify: false, vaultConfigPath: join(base, 'vault.json'), vaultOptions });
+    try {
+      let d = null;
+      for (let i = 0; i < 40; i++) {
+        const t = Date.now();
+        const r = await getJson(app.port, `/api/session?id=${sid}`);
+        assert.ok(Date.now() - t < 5000, mode + ': answered without waiting for the vault build');
+        if (r.status === 200) { d = JSON.parse(r.body); if ((d.files?.length ?? 0) + (d.filesMore ?? 0) >= 2) break; }
+        await new Promise((res) => setTimeout(res, 250));
+      }
+      assert.ok(d, 'session detail served');
+      assert.ok(!JSON.stringify(d.files).toLowerCase().includes('secret'), mode + ': private note not named: ' + JSON.stringify(d.files));
+      assert.ok(JSON.stringify(d.files).includes('a.js'), mode + ': other files still listed');
+    } finally {
+      await app.close();
+      await cleanup();
+      rmSync(base, { recursive: true, force: true });
+    }
+  }
+});
+
+test('R53-02: with hidePrivate off a truncated vault walk does not hide Markdown files', { timeout: 30000 }, async () => {
+  const base = mkdtempSync(join(tmpdir(), 'kulis-card-open-'));
+  const vreal = join(base, 'Vault');
+  mkdirSync(join(vreal, 'a', 'b'), { recursive: true });
+  writeFileSync(join(vreal, 'a', 'b', 'n.md'), '# n\n');
+  const sid = 'abababab-1111-4222-8333-444444444444';
+  const t0 = Date.now() - 120000;
+  const lines = [
+    claudeUser({ sid, ts: t0, cwd: '/srv/proj' }),
+    claudeToolUse({ sid, toolId: 't1', id: 'm1', ts: t0 + 1000, cwd: '/srv/proj', name: 'Write', input: { file_path: '/srv/proj/README.md', content: 'x' } }),
+    claudeToolUse({ sid, toolId: 't2', id: 'm2', ts: t0 + 2000, cwd: '/srv/proj', input: { file_path: '/srv/proj/a.js', old_string: 'a', new_string: 'b' } }),
+  ];
+  const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-srv-proj/${sid}.jsonl`]: lines } } });
+  writeFileSync(join(base, 'vault.json'), JSON.stringify({ path: vreal, hidePrivate: false }));
+  const app = await startApp({ home, port: 0, notify: false, vaultConfigPath: join(base, 'vault.json'), vaultOptions: { maxDepth: 1 } });
+  try {
+    let d = null;
+    for (let i = 0; i < 40; i++) {
+      const r = await getJson(app.port, `/api/session?id=${sid}`);
+      if (r.status === 200) { d = JSON.parse(r.body); if ((d.files?.length ?? 0) + (d.filesMore ?? 0) >= 2) break; }
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    assert.ok(JSON.stringify(d.files).includes('README.md'), JSON.stringify(d.files));
+  } finally {
+    await app.close();
+    await cleanup();
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('R54-02: with hidePrivate off a hung vault build neither drops the file list nor hides notes', { timeout: 30000 }, async () => {
+  const { realFsSubset } = await import('../src/core/vault.js');
+  const base = mkdtempSync(join(tmpdir(), 'kulis-card-openhung-'));
+  const vreal = join(base, 'Vault');
+  mkdirSync(vreal, { recursive: true });
+  const sid = 'cdcdcdcd-1111-4222-8333-444444444444';
+  const t0 = Date.now() - 120000;
+  const lines = [
+    claudeUser({ sid, ts: t0, cwd: '/srv/proj' }),
+    claudeToolUse({ sid, toolId: 't1', id: 'm1', ts: t0 + 1000, cwd: '/srv/proj', name: 'Write', input: { file_path: '/srv/proj/README.md', content: 'x' } }),
+    claudeToolUse({ sid, toolId: 't2', id: 'm2', ts: t0 + 2000, cwd: '/srv/proj', input: { file_path: '/srv/proj/a.js', old_string: 'a', new_string: 'b' } }),
+  ];
+  const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-srv-proj/${sid}.jsonl`]: lines } } });
+  writeFileSync(join(base, 'vault.json'), JSON.stringify({ path: vreal, hidePrivate: false }));
+  const app = await startApp({ home, port: 0, notify: false, vaultConfigPath: join(base, 'vault.json'), vaultOptions: { fs: { ...realFsSubset, readdir: () => new Promise(() => {}) } } });
+  try {
+    let d = null;
+    for (let i = 0; i < 40; i++) {
+      const r = await getJson(app.port, `/api/session?id=${sid}`);
+      if (r.status === 200) { d = JSON.parse(r.body); if ((d.files?.length ?? 0) >= 2) break; }
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    const names = JSON.stringify(d?.files);
+    assert.ok(names.includes('a.js') && names.includes('README.md'), names);
+  } finally {
+    await app.close();
+    await cleanup();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

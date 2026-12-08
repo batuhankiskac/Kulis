@@ -9,7 +9,9 @@ import { stuckText, needsUser, attentionSentence } from './attention.js';
 
 export const TREE_MAX = 200;
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
-const costOf = (s) => (fin(s?.cost?.apiEquivalentUsd) ? Math.max(0, s.cost.apiEquivalentUsd) : 0);
+/** A session's API-equivalent cost, or null when it is unpriced (unknown, never $0). */
+// basis first: the server sends apiEquivalentUsd 0 (a number) for an unpriced-only session.
+const costOf = (s) => (s?.cost?.basis === 'unpriced' ? null : fin(s?.cost?.apiEquivalentUsd) ? Math.max(0, s.cost.apiEquivalentUsd) : 0);
 
 /** Last path segment ('' for nothing). */
 export function shortName(p) {
@@ -27,7 +29,8 @@ export function sessionLabel(s, id = '') {
 /**
  * Subagent cost tree under `rootId`: rows in depth-first order [{id, depth, label, status, own, total, share}].
  * own = the node's API-equivalent cost, total = own + all descendants, share = total / root total (null when the
- * root total is 0). Children are sorted by subtree total, largest first. `hidden` counts nodes beyond TREE_MAX.
+ * root total is 0). Unpriced is unknown, never $0: own is null for an unpriced node, total is null when nothing in
+ * the subtree is priced, and partial is true when only part of it is (the total is then a lower bound). Children are sorted by subtree total, largest first. `hidden` counts nodes beyond TREE_MAX.
  * Returns null when the root has no known children.
  */
 export function costTree(rootId, getSession, max = TREE_MAX) {
@@ -57,24 +60,36 @@ export function costTree(rootId, getSession, max = TREE_MAX) {
     const stack = [[n, false]];
     while (stack.length) {
       const [x, done] = stack.pop();
-      if (done) { totals.set(x.id, costOf(x.s) + x.kids.reduce((a, k) => a + totals.get(k.id), 0)); continue; }
+      if (done) {
+        const own = costOf(x.s);
+        const t = { usd: own ?? 0, priced: own !== null, unpriced: own === null || x.s?.cost?.partial === true };
+        for (const k of x.kids) {
+          const kt = totals.get(k.id);
+          t.usd += kt.usd; t.priced ||= kt.priced; t.unpriced ||= kt.unpriced;
+        }
+        totals.set(x.id, t);
+        continue;
+      }
       stack.push([x, true]);
       for (const k of x.kids) stack.push([k, false]);
     }
     return totals.get(n.id);
   };
   const rootNode = nodes.get(rootId);
-  const grand = totalOf(rootNode);
+  const g = totalOf(rootNode);
+  const grand = g.priced ? g.usd : null;
+  const val = (t) => (t.priced ? t.usd : null);
   const rows = [];
   const walk = [[rootNode, 0]];
   while (walk.length) {
     const [n, depth] = walk.pop();
-    const total = totals.get(n.id);
-    rows.push({ id: n.id, depth, label: sessionLabel(n.s, n.id), status: n.s.status ?? '', own: costOf(n.s), total, share: grand > 0 ? total / grand : null });
-    const kids = [...n.kids].sort((a, b) => totals.get(b.id) - totals.get(a.id) || (a.id < b.id ? -1 : 1));
+    const t = totals.get(n.id);
+    const total = val(t);
+    rows.push({ id: n.id, depth, label: sessionLabel(n.s, n.id), status: n.s.status ?? '', own: costOf(n.s), total, partial: t.priced && t.unpriced, share: grand > 0 && total !== null ? total / grand : null });
+    const kids = [...n.kids].sort((a, b) => totals.get(b.id).usd - totals.get(a.id).usd || (a.id < b.id ? -1 : 1));
     for (let i = kids.length - 1; i >= 0; i--) walk.push([kids[i], depth + 1]);
   }
-  return { rows, total: grand, hidden };
+  return { rows, total: grand, partial: g.priced && g.unpriced, hidden };
 }
 
 /** Number of known descendants (ids missing from the snapshot are not counted; bounded by TREE_MAX). */
@@ -125,15 +140,18 @@ export function summaryModel(s, detail, getSession, now) {
   const tree = costTree(s.id, getSession);
   const ownCost = costOf(s);
   const allCost = tree ? tree.total : ownCost;
+  // Past the tree cap the totals leave sessions out: both read as lower bounds (R42-01).
+  const partialCost = tree ? tree.partial || tree.hidden > 0 : s.cost?.partial === true && ownCost !== null;
   const subs = descendantCount(s.id, getSession);
+  const subsMore = subs >= TREE_MAX || (tree ? tree.hidden > 0 : false);
   const files = Array.isArray(detail?.files) ? detail.files.filter((f) => f && typeof f.path === 'string').map((f) => ({ name: shortName(f.path), edits: fin(f.edits) ? f.edits : 0, sub: fin(f.sub) ? f.sub : 0 })) : null;
   const filesMore = fin(detail?.filesMore) ? detail.filesMore : 0;
   const nFiles = files ? files.length + filesMore : null;
   const stats = [
     { value: dur, label: live ? 'running so far' : 'run time' },
-    { value: fmtUsd(allCost), label: (live ? 'spent so far' : 'spent') + (subs ? ' incl. subagents' : '') + ' (API-equiv.)' },
-    { value: nFiles === null ? '…' : String(nFiles), label: nFiles === 1 ? 'file edited' : 'files edited' },
-    { value: String(subs), label: subs === 1 ? 'subagent' : 'subagents' },
+    { value: allCost === null ? 'unpriced' : fmtUsd(allCost) + (partialCost ? '+' : ''), label: (live ? 'spent so far' : 'spent') + (subs ? ' incl. subagents' : '') + ' (API-equiv.)' },
+    { value: nFiles === null ? (detail === false ? '—' : '…') : String(nFiles), label: nFiles === 1 ? 'file edited' : 'files edited' },
+    { value: String(subs) + (subsMore ? '+' : ''), label: subs === 1 && !subsMore ? 'subagent' : 'subagents' },
   ];
   return {
     live,

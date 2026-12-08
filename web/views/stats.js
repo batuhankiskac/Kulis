@@ -3,7 +3,7 @@
 // defensively (numbers or {in,out,..} token objects, arrays or keyed maps) so a small shape
 // change degrades to empty cards instead of a blank page. Read-only; text via textContent.
 import { el, barList, heatmap, donut, costChip } from '../lib/charts.js';
-import { fmtTokens, fmtUsd, fmtPct, hColor, hLabel } from '../lib/format.js';
+import { fmtTokens, fmtUsd, fmtPct, hColor, hLabel, fmtLocalDate } from '../lib/format.js';
 import { drawCard, cardBlob } from './weekly.js';
 
 const first = (o, ...ks) => { for (const k of ks) if (o && o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
@@ -14,19 +14,22 @@ export function tokensOf(w) {
   return n(t);
 }
 export const apiOf = (w) => n(first(w, 'apiEquivalentUsd', 'apiUsd', 'apiEquivalent', 'costUsd', 'cost'));
+/** True when the server says nothing in this group was priced (apiEquivalentUsd null): unknown, never $0. */
+export const unpricedOf = (w) => !!w && typeof w === 'object' && w.apiEquivalentUsd === null && n(w.calls) > 0;
 export const billedOf = (w) => n(first(w, 'billedUsd', 'billed'));
 function entries(by) {
   if (!by) return [];
   const list = Array.isArray(by) ? by : Object.entries(by).map(([k, v]) => (v && typeof v === 'object' ? { key: k, ...v } : { key: k, tokens: v }));
   return list.map((e) => ({
     label: String(first(e, 'key', 'name', 'label', 'model', 'provider', 'project', 'harness') ?? '?'),
-    tokens: tokensOf(e), api: apiOf(e), billed: billedOf(e), sessions: n(first(e, 'sessions', 'sessionCount')),
+    tokens: tokensOf(e), api: apiOf(e), unpriced: unpricedOf(e), billed: billedOf(e), sessions: n(first(e, 'sessions', 'sessionCount')),
   }));
 }
 
 export function createStatsView(root) {
   let metric = 'cost';
   let last = null;
+  let lastModels = null; // kept so a metric toggle (draw) redraws the cache line too
 
   const head = el('div', 'toolbar');
   const seg = el('div', 'seg');
@@ -55,7 +58,7 @@ export function createStatsView(root) {
     canvas.setAttribute('aria-label', 'Weekly summary card preview');
     drawCard(canvas, s);
     const actions = el('div', 'row weekly-actions');
-    const dl = el('a', 'icon-btn', 'Download PNG'); dl.download = `kulis-week-${new Date().toISOString().slice(0, 10)}.png`;
+    const dl = el('a', 'icon-btn', 'Download PNG'); dl.download = `kulis-week-${fmtLocalDate(Date.now())}.png`;
     const copy = el('button', 'icon-btn', 'Copy image'); copy.type = 'button';
     const status = el('span', 'sub', 'Counted on this machine. No project names or paths on the card.');
     const closeBtn = el('button', 'icon-btn', 'Close'); closeBtn.type = 'button'; closeBtn.addEventListener('click', closeCard);
@@ -77,7 +80,7 @@ export function createStatsView(root) {
     c.append(el('h3', '', title));
     c.append(el('div', 'big', fmtTokens(tokensOf(w))), el('div', 'sub', 'tokens'));
     const r = el('div', 'row'); r.style.marginTop = '10px';
-    r.append(costChip({ basis: 'notional', apiEquivalentUsd: apiOf(w) }));
+    r.append(unpricedOf(w) ? costChip({ basis: 'unpriced' }) : costChip({ basis: 'notional', apiEquivalentUsd: apiOf(w) }));
     if (billedOf(w) > 0) r.append(costChip({ basis: 'billed', billedUsd: billedOf(w) }));
     c.append(r);
     const sN = first(w, 'sessions', 'sessionCount'), aN = first(w, 'agents', 'agentCount');
@@ -91,7 +94,7 @@ export function createStatsView(root) {
     card.append(el('h3', '', title));
     card.append(barList(rows.map((r) => ({
       label: r.label, value: metric === 'cost' ? r.api : r.tokens, color: colorFor?.(r.label),
-      sub: `${fmtTokens(r.tokens)} tok${r.billed > 0 ? ` · billed ${fmtUsd(r.billed)}` : ''}${r.sessions ? ` · ${r.sessions} sess.` : ''}`,
+      sub: `${fmtTokens(r.tokens)} tok${r.unpriced ? ' · unpriced' : ''}${r.billed > 0 ? ` · billed ${fmtUsd(r.billed)}` : ''}${r.sessions ? ` · ${r.sessions} sess.` : ''}`,
     })), { fmt: metric === 'cost' ? fmtUsd : fmtTokens }));
     return card;
   }
@@ -99,7 +102,7 @@ export function createStatsView(root) {
   function draw(s) {
     body.replaceChildren();
     const hi = s.history;
-    histNote.textContent = hi && Number.isFinite(hi.days) && hi.days > 0 ? `History: ${hi.days} day${hi.days === 1 ? '' : 's'}${hi.firstDay ? ` since ${hi.firstDay}` : ''}.` : '';
+    histNote.textContent = hi && Number.isFinite(hi.days) && hi.days > 0 ? `History: ${hi.days} active day${hi.days === 1 ? '' : 's'}${hi.firstDay ? ` since ${hi.firstDay}` : ''}.` : '';
     const w = s.windows ?? {};
     const g1 = el('div', 'grid g3');
     g1.append(winCard('Today', w.today), winCard('Last 7 days', w.d7), winCard('Last 30 days', w.d30));
@@ -113,13 +116,14 @@ export function createStatsView(root) {
     hm.append(el('h3', '', 'When agents work'));
     hm.append(heatmap(s.heatmap));
     hm.append(el('div', 'sub', `Busiest hour: ${Number.isFinite(bhNum) ? String(bhNum).padStart(2, '0') + ':00' : '—'} (local time) · Streak: ${n(st.current)} day${n(st.current) === 1 ? '' : 's'} (best ${n(st.best)})`));
-    const hs = entries(s.by?.harness).filter((e) => (metric === 'cost' ? e.api : e.tokens) > 0);
+    // Every harness with usage stays listed: an unpriced one (cost null, not $0) shows 'unpriced' in cost mode (R7-04).
+    const hs = entries(s.by?.harness).filter((e) => e.tokens > 0 || e.api > 0);
     const dn = el('div', 'card');
     dn.append(el('h3', '', 'Share by harness'));
     const wrap = el('div', 'row');
     wrap.append(donut(hs.map((e) => ({ label: `${hLabel(e.label)}`, value: metric === 'cost' ? e.api : e.tokens, color: hColor(e.label) }))));
     const leg = el('div');
-    for (const e of hs) { const r = el('div', 'row'); const i = el('i'); i.style.cssText = `width:8px;height:8px;border-radius:1px;background:${hColor(e.label)};display:inline-block`; r.append(i, el('span', '', hLabel(e.label)), el('span', 'sub', metric === 'cost' ? fmtUsd(e.api) : fmtTokens(e.tokens))); leg.append(r); }
+    for (const e of hs) { const r = el('div', 'row'); const i = el('i'); i.style.cssText = `width:8px;height:8px;border-radius:1px;background:${hColor(e.label)};display:inline-block`; r.append(i, el('span', '', hLabel(e.label)), el('span', 'sub', metric === 'cost' ? (e.unpriced && !(e.api > 0) ? 'unpriced' : fmtUsd(e.api)) : fmtTokens(e.tokens))); leg.append(r); }
     if (!hs.length) leg.append(el('div', 'empty', 'No usage yet'));
     wrap.append(leg); dn.append(wrap);
     g2.append(hm, dn);
@@ -128,6 +132,8 @@ export function createStatsView(root) {
     const g3 = el('div', 'grid g2'); g3.style.marginTop = '14px';
     g3.append(breakdown('By model', s.by?.model), breakdown('By provider', s.by?.provider), breakdown('By project', s.by?.project), breakdown('By harness', s.by?.harness, hColor));
     body.append(g3);
+    const line = cacheLine(lastModels);
+    if (line) body.append(line);
   }
 
   // Cache efficiency over the last 30 days, summed from the /api/models rows (fetched by app.js). Absent -> no line.
@@ -143,5 +149,5 @@ export function createStatsView(root) {
     return el('div', 'sub', `Cache efficiency, last 30 days: ${fmtPct(read / prompt)} of prompt tokens came from cache${priced ? ` · saved about ${fmtUsd(saved)} (API-equiv., notional)` : ' · no saving estimate (models without a cache-read price)'}.`);
   }
 
-  return { update(s, models) { if (!s) return; last = s; draw(s); const line = cacheLine(models); if (line) body.append(line); } };
+  return { update(s, models) { if (!s) return; last = s; lastModels = models; draw(s); } };
 }

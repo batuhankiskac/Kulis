@@ -614,3 +614,59 @@ test('garbage never throws from detect/discover/parse for any new adapter', () =
     }
   }
 });
+
+test('R74-02: a rewritten copilot events.jsonl starts the adapter state fresh, so the shutdown remainder is not lost', async () => {
+  const { home, done } = tmpHome();
+  try {
+    const f = path.join(home, '.copilot/session-state/sess-r74/events.jsonl');
+    const live = [
+      { id: 'a', type: 'session.start', timestamp: iso(), data: { selectedModel: 'gpt-5' } },
+      { id: 'b', type: 'assistant.message', timestamp: iso(1000), data: { messageId: 'm1', outputTokens: 100 } },
+      { id: 'c', type: 'assistant.message', timestamp: iso(2000), data: { messageId: 'm2', outputTokens: 100 } },
+    ];
+    put(f, jl(live));
+    const { reg, events } = await run(['copilot'], home);
+    const all = [...events];
+    // rewritten in place (smaller first, so the tailer sees a truncation), then the shutdown appended
+    put(f, jl(live.slice(0, 1)));
+    all.push(...(await reg.scan()));
+    put(f, jl([...live, { id: 'z', type: 'session.shutdown', timestamp: iso(3000), data: { modelMetrics: { 'gpt-5': { usage: { inputTokens: 5, outputTokens: 300 } } } } }]));
+    all.push(...(await reg.scan()));
+    assert.equal(sum(all, 'out'), 300);
+  } finally { done(); }
+});
+
+test('R75-01: goose epoch digits stored as TEXT keep their time; a missing created_at uses updated_at, not now', async () => {
+  const { home, done } = tmpHome();
+  try {
+    const dbp = path.join(home, '.local', 'share', 'goose', 'sessions', 'sessions.db');
+    fs.mkdirSync(path.dirname(dbp), { recursive: true });
+    const db = new DatabaseSync(dbp);
+    db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT, working_dir TEXT, created_at TEXT, updated_at TEXT, session_type TEXT, parent_session_id TEXT, provider_name TEXT, model_config_json TEXT, accumulated_input_tokens INTEGER, accumulated_output_tokens INTEGER, accumulated_cache_read_tokens INTEGER, accumulated_cache_write_tokens INTEGER, accumulated_cost REAL)');
+    const stamp = new Date(NOW - 30000).toISOString().slice(0, 19).replace('T', ' ');
+    db.prepare('INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('g9', 'x', '/home/demo/g', null, stamp, 'user', null, 'anthropic', null, 0, 0, 0, 0, 0);
+    db.exec('CREATE TABLE usage_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, created_timestamp TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL)');
+    db.prepare('INSERT INTO usage_ledger VALUES (NULL,?,?,?,?,?,?,?,?)').run('g9', String(Math.floor((NOW - 20000) / 1000)), 'claude-g', 7, 3, 0, 0, 0.1);
+    db.close();
+    const { events } = await run(['goose'], home);
+    const u = usage(events)[0];
+    assert.ok(Math.abs(u.ts - (NOW - 20000)) < 1500, `ledger ts ${u.ts}`);
+    assert.ok(Math.abs(events.find((e) => e.key === 'goose:g9:session').ts - (NOW - 30000)) < 1500);
+  } finally { done(); }
+});
+
+test('R75-02: a gemini file seen truncated to empty mid-rewrite does not spawn a phantom short-id session', async () => {
+  const { home, done } = tmpHome();
+  try {
+    const f = path.join(home, '.gemini/tmp/proj/chats/session-2026-12-08T10-00-abcd1234.jsonl');
+    const lines = [{ sessionId: '11111111-2222-3333-4444-555555555555', startTime: iso(), directories: ['/w'] }, { id: 'm1', type: 'user', timestamp: iso(), content: 'hi' }];
+    put(f, jl(lines));
+    const { reg, events } = await run(['gemini'], home);
+    const all = [...events];
+    put(f, '');
+    all.push(...(await reg.scan()));
+    put(f, jl(lines));
+    all.push(...(await reg.scan()));
+    assert.deepEqual([...new Set(all.map((e) => e.sessionId))], ['11111111-2222-3333-4444-555555555555']);
+  } finally { done(); }
+});

@@ -16,7 +16,7 @@
  * Pure; never throws.
  */
 import path from 'node:path';
-import { clip, toMs, safeCount, adapterRoots } from './safe.js';
+import { clip, toMs, safeCount, adapterRoots, isInjectedWrapper } from './safe.js';
 import { detectRoots, discoverRoots, fileStateOf, isObj, str, mtimeEvent } from './kit.js';
 
 const ID = 'droid';
@@ -87,7 +87,8 @@ export default {
           let text = '';
           for (const [bi, b] of blocks.entries()) {
             if (!isObj(b)) continue;
-            if (b.type === 'text' && typeof b.text === 'string') text += ' ' + b.text;
+            // Per block: an injected reminder block must not hide the real prompt in the block after it.
+            if (b.type === 'text' && typeof b.text === 'string') { if (!isInjectedWrapper(b.text)) text += ' ' + b.text; }
             else if (b.type === 'tool_use' && str(b.name)) {
               const i = isObj(b.input) ? b.input : {};
               const sum = ['command', 'file_path', 'path', 'pattern', 'query', 'url', 'description'].map((k) => i[k]).find((v) => typeof v === 'string' && v);

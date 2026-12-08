@@ -59,7 +59,8 @@ async function vaultWith(files, opts = {}) {
 
 test('X6: a transient read failure is not cached as a hidden note', async () => {
   let fail = true;
-  const fsx = { ...realFsSubset, readFile: async (p, ...a) => { if (fail && String(p).endsWith('ok.md')) { fail = false; throw Object.assign(new Error('EMFILE'), { code: 'EMFILE' }); } return realFsSubset.readFile(p, ...a); } };
+  // Notes are read through open() (pinned to the checked file); fail that once.
+  const fsx = { ...realFsSubset, open: async (p, ...a) => { if (fail && String(p).endsWith('ok.md')) { fail = false; throw Object.assign(new Error('EMFILE'), { code: 'EMFILE' }); } return realFsSubset.open(p, ...a); } };
   const v = await vaultWith({ 'ok.md': '# hello\n' }, { fs: fsx });
   let idx = await v.index();
   assert.ok(!idx.nodes.some((n) => n.id === 'ok.md'), 'fails closed the first time');

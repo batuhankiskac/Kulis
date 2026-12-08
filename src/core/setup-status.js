@@ -64,8 +64,9 @@ function skillsRow(home, fs) {
     const v = pluginVersion(JSON.parse(text));
     if (v === null) return row('skills', label, 'missing', 'not installed', hint);
     return row('skills', label, 'ok', v === 'unknown' ? 'installed' : `installed, version ${v}`);
-  } catch {
-    return row('skills', label, 'missing', 'not installed', hint);
+  } catch (e) {
+    // Only a missing file means "not installed": a corrupt or unreadable list must not send the user to reinstall.
+    return row('skills', label, 'missing', e && e.code === 'ENOENT' ? 'not installed' : 'plugin list unreadable', hint);
   }
 }
 
@@ -83,15 +84,25 @@ function teamRow(home, fs) {
   }
 }
 
-function onPath(name, pathEnv, fs) {
-  for (const dir of String(pathEnv ?? '').split(path.delimiter)) {
-    if (!dir || !path.isAbsolute(dir)) continue;
-    try {
-      const f = path.join(dir, name);
-      if (!fs.statSync(f).isFile()) continue;
-      fs.accessSync(f, fs.constants.X_OK);
-      return true;
-    } catch { /* next entry */ }
+function onPath(name, pathEnv, fs, platform = process.platform, pathExt = '') {
+  // Windows has no executable bit: a helper is NAME plus one of PATHEXT's extensions (ffmpeg.exe, omp.cmd) (R38-02).
+  const win = platform === 'win32';
+  const p = win ? path.win32 : path.posix;
+  const names = win
+    ? [name, ...String(pathExt || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => name + e)]
+    : [name];
+  for (const raw of String(pathEnv ?? '').split(win ? ';' : ':')) {
+    // Windows accepts a quoted entry ("C:\\Program Files\\ffmpeg\\bin"); cmd.exe and CreateProcess strip the quotes.
+    const dir = win && /^".*"$/.test(raw) ? raw.slice(1, -1) : raw;
+    if (!dir || !p.isAbsolute(dir)) continue;
+    for (const n of names) {
+      try {
+        const f = p.join(dir, n);
+        if (!fs.statSync(f).isFile()) continue;
+        if (!win) fs.accessSync(f, fs.constants.X_OK);
+        return true;
+      } catch { /* next entry */ }
+    }
   }
   return false;
 }
@@ -105,14 +116,14 @@ function nodeRow(nodeVersion) {
 }
 
 /**
- * @param {{home:string, pathEnv?:string, nodeVersion?:string, vaultStatus?:{connected?:boolean}|null, fs?:object}} o
+ * @param {{home:string, pathEnv?:string, pathExt?:string, platform?:string, nodeVersion?:string, vaultStatus?:{connected?:boolean}|null, fs?:object}} o
  * @returns {Promise<{rows:{id:string,label:string,state:'ok'|'missing'|'optional-missing',detail:string,hint:string}[]}>}
  */
-export async function readSetup({ home, pathEnv = '', nodeVersion = process.versions.node, vaultStatus = null, fs = defaultFs } = {}) {
+export async function readSetup({ home, pathEnv = '', pathExt = '', platform = process.platform, nodeVersion = process.versions.node, vaultStatus = null, fs = defaultFs } = {}) {
   const f = { ...defaultFs, ...fs };
   const rows = [skillsRow(home, f), teamRow(home, f)];
   for (const [id, label] of HELPERS) {
-    rows.push(onPath(id, pathEnv, f)
+    rows.push(onPath(id, pathEnv, f, platform, pathExt)
       ? row(id, label, 'ok', 'found on PATH')
       : row(id, label, 'optional-missing', 'not found on PATH', `Optional helper. Run doctor.sh in a terminal to see how to install ${id}.`));
   }

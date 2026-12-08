@@ -15,7 +15,11 @@ const norm = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
 function readJson(p) {
   try {
-    return { value: JSON.parse(fs.readFileSync(p, 'utf8')) };
+    // A FIFO or device at the path would block the synchronous read (and startup) forever; 4 MiB is far above any real table.
+    const st = fs.statSync(p);
+    if (!st.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'EINVAL' });
+    if (st.size > 4 * 1024 * 1024) throw Object.assign(new Error('file too large'), { code: 'EFBIG' });
+    return { value: JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')) }; // tolerate a UTF-8 BOM
   } catch (err) {
     return { error: err };
   }
@@ -78,9 +82,14 @@ export function createContextTable(table = { entries: [], warnings: [] }) {
     lookup(model, provider) {
       if (typeof model !== 'string' || !model) return null;
       const p = norm(provider);
-      for (const e of entries) {
-        if (e._providers && p && !e._providers.includes(p)) continue;
-        if (e._re.test(model)) return e.window;
+      // A vendor-routed id (`anthropic/claude-opus-4-8`, `us.anthropic.claude-sonnet-4-5-...-v1:0`,
+      // `vertex_ai/claude-3-5-sonnet@20240620`) is the bare model behind a prefix; pricing matches it, so must we (R94-01).
+      const bare = model.slice(model.lastIndexOf('/') + 1).replace(/^(?:[a-z]{2,6}\.)?anthropic\./i, '').replace(/@[^@]*$/, '');
+      for (const id of bare && bare !== model ? [model, bare] : [model]) {
+        for (const e of entries) {
+          if (e._providers && p && !e._providers.includes(p)) continue;
+          if (e._re.test(id)) return e.window;
+        }
       }
       return null;
     },

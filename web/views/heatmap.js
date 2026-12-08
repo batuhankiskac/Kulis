@@ -10,7 +10,8 @@
 //  - Cost is API-equivalent (list price of the same tokens), not money billed; the note says so.
 import { el } from '../lib/charts.js';
 import { fmtTokens, fmtUsd } from '../lib/format.js';
-import { METRICS, RANGES, DEFAULT_DAYS, WEEKDAYS, buildHeat, level, hourTicks, formatValue, cellLines } from '../lib/heatmap.js';
+import { METRICS, RANGES, DEFAULT_DAYS, WEEKDAYS, buildHeat, level, cellLevel, hourTicks, formatValue, cellLines } from '../lib/heatmap.js';
+import { roundPct } from '../lib/limits.js';
 
 const fmt = { fmtTokens, fmtUsd };
 
@@ -28,7 +29,7 @@ export function createHeatmapView(root, { fetchJson }) {
     }
     return seg;
   };
-  const rangeSeg = segOf(RANGES, days, (k) => { days = k; data = null; draw(); refetch(); });
+  const rangeSeg = segOf(RANGES, days, (k) => { days = k; data = null; failed = false; draw(); refetch(); }); // R43-01: no stale failure
   const metricSeg = segOf(METRICS, metric, (k) => { metric = k; draw(); });
   head.append(rangeSeg, metricSeg);
   const filters = el('div', 'hm-filters');
@@ -74,12 +75,15 @@ export function createHeatmapView(root, { fetchJson }) {
     card.append(el('div', 'section-title', title));
     if (!rows.length) { card.append(el('div', 'empty', 'Nothing in this range.')); return card; }
     const top = rows[0].value || 1;
+    // Share of what this card lists: the other-axis list ignores the active filter, so grid.total (the selection)
+    // is not its whole.
+    const sum = rows.reduce((t, r) => t + (r.value > 0 ? r.value : 0), 0);
     const ul = el('ul', 'hm-bars');
     for (const r of rows.slice(0, 8)) {
       const li = el('li');
       const bar = el('i'); bar.style.width = `${Math.max(2, Math.round((r.value / top) * 100))}%`;
       const name = el('span', 't', r.name); name.title = r.name;
-      li.append(name, el('b', '', formatValue(metric, r.value, fmt)), el('span', 'hm-pct', grid.total > 0 ? `${Math.round((r.value / grid.total) * 100)}%` : ''), bar);
+      li.append(name, el('b', '', formatValue(metric, r.value, fmt)), el('span', 'hm-pct', sum > 0 ? `${roundPct((r.value / sum) * 100)}%` : ''), bar);
       ul.append(li);
     }
     card.append(ul);
@@ -97,15 +101,15 @@ export function createHeatmapView(root, { fetchJson }) {
       el('span', 'sub', `Local time, hours of the day. Cost is API-equiv., not money billed.${data.projects.includes('other') ? ' “other” groups the smaller ones.' : ''}`),
     );
     const grid = buildHeat(data, { metric, project, model });
-    if (grid.total <= 0) { body.append(el('div', 'empty', 'No activity for this selection in the last ' + grid.days.length + ' days.')); return; }
+    if (grid.total <= 0 && !grid.active) { body.append(el('div', 'empty', 'No activity for this selection in the last ' + grid.days.length + ' days.')); return; }
 
     const sum = el('div', 'hm-sum');
     const pk = grid.peak;
     const busiest = grid.hourTotals.reduce((bi, v, h, a) => (v > a[bi] ? h : bi), 0);
     for (const [k, v] of [
-      ['Total', formatValue(metric, grid.total, fmt)],
+      ['Total', metric === 'usd' && grid.total <= 0 ? 'unpriced' : formatValue(metric, grid.total, fmt)],
       ['Peak hour', pk ? `${grid.days[pk.day].label ?? ''} ${String(pk.hour).padStart(2, '0')}:00 · ${formatValue(metric, pk.value, fmt)}` : '—'],
-      ['Busiest hour of day', `${String(busiest).padStart(2, '0')}:00`],
+      ['Busiest hour of day', grid.total > 0 ? `${String(busiest).padStart(2, '0')}:00` : '—'],
     ]) { const s = el('div', 'hm-stat'); s.append(el('small', '', k), el('b', '', v)); sum.append(s); }
     body.append(sum);
 
@@ -119,7 +123,7 @@ export function createHeatmapView(root, { fetchJson }) {
       g.append(lab);
       for (let h = 0; h < 24; h++) {
         const c = grid.cells[day.idx][h];
-        const cell = el('span', `hm-cell hm-l${level(c.value, grid.max)}`);
+        const cell = el('span', `hm-cell hm-l${cellLevel(c, grid.max)}`);
         const lines = cellLines(grid, day.idx, h, fmt);
         cell.setAttribute('role', 'gridcell');
         cell.setAttribute('aria-label', lines.join(', '));
@@ -133,7 +137,7 @@ export function createHeatmapView(root, { fetchJson }) {
     const legend = el('div', 'hm-legend');
     legend.append(el('span', '', 'Less'));
     for (let l = 0; l <= 5; l++) legend.append(el('span', `hm-cell hm-l${l}`));
-    legend.append(el('span', '', `More (max ${formatValue(metric, grid.max, fmt)} per hour)`));
+    legend.append(el("span", "", grid.max > 0 ? `More (max ${formatValue(metric, grid.max, fmt)} per hour)` : "More"));
     card.append(legend);
     body.append(card);
 

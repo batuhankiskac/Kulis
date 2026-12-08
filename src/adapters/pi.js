@@ -65,9 +65,22 @@ export default {
     try {
       const mapped = (Array.isArray(records) ? records : []).map((r) => (r && isObj(r.obj) ? { ...r, obj: translate(r.obj) } : r));
       const events = omp.parse(ref, mapped, ctx);
+      // A forked/branched session file starts with a verbatim copy of the parent's entries (same ids, their
+      // original timestamps), and a fork of a fork copies those copies again. So a message's usage key names
+      // the entry, not the file (entry id + its time): every copy shares the original's key and the store counts
+      // it once. Entries older than this file's header are marked copied, so the original keeps them.
+      const head = mapped.find((r) => r && isObj(r.obj) && r.obj.type === 'session')?.obj;
+      const parent = head && typeof head.parentSession === 'string' && head.parentSession ? head.parentSession.slice(0, 200) : null;
+      const forkTs = parent ? Date.parse(head.timestamp) : NaN;
       return events.map((ev) => {
         const e = { ...ev, harness: ID, key: ev.key.replace(/^omp:/, `${ID}:`) };
         delete e.inferredParent; // pi's parentSession link is explicit
+        if (e.type === 'usage' && typeof e.sessionId === 'string' && Number.isFinite(e.ts)) {
+          // Every usage kind (messages, compaction / branch_summary / usage entries), not only messages.
+          const own = `${ID}:${e.sessionId}:`;
+          if (e.key.startsWith(own)) e.key = `${ID}:${e.key.slice(own.length)}@${e.ts}`;
+          if (Number.isFinite(forkTs) && e.ts < forkTs && e.sessionId !== parent) e.copiedFrom = parent;
+        }
         return e;
       });
     } catch {

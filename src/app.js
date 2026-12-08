@@ -52,7 +52,7 @@ import { createRegistry } from './core/registry.js';
 import { createWatcher } from './core/watcher.js';
 import { createTailer } from './core/tailer.js';
 import { createStore, PSEUDO_SESSION } from './core/store.js';
-import { pidAlive } from './core/liveness.js';
+import { mergeHints } from './core/liveness.js';
 import { loadPricing, createPricer } from './core/pricing.js';
 import { createNotifier } from './core/notifier.js';
 import { createStats } from './core/stats.js';
@@ -125,6 +125,7 @@ export async function startApp(opts = {}) {
     env: envVars = process.env,
     vaultPath,
     vaultConfigPath,
+    vaultOptions, // tests only: extra createVault options (fs, maxDepth) for the real (non-demo) vault
   } = opts;
 
   const startedAt = Date.now();
@@ -144,14 +145,15 @@ export async function startApp(opts = {}) {
 
   const table = loadPricing({
     bundledPath: join(REPO, 'pricing', 'pricing.json'),
-    overridePath: pricingOverridePath ?? join(home, '.config', 'kulis', 'pricing.json'),
+    // Demo mode touches no home file: a real override would change demo costs.
+    overridePath: demo ? null : pricingOverridePath ?? join(home, '.config', 'kulis', 'pricing.json'),
   });
   /** OpenRouter (or demo) fallback price lookup; assigned below once the switches are known. */
   let priceFallback = null;
   const pricer = createPricer(table, { fallback: (m, p) => (priceFallback ? priceFallback(m, p) : null) });
   const ctxTable = createContextTable(loadContext({
     bundledPath: join(REPO, 'pricing', 'context.json'),
-    overridePath: contextOverridePath ?? join(home, '.config', 'kulis', 'context.json'),
+    overridePath: demo ? null : contextOverridePath ?? join(home, '.config', 'kulis', 'context.json'),
   }));
   const notifier = createNotifier({ notify: notify && !demo });
 
@@ -315,6 +317,8 @@ export async function startApp(opts = {}) {
    * Drawer summary fields for /api/session: edited files of the session and its subagents (shortened paths),
    * the newest stuck episode and the edited files that are notes of the current vault index (vault-relative paths).
    */
+  const DRAWER_VAULT_WAIT_MS = 1500;
+  let pvPending = null;
   async function drawerFacts(id) {
     const f = {};
     try {
@@ -325,11 +329,28 @@ export async function startApp(opts = {}) {
       const root = demo ? DEMO_VAULT_ROOT : vaultRootPath;
       const inVault = root ? merged.files.map((x) => ({ x, rel: vaultRel(x.path, root) })).filter((v) => v.rel) : [];
       // A note that is not in the visible vault index (private and hidden, or filtered out) is not named at all.
+      // The root is stored as its realpath, so a note edited through another spelling of the vault (a symlinked
+      // folder) does not string-match: such a path is not named when its basename is that of a hidden note. No
+      // filesystem I/O here, and the vault build is awaited for at most DRAWER_VAULT_WAIT_MS (a hung mount or a huge
+      // vault must not stall /api/session); without a complete view every note path fails closed (counted, not named).
       const hiddenNotes = new Set();
-      if (inVault.length && vault) {
-        const ids = new Set((await vault.index()).nodes.map((n) => n.id));
-        for (const v of inVault) if (/\.(md|markdown)$/i.test(v.rel) && !ids.has(v.rel)) hiddenNotes.add(v.x);
-        f.vaultNotes = inVault.filter((v) => ids.has(v.rel) && redactor.str(v.rel) === v.rel).slice(0, DRAWER_FILES_MAX).map((v) => ({ path: v.rel, edits: v.x.edits }));
+      if (root && vault) {
+        const NOTE = /\.(md|markdown)$/i;
+        // One shared request while a build is pending: polls against a hung build must not pile up waiters.
+        if (!pvPending) pvPending = vault.privacyView().catch(() => null).finally(() => { pvPending = null; });
+        let timer;
+        const pv = await Promise.race([pvPending, new Promise((res) => { timer = setTimeout(res, DRAWER_VAULT_WAIT_MS, null); timer.unref?.(); })]);
+        clearTimeout(timer);
+        // With hidePrivate off nothing is private, so an incomplete view hides nothing.
+        const guard = vault.hidesPrivate !== false;
+        const closed = guard && (!pv || pv.truncated);
+        const placed = new Set(inVault.map((v) => v.x));
+        for (const v of inVault) if (NOTE.test(v.rel) && (pv ? !pv.ids.has(v.rel) : guard)) hiddenNotes.add(v.x);
+        for (const x of merged.files) {
+          if (placed.has(x) || typeof x.path !== 'string' || !NOTE.test(x.path)) continue;
+          if (closed || (pv && pv.hiddenNames.has(x.path.split(/[\\/]/).pop().normalize('NFC').toLowerCase()))) hiddenNotes.add(x);
+        }
+        if (pv) f.vaultNotes = inVault.filter((v) => pv.ids.has(v.rel) && redactor.str(v.rel) === v.rel).slice(0, DRAWER_FILES_MAX).map((v) => ({ path: v.rel, edits: v.x.edits }));
       }
       const shown = merged.files.filter((x) => !hiddenNotes.has(x));
       f.files = shown.slice(0, DRAWER_FILES_MAX).map((x) => ({ path: redactor.path(x.path), edits: x.edits, sub: x.sub, lastTs: x.lastTs }));
@@ -385,14 +406,29 @@ export async function startApp(opts = {}) {
   let claudeAuth = null;
 
   // Setup status is read asynchronously (files only); health serves the last result.
+  const SETUP_STALE_MS = 15_000;
   let setupCache = demo ? demoSetup() : null;
-  async function refreshSetup() {
-    if (demo) return setupCache;
-    try {
-      const vs = readVaultConfig({ home, overridePath: vaultConfigPath, flag: vaultPath });
-      setupCache = await readSetup({ home, pathEnv: envVars.PATH ?? '', nodeVersion: process.versions.node, vaultStatus: { connected: vs.connected === true } });
-    } catch { /* setup status is best effort */ }
-    return setupCache;
+  // Monotonic: a wall-clock step must not freeze the refresh. One read at a time.
+  let setupAt = -Infinity, setupInFlight = null;
+  function refreshSetup() {
+    if (demo) return Promise.resolve(setupCache);
+    if (setupInFlight) return setupInFlight;
+    setupAt = performance.now();
+    setupInFlight = (async () => {
+      await null; // the assignment above happens before any statement below can run (and clear it)
+      try {
+        const vs = readVaultConfig({ home, overridePath: vaultConfigPath, flag: vaultPath });
+        setupCache = await readSetup({ home, pathEnv: envVars.PATH ?? envVars.Path ?? '', pathExt: envVars.PATHEXT ?? '', nodeVersion: process.versions.node, vaultStatus: { connected: vs.connected === true } });
+      } catch { /* setup status is best effort */ }
+      setupInFlight = null;
+      return setupCache;
+    })();
+    return setupInFlight;
+  }
+  /** Setup rows change when the user installs something while Kulis runs: re-read them when older than maxAgeMs. */
+  function setupFresh(maxAgeMs) {
+    if (demo || performance.now() - setupAt < maxAgeMs) return Promise.resolve(setupCache);
+    return refreshSetup();
   }
   if (!demo) refreshSetup();
 
@@ -404,7 +440,7 @@ export async function startApp(opts = {}) {
     vault = createVault({ root: DEMO_VAULT_ROOT, fs: demoVaultFs() });
   } else {
     const vc = readVaultConfig({ home, overridePath: vaultConfigPath, flag: vaultPath });
-    if (vc.connected) { vaultRootPath = vc.root; vault = createVault({ root: vc.root, hidePrivate: vc.hidePrivate }); }
+    if (vc.connected) { vaultRootPath = vc.root; vault = createVault({ ...vaultOptions, root: vc.root, hidePrivate: vc.hidePrivate }); }
     else vaultReason = vc.reason;
   }
   // "Which session wrote this note": insights' per-path edits (raw absolute paths, server-side only) joined to the
@@ -426,6 +462,7 @@ export async function startApp(opts = {}) {
   let vaultWatcher = null;
 
   function healthView() {
+    setupFresh(SETUP_STALE_MS); // the pushed health shows the new rows once the read finishes
     const counts = {};
     for (const s of store.list()) counts[s.harness] = (counts[s.harness] ?? 0) + 1;
     let adaptersH;
@@ -530,7 +567,7 @@ export async function startApp(opts = {}) {
     /** Hour-of-day activity heat map feed for the last `days` local days (1..90, default 28). */
     activity: (days) => out(stats.activity(days, Date.now())),
     context: () => out(ctxTable.describe()),
-    health: () => healthView(),
+    health: async () => { await setupFresh(2000); return healthView(); },
     rawRoutes,
     setup: async () => out(await refreshSetup() ?? { rows: [] }),
     /** Per repo and branch API-equivalent cost for 'today' | '7d' | '30d' | 'all' (anything else: 7d). */
@@ -615,6 +652,14 @@ export async function startApp(opts = {}) {
 
   /** Price one usage event and feed cost, cache, stats (with project/branch) and the limits ledger. Replace-by-key. */
   function applyUsageEvent(ev) {
+    // The store counts a message copied into several sessions (forks) once, for one owner: cost, cache and stats
+    // follow that owner instead of whichever copy was read last.
+    const owner = ev.key ? store.usageOwner?.(ev.key) : null;
+    if (owner && owner !== ev.sessionId) return;
+    // The store drops a stale replay (an older snapshot of the same message): so must cost, stats and limits.
+    const keptTs = ev.key ? store.usageTs?.(ev.key) : null;
+    // Compared as the store saw it: a far-future stamp is clamped there before its own stale check.
+    if (Number.isFinite(keptTs) && Number.isFinite(ev.ts) && (store.clampTs?.(ev.ts, ev.sessionId) ?? ev.ts) < keptTs) return;
     const s = store.get(ev.sessionId);
     const model = ev.model ?? s?.model ?? null;
     const provider = ev.provider ?? s?.provider ?? null;
@@ -667,6 +712,7 @@ export async function startApp(opts = {}) {
     }
     for (const id of touched) dirty.add(id);
     for (const ev of events) {
+      if (!ev) continue;
       if (ev.type === 'limits') { limits?.observe(ev); continue; }
       if (ev.type !== 'usage' || !ev.tokens) continue;
       applyUsageEvent(ev);
@@ -699,10 +745,11 @@ export async function startApp(opts = {}) {
   function tickOnce(silent = false, offsetMs = 0) {
     let hints = demoHints;
     if (registry) {
-      hints = new Map();
       try {
-        for (const h of registry.liveHints() ?? []) hints.set(h.sessionId, { pidAlive: pidAlive(h.pid), registryStatus: h.registryStatus });
-      } catch { /* hints are optional */ }
+        hints = mergeHints(registry.liveHints());
+      } catch {
+        hints = new Map(); /* hints are optional */
+      }
     }
     const transitions = store.tick(Date.now() + offsetMs, hints) ?? [];
     for (const t of transitions) dirty.add(t.id);
@@ -747,12 +794,28 @@ export async function startApp(opts = {}) {
       env, tailer,
       openSqlite: (p) => { guard(p); return new DatabaseSync(p, { readOnly: true }); },
     });
+    // One scan at a time, and requests that arrive meanwhile merge into ONE follow-up (paths unioned, a full
+    // rescan supersedes them): a scan slower than the hint interval must not pile up a queue of repeats.
+    let pendingAll = false, running = false;
+    const pendingPaths = new Set();
+    let waiters = [];
+    const pump = async () => {
+      running = true;
+      while (pendingAll || pendingPaths.size) {
+        const all = pendingAll, ps = [...pendingPaths], ws = waiters;
+        pendingAll = false; pendingPaths.clear(); waiters = [];
+        if (!closed) { try { ingest(await registry.scan(all ? undefined : { paths: ps })); } catch { /* registry never throws; belt and braces */ } }
+        for (const w of ws) w();
+      }
+      running = false;
+    };
     runScan = (paths) => {
-      scanChain = scanChain.then(async () => {
-        if (closed) return;
-        try { ingest(await registry.scan(paths ? { paths } : undefined)); } catch { /* registry never throws; belt and braces */ }
+      const done = new Promise((res) => {
+        if (paths) for (const p of paths) pendingPaths.add(p); else pendingAll = true;
+        waiters.push(res);
       });
-      return scanChain;
+      if (!running) scanChain = pump();
+      return done;
     };
     watcher = createWatcher({
       roots: registry.roots(),
@@ -847,13 +910,18 @@ export async function startApp(opts = {}) {
 
   // ---- timers ------------------------------------------------------------------
   let lastStats = '';
+  let lastStatsRef = null;
   let lastHealth = '';
   let lastLimits = '';
   timers.push(setInterval(() => { if (closed) return; tickOnce(false); if (!ready) bus.emit('health', healthView()); }, 1000));
   timers.push(setInterval(() => {
     if (closed) return;
-    const s = JSON.stringify(stats.compute(Date.now()));
-    if (s !== lastStats) { lastStats = s; bus.emit('stats', api.stats()); }
+    const sv = stats.compute(Date.now());
+    if (sv !== lastStatsRef) {
+      lastStatsRef = sv; // memoized per (version, day): stringify only when it was recomputed
+      const s = JSON.stringify(sv);
+      if (s !== lastStats) { lastStats = s; bus.emit('stats', api.stats()); }
+    }
     const h = JSON.stringify({ ...healthView(), uptimeMs: 0, serverTime: 0 });
     if (h !== lastHealth) { lastHealth = h; bus.emit('health', healthView()); }
     try {

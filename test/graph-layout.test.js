@@ -376,3 +376,59 @@ test('renderer: withoutLabels draws a frame with no note names for the callback,
   assert.ok(texts.length > 0, 'a failed capture does not leave the names hidden');
   g.destroy();
 });
+
+test('R37-01 a hidden canvas (zero client size) keeps its backing store instead of compounding devicePixelRatio', () => {
+  const e = env();
+  const { g, d, restore } = mount(e);
+  try {
+    globalThis.devicePixelRatio = 2;
+    g.resize(); e.frames(3);
+    assert.equal(e.canvas.width, 800);
+    e.canvas.clientWidth = 0; e.canvas.clientHeight = 0; // display:none
+    for (let i = 0; i < 4; i++) { g.setData(d); e.frames(3); }
+    assert.equal(e.canvas.width, 800);
+    assert.equal(e.canvas.height, 600);
+    e.canvas.clientWidth = 500; e.canvas.clientHeight = 300;
+    g.resize(); e.frames(3);
+    assert.equal(e.canvas.width, 1000);
+  } finally { g.destroy?.(); restore(); }
+});
+
+test('R44-03 a touch tap (pointer events then compat mouse events) opens the note once', () => {
+  const e = env(); const opened = [];
+  const { restore } = mount(e, { onOpen: (id) => opened.push(id) });
+  try {
+    e.frames();
+    let hit = null;
+    for (let px = 0; px < 400 && !hit; px += 4) for (let py = 0; py < 300 && !hit; py += 4) {
+      e.fire(['mousemove'], { clientX: px, clientY: py });
+      if (e.canvas.style.cursor === 'pointer') hit = [px, py];
+    }
+    assert.ok(hit, 'found a node under the pointer');
+    const at = { clientX: hit[0], clientY: hit[1] };
+    e.fire(['pointerdown'], at); e.fire(['pointerup'], at);
+    e.fire(['mousedown'], at); e.fire(['mouseup'], at); e.fire(['click'], at);
+    assert.equal(opened.length, 1, String(opened));
+  } finally { restore(); }
+});
+
+test('R45-04 a quick second tap on another node still opens it', () => {
+  const e = env(); const opened = [];
+  const { restore } = mount(e, { onOpen: (id) => opened.push(id) });
+  try {
+    e.frames();
+    const hits = [];
+    for (let px = 0; px < 400; px += 4) for (let py = 0; py < 300; py += 4) {
+      e.fire(['mousemove'], { clientX: px, clientY: py });
+      if (e.canvas.style.cursor === 'pointer') hits.push([px, py]);
+    }
+    const tap = ([x, y]) => { const at = { clientX: x, clientY: y }; e.fire(['pointerdown'], at); e.fire(['pointerup'], at); e.fire(['mousedown'], at); e.fire(['mouseup'], at); e.fire(['click'], at); };
+    for (const h of hits) {
+      const before = opened.length;
+      tap(h);
+      assert.equal(opened.length, before + 1, 'each tap opens exactly once');
+      if (new Set(opened).size > 1) break;
+    }
+    assert.ok(new Set(opened).size > 1, `opened ${opened}`);
+  } finally { restore(); }
+});

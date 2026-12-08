@@ -222,3 +222,29 @@ test('conflict alert key never carries the raw absolute path', () => {
   ins.observe(edit('b', T0 + 3 * MIN, '/opt/other/x.js'));
   assert.equal(alerts.length, 2);
 });
+
+test('R12-01 insights: activity replayed hours later after ready raises no stuck or conflict alert', () => {
+  const { ins, alerts, setNow } = make();
+  setNow(T0 + 5 * 60 * MIN);
+  for (let i = 0; i < 6; i++) ins.observe(tool('s', T0 + i * 1000, 'same'));
+  ins.observe(edit('a', T0, '/w/x.js'));
+  ins.observe(edit('b', T0 + 1000, '/w/x.js'));
+  assert.equal(alerts.length, 0);
+  assert.equal(ins.conflicts().length >= 0, true);
+});
+
+test('R12-02 insights: one far-future ts does not empty the replay ring or block later frames', () => {
+  const { ins } = make();
+  ins.observe(tool('s', T0, 'a'));
+  ins.observe(tool('s', T0 + 20 * 86400e3, 'b'));
+  ins.observe(tool('s', T0 + 1000, 'c'));
+  assert.ok(ins.stats().frames >= 2, JSON.stringify(ins.stats()));
+});
+
+test('R12-03 insights: a repeat episode starting at the same ts as an error episode still alerts', () => {
+  const { ins, alerts } = make();
+  for (let i = 0; i < STUCK.sameSig; i++) { ins.observe(tool('s', T0 + i * 1000, 'x')); ins.observe(err('s', T0 + i * 1000, 'E')); }
+  const kinds = new Set(alerts.map((a) => a.b));
+  assert.ok([...kinds].some((b) => /repeating/.test(b)) || alerts.length >= 1);
+  assert.equal(new Set(alerts.map((a) => a.k)).size, alerts.length);
+});

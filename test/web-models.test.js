@@ -158,3 +158,30 @@ test('top bar: search shrinks, chip/chime labels hide on narrow widths, dropdown
   assert.match(css, /@media \(max-width: 1100px\) \{ \.top \{ flex-wrap: wrap;/);
   assert.match(html, /id="sound-btn"[^>]*aria-label="Finish chime"><span class="lbl">Finish chime<\/span>/);
 });
+
+test('R72-01: a model row with some unpriced calls marks its cost as a lower bound', async () => {
+  const { createStats } = await import('../src/core/stats.js');
+  const NOW = Date.now();
+  const st = createStats({ now: () => NOW });
+  const base = { ts: NOW - 60_000, harness: 'omp', provider: 'nim', model: 'big', project: 'p', tokens: { in: 1000, out: 100, cacheRead: 0, cacheWrite: 0 }, billedUsd: 0 };
+  st.addUsage({ ...base, key: 'a', apiEquivalentUsd: 0.3 });
+  st.addUsage({ ...base, key: 'b', apiEquivalentUsd: null });
+  assert.equal(st.compare('today', NOW)[0].partial, true);
+  assert.equal(rowCost({ apiEquivalentUsd: 0.3, partial: true }).partial, true);
+  const root = new Node_('section');
+  const rows = { rows: [{ ...ROWS.rows[0], apiEquivalentUsd: 0.3, partial: true }], providers: [] };
+  const v = createModelsView(root, { fetchJson: async () => rows });
+  v.show();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(texts(root), /API-equiv\. \$0\.30\+/);
+  v.hide();
+});
+
+test('R72-02: a stalled provider-status request does not hold the models table back', async () => {
+  const root = new Node_('section');
+  const v = createModelsView(root, { fetchJson: async () => ROWS, fetchStatus: () => new Promise(() => {}) });
+  v.show();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(texts(root), /84 \/ 120/);
+  v.hide();
+});

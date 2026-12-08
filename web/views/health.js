@@ -60,14 +60,15 @@ export function createHealthView(root) {
       const top = el('div', 'card');
       top.append(el('h3', '', `Kulis ${health.version ?? ''}${health.demo ? ' · demo mode' : ''}`));
       const pr = Math.max(0, Math.min(1, health.progress ?? 1));
-      if (pr < 1) { top.append(el('div', '', `Indexing history… ${Math.round(pr * 100)}%`)); const p = el('div', 'progress'); const i = el('i'); i.style.width = pr * 100 + '%'; p.append(i); top.append(p); }
-      else top.append(el('div', 'sub', `Index ready · up for ${fmtDuration(health.uptimeMs)} · ${health.showPaths ? 'showing full paths' : 'paths hidden (project names only)'}`));
+      if (pr < 1) { top.append(el('div', '', `Indexing history… ${Math.min(99, Math.floor(pr * 100))}%`)); const p = el('div', 'progress'); const i = el('i'); i.style.width = pr * 100 + '%'; p.append(i); top.append(p); }
+      // uptimeMs is as of the last health frame (only re-sent on a change): advance it by the time since then.
+      else top.append(el('div', 'sub', `Index ready · up for ${fmtDuration(health.uptimeMs + (Number.isFinite(health.receivedAt) ? Math.max(0, Date.now() - health.receivedAt) : 0))} · ${health.showPaths ? 'showing full paths' : 'paths hidden (project names only)'}`));
       body.append(top);
       if (health.history?.state === 'unusable') {
         const hc = el('div', 'card');
-        hc.append(el('h3', '', 'History file could not be read'));
+        hc.append(el('h3', '', health.history.savingFailed ? 'History file could not be saved' : 'History file could not be read'));
         const h = health.history;
-        hc.append(el('div', 'note', `Reason: ${h.reason ?? 'unknown'}. ${h.savingDisabled ? 'Saving history is disabled for this run.' : h.movedTo ? `The old file was kept as ${h.movedTo} next to the new one.` : 'The old file is kept aside before the first save, never overwritten.'}`));
+        hc.append(el('div', 'note', `Reason: ${h.reason ?? 'unknown'}. ${h.savingFailed ? 'Days older than the rescan window are not being kept; check the state folder is writable and has space.' : h.savingDisabled ? 'Saving history is disabled for this run.' : h.movedTo ? `The old file was kept as ${h.movedTo} next to the new one.` : 'The old file is kept aside before the first save, never overwritten.'}`));
         body.append(hc);
       }
 

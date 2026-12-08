@@ -98,3 +98,16 @@ test('pidAlive: invalid pids are not alive and never throw', () => {
     assert.equal(pidAlive(p), false);
   }
 });
+
+test('R50-01: several registry entries for one session: a live pid wins regardless of order', async () => {
+  const { mergeHints } = await import('../src/core/liveness.js');
+  const alive = (pid) => pid === 2;
+  const dead = { sessionId: 's', pid: 1, registryStatus: 'idle', updatedAt: 200 };
+  const live = { sessionId: 's', pid: 2, registryStatus: 'waiting', updatedAt: 100 };
+  for (const list of [[dead, live], [live, dead]]) {
+    assert.deepEqual(mergeHints(list, alive).get('s'), { pidAlive: true, registryStatus: 'waiting' });
+  }
+  const a = { sessionId: 't', pid: 2, registryStatus: 'idle', updatedAt: 100 };
+  const b = { sessionId: 't', pid: 2, registryStatus: 'busy', updatedAt: 300 };
+  assert.equal(mergeHints([b, a], alive).get('t').registryStatus, 'busy', 'newest of equals wins');
+});

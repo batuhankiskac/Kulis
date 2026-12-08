@@ -122,13 +122,14 @@ const sqliteSource = {
   },
   /** @param {{step?:number, n?:number}|null} cursor step = last completed steps.idx, n = model-response steps consumed */
   read(db, cursor, { path: dbPath } = {}) {
-    const cur = { step: Number(cursor && cursor.step) || 0, n: Number(cursor && cursor.n) || 0, parent: cursor ? cursor.parent : undefined };
-    const hadStep = cursor && cursor.step !== undefined;
+    // step starts at -1 (nothing read): steps.idx is the rowid and can be 0, so a 0 cursor would skip that row.
+    const step0 = cursor && cursor.step !== undefined ? Number(cursor.step) : -1;
+    const cur = { step: Number.isFinite(step0) ? step0 : -1, n: Number(cursor && cursor.n) || 0, parent: cursor ? cursor.parent : undefined };
     const events = [];
     const cid = path.basename(dbPath || '', '.db');
     const dbMtime = mtimeOf(dbPath || '') ?? 0; // fallback timestamp: never Date.now(), which would fake live activity
     try {
-      const rows = safeSelect(db, 'steps', ['idx', 'step_type', 'status', 'metadata'], { afterRowid: hadStep ? cur.step : -1, limit: 500, adapterId: ID });
+      const rows = safeSelect(db, 'steps', ['idx', 'step_type', 'status', 'metadata'], { afterRowid: cur.step, limit: 500, adapterId: ID });
       const resp = [];
       let stop = false;
       let lastDone = cur.step;
@@ -140,7 +141,8 @@ const sqliteSource = {
           break;
         }
         lastDone = Number(r.idx);
-        if (isResp && r.metadata instanceof Uint8Array) resp.push({ idx: Number(r.idx), md: pbFields(r.metadata) });
+        // Every response step holds a gen_metadata ordinal, even one whose metadata blob is missing (R66-01).
+        if (isResp) resp.push({ idx: Number(r.idx), md: r.metadata instanceof Uint8Array ? pbFields(r.metadata) : null });
       }
       // gen_metadata row k <-> k-th model-response step (ordinal), fetched in one range.
       const gens = resp.length ? safeSelect(db, 'gen_metadata', ['idx', 'data'], { afterRowid: cur.n - 1, limit: resp.length, adapterId: ID }) : [];
@@ -154,8 +156,8 @@ const sqliteSource = {
             if (text(kv, 1) === 'root_cascade_id') cur.parent = text(kv, 2) || null;
           }
         }
-        const u = sub(s.md, 9);
-        const ts = tsAt(s.md, 8) ?? tsAt(s.md, 1) ?? dbMtime;
+        const u = s.md ? sub(s.md, 9) : null;
+        const ts = (s.md && (tsAt(s.md, 8) ?? tsAt(s.md, 1))) ?? dbMtime;
         if (u) {
           const tokens = { in: int(u, 2), out: int(u, 3), cacheRead: int(u, 5), cacheWrite: int(u, 4) };
           events.push({ harness: ID, sessionId: cid, ts, key: `${ID}:${cid}:step:${s.idx}`, type: 'usage', ...(model ? { model, provider: 'google' } : {}), tokens });

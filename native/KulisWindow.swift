@@ -74,10 +74,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var base: URL?                 // http://127.0.0.1:<port>, set once the server is known
     var stderrTail = ""
     var quitting = false
+    var starting = false           // a start() is probing: a second one would spawn a second server
     var statusItem: NSStatusItem!
     var summary: [String: Any]?    // last /api/summary (or snapshot-derived) payload; nil = server unreachable
     var summaryMissing = false     // the server answered 404 for /api/summary: use /api/snapshot totals
     var pollCount = 0
+    var deadPolls = 0              // consecutive unanswered polls of an adopted (external) server
     var pollTimer: Timer?
     var downloadTargets: [ObjectIdentifier: URL] = [:]
 
@@ -119,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     // MARK: server
 
     func start() {
+        if starting { return }
         guard let url = Bundle.main.url(forResource: "launch", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let cfg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -127,15 +130,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         let port = (cfg["port"] as? Int) ?? 4317
         let extra = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn") && !$0.hasPrefix("-NS") && !$0.hasPrefix("-Apple") }
-        let wantsOwn = extra.contains("--demo") || extra.contains("--port") || extra.contains(where: { $0 == "--vault" || $0.hasPrefix("--vault=") }) // explicit flags always get their own server
+        // `kulis` accepts both --flag value and --flag=value: match either spelling.
+        let has = { (f: String) in extra.contains(where: { $0 == f || $0.hasPrefix(f + "=") }) }
+        let wantsOwn = has("--demo") || has("--port") || has("--vault") // explicit flags always get their own server
+        starting = true
         probe(port: port) { alive in
+            self.starting = false
             if alive && !wantsOwn { self.show(port: port); return }
             guard FileManager.default.isExecutableFile(atPath: node), FileManager.default.fileExists(atPath: script) else {
                 self.note_("Kulis cannot find its files.", detail: "The Kulis folder or Node moved. Run `kulis install-app` again from the Kulis folder."); return
             }
             var args = [script, "serve"] + extra
             // The usual port is taken by something that is not Kulis (or by a non-demo Kulis): let the OS pick one.
-            if !extra.contains("--port") && (alive || self.portBusy(port)) { args += ["--port", "0"] }
+            if !has("--port") && (alive || self.portBusy(port)) { args += ["--port", "0"] }
             self.spawn(node: node, args: args)
         }
     }
@@ -151,21 +158,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         p.standardOutput = out; p.standardError = err
         var buf = ""
         out.fileHandleForReading.readabilityHandler = { h in
-            guard let s = String(data: h.availableData, encoding: .utf8), !s.isEmpty else { return }
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; return } // EOF: the child exited
+            guard let s = String(data: d, encoding: .utf8) else { return }
             buf += s
-            if self.base == nil, let r = buf.range(of: #"http://127\.0\.0\.1:(\d+)"#, options: .regularExpression),
+            if self.base == nil, let r = buf.range(of: #"http://127\.0\.0\.1:\d+(?=\D)"#, options: .regularExpression), // whole number only
                let port = Int(buf[r].split(separator: ":").last ?? "") {
                 DispatchQueue.main.async { self.show(port: port) }
             }
             if buf.count > 8000 { buf = String(buf.suffix(2000)) }
         }
         err.fileHandleForReading.readabilityHandler = { h in
-            guard let s = String(data: h.availableData, encoding: .utf8), !s.isEmpty else { return }
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; return } // EOF
+            guard let s = String(data: d, encoding: .utf8) else { return }
             DispatchQueue.main.async { self.stderrTail = String((self.stderrTail + s).suffix(600)) }
         }
         p.terminationHandler = { proc in
             DispatchQueue.main.async {
-                if self.quitting { return }
+                // Only the server we track: a stray child (lost a race for the port) must not tear down the page.
+                if self.quitting || self.child !== proc { return }
                 self.child = nil; self.base = nil
                 self.note_("The Kulis server stopped.", detail: self.stderrTail.isEmpty ? "Exit code \(proc.terminationStatus). Quit and open Kulis again." : self.stderrTail)
             }
@@ -317,11 +329,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard let b = base else { summary = nil; renderStatus(); return }
         if summaryMissing && pollCount % 10 != 0 { fetchSnapshotTotals(b); return } // re-probe /api/summary now and then
         fetch(b.appendingPathComponent("api/summary")) { code, obj in
+            if code != 0 { self.deadPolls = 0 } // only consecutive unanswered polls count as a dead server
             if code == 200, let o = obj {
                 self.summaryMissing = false; self.summary = o; self.renderStatus()
             } else if code == 404 {
                 self.summaryMissing = true; self.fetchSnapshotTotals(b)
-            } else { self.summary = nil; self.renderStatus() }
+            } else {
+                self.summary = nil; self.renderStatus()
+                // An adopted server (not our child) that stopped answering is never restarted by
+                // terminationHandler: after a few failed polls forget it and start (or adopt) again.
+                if self.child == nil && code == 0 {
+                    self.deadPolls += 1
+                    if self.deadPolls >= 3 { self.deadPolls = 0; self.base = nil; self.start() }
+                }
+            }
         }
     }
 
@@ -330,7 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             guard code == 200, let t = obj?["totals"] as? [String: Any] else { self.summary = nil; self.renderStatus(); return }
             let waiting = (t["waiting"] as? NSNumber)?.intValue ?? 0
             self.summary = ["running": t["running"] ?? 0, "waiting": waiting, "attention": [], "limits": [],
-                            "today": ["apiEquivalentUsd": t["apiEquivalentUsd"] ?? 0], "fallback": true]
+                            "fallback": true] // snapshot totals are all-time: no "today" cost from them
             self.renderStatus()
         }
     }
@@ -351,6 +372,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func limitList() -> [[String: Any]] { (summary?["limits"] as? [[String: Any]]) ?? [] }
     func needsUser() -> Int { max(attentionList().count, Int(num(summary?["waiting"]) ?? 0)) }
     func usd(_ v: Double) -> String { String(format: "$%.2f", v) }
+    // Same rule as the web roundPct: a real value never reads as 0% or 100%.
+    func pctText(_ p: Double) -> String { p > 0 && p < 0.5 ? "<1%" : p >= 99.5 && p < 100 ? ">99%" : "\(Int(p.rounded()))%" }
 
     /// Menu bar text: "<running> · $<today>[ · <worst limit>%]", with an orange "!" prefix when something needs the user.
     func renderStatus() {
@@ -362,14 +385,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             return
         }
         let running = Int(num(s["running"]) ?? 0), waiting = needsUser()
-        let cost = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]) ?? 0
-        var text = " \(running) · \(usd(cost))"
-        if let worst = limitList().compactMap({ num($0["usedPct"]) }).max() { text += " · \(Int(worst.rounded()))%" }
+        // null = today's usage is all unpriced: unknown, never shown as $0.
+        let costText = (s["fallback"] as? Bool) == true ? "–" : num((s["today"] as? [String: Any])?["apiEquivalentUsd"]).map { usd($0) } ?? "unpriced"
+        var text = " \(running) · \(costText)"
+        if let worst = limitList().compactMap({ num($0["usedPct"]) }).max() { text += " · \(pctText(worst))" }
         let out = NSMutableAttributedString()
         if waiting > 0 { out.append(NSAttributedString(string: " !\(waiting)", attributes: [.font: font, .foregroundColor: NSColor(srgbRed: 0xf0 / 255.0, green: 0x8a / 255.0, blue: 0x5d / 255.0, alpha: 1)])) }
         out.append(NSAttributedString(string: text, attributes: [.font: font]))
         btn.attributedTitle = out
-        btn.toolTip = "Kulis: \(running) running, \(waiting) need you, \(usd(cost)) today (API equivalent)"
+        btn.toolTip = "Kulis: \(running) running, \(waiting) need you, \(costText) today (API equivalent)"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -380,8 +404,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             menu.addItem(i)
         }
         if let s = summary {
-            let running = Int(num(s["running"]) ?? 0), cost = num((s["today"] as? [String: Any])?["apiEquivalentUsd"]) ?? 0
-            label("\(running) running · \(usd(cost)) today (API equivalent)")
+            let running = Int(num(s["running"]) ?? 0)
+            let costText = (s["fallback"] as? Bool) == true ? "–" : num((s["today"] as? [String: Any])?["apiEquivalentUsd"]).map { usd($0) } ?? "unpriced"
+            label("\(running) running · \(costText) today (API equivalent)")
             let att = attentionList()
             if !att.isEmpty {
                 menu.addItem(.separator()); label("Needs you", bold: true)
@@ -399,7 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             if !lims.isEmpty {
                 menu.addItem(.separator()); label("Limits", bold: true)
                 for l in lims {
-                    let pct = num(l["usedPct"]).map { "\(Int($0.rounded()))%" } ?? "n/a"
+                    let pct = num(l["usedPct"]).map { pctText($0) } ?? "n/a"
                     var t = "\((l["label"] as? String) ?? "limit"): \(pct)"
                     if (l["estimated"] as? Bool) == true { t += " (est.)" }
                     if let r = num(l["resetsAt"]) { t += " · resets \(resetText(r))" }

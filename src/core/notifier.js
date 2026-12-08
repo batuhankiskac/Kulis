@@ -45,10 +45,12 @@ function clip(s, max) {
   return `${t.slice(0, end)}…`;
 }
 
-function osascriptSend(title, body) {
+/** A hung osascript (a permission prompt, a wedged UI agent) is killed after OSASCRIPT_TIMEOUT_MS, so hung children never pile up. */
+export const OSASCRIPT_TIMEOUT_MS = 10000;
+export function osascriptSend(title, body, execFileImpl = execFile) {
   try {
     const script = `display notification "${escapeAppleScript(clip(body, 200))}" with title "${escapeAppleScript(clip(title, 80))}"`;
-    const child = execFile('osascript', ['-e', script], () => {});
+    const child = execFileImpl('osascript', ['-e', script], { timeout: OSASCRIPT_TIMEOUT_MS, killSignal: 'SIGKILL' }, () => {});
     child.on?.('error', () => {});
   } catch {
     /* notifications are best-effort */
@@ -101,7 +103,7 @@ export function createNotifier({
         seen.set(key, true);
         while (seen.size > maxSeen) seen.delete(seen.keys().next().value);
         const t = now();
-        nativeTimes = nativeTimes.filter((x) => t - x < windowMs);
+        nativeTimes = nativeTimes.filter((x) => t - x < windowMs && x <= t); // x > t: the clock stepped back
         if (nativeTimes.length < maxNative) {
           nativeTimes.push(t);
           deliver(title, body);
@@ -115,7 +117,9 @@ export function createNotifier({
       const out = [];
       if (!Array.isArray(transitions)) return out;
       const t = now();
-      nativeTimes = nativeTimes.filter((x) => t - x < windowMs);
+      nativeTimes = nativeTimes.filter((x) => t - x < windowMs && x <= t); // x > t: the clock stepped back
+      if (subAt > t) subAt = -Infinity;
+      if (batchAt > t) batchAt = -Infinity;
       const overflow = [];
       const subs = [];
       for (const tr of transitions) {

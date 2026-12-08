@@ -578,7 +578,9 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     const order = (h) => { const i = HARNESS_ORDER.indexOf(h); return i < 0 ? 99 : i; };
     const k = Math.max(0.7, Math.min(1.5, H / 600, W / 1000)); // shelf scale only; floor scale comes from layoutStage
     // finished sessions go to the backstage shelf (computed first: the shelf is an obstacle for the floor)
-    const fin = all.filter((s) => s.status === 'finished' && (ents.has(s.id) || now - s.lastActivityAt < SHELF_MAX_AGE))
+    // `now` here is the rAF clock (page uptime); session times are epoch ms (R44-01).
+    const wall = (replay.active && Number.isFinite(replay.t)) ? replay.t : Date.now();
+    const fin = all.filter((s) => s.status === 'finished' && (ents.has(s.id) || wall - s.lastActivityAt < SHELF_MAX_AGE))
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt).slice(0, SHELF_MAX);
     shelfIds = fin.map((s) => s.id);
     shelfK = k;
@@ -679,6 +681,13 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     if (reset) {
       seen.clear();
       for (const s of map.values()) seen.set(s.id, storyEvents(undefined, s, { now: Infinity }).next);
+      // Growth during the outage is not live activity: figures start from the new snapshot (R44-02).
+      for (const [id, e] of ents) {
+        const s = map.get(id);
+        if (!s) continue;
+        e.lastTok = tokTotal(s);
+        e.lastAct = Math.max(e.lastAct, lastAct(s)?.ts ?? 0);
+      }
     }
   }
 
@@ -693,16 +702,18 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
       if (replay.active) continue; // keep the story baseline current, but draw nothing from live events while replaying
       for (const ev of events) {
         if (ticker.push(ev, now)) tickerDirty = true;
-        if (ev.kind === 'spawn' || (ev.kind === 'finish' && ev.parent)) fxQueue.push({ ...ev, at: now });
+        // Only while the stage animates: stopped (another view, hidden tab) nothing drains the queue, and a burst of
+        // stale sheets would play on return.
+        if (running && (ev.kind === 'spawn' || (ev.kind === 'finish' && ev.parent))) fxQueue.push({ ...ev, at: now });
       }
       const e = ents.get(s.id);
       if (!e) continue;
       const t = tokTotal(s);
-      if (t > e.lastTok) e.rate += t - e.lastTok;
+      if (running && t > e.lastTok) e.rate += t - e.lastTok; // stopped, nothing decays it (R44-02)
       e.lastTok = t;
       // One note per new activity item (newest 3 at most), shaped and coloured by tool category.
       const fresh = (s.activity ?? []).filter((a) => a.ts > e.lastAct).sort((a, b) => a.ts - b.ts).slice(-3);
-      for (const a of fresh) emitNote(e, parseActivity(a).cat);
+      if (running) for (const a of fresh) emitNote(e, parseActivity(a).cat);
       if (fresh.length) e.lastAct = fresh[fresh.length - 1].ts;
     }
   }
@@ -1156,11 +1167,11 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
   }
 
   function start() {
-    if (running) return;
+    if (running || document.hidden) return; // a background tab starts on its first visibilitychange instead
     running = true; lastT = performance.now();
     raf = requestAnimationFrame(loop);
   }
-  function stop() { running = false; cancelAnimationFrame(raf); }
+  function stop() { running = false; cancelAnimationFrame(raf); fxQueue.length = 0; }
   // Pause when the tab is hidden: no CPU/GPU burn, and dt is re-based on resume.
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (canvas.offsetParent) start(); });
 
@@ -1303,6 +1314,8 @@ export function createStage({ canvas, tip, ticker: tickerEl, replay: replayEl = 
     replaying: () => replay.active, goLive,
     /** Last layoutStage() result (read-only; for debugging and visual checks). */
     layout: () => lastLayout,
+    /** Queued sheet/return effects (read-only; for tests). */
+    pendingFx: () => fxQueue.length,
     counts: () => ({ shown: [...ents.values()].filter((e) => e.state === 'active').length, hidden: hiddenCount }),
   };
 }

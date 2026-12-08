@@ -7,7 +7,7 @@ import { readClaudeToken, readCodexToken, jwtExpMs } from '../src/core/credentia
 const NOW = 1_800_000_000_000;
 const home = '/home/demo';
 const j = (...p) => path.join(home, ...p);
-const SEC = ['/usr/bin/security', ['find-generic-password', '-s', 'Claude Code-credentials', '-w'], { timeout: 3000, maxBuffer: 65536 }];
+const SEC = ['/usr/bin/security', ['find-generic-password', '-s', 'Claude Code-credentials', '-w'], { timeout: 3000, maxBuffer: 256 * 1024 * 2 + 1024 }];
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const jwt = (payload) => `${b64({ alg: 'none' })}.${typeof payload === 'string' ? payload : b64(payload)}.sig`;
 
@@ -57,7 +57,7 @@ test('A2 darwin: execFileImpl called exactly once with the fixed security argv',
   assert.equal(cmd, SEC[0]);
   assert.deepEqual(argv, SEC[1]);
   assert.equal(opts.timeout, 3000);
-  assert.equal(opts.maxBuffer, 65536);
+  assert.equal(opts.maxBuffer, 256 * 1024 * 2 + 1024); // R26-03: reads back what a write accepts
   assert.equal(f.reads.length, 0, 'file must not be read when the Keychain works');
 });
 

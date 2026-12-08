@@ -152,7 +152,8 @@ const adapter = {
         // parent id; otherwise same-named agents of two parents would merge into one session.
         if (f.rel.length >= 3) {
           ref.parentHint = idOf(f.rel[1]);
-          ref.sessionHint = `${ref.parentHint}:${f.rel[f.rel.length - 1].replace(/\.jsonl$/, '')}`;
+          // Deeper nesting keeps its path (0-Task.jsonl and 0-Task/0-Task.jsonl are two sessions, not one).
+          ref.sessionHint = `${ref.parentHint}:${f.rel.slice(2).join('/').replace(/\.jsonl$/, '')}`;
         }
         return ref;
       });
@@ -343,7 +344,9 @@ const adapter = {
             // Per-call schema: usage events under the internal '@omp-db' pseudo-session so they never
             // double count the same calls already read from the session JSONL.
             events.push({
-              key: `${ID}:db:usage:${r._rowid}`,
+              // rowid plus the row's own timestamp: a recreated db restarts its rowids (new key), a copy of the same
+              // db keeps them (same key, replaced rather than counted twice).
+              key: `${ID}:db:usage:${r._rowid}:${r.timestamp ?? r.created_at ?? ''}`,
               harness: ID,
               sessionId: '@omp-db',
               ts: toMs(r.timestamp) ?? toMs(r.created_at) ?? Date.now(),

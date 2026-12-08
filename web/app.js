@@ -10,7 +10,7 @@
 import { createStage } from './stage.js';
 import { createScore } from './views/score.js';
 import { createSessionsView, createDrawer } from './views/sessions.js';
-import { createStatsView, tokensOf, apiOf, billedOf } from './views/stats.js';
+import { createStatsView, tokensOf, apiOf, billedOf, unpricedOf } from './views/stats.js';
 import { createRecordsView } from './views/records.js';
 import { createModelsView } from './views/models.js';
 import { createHeatmapView } from './views/heatmap.js';
@@ -20,7 +20,7 @@ import { createProjectsView } from './views/projects.js';
 import { createBrainView } from './views/brain.js';
 import { parseHash, initNav } from './lib/nav.js';
 import { countNeedingUser } from './lib/attention.js';
-import { mostUrgent, fmtReset, fullestWindow, topIndicator } from './lib/limits.js';
+import { mostUrgent, fmtReset, fullestWindow, topIndicator, roundPct } from './lib/limits.js';
 import { highlight, debounce, KIND_LABEL } from './lib/search.js';
 import { initToasts, toast } from './lib/toast.js';
 import { soundEnabled, setSound, chime } from './lib/sound.js';
@@ -129,7 +129,7 @@ function renderKpis() {
   kpiEls.burn.b.textContent = fmtUsd(b.api); kpiEls.burn.s.textContent = `API-equiv. · billed ${fmtUsd(b.billed)}/min`;
   kpiEls.tps.b.textContent = fmtTokens(Math.round(decode ?? b.tps)); kpiEls.tps.s.textContent = decode !== null ? 'decode tok/s, measured' : 'in + out, last 30 s';
   kpiEls.tok.b.textContent = today ? fmtTokens(tokensOf(today)) : '-'; kpiEls.tok.s.textContent = 'all harnesses';
-  kpiEls.cost.b.textContent = today ? fmtUsd(apiOf(today)) : '-'; kpiEls.cost.s.textContent = today ? `API-equiv. · billed ${fmtUsd(billedOf(today))}` : '';
+  kpiEls.cost.b.textContent = today ? (unpricedOf(today) ? 'unpriced' : fmtUsd(apiOf(today))) : '-'; kpiEls.cost.s.textContent = today ? `API-equiv. · billed ${fmtUsd(billedOf(today))}` : '';
 }
 
 // The closest limit, compactly, where the eyes already are. Hidden when no provider reports a reading.
@@ -139,7 +139,7 @@ function renderLimitKpi() {
   k.d.hidden = !u;
   if (!u) return;
   const now = Date.now();
-  k.b.textContent = `${u.window.estimated ? '~' : ''}${Math.round(u.pct)}%`;
+  k.b.textContent = `${u.window.estimated ? '~' : ''}${roundPct(u.pct)}%`;
   k.s.textContent = `${u.provider.label ?? u.provider.id} ${u.window.label ?? ''} · ${fmtReset(u.window.resetsAt, now)}`;
   k.d.className = `kpi lim-k lv-${u.level}`;
 }
@@ -153,10 +153,10 @@ function renderTopLimit() {
   if (!best) return;
   const ind = topIndicator(state.limits);
   const w = best.item;
-  $('top-limit-pct').textContent = `${w.estimated ? '~' : ''}${Math.round(ind.pct)}%`;
+  $('top-limit-pct').textContent = `${w.estimated ? '~' : ''}${roundPct(ind.pct)}%`;
   $('top-limit-text').textContent = String(w.label ?? '').replace(/\s*·\s*/, ' ');
   a.className = `top-limit lvl-${ind.level}`;
-  a.title = `Closest limit: ${w.label ?? ''} at ${Math.round(ind.pct)}%${w.estimated ? ' (estimated)' : ''} · ${fmtReset(w.resetsAt, Date.now())}`;
+  a.title = `Closest limit: ${w.label ?? ''} at ${roundPct(ind.pct)}%${w.estimated ? ' (estimated)' : ''} · ${fmtReset(w.resetsAt, Date.now())}`;
 }
 
 let hudSig = '';
@@ -233,38 +233,49 @@ window.addEventListener('hashchange', route);
 async function getJson(path) {
   try { const r = await fetch(path, { headers: { Accept: 'application/json' } }); return r.ok ? await r.json() : null; } catch { return null; }
 }
-async function refreshStats() { const s = await getJson('/api/stats'); if (s) { state.stats = s; scheduleRender(); } }
+// An SSE frame that lands while a fetch is in flight is newer than that fetch's answer: the answer must not win.
+let statsGen = 0, limitsGen = 0;
+async function refreshStats() { const g = statsGen; const s = await getJson('/api/stats'); if (s && g === statsGen) { state.stats = s; scheduleRender(); } }
 // One-shot (route entry / SSE connect), never on a timer: feeds the cache-savings line of the stats view.
 async function refreshModels30() { const m = await getJson('/api/models?window=30d'); if (m) { state.models30 = m; scheduleRender(); } }
 async function refreshProviders() {
   const h = await getJson('/api/health'); if (h && Array.isArray(h.providerHealth)) { state.providers = h.providerHealth; scheduleRender(); }
   const st = await getJson('/api/provider-status'); if (st && typeof st === 'object') { state.providerStatus = st; scheduleRender(); } // best-effort: absent on older servers
 }
-async function refreshLimits() { const l = await getJson('/api/limits'); state.limitsLoaded = true; if (l && Array.isArray(l.providers)) state.limits = l; scheduleRender(); }
+async function refreshLimits() { const g = limitsGen; const l = await getJson('/api/limits'); state.limitsLoaded = true; if (l && Array.isArray(l.providers) && g === limitsGen) state.limits = l; scheduleRender(); }
 async function refreshPricing() { const p = await getJson('/api/pricing'); if (p) { state.pricing = p; scheduleRender(); } }
 
 function setLive(on) {
   state.connected = on;
   const live = $('live'); live.classList.toggle('on', on); live.classList.toggle('off', !on);
   const p = state.health?.progress;
-  $('live-text').textContent = !on ? 'reconnecting' : p != null && p < 1 ? `indexing ${Math.round(p * 100)}%` : 'live';
+  $('live-text').textContent = !on ? 'reconnecting' : p != null && p < 1 ? `indexing ${Math.min(99, Math.floor(p * 100))}%` : 'live';
 }
 
 function connect() {
   const es = new EventSource('/api/events');
   es.onopen = () => setLive(true);
-  es.onerror = () => setLive(false); // EventSource retries by itself; next 'hello' resyncs everything.
+  // EventSource retries by itself after a dropped connection (next 'hello' resyncs everything), but gives up for
+  // good (CLOSED) when the server answers with an HTTP error, e.g. while it restarts: reconnect then by hand.
+  es.onerror = () => {
+    setLive(false);
+    if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 3000); }
+  };
   es.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (!m || m.v !== 1) return;
     const d = m.data;
     switch (m.type) {
       case 'hello':
+        // A (re)connect snapshot carries whatever accrued while disconnected: re-baseline the burn meter, or that
+        // whole gap would count as growth inside one 30 s window.
+        prevCost.clear(); samples.length = 0;
         state.sessions = new Map((d.snapshot?.sessions ?? []).map((s) => [s.id, s]));
-        state.health = d.snapshot?.health ?? state.health; learnHarnesses(state.health?.adapters);
+        state.health = d.snapshot?.health ?? state.health; if (d.snapshot?.health) state.health.receivedAt = Date.now(); learnHarnesses(state.health?.adapters);
         state.demo = !!d.snapshot?.demo;
         document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
-        stage.setSessions(state.sessions, { reset: true }); score.setSessions(state.sessions);
+        stage.setSessions(state.sessions, { reset: true }); score.setSessions(state.sessions, { reset: true });
+        views.brain.resync?.();
         refreshStats(); refreshPricing(); refreshLimits(); refreshModels30(); setLive(true);
         break;
       case 'patch': {
@@ -275,9 +286,9 @@ function connect() {
         score.setSessions(state.sessions); score.noteChanged(list);
         break;
       }
-      case 'stats': state.stats = d; break;
-      case 'health': state.health = d; learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') { refreshPricing(); refreshProviders(); } break;
-      case 'limits': if (d && Array.isArray(d.providers)) { state.limits = d; state.limitsLoaded = true; } break;
+      case 'stats': statsGen++; state.stats = d; break;
+      case 'health': state.health = d; if (d && typeof d === 'object') d.receivedAt = Date.now(); learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') { refreshPricing(); refreshProviders(); } break;
+      case 'limits': if (d && Array.isArray(d.providers)) { limitsGen++; state.limits = d; state.limitsLoaded = true; } break;
       // Every frame is an unnamed SSE message with its type inside; the Brain view refetches on its own.
       case 'vault': views.brain.onVaultEvent(d); return;
       case 'notify': toast(d); if (d?.kind !== 'stalled') chime(); break;

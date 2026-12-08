@@ -251,3 +251,27 @@ test('A13 partial cache: a miss for a model not in the cache allows one early re
   await p.refresh();
   assert.equal(calls, 2);
 });
+
+test('R47-01 status text clipped at 200 units never ends in half a surrogate pair', async () => {
+  const s = createProviderStatus({ fetchJson: async () => ok({ status: { indicator: 'minor', description: 'a'.repeat(199) + '\u{1F600}tail' }, incidents: [inc({ name: 'b'.repeat(199) + '\u{1F600}' })] }), now: clock().now });
+  await s.maybeFetch('anthropic', 5);
+  const a = s.get().anthropic;
+  for (const t of [a.description, ...a.incidents.map((i) => i.name)]) {
+    assert.ok(!/[\uD800-\uDBFF]$/.test(t), 'no lone high surrogate at the end');
+    assert.ok(t.length <= 200);
+  }
+});
+
+test('R47-02 a model priced 0/0 without a :free suffix stays unpriced (never $0)', async () => {
+  const p = createOpenRouterPrices({ fetchJson: async () => orBody([row('acme/stealth', '0', '0'), row('acme/real', '0.000001', '0.000002')]), now: clock().now });
+  await p.refresh();
+  assert.equal(p.lookup('acme/stealth', null), null);
+  assert.ok(p.lookup('acme/real', null));
+});
+
+test('R48-01 a persisted 0/0 price from an older cache stays unpriced after restart', async () => {
+  const c = clock();
+  const p = createOpenRouterPrices({ fetchJson: async () => orBody([]), now: c.now, cached: { fetchedAt: c.t - H, prices: { 'x/y': { inPerM: 0, outPerM: 0 }, 'x/z': { inPerM: 1, outPerM: 2 } } } });
+  assert.equal(p.lookup('x/y', null), null);
+  assert.ok(p.lookup('x/z', null));
+});

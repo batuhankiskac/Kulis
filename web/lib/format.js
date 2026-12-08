@@ -9,6 +9,7 @@ export function fmtUsd(n) {
   if (!ok(n)) return DASH;
   const a = Math.abs(n);
   if (a === 0) return '$0.00';
+  if (a < 0.00005) return `${n < 0 ? '-' : ''}<$0.0001`; // a real cost never reads as $0 (that means unpriced)
   if (a < 0.01) return `${n < 0 ? '-' : ''}$${a.toFixed(4)}`;
   const s = a.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return `${n < 0 ? '-' : ''}$${s}`;
@@ -20,7 +21,7 @@ export function fmtTokens(n) {
   const a = Math.abs(n);
   const r = (v) => (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
   const scale = (v, u) => `${n < 0 ? '-' : ''}${r(v)}${u}`;
-  if (a < 1000) return String(Math.round(n));
+  if (Math.round(a) < 1000) return String(Math.round(n));
   // Rounding can reach 1000 of the unit (999_999 -> 1000k): promote to the next unit instead.
   if (r(a / 1e3) < 1000 && a < 1e6) return scale(a / 1e3, 'k');
   if (r(a / 1e6) < 1000 && a < 1e9) return scale(a / 1e6, 'M');
@@ -53,7 +54,12 @@ export function fmtAgo(ts, now = Date.now()) {
 
 /** Compact percentage 0..1 -> '42%'. */
 export function fmtPct(x) {
-  return ok(x) ? `${Math.round(x * 100)}%` : DASH;
+  if (!ok(x)) return DASH;
+  const p = x * 100;
+  // Never round a nonzero rate to 0% or a short-of-full one to 100%: both contradict the data next to them.
+  if (p > 0 && p < 0.5) return '<1%';
+  if (p >= 99.5 && p < 100) return '>99%';
+  return `${Math.round(p)}%`;
 }
 
 // ---- harness palette (shared by stage, views and chips) -----------------------------------
@@ -142,4 +148,12 @@ export function liveDecodeTps(sessions, now = Date.now()) {
     if (isLiveMeasured(s, now) && ok(sp.tps) && sp.tps > 0 && (best === null || sp.tps > best)) best = sp.tps;
   }
   return best;
+}
+
+/** YYYY-MM-DD in the viewer's time zone ('' for a bad time). toISOString would give the UTC date (R42-02/03). */
+export function fmtLocalDate(t) {
+  const d = new Date(t);
+  if (!Number.isFinite(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }

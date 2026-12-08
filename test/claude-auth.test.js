@@ -587,3 +587,19 @@ test('A28 web: claudeAuthText says one plain sentence per state and stays silent
   assert.match(claudeAuthText({ enabled: false, source: 'keychain', tokenState: 'expired', reason: 'disabled' }, now), /renewal is off/);
   assert.match(claudeAuthText({ enabled: true, source: 'keychain', tokenState: 'expired', reason: 'refresh_token_expired' }, now), /\/login/);
 });
+
+test('R91-03 refreshing an unsaved held login whose response omits refresh_token keeps that token\'s own expiry', async () => {
+  const second = { access_token: 'NEW-ACCESS-sentinel-a4', expires_in: 28_800 };
+  const r = rig({ token: (n) => ({ status: 200, body: n === 1 ? tokenBody() : second }) });
+  r.k.writeExit = 1; // the rotated login (NEW_RT, expiry T0 + 30 d) lives only in memory
+  assert.equal((await r.auth.getToken()).token, NEW_AT);
+  r.clock.t = T0 + 28_800_000 + MIN; // the held access token expired: refresh again with NEW_RT (writes still fail)
+  assert.equal((await r.auth.getToken()).token, 'NEW-ACCESS-sentinel-a4');
+  assert.equal(r.n.posts.length, 2);
+  r.k.writeExit = 0; // the next write retry lands the held login
+  r.clock.t += BACKOFF_MAX_MS;
+  await r.auth.getToken();
+  const o = r.k.doc().claudeAiOauth;
+  assert.equal(o.refreshToken, NEW_RT);
+  assert.equal(o.refreshTokenExpiresAt, T0 + 2_592_000_000);
+});

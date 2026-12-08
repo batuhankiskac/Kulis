@@ -157,7 +157,7 @@ export function createOpenCodeAdapter({ id, label, color, dbStem, extraDetect, e
           for (const r of rows) {
             const sid = str(r.id);
             if (!sid) continue;
-            const created = toMs(r.time_created) ?? Date.now();
+            const created = toMs(r.time_created) ?? toMs(r.time_updated) ?? Date.now(); // never later than the last activity
             const updated = toMs(r.time_updated) ?? created;
             const parent = str(r.parent_id);
             events.push({

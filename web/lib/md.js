@@ -15,48 +15,60 @@ const isAlnum = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
 // Bound every look-ahead so a crafted note cannot make inline parsing quadratic.
 const MAX_SPAN = 2000;
-
-function findBracketEnd(s, i, cache) {
-  // s[i] === '['; returns the index of the matching ']' or -1 (nesting aware, backslash aware).
-  // A match needs a ']' inside the window; the next ']' is cached per string so a run of '[' costs O(1) each.
-  if (cache) {
-    if (!(i >= cache.from && (cache.pos === -1 || cache.pos >= i))) { cache.from = i; cache.pos = s.indexOf(']', i); }
-    if (cache.pos === -1 || cache.pos >= i + MAX_SPAN) return -1;
-  }
-  let d = 0;
-  const stop = Math.min(s.length, i + MAX_SPAN);
-  for (let j = i; j < stop; j++) {
-    const c = s[j];
-    if (c === '\\') { j++; continue; }
-    if (c === '[') d++;
-    else if (c === ']') { d--; if (d === 0) return j; }
+/**
+ * End of a wikilink/embed body starting at `i` (index of its closing ]]), or -1. One forward scan that stops at a
+ * line break, a nested [[ or (before the | alias) a lone ], so a stray [[ never swallows following text and every
+ * [[ is scanned at most up to the next [[ (linear overall). A ] inside the alias is allowed.
+ */
+function wikiEnd(s, i) {
+  let bar = false;
+  for (let k = i, end = Math.min(s.length, i + MAX_SPAN); k < end; k++) {
+    const ch = s[k];
+    if (ch === '\n' || ch === '\r') return -1;
+    if (ch === '[' && s[k + 1] === '[') return -1;
+    if (ch === '|') bar = true;
+    else if (ch === ']') {
+      if (s[k + 1] === ']') return k;
+      if (!bar) return -1;
+    }
   }
   return -1;
 }
 
-function parseDest(s, i) {
-  // s[i] === '('; returns {href, end} (end = index after ')') or null.
-  let d = 0;
-  const stop = Math.min(s.length, i + MAX_SPAN);
-  for (let j = i; j < stop; j++) {
+/**
+ * Matching close for every open bracket of `s`, in ONE pass (stack, backslash aware): the same partner a
+ * forward depth scan from the open would find, so a run of near-misses costs O(n) in total, not O(n * span).
+ */
+function pairsOf(s, open, close) {
+  const out = new Map();
+  const stack = [];
+  for (let j = 0; j < s.length; j++) {
     const c = s[j];
     if (c === '\\') { j++; continue; }
-    if (c === '(') d++;
-    else if (c === ')') {
-      d--;
-      if (d === 0) {
-        let raw = s.slice(i + 1, j).trim();
-        if (raw.startsWith('<')) { const e = raw.indexOf('>'); if (e > 0) raw = raw.slice(1, e); }
-        else {
-          // Strip an optional quoted title; otherwise keep the whole text (spaces in paths are tolerated).
-          const t = /\s+("[^"]*"|'[^']*')$/.exec(raw);
-          if (t) raw = raw.slice(0, t.index).trim();
-        }
-        return { href: raw, end: j + 1 };
-      }
-    }
+    if (c === open) stack.push(j);
+    else if (c === close && stack.length) out.set(stack.pop(), j);
   }
-  return null;
+  return out;
+}
+
+function findBracketEnd(i, pairs) {
+  // s[i] === '['; the matching ']' inside the window, or -1.
+  const j = pairs.get(i);
+  return j !== undefined && j < i + MAX_SPAN ? j : -1;
+}
+
+function parseDest(s, i, pairs) {
+  // s[i] === '('; returns {href, end} (end = index after ')') or null.
+  const j = pairs.get(i);
+  if (j === undefined || j >= i + MAX_SPAN) return null;
+  let raw = s.slice(i + 1, j).trim();
+  if (raw.startsWith('<')) { const e = raw.indexOf('>'); if (e > 0) raw = raw.slice(1, e); }
+  else {
+    // Strip an optional quoted title; otherwise keep the whole text (spaces in paths are tolerated).
+    const t = /\s+("[^"]*"|'[^']*')$/.exec(raw);
+    if (t) raw = raw.slice(0, t.index).trim();
+  }
+  return { href: raw, end: j + 1 };
 }
 
 function parseInline(s, depth = 0) {
@@ -67,12 +79,33 @@ function parseInline(s, depth = 0) {
   let i = 0;
   // Once a search for a closing marker finds nothing, no later start can find one either: remember that.
   const miss = new Set();
-  const bcache = { from: Infinity, pos: -1 };
+  let brackets = null, parens = null; // computed on first use
   const find = (m, from) => {
     if (miss.has(m)) return -1;
     const j = s.indexOf(m, from);
     if (j < 0) miss.add(m);
     return j;
+  };
+  // A code span closes at the next backtick run of the same length (CommonMark). Runs are indexed once per string:
+  // looking each opener's fence up with indexOf rescanned the text per distinct length (1 MiB: ~50 s) (R94-02).
+  let runs = null;
+  const closeRun = (k, from) => {
+    if (!runs) {
+      runs = new Map();
+      for (let x = 0; x < n;) {
+        if (s[x] !== '`') { x++; continue; }
+        let y = x;
+        while (s[y] === '`') y++;
+        let r = runs.get(y - x);
+        if (!r) runs.set(y - x, (r = { pos: [], at: 0 }));
+        r.pos.push(x);
+        x = y;
+      }
+    }
+    const r = runs.get(k);
+    if (!r) return -1;
+    while (r.at < r.pos.length && r.pos[r.at] < from) r.at++;
+    return r.at < r.pos.length ? r.pos[r.at] : -1;
   };
   while (i < n) {
     const c = s[i];
@@ -80,16 +113,16 @@ function parseInline(s, depth = 0) {
     if (c === '`') {
       let k = 1; while (s[i + k] === '`') k++;
       const fence = '`'.repeat(k);
-      const close = find(fence, i + k);
+      const close = closeRun(k, i + k);
       if (close > i + k) { flush(); out.push({ t: 'code', v: s.slice(i + k, close).replace(/^ (.*) $/, '$1') }); i = close + k; continue; }
       buf += fence; i += k; continue;
     }
     if (c === '!' && s[i + 1] === '[' && s[i + 2] === '[') {
-      const j = find(']]', i + 3);
+      const j = wikiEnd(s, i + 3);
       if (j > i + 3) { flush(); out.push({ t: 'embed', target: s.slice(i + 3, j).split('|')[0].trim() }); i = j + 2; continue; }
     }
     if (c === '[' && s[i + 1] === '[') {
-      const j = find(']]', i + 2);
+      const j = wikiEnd(s, i + 2);
       if (j > i + 2) {
         const inner = s.slice(i + 2, j);
         const bar = inner.indexOf('|');
@@ -101,9 +134,9 @@ function parseInline(s, depth = 0) {
     if ((c === '!' && s[i + 1] === '[') || c === '[') {
       const isImg = c === '!';
       const open = isImg ? i + 1 : i;
-      const close = findBracketEnd(s, open, bcache);
+      const close = findBracketEnd(open, brackets ??= pairsOf(s, '[', ']'));
       if (close > 0 && s[close + 1] === '(') {
-        const dest = parseDest(s, close + 1);
+        const dest = parseDest(s, close + 1, parens ??= pairsOf(s, '(', ')'));
         if (dest) {
           const label = s.slice(open + 1, close);
           flush();
@@ -237,12 +270,15 @@ function parseBlocks(lines, depth) {
         const t = /^\[([ xX])\]\s+(.*)$/.exec(first);
         if (t) { task = t[1] !== ' '; first = t[2]; }
         const childLines = [];
+        let nextNb = -1;
         i++;
         while (i < lines.length) {
           const l = lines[i];
           if (!l.trim()) {
             // A blank line continues the item only when the next non-blank line is indented deeper.
-            let j = i + 1; while (j < lines.length && !lines[j].trim()) j++;
+            // nextNb caches the end of this blank run: re-scanning it from every blank line is quadratic.
+            if (nextNb <= i) { nextNb = i + 1; while (nextNb < lines.length && !lines[nextNb].trim()) nextNb++; }
+            const j = nextNb;
             if (j < lines.length && lines[j].replace(/\t/g, '    ').search(/\S/) > base) { childLines.push(''); i++; continue; }
             break;
           }
@@ -252,7 +288,10 @@ function parseBlocks(lines, depth) {
           if (RE_LIST.test(l) || startsBlock(l)) break;
           childLines.push(l.trim()); i++; // lazy continuation
         }
-        items.push({ task, inline: parseInline(first), children: depth < MAX_DEPTH && childLines.length ? parseBlocks(childLines, depth + 1) : [] });
+        // Past MAX_DEPTH the children are kept as plain text (as quotes do), never dropped.
+        const kids = !childLines.length ? [] : depth < MAX_DEPTH ? parseBlocks(childLines, depth + 1)
+          : [{ type: 'para', inline: [{ t: 'text', v: childLines.map((x) => x.trim()).filter(Boolean).join(' ') }] }];
+        items.push({ task, inline: parseInline(first), children: kids });
       }
       blocks.push({ type: 'list', ordered, items });
       continue;

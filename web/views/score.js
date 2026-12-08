@@ -106,8 +106,10 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
 
   // ---- data
   function take(s) { if (s && typeof s.id === 'string') log.add(s.id, s.activity); }
-  function setSessions(map) {
+  function setSessions(map, { reset = false } = {}) {
     sessions = map instanceof Map ? map : new Map();
+    // A reconnect (hello) may follow a gap longer than the snapshot's few activity items: fetch timelines again (R45-02).
+    if (reset) for (const [id, st] of fetched) if (st === 'done') fetched.delete(id);
     for (const s of sessions.values()) take(s);
     if (log.size > sessions.size + 50) log.prune(new Set(sessions.keys()));
     redraw();
@@ -173,8 +175,10 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
     size();
     const now = clockNow();
     const still = reduced();
-    layout = layoutScore({ sessions, log, coarse, now, tEnd: now - panMs, windowMs, W, H, offset: stick ? Number.MAX_SAFE_INTEGER : rowOffset, tzOffsetMs: -new Date(now).getTimezoneOffset() * 60_000 });
+    layout = layoutScore({ sessions, log, coarse, now, tEnd: now - panMs, windowMs, W, H, offset: stick ? Number.MAX_SAFE_INTEGER : rowOffset, tzOffsetMs: (t) => -new Date(t).getTimezoneOffset() * 60_000 });
     const L = layout;
+    // The layout is rebuilt every frame: re-resolve the hovered note against it (R45-03).
+    if (hover && mouse && !drag) hover = anon ? null : hitNote(L, mouse[0], mouse[1]);
     rowOffset = L.offset;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = COL.bg; ctx.fillRect(0, 0, W, H);

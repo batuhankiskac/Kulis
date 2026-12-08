@@ -21,7 +21,7 @@
  * Claude estimate (the cached reading is refreshed rarely, often days old):
  *  - Weight = API-equivalent USD of local usage that counts toward the plan (config `usage` match, default:
  *    harness claude). Whenever a NEW official reading is seen (by fetchedAtMs) and the local data covers its
- *    window, one calibration sample per window is taken: usdPerPct = localUsd(window start .. fetchedAt) /
+ *    window, one calibration sample per window instance is kept (the latest reading of it): usdPerPct = localUsd(window start .. fetchedAt) /
  *    (utilization * localShare). localShare is the Claude Code share of the weekly limit from the reading's
  *    seven_day_breakdown (claude_code percent_of_limit / utilization), else 1: usage from other surfaces
  *    (chat, other machines) is not on this disk and must not inflate the USD per 1%. Samples below 3% are
@@ -57,6 +57,7 @@ const PLAN_WINDOW_MS = 2 * HOUR; // pace for planning looks at the last 2 h of s
 const INSTANCE_TOL_MS = 2 * MIN; // resets_at of the same window instance never differs by more than this
 const MIN_CAL_PCT = 3;
 const MAX_SAMPLES = 12;
+const SAME_INSTANCE_MS = 10 * 60000; // resets_at of one window instance may jitter between readings
 const KEEP_USAGE_MS = 35 * DAY;
 const r1 = (x) => Math.round(x * 10) / 10;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -72,7 +73,10 @@ export function loadLimitsConfig({ bundledPath, overridePath } = {}) {
   const read = (p, label) => {
     if (!p) return {};
     try {
-      return JSON.parse(fs.readFileSync(p, 'utf8'));
+      const v = JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')); // a BOM (Notepad's UTF-8) is not a syntax error
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+      warnings.push(`${label} limits ignored: not a JSON object`); // `null` used to throw on .providers
+      return {};
     } catch (e) {
       if (!(e && e.code === 'ENOENT' && label === 'override')) warnings.push(`${label} limits unreadable: ${e && e.message}`);
       return {};
@@ -269,6 +273,17 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   let ready = false;
   /** In-memory log of Claude official readings (cached + live) for planning pace; never persisted. */
   const claudeLog = [];
+  /*
+   * Newest wins, but a stamp from the future (clock ran ahead, then was corrected) must not pin a reading until
+   * real time catches up: a current reading stamped more than a minute ahead loses to any non-future one, and a
+   * future-stamped candidate never replaces a non-future current reading.
+   */
+  const future = (t) => t > now() + 60_000;
+  const replaces = (next, cur, orEqual) => {
+    if (num(cur) === null) return true;
+    if (future(cur)) return !future(next) || (orEqual ? next >= cur : next > cur);
+    return !future(next) && (orEqual ? next >= cur : next > cur);
+  };
 
   // ---- persisted state (validated: it is our own file but still untrusted input) ----
   const st = { claude: { samples: { five_hour: [], seven_day: [] }, reading: null, tier: null, calibrated: [], rejected: null }, codex: { reading: null, recent: [] } };
@@ -277,7 +292,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     if (c && typeof c === 'object') {
       for (const w of ['five_hour', 'seven_day']) {
         const xs = Array.isArray(c.samples?.[w]) ? c.samples[w] : [];
-        st.claude.samples[w] = xs.filter((x) => x && num(x.at) && num(x.usdPerPct) > 0).map((x) => ({ at: x.at, usdPerPct: x.usdPerPct, tier: typeof x.tier === 'string' ? x.tier : null })).slice(-MAX_SAMPLES);
+        st.claude.samples[w] = xs.filter((x) => x && num(x.at) && num(x.usdPerPct) > 0).map((x) => ({ at: x.at, usdPerPct: x.usdPerPct, tier: typeof x.tier === 'string' ? x.tier : null, ...(num(x.resetsAt) ? { resetsAt: x.resetsAt } : {}) })).slice(-MAX_SAMPLES);
       }
       if (c.reading && num(c.reading.fetchedAtMs)) st.claude.reading = c.reading;
       if (typeof c.tier === 'string') st.claude.tier = c.tier;
@@ -306,8 +321,24 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   function addUsage(u) {
     if (!u || !Number.isFinite(u.ts)) return;
     const key = u.key ?? `anon:${u.ts}:${Math.random()}`;
-    usage.set(key, { ts: u.ts, groups: groupsOf(u.harness, u.provider), provider: norm(u.provider), api: Number.isFinite(u.apiEquivalentUsd) && u.apiEquivalentUsd > 0 ? u.apiEquivalentUsd : 0 });
-    version++;
+    const rec = { ts: u.ts, groups: groupsOf(u.harness, u.provider), provider: norm(u.provider), api: Number.isFinite(u.apiEquivalentUsd) && u.apiEquivalentUsd > 0 ? u.apiEquivalentUsd : 0 };
+    const replaced = usage.has(key);
+    usage.set(key, rec);
+    // A new call in time order extends the cached series; anything else (a replaced key, an older ts) rebuilds them.
+    // Rebuilding on every event made compute() O(n log n) over 35 days of usage on each 5 s tick during ingest.
+    if (replaced || sortedCache.version !== version || !appendCached(rec)) version++;
+  }
+  function appendCached(rec) {
+    if (rec.ts < now() - KEEP_USAGE_MS) return false; // a rebuild prunes it; an append would keep it
+    const hit = [];
+    for (const g of rec.groups) {
+      const c = sortedCache.by.get(g);
+      if (!c) continue;
+      if (c.ts.length && rec.ts < c.ts[c.ts.length - 1]) return false;
+      hit.push(c);
+    }
+    for (const c of hit) { c.ts.push(rec.ts); c.pre.push(c.pre[c.pre.length - 1] + rec.api); }
+    return true;
   }
 
   /** A `limits` event payload from an adapter (currently codex). Keeps the newest reading by ts. */
@@ -334,7 +365,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
       if (rec.length > 200) rec.splice(0, rec.length - 200);
     }
     // Newest wins; an equal ts is the same moment seen twice (rollout re-read, live vs rollout): keep the first.
-    if (!st.codex.reading || reading.ts > st.codex.reading.ts) {
+    if (!st.codex.reading || replaces(reading.ts, st.codex.reading.ts, false)) {
       st.codex.reading = reading;
       return true;
     }
@@ -368,7 +399,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
       if (!Object.keys(windows).length) return false;
       syncClaudeAccount();
       const cur = st.claude.reading;
-      if (cur && atMs <= cur.fetchedAtMs) return false;
+      if (cur && !replaces(atMs, cur.fetchedAtMs, false)) return false;
       // The live endpoint has no per-surface breakdown: keep the last known Claude Code share of the weekly limit.
       const localShare = num(cur?.localShare) ?? 1;
       st.claude.reading = { fetchedAtMs: atMs, windows, localShare, origin: 'live' };
@@ -385,10 +416,12 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
 
   /** Counted usage of one group, sorted by ts, with prefix sums for O(log n) range queries. */
   function series(group) {
-    if (sortedCache.version !== version) {
+    // Rebuilt when the data changed out of order, and hourly so old usage is still pruned while calls only append.
+    if (sortedCache.version !== version || !(Math.abs(now() - sortedCache.at) < 3600e3)) {
       const cutoff = now() - KEEP_USAGE_MS;
       for (const [k, u] of usage) if (u.ts < cutoff) usage.delete(k);
-      sortedCache = { version, by: new Map() };
+      version++;
+      sortedCache = { version, at: now(), by: new Map() };
     }
     let s = sortedCache.by.get(group);
     if (!s) {
@@ -396,8 +429,8 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
       for (const u of usage.values()) if (u.groups.includes(group)) xs.push(u);
       xs.sort((a, b) => a.ts - b.ts);
       const ts = xs.map((x) => x.ts);
-      const pre = new Float64Array(xs.length + 1);
-      for (let i = 0; i < xs.length; i++) pre[i + 1] = pre[i] + xs[i].api;
+      const pre = [0];
+      for (let i = 0; i < xs.length; i++) pre.push(pre[i] + xs[i].api);
       s = { ts, pre };
       sortedCache.by.set(group, s);
     }
@@ -413,7 +446,11 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     }
     return lo;
   };
-  /** Sum of counted USD with from < ts <= to (from exclusive so adjacent ranges never share a call). */
+  /**
+   * Sum of counted USD with from <= ts <= to. Both ends are inclusive at epoch-ms magnitude (`+ 1e-6` is lost to float
+   * spacing), and that is relied on: a five-hour window starts at its first call floored to the hour, so a call exactly
+   * on the hour opens the window and must be counted in it (R86-01). Only exact-millisecond ties share a call.
+   */
   function usd(group, from, to) {
     const s = series(group);
     const i = lowerBound(s.ts, from + 1e-6);
@@ -476,7 +513,13 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     }
     for (const [wid, usdPerPctV] of Object.entries(cand)) {
       const xs = st.claude.samples[wid];
-      xs.push({ at: reading.fetchedAtMs, usdPerPct: usdPerPctV, tier });
+      // One sample per window instance: live polling reads the same window every few minutes, and a dozen
+      // correlated samples of one instance would evict every earlier window from the median. The latest
+      // reading of an instance replaces the earlier one (more usage in it, less noise).
+      const resetsAt = reading.windows[wid].resetsAt;
+      const same = xs.findIndex((x) => num(x.resetsAt) && Math.abs(x.resetsAt - resetsAt) <= SAME_INSTANCE_MS);
+      if (same >= 0) xs.splice(same, 1);
+      xs.push({ at: reading.fetchedAtMs, usdPerPct: usdPerPctV, tier, resetsAt });
       xs.sort((x, y) => x.at - y.at);
       if (xs.length > MAX_SAMPLES) xs.splice(0, xs.length - MAX_SAMPLES);
     }
@@ -506,7 +549,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   function syncClaudeAccount() {
     const acct = (() => { try { return readClaudeAccount(); } catch { return null; } })();
     if (acct?.tier) st.claude.tier = acct.tier;
-    if (acct?.reading && (!st.claude.reading || acct.reading.fetchedAtMs >= st.claude.reading.fetchedAtMs)) st.claude.reading = acct.reading;
+    if (acct?.reading && (!st.claude.reading || replaces(acct.reading.fetchedAtMs, st.claude.reading.fetchedAtMs, true))) st.claude.reading = acct.reading;
     return acct;
   }
 
@@ -569,7 +612,9 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
         suspect = true;
       }
       if (usedPct !== null) {
-        usedPct = r1(Math.min(100, Math.max(0, usedPct)));
+        const raw = Math.min(100, Math.max(0, usedPct));
+        // 99.96 must not round to a "full" 100 (and a projection of full now): only a real 100 reads as full.
+        usedPct = raw < 100 ? Math.min(99.9, r1(raw)) : 100;
         anyPct = true;
       }
       if (estimated) anyEstimated = true;
@@ -669,7 +714,8 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
           if (at - b.ts <= 30 * MIN && (fullAt === null || fullAt > at)) projection = { pctPerHour: r2(pctPerHour), fullAt };
         }
       }
-      const win = { id, label: windowLabel(w.windowMinutes), usedPct: r1(usedPct), estimated, resetsAt: reset, windowMs: W, projection, localUsd: r4(usd('codex', reset !== null ? reset - W : at - W, at)) };
+      // 99.96 must not round to a "full" 100 (as for Claude, R25-02).
+      const win = { id, label: windowLabel(w.windowMinutes), usedPct: usedPct < 100 ? Math.min(99.9, r1(usedPct)) : r1(usedPct), estimated, resetsAt: reset, windowMs: W, projection, localUsd: r4(usd('codex', reset !== null ? reset - W : at - W, at)) };
       const ageMs = Math.max(0, at - r.ts);
       win.source = sourceOf(estimated, r.origin === 'live', ageMs, estimated);
       win.ageMs = ageMs;

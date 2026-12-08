@@ -15,6 +15,7 @@
  * - pidAlive(pid) only sends signal 0 (existence probe); EPERM means the process exists.
  * - No side effects, no network, never touches agent directories.
  */
+import { readFileSync, readdirSync } from 'node:fs';
 
 // permissionMs: quiet time on an unstarted tool call before it is shown as "needs approval".
 // pendingHoldMs: a session with an unresolved tool call and no sign of a dead process is not finished before this much quiet.
@@ -67,13 +68,49 @@ export function computeStatus(input, now, cfg = {}) {
   return status;
 }
 
+/**
+ * Per-session liveness hints from registry entries. One session can have several entries (a resumed session, or a
+ * stale file left by a crashed CLI next to the live one): a live pid wins over a dead one, and among equals the newest
+ * updatedAt wins, so readdir order never decides whether a session is shown finished.
+ */
+export function mergeHints(list, alive = pidAlive) {
+  const out = new Map();
+  const rank = (h) => (h.pidAlive === true ? 2 : h.pidAlive === null ? 1 : 0);
+  for (const h of list ?? []) {
+    if (!h || !h.sessionId) continue;
+    const cand = { pidAlive: alive(h.pid), registryStatus: h.registryStatus, updatedAt: h.updatedAt };
+    const prev = out.get(h.sessionId);
+    if (!prev || rank(cand) > rank(prev) || (rank(cand) === rank(prev) && (Number(cand.updatedAt) || 0) > (Number(prev.updatedAt) || 0))) {
+      out.set(h.sessionId, cand);
+    }
+  }
+  for (const v of out.values()) delete v.updatedAt;
+  return out;
+}
+
 /** Existence probe for a pid. EPERM => exists but owned by someone else => alive. */
 export function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
+  let alive;
   try {
     process.kill(pid, 0);
-    return true;
+    alive = true;
   } catch (e) {
-    return !!e && e.code === 'EPERM';
+    alive = !!e && e.code === 'EPERM';
+  }
+  return alive && !isZombie(pid);
+}
+
+/** Linux: a zombie (exited, not yet reaped by its parent) still answers kill(0) but is not running. */
+function isZombie(pid) {
+  if (process.platform !== 'linux') return false;
+  try {
+    const st = readFileSync(`/proc/${pid}/stat`, 'latin1');
+    // Field 3 (state) follows the last ')' of the command name, which may itself hold spaces or ')'.
+    if (st.slice(st.lastIndexOf(')') + 2, st.lastIndexOf(')') + 3) !== 'Z') return false;
+    // A main thread that exited while others run also shows 'Z': the process is alive while it has other threads.
+    return readdirSync(`/proc/${pid}/task`).length <= 1;
+  } catch {
+    return false;
   }
 }

@@ -2,8 +2,9 @@
 // Invariants: built only from the already-fetched stats payload (no network); never draws project names,
 // paths, session titles or ids, because the card is meant to be posted publicly; every number is optional
 // and a missing one is drawn as a dash. Fonts are system serif/sans stacks, no external origins.
-import { fmtTokens, fmtUsd, fmtDuration, hColor, hLabel, shortModel } from '../lib/format.js';
-import { tokensOf, apiOf } from './stats.js';
+import { fmtTokens, fmtUsd, fmtDuration, hColor, hLabel, shortModel, fmtLocalDate } from '../lib/format.js';
+import { tokensOf, apiOf, unpricedOf } from './stats.js';
+import { roundPct } from '../lib/limits.js';
 
 export const CARD_W = 1200, CARD_H = 630;
 const SERIF = '"Bodoni 72", Didot, "Bodoni MT", "Playfair Display", Georgia, serif';
@@ -25,9 +26,13 @@ export function cardModel(stats) {
   const rank = (list) => (Array.isArray(list) ? list : [])
     .map((e) => ({ name: String(e.name ?? e.key ?? '?'), tokens: tokensOf(e), usd: apiOf(e) }))
     .filter((e) => e.tokens > 0)
-    .sort((a, b) => b.usd - a.usd || b.tokens - a.tokens);
-  const days = stats?.history?.days;
-  const covered = Number.isFinite(days) && days > 0 && days < 7 ? Math.max(1, Math.floor(days)) : 7;
+    // Tokens first: the number printed and the bar drawn; an unpriced model (usd 0) must not drop off the card.
+    .sort((a, b) => b.tokens - a.tokens || b.usd - a.usd);
+  // history.days counts days WITH data; the span the d7 window covers is from the first day to today.
+  const first = stats?.history?.firstDay;
+  const span = typeof first === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(first)
+    ? Math.floor((Date.parse(`${fmtLocalDate(Date.now())}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86400000) + 1 : NaN;
+  const covered = Number.isFinite(span) && span > 0 && span < 7 ? span : 7;
   // stats.records are ALL-TIME bests (not the last 7 days): the labels say so, the strip never implies a week.
   const rec = stats?.records ?? {};
   const facts = [];
@@ -41,7 +46,7 @@ export function cardModel(stats) {
   if (Number.isFinite(orch)) facts.push({ label: 'Top orchestra ever', value: `${orch} subagents` });
   return {
     range: covered === 7 ? 'Last 7 days' : `Last ${covered} day${covered === 1 ? '' : 's'}`,
-    tokens: tokensOf(w), usd: apiOf(w), sessions: n(w.sessions), agents: n(w.agents),
+    tokens: tokensOf(w), usd: unpricedOf(w) ? null : apiOf(w), sessions: n(w.sessions), agents: n(w.agents),
     busiestHour: typeof stats?.busiestHour === 'object' ? stats.busiestHour?.hour : stats?.busiestHour,
     streak: stats?.streak?.current, bestStreak: stats?.streak?.best,
     models: rank(bw.model).slice(0, 3).map((m) => ({ ...m, name: shortModel(m.name) })),
@@ -109,13 +114,14 @@ export function drawCard(canvas, stats, now = Date.now()) {
   // right column: harness share bar + facts
   const rx = 640;
   c.fillStyle = '#9a93b0'; c.font = `700 13px ${SANS}`; c.fillText('H A R N E S S E S', rx, 326);
-  const tot = m.harnesses.reduce((a, h) => a + h.tokens, 0) || 1;
+  // Shares of the week's tokens (only the top 5 harnesses are listed): never of the listed ones alone.
+  const tot = Math.max(m.harnesses.reduce((a, h) => a + h.tokens, 0), Number.isFinite(m.tokens) ? m.tokens : 0) || 1;
   let hx = rx;
   for (const h of m.harnesses) { const w = Math.max(3, (h.tokens / tot) * (CARD_W - 64 - rx)); c.fillStyle = hColor(h.id); c.fillRect(hx, 342, Math.max(1, w - 3), 14); hx += w; }
   let lx = rx, ly = 388;
   c.font = `600 16px ${SANS}`;
   for (const h of m.harnesses) {
-    const label = `${h.name} ${Math.round((h.tokens / tot) * 100)}%`;
+    const label = `${h.name} ${roundPct((h.tokens / tot) * 100)}%`;
     const w = c.measureText(label).width + 34;
     if (lx + w > CARD_W - 64) { lx = rx; ly += 26; }
     c.fillStyle = hColor(h.id); c.fillRect(lx, ly - 11, 10, 10);
@@ -140,7 +146,7 @@ export function drawCard(canvas, stats, now = Date.now()) {
   // footer
   c.fillStyle = '#6a6382'; c.font = `400 13px ${SANS}`;
   c.fillText('Cost is API-equivalent: tokens priced at list rates, not a bill. Counted on this machine by Kulis, a read-only dashboard for AI coding agents.', 64, CARD_H - 44);
-  c.textAlign = 'right'; c.fillText(new Date(now).toISOString().slice(0, 10), CARD_W - 64, CARD_H - 44); c.textAlign = 'left';
+  c.textAlign = 'right'; c.fillText(fmtLocalDate(now), CARD_W - 64, CARD_H - 44); c.textAlign = 'left';
   return canvas;
 }
 

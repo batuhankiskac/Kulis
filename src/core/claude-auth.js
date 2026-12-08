@@ -57,6 +57,8 @@ const GROWTH_CHARS = 600;
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const okTok = (t) => typeof t === 'string' && t.length >= 8 && t.length <= 4096 && !/[\s\0]/.test(t);
 /** Non-reversible short fingerprint, so blocked / compared refresh tokens are not kept in clear. */
+/** How long after a Keychain answer a credentials-file answer is distrusted (see readStore). */
+const KEYCHAIN_STICKY_MS = 60 * 60 * 1000;
 const fp = (s) => (typeof s === 'string' && s ? createHash('sha256').update(s).digest('hex').slice(0, 24) : null);
 
 /**
@@ -84,6 +86,9 @@ export function mergeCredentials(doc, nc) {
   const oauth = base.claudeAiOauth && typeof base.claudeAiOauth === 'object' ? base.claudeAiOauth : {};
   const next = { ...oauth, accessToken: nc.accessToken, refreshToken: nc.refreshToken, expiresAt: nc.expiresAt };
   if (isNum(nc.refreshTokenExpiresAt)) next.refreshTokenExpiresAt = nc.refreshTokenExpiresAt;
+  // A rotated refresh token without its own expiry must not inherit the old one: past that date the expiry gate would
+  // stop refreshing although the new token is valid (R90-03).
+  else if (nc.refreshToken !== oauth.refreshToken) delete next.refreshTokenExpiresAt;
   if (Array.isArray(nc.scopes)) next.scopes = [...nc.scopes];
   return { ...base, claudeAiOauth: next };
 }
@@ -101,18 +106,36 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
   /** Refresh token fingerprint refused with 400/401; cleared implicitly when the stored token changes. */
   let blockedFp = null;
   /** Exponential backoff for soft refresh failures, scoped to one refresh token. */
-  const back = { fp: null, failures: 0, nextAt: 0 };
+  const back = { fp: null, failures: 0, nextAt: 0, setAt: 0 };
   /** Fingerprint of the access token we obtained last (to report 'refreshed' while it is the stored one). */
   let refreshedFp = null;
   /** A refreshed login that could not be written back: {fields..., storeFp, failures, nextWriteAt}. Memory only. */
   let mem = null;
   let inflight = null;
+  /** When the Keychain last answered. A file answer soon after is a Keychain read failure falling back to an old
+   * credentials file (locked Keychain, timeout), not a newer login: it is treated as an unreadable store, so a
+   * rotated or unpersisted login is never dropped in favour of the stale file. */
+  let keychainAt = -Infinity;
+  /** expiresAt of the login the Keychain last answered with (null: none or no expiry). */
+  let keychainExp = null;
 
   const readStore = async () => {
     try {
       const r = await store.read();
       if (!r || (r.source !== 'keychain' && r.source !== 'file')) return null;
-      return { source: r.source, doc: r.doc, f: claudeOauthFields(r.doc) };
+      const f = claudeOauthFields(r.doc);
+      if (r.source === 'keychain') {
+        keychainAt = now();
+        keychainExp = f && isNum(f.expiresAt) ? f.expiresAt : null;
+      } else if (now() - keychainAt < KEYCHAIN_STICKY_MS || (mem && mem.src === 'keychain')) {
+        // While an unpersisted login that came from the Keychain is held, a file answer never replaces it, however
+        // long the Keychain stays locked (the lock is usually why the write-back failed in the first place).
+        // Only a file login that expires later than everything the Keychain gave us is a newer login (the user
+        // logged in again while the Keychain was unavailable) and is used.
+        const ref = Math.max(keychainExp ?? -Infinity, mem && isNum(mem.expiresAt) ? mem.expiresAt : -Infinity);
+        if (!(f && isNum(f.expiresAt) && f.expiresAt > ref)) return null;
+      }
+      return { source: r.source, doc: r.doc, f };
     } catch {
       return null;
     }
@@ -134,8 +157,8 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     return !!after && !!after.f && after.f.accessToken === nc.accessToken;
   }
 
-  function keepInMemory(nc, storeFp, t, failures) {
-    mem = { ...nc, storeFp, failures, nextWriteAt: t + Math.min(WRITE_RETRY_START_MS * 2 ** Math.max(0, failures - 1), BACKOFF_MAX_MS) };
+  function keepInMemory(nc, storeFp, t, failures, src = nc.src) {
+    mem = { ...nc, storeFp, src, failures, writeSetAt: t, nextWriteAt: t + Math.min(WRITE_RETRY_START_MS * 2 ** Math.max(0, failures - 1), BACKOFF_MAX_MS) };
     st.tokenState = 'write_failed';
     st.warning = true;
     st.reason = 'write_retry';
@@ -158,12 +181,22 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     }
 
     // 1) A refreshed login we could not persist: the store wins as soon as someone else changed it.
+    if (mem && mem.src === 'file' && cur.source === 'keychain') {
+      // A held FILE login (refreshed while the Keychain was unreadable) and now the Keychain answers: its other
+      // refresh token is not a CLI refresh of the file login, and the Keychain is not where that login belongs.
+      // Keep it (and the warning) rather than silently dropping the rotated token; the Keychain's own login
+      // serves meanwhile, the held one when it cannot. Only when neither is usable does the Keychain login take over.
+      if (usable(cur.f, t)) return hand(cur.f);
+      if (usable(mem, t)) return hand(mem);
+      mem = null;
+      st.reason = 'file_login_unsaved';
+    }
     if (mem) {
       if (fp(cur.f.refreshToken) !== mem.storeFp) {
         mem = null;
         st.warning = false;
       } else {
-        if (t >= mem.nextWriteAt) {
+        if (t >= mem.nextWriteAt || mem.nextWriteAt - t > BACKOFF_MAX_MS || mem.writeSetAt > t) {
           if (await writeBack(cur, mem)) {
             const f = { accessToken: mem.accessToken, expiresAt: mem.expiresAt };
             mem = null;
@@ -200,12 +233,16 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     const effFp = fp(eff.refreshToken);
     if (blockedFp && blockedFp === effFp) return gate('invalid_grant', 'refresh_failed');
     if (back.fp !== effFp) { back.fp = effFp; back.failures = 0; back.nextAt = 0; }
-    if (t < back.nextAt) return gate('backoff', 'refresh_failed');
+    // A deadline further ahead than any backoff (6 h, or a Retry-After up to a day) means the clock stepped back.
+    if (t < back.nextAt && back.nextAt - t <= Math.max(BACKOFF_MAX_MS, 86_400_000) && !(back.setAt > t)) return gate('backoff', 'refresh_failed');
     if (typeof store.fitsWrite === 'function' && !store.fitsWrite(cur.source, mergeCredentials(cur.doc, eff), GROWTH_CHARS)) return gate('too_large');
+    if (typeof store.canWrite === 'function' && !store.canWrite(cur.source)) return gate('not_writable');
 
     // 2) Re-read right before the POST: the CLI may have refreshed meanwhile.
     const pre = await readStore();
     if (!pre || !pre.f) return fallback();
+    // The other store answering here (Keychain unlocked just now) is no concurrent refresh of the held login.
+    if (mem && pre.source !== mem.src) return fallback();
     const preFp = fp(pre.f.refreshToken);
     if (mem ? preFp !== mem.storeFp : preFp !== fp(cur.f.refreshToken) || pre.f.accessToken !== cur.f.accessToken) {
       mem = null;
@@ -229,6 +266,10 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     }
     const t1 = now();
     const nc = res && res.ok === true ? parseTokenResponse(res.json, eff.refreshToken, t1) : null;
+    // The kept refresh token keeps its own expiry (an unsaved held login has it only in memory) (R91-03).
+    if (nc && nc.refreshToken === eff.refreshToken && !isNum(nc.refreshTokenExpiresAt) && isNum(eff.refreshTokenExpiresAt)) {
+      nc.refreshTokenExpiresAt = eff.refreshTokenExpiresAt;
+    }
     if (!nc) {
       const status = res && res.ok === false && res.kind === 'http' ? res.status : null;
       if (status === 400 || status === 401) {
@@ -239,6 +280,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
       }
       back.failures += 1;
       const ra = isNum(res?.retryAfterS) && res.retryAfterS > 0 ? res.retryAfterS * 1000 : 0;
+      back.setAt = t1;
       back.nextAt = t1 + Math.max(Math.min(BACKOFF_START_MS * 2 ** (back.failures - 1), BACKOFF_MAX_MS), ra);
       if (!mem) st.tokenState = 'refresh_failed';
       st.reason = 'backoff';
@@ -252,8 +294,10 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     // 3) Compare-and-swap: write only if the store still holds the refresh token state we started from.
     const basisFp = mem ? mem.storeFp : fp(cur.f.refreshToken);
     const cas = await readStore();
-    if (!cas || !cas.f) {
-      keepInMemory(nc, basisFp, t1, 1);
+    // A different store answering (Keychain read failed, file fallback) says nothing about the store we refreshed:
+    // its other refresh token is not a concurrent CLI refresh, and yielding to it would drop the rotated token.
+    if (!cas || !cas.f || cas.source !== cur.source) {
+      keepInMemory(nc, basisFp, t1, 1, cur.source);
       return hand(nc);
     }
     if (fp(cas.f.refreshToken) !== basisFp) {
@@ -273,7 +317,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
       st.reason = null;
       return hand(nc);
     }
-    keepInMemory(nc, basisFp, t1, 1);
+    keepInMemory(nc, basisFp, t1, 1, cur.source);
     return hand(nc);
   }
 

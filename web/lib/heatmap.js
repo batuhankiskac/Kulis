@@ -39,6 +39,12 @@ export function level(value, max) {
   return Math.min(LEVELS, Math.max(1, Math.ceil(Math.sqrt(v / m) * LEVELS)));
 }
 
+/** Level of a grid cell: any activity is at least 1, also when the metric is cost and the calls were unpriced. */
+export function cellLevel(c, max) {
+  const l = level(c?.value, max);
+  return l > 0 ? l : fin(c?.calls) > 0 || fin(c?.tokens) > 0 ? 1 : 0;
+}
+
 /** Axis ticks: hours 0, 3, 6 ... as 2-digit strings. */
 export function hourTicks(step = 3) {
   const out = [];
@@ -84,8 +90,10 @@ export function buildHeat(payload, opts = {}) {
     const c = cells[d][h];
     c.tokens += tokens; c.usd += usd; c.calls += calls; c.value += val;
   }
+  let active = false; // any calls or tokens in the selection, whatever the metric (unpriced cost is still activity)
   for (let d = 0; d < n; d++) {
     for (let h = 0; h < 24; h++) {
+      if (cells[d][h].calls > 0 || cells[d][h].tokens > 0) active = true;
       const v = cells[d][h].value;
       hourTotals[h] += v; dayTotals[d] += v; total += v;
       if (v > max) max = v;
@@ -93,7 +101,7 @@ export function buildHeat(payload, opts = {}) {
     }
   }
   const rank = (arr, list) => list.map((name, i) => ({ name, value: arr[i] })).filter((x) => x.value > 0).sort((a, b) => b.value - a.value);
-  return { days, cells, max, total, hourTotals, dayTotals, peak, byProject: rank(pTot, projects), byModel: rank(mTot, models), projects, models };
+  return { days, cells, max, total, active, hourTotals, dayTotals, peak, byProject: rank(pTot, projects), byModel: rank(mTot, models), projects, models };
 }
 
 /** Value text for a metric: tokens compact ('1.2M'), cost as dollars with cents ('$3.40'); both injected so this module stays DOM- and format-free. */

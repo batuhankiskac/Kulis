@@ -18,6 +18,9 @@ BEYIN_TAG="v3.21.0"
 
 STACK_HOME="${KULIS_SETUP_HOME:-$HOME/.local/share/kulis-setup}"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+# A relative path would make the team.js link target relative to the link's own folder (a dangling link).
+case "$CLAUDE_HOME" in /*) ;; *) CLAUDE_HOME="$PWD/$CLAUDE_HOME" ;; esac
+case "$STACK_HOME" in /*) ;; *) STACK_HOME="$PWD/$STACK_HOME" ;; esac
 
 DRY_RUN=0
 MEMORY_VAULT=""
@@ -36,7 +39,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --with-memory)
-      [ $# -ge 2 ] || { echo "error: --with-memory needs a vault path" >&2; exit 2; }
+      { [ $# -ge 2 ] && [ -n "$2" ]; } || { echo "error: --with-memory needs a vault path" >&2; exit 2; }
       MEMORY_VAULT="$2"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -86,7 +89,15 @@ echo "== Team workflow"
 # Plugins cannot ship saved workflows, so the script is linked from the
 # marketplace checkout; updating the marketplace updates the workflow too.
 run mkdir -p "$CLAUDE_HOME/workflows"
-run ln -sf "$CLAUDE_HOME/plugins/marketplaces/batuhan-skills/workflows/team.js" "$CLAUDE_HOME/workflows/team.js"
+TEAM_LINK="$CLAUDE_HOME/workflows/team.js"
+TEAM_TARGET="$CLAUDE_HOME/plugins/marketplaces/batuhan-skills/workflows/team.js"
+# A team.js the user wrote, or their own link to somewhere else, is moved aside, never silently replaced.
+if { [ -e "$TEAM_LINK" ] && [ ! -L "$TEAM_LINK" ]; } || { [ -L "$TEAM_LINK" ] && [ "$(readlink "$TEAM_LINK")" != "$TEAM_TARGET" ]; }; then
+  TEAM_BAK="$TEAM_LINK.bak.$(date +%Y%m%d%H%M%S)"
+  echo "note: keeping your existing team.js as $TEAM_BAK"
+  run mv "$TEAM_LINK" "$TEAM_BAK"
+fi
+run ln -sfn "$TEAM_TARGET" "$TEAM_LINK"
 
 if [ -n "$MEMORY_VAULT" ]; then
   echo "== Beyin memory ($BEYIN_TAG)"

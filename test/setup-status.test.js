@@ -197,3 +197,19 @@ test('AC13 demoSetup is fixed, synthetic, and covers every id and a mix of state
   }
   assert.doesNotMatch(JSON.stringify(a), /\/Users\/|\/home\/|setup\//);
 });
+
+test('R38-02 on Windows a helper is found under a PATHEXT extension (ffmpeg.exe, omp.cmd)', async () => {
+  const have = new Set(['C:\\tools\\ffmpeg.EXE', 'C:\\npm\\omp.CMD']);
+  const fs = {
+    statSync: (f) => { if (!have.has(f)) throw new Error('ENOENT'); return { isFile: () => true }; },
+    accessSync: () => { throw new Error('X_OK is meaningless on Windows'); },
+    lstatSync: () => { throw new Error('ENOENT'); }, realpathSync: () => { throw new Error('ENOENT'); },
+    readFileSync: () => { throw new Error('ENOENT'); }, readdirSync: () => [], existsSync: () => false,
+    constants: { X_OK: 1 },
+  };
+  const { rows } = await readSetup({ home: 'C:\\Users\\u', pathEnv: 'C:\\tools;C:\\npm', platform: 'win32', pathExt: '.COM;.EXE;.BAT;.CMD', fs });
+  const st = Object.fromEntries(rows.map((r) => [r.id, r.state]));
+  assert.equal(st.ffmpeg, 'ok');
+  assert.equal(st.omp, 'ok');
+  assert.equal(st.agy, 'optional-missing');
+});

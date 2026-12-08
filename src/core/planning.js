@@ -24,6 +24,8 @@ const MAX_INSTANCES = 50;
 const HOUR = 3_600_000;
 /** resets_at of one window instance never differs by more than this between readings. */
 const INSTANCE_TOL_MS = 120_000;
+/** A reset notice older than this (after a restart) is dropped, as insights drop alerts past 15 min (R12-01). */
+const STALE_RESET_MS = 15 * 60_000;
 /** Below this pace (percentage points per hour) a "time to 100%" is meaningless noise. */
 const PACE_FLOOR_PCT_PER_H = 0.05;
 const r1 = (x) => Math.round(x * 10) / 10;
@@ -54,25 +56,31 @@ export function planWindow(window, { samples = [], usdPerPct = null, medianSessi
     .filter((s) => resetsAt === null || fin(s.resetsAt) === null || Math.abs(s.resetsAt - resetsAt) < INSTANCE_TOL_MS)
     .sort((a, b) => a.ts - b.ts);
   let projectedFullAt = null;
+  // fullAt: where any positive pace lands; shown as projectedFullAt only above the noise floor, but a slow pace
+  // that still fills before the reset must not read "Will not fill before it resets".
+  let fullAt = null;
   const enough = pts.length >= 2 && pts[pts.length - 1].ts > pts[0].ts;
   if (used !== null && fin(now) !== null) {
-    if (used >= 100) projectedFullAt = now;
+    if (used >= 100) projectedFullAt = fullAt = now;
     else if (enough) {
       const a = pts[0];
       const b = pts[pts.length - 1];
       const pacePerH = ((b.usedPct - a.usedPct) / (b.ts - a.ts)) * HOUR;
-      if (pacePerH >= PACE_FLOOR_PCT_PER_H) projectedFullAt = Math.round(now + ((100 - used) / pacePerH) * HOUR);
+      if (pacePerH > 0) fullAt = Math.round(now + ((100 - used) / pacePerH) * HOUR);
+      if (pacePerH >= PACE_FLOOR_PCT_PER_H) projectedFullAt = fullAt;
     }
   }
   let exhaustsBeforeReset = null;
-  if (resetsAt !== null && used !== null) {
-    if (projectedFullAt !== null) exhaustsBeforeReset = projectedFullAt < resetsAt;
+  // A reset already in the past: this reading is stale, so no claim about the reset either way.
+  if (resetsAt !== null && used !== null && !(fin(now) !== null && resetsAt <= now)) {
+    if (fullAt !== null) exhaustsBeforeReset = fullAt < resetsAt;
     else exhaustsBeforeReset = enough ? false : null;
   }
   const rate = fin(usdPerPct);
   const remainingUsd = remainingPct !== null && rate !== null && rate > 0 ? r2(remainingPct * rate) : null;
   const med = fin(median);
-  const typicalSessions = remainingUsd !== null && med !== null && med > 0 ? Math.floor(remainingUsd / med) : null;
+  // + 1e-9: decimal dollars divide to just under a whole number (0.3 / 0.1 = 2.9999999999999996).
+  const typicalSessions = remainingUsd !== null && med !== null && med > 0 ? Math.floor(remainingUsd / med + 1e-9) : null;
   return { remainingPct, projectedFullAt, resetsAt, exhaustsBeforeReset, remainingUsd, typicalSessions };
 }
 
@@ -97,7 +105,8 @@ export function createLimitAlerts({ alert = () => null, now = Date.now, state = 
         resetsAt: x.resetsAt,
         max: fin(x.max) ?? 0,
         fired: Array.isArray(x.fired) ? x.fired.filter((l) => ALERT_LEVELS.includes(l)) : [],
-        resetNotified: !!x.resetNotified,
+        // A window that reset long before this start (the app was off) is old news: no notice for it (R93-02/R94-05).
+        resetNotified: !!x.resetNotified || now() - x.resetsAt > STALE_RESET_MS,
         seen: fin(x.seen) ?? 0,
       });
     }
@@ -158,8 +167,11 @@ export function createLimitAlerts({ alert = () => null, now = Date.now, state = 
           const crossed = ALERT_LEVELS.filter((l) => used >= l && !inst.fired.includes(l));
           if (crossed.length) {
             const top = crossed[crossed.length - 1];
+            // Build the text before recording the levels: an odd resetsAt (out of Date range) must not mark them
+            // fired without an alert.
+            const resetText = fin(w.resetsAt) !== null && Number.isFinite(new Date(reset).getTime()) ? `; resets ${new Date(reset).toISOString().slice(0, 16).replace('T', ' ')} UTC` : '';
+            const body = `${label} is ${estimated ? 'about ' : ''}${Math.round(used)}% used${estimated ? ' (estimated)' : ''}${resetText}.`;
             inst.fired.push(...crossed);
-            const body = `${label} is ${estimated ? 'about ' : ''}${Math.round(used)}% used${estimated ? ' (estimated)' : ''}${fin(w.resetsAt) !== null ? `; resets ${new Date(reset).toISOString().slice(0, 16).replace('T', ' ')} UTC` : ''}.`;
             fire(`limit:${k}:${top}`, `${label} at ${top}%${estimated ? ' (estimated)' : ''}`, body);
           }
         } catch { /* one odd window must not stop the others */ }

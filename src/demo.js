@@ -341,8 +341,10 @@ function genHistory(seed, t0) {
 
   const hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
   for (let day = 29; day >= 0; day--) {
-    const dayMid = new Date(t0 - day * DAY);
+    // Calendar days, not 24 h steps: across a DST change a 24 h step skips or repeats a day (R43-03).
+    const dayMid = new Date(t0);
     dayMid.setHours(0, 0, 0, 0);
+    dayMid.setDate(dayMid.getDate() - day);
     const dow = dayMid.getDay();
     const weekend = dow === 0 || dow === 6;
     const gap = day === 17 || day === 18 || (day > 9 && weekend && rng.chance(0.5));
@@ -572,7 +574,7 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     };
     const a = mk('claude', 'demo-claude-merge-a', 'acme-api', 'claude-sonnet-4-5', 'anthropic', 'Add pagination to orders endpoint', 'feature/csv-export');
     const b = mk('omp', 'demo-omp-merge-b', 'acme-api', 'claude-sonnet-4-5', 'anthropic', 'Fix flaky checkout test', 'feature/csv-export');
-    const c = mk('codex', 'demo-codex-loop-c', 'lantern-sandbox', 'gpt-5-codex', 'openai', 'Investigate memory leak in worker', 'main'); // own project: only an unpriced model, so its usd is null
+    const c = mk('codex', 'demo-codex-loop-c', 'lantern-sandbox', 'codex-preview-unlisted', 'openai', 'Investigate memory leak in worker', 'main'); // own project: only an unpriced model, so its usd is null
     evs.push(a.em.session(ts - 7 * MIN), a.em.title(ts - 7 * MIN + 1000), a.em.usage(ts - 6 * MIN, tok), a.em.call(ts - 90_000, 'Edit', 'src/routes/orders.ts', [CONFLICT_FILE]));
     evs.push(b.em.session(ts - 6 * MIN), b.em.title(ts - 6 * MIN + 1000), b.em.usage(ts - 5 * MIN, tok), b.em.call(ts - 40_000, 'edit', 'src/routes/orders.ts', [CONFLICT_FILE]));
     evs.push(c.em.session(ts - 6 * MIN), c.em.title(ts - 6 * MIN + 1000), c.em.usage(ts - 5 * MIN, tok));
@@ -633,7 +635,11 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     let fiveReset = fiveStart + 5 * HOUR;
     while (fiveReset <= at) fiveReset += 5 * HOUR;
     const fivePct = Math.round(Math.min(96, 31 + mins * 0.15) * 10) / 10;
-    const weekReset = Math.floor(t0 / DAY) * DAY + 3 * DAY + 8 * HOUR;
+    // Every window rolls forward like the 5-hour one: a reset never lies in the past (R43-02).
+    const roll = (r, period) => { while (r <= at) r += period; return r; };
+    const weekReset = roll(Math.floor(t0 / DAY) * DAY + 3 * DAY + 8 * HOUR, 7 * DAY);
+    const codexFive = roll(t0 + 3 * HOUR, 5 * HOUR);
+    const codexWeek = roll(t0 + 4 * DAY, 7 * DAY);
     const weekPct = Math.round(Math.min(99, 57.5 + mins * 0.02) * 10) / 10;
     const proj = (pct, perHour, reset) => {
       const fullAt = Math.round(at + ((100 - pct) / perHour) * HOUR);
@@ -668,8 +674,8 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
         {
           id: 'codex', label: 'Codex', plan: { name: 'Plus', monthlyUsd: 20 }, source: 'transcript', asOf: at - 7 * MIN, note: null,
           windows: [
-            win({ id: 'primary', label: '5-hour', usedPct: 22, estimated: false, resetsAt: t0 + 3 * HOUR, windowMs: 5 * HOUR, projection: { pctPerHour: 4.5, fullAt: null }, localUsd: 3.81 }, { source: 'cached', ageMs: 7 * MIN, perHour: 4.5, usdPerPct: null, medianUsd: median.codex }),
-            win({ id: 'secondary', label: 'Weekly', usedPct: 41, estimated: false, resetsAt: t0 + 4 * DAY, windowMs: 7 * DAY, projection: null, localUsd: 27.4 }, { source: 'cached', ageMs: 7 * MIN, perHour: 0.3, usdPerPct: null, medianUsd: median.codex }),
+            win({ id: 'primary', label: '5-hour', usedPct: 22, estimated: false, resetsAt: codexFive, windowMs: 5 * HOUR, projection: { pctPerHour: 4.5, fullAt: null }, localUsd: 3.81 }, { source: 'cached', ageMs: 7 * MIN, perHour: 4.5, usdPerPct: null, medianUsd: median.codex }),
+            win({ id: 'secondary', label: 'Weekly', usedPct: 41, estimated: false, resetsAt: codexWeek, windowMs: 7 * DAY, projection: null, localUsd: 27.4 }, { source: 'cached', ageMs: 7 * MIN, perHour: 0.3, usdPerPct: null, medianUsd: median.codex }),
           ],
           rates: [], value: { apiEquivalentUsd30d: 86.2, planUsd: 20 },
         },

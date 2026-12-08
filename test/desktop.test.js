@@ -54,3 +54,29 @@ test('desktop: findChromium returns the first installed browser or null', () => 
   assert.equal(findChromium('linux', () => false), null);
   assert.equal(findChromium('plan9', () => true), null);
 });
+
+test('R15-02 openBrowserWindow resolves false when the browser cannot be started', async () => {
+  const { openBrowserWindow } = await import('../src/desktop.js');
+  assert.equal(await openBrowserWindow('http://127.0.0.1:1', { chromium: '/nonexistent/kulis-chromium' }), false);
+  assert.equal(await openBrowserWindow('http://127.0.0.1:1', { chromium: null }), false);
+});
+
+test('R16-04 openBrowserWindow: a browser that exits at once with an error is not a window; a running one is', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { openBrowserWindow } = await import('../src/desktop.js');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-chrome-'));
+  const bad = path.join(d, 'bad'); fs.writeFileSync(bad, '#!/bin/sh\necho "no sandbox" >&2\nexit 1\n', { mode: 0o755 });
+  const good = path.join(d, 'good'); fs.writeFileSync(good, '#!/bin/sh\nsleep 1\n', { mode: 0o755 });
+  try {
+    assert.equal(await openBrowserWindow('http://127.0.0.1:1', { chromium: bad, settleMs: 800 }), false);
+    assert.equal(await openBrowserWindow('http://127.0.0.1:1', { chromium: good, settleMs: 300 }), true);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('R17-01 openBrowserWindow keeps the browser in the terminal process group (Ctrl+C closes it)', { skip: process.platform === 'win32' }, async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../src/desktop.js', import.meta.url), 'utf8');
+  const fn = src.slice(src.indexOf('export async function openBrowserWindow'));
+  assert.doesNotMatch(fn.slice(0, fn.indexOf('\n}\n')), /detached:\s*(true|process)/);
+});

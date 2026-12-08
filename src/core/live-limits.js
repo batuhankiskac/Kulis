@@ -82,7 +82,8 @@ function codexWindow(w, atMs) {
   if (usedPct === null || !isNum(secs) || secs <= 0) return null;
   let resetsAt = null;
   if (w.reset_at !== undefined && w.reset_at !== null) resetsAt = resetMs(w.reset_at);
-  else if (isNum(atMs) && isNum(w.reset_after_seconds) && w.reset_after_seconds >= 0) resetsAt = Math.round(atMs + w.reset_after_seconds * 1000);
+  // An unparseable reset_at (0, a numeric string) falls back to reset_after_seconds: a null reset never rolls over.
+  if (resetsAt === null && isNum(atMs) && isNum(w.reset_after_seconds) && w.reset_after_seconds >= 0) resetsAt = Math.round(atMs + w.reset_after_seconds * 1000);
   return { usedPct, windowMinutes: Math.max(1, Math.round(secs / 60)), resetsAt };
 }
 
@@ -127,6 +128,7 @@ export function createLiveLimits({ now = Date.now, fetchJson, readClaudeToken, r
     }
     if (!cred || typeof cred.token !== 'string' || !cred.token) {
       s.nextAt = t0 + MIN_INTERVAL_MS;
+      s.setAt = now();
       s.state = 'no-credentials';
       s.kind = undefined;
       return;
@@ -162,6 +164,7 @@ export function createLiveLimits({ now = Date.now, fetchJson, readClaudeToken, r
         }
         s.failures = 0;
         s.nextAt = t1 + MIN_INTERVAL_MS;
+        s.setAt = now();
         s.state = 'ok';
         s.lastOkAt = t1;
         s.kind = undefined;
@@ -175,6 +178,7 @@ export function createLiveLimits({ now = Date.now, fetchJson, readClaudeToken, r
     s.failures += 1;
     const backoff = Math.min(MIN_INTERVAL_MS * 2 ** Math.min(s.failures, 10), MAX_BACKOFF_MS);
     s.nextAt = t1 + Math.max(backoff, retryAfterS ? retryAfterS * 1000 : 0);
+    s.setAt = now();
     s.state = 'backoff';
     s.kind = kind;
   }
@@ -183,11 +187,16 @@ export function createLiveLimits({ now = Date.now, fetchJson, readClaudeToken, r
     const s = st[provider];
     if (!s || !on[provider]) return Promise.resolve();
     if (s.inflight) return s.inflight;
-    if (now() < s.nextAt) return Promise.resolve();
+    // A deadline further ahead than any interval this module sets (1 h backoff, Retry-After capped at a day) was
+    // set while the clock ran ahead and has since stepped back: it is due now, not in weeks.
+    const wait = s.nextAt - now();
+    // s.setAt > now: the deadline was set later than now, so the clock stepped back (by any amount): due now.
+    if (wait > 0 && wait <= Math.max(MAX_BACKOFF_MS, 86_400_000) && !(s.setAt > now())) return Promise.resolve();
     s.inflight = run(provider)
       .catch(() => {
         s.failures += 1;
         s.nextAt = now() + Math.min(MIN_INTERVAL_MS * 2 ** Math.min(s.failures, 10), MAX_BACKOFF_MS);
+        s.setAt = now();
         s.state = 'backoff';
         s.kind = 'network';
       })

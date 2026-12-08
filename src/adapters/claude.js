@@ -135,11 +135,12 @@ function notifiedCall(text) {
   return m ? m[1] : null;
 }
 
-function textOf(content) {
+function textOf(content, { skipInjected = false } = {}) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content
-    .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+    // skipInjected: an injected block (IDE context, reminder) before the prompt block must not hide the prompt.
+    .filter((b) => b && b.type === 'text' && typeof b.text === 'string' && !(skipInjected && isInjectedWrapper(b.text)))
     .map((b) => b.text)
     .join(' ');
 }
@@ -330,6 +331,8 @@ const adapter = {
               ...base,
               key: gid ? `${ID}:msg:${gid}` : `${ID}:${sid}:msg:${mid}`,
               type: 'usage',
+              // A resumed/forked transcript repeats earlier records that still name the session they came from.
+              ...(!isSub && typeof o.sessionId === 'string' && o.sessionId && o.sessionId !== sid ? { copiedFrom: o.sessionId.slice(0, 200) } : {}),
               model,
               provider: 'anthropic',
               tokens: {
@@ -337,6 +340,8 @@ const adapter = {
                 out: safeCount(u.output_tokens),
                 cacheRead: safeCount(u.cache_read_input_tokens),
                 cacheWrite: safeCount(u.cache_creation_input_tokens),
+                // One-hour TTL writes cost more than five-minute ones; priced separately (R44-04).
+                ...(safeCount(u.cache_creation?.ephemeral_1h_input_tokens) > 0 ? { cacheWrite1h: Math.min(safeCount(u.cache_creation.ephemeral_1h_input_tokens), safeCount(u.cache_creation_input_tokens)) } : {}),
               },
               ...(typeof m.stop_reason === 'string' ? { stopReason: m.stop_reason } : {}),
               ...(est !== null ? { durationMs: est, speedBasis: 'estimated' } : {}),
@@ -389,12 +394,14 @@ const adapter = {
           const pid = typeof o.parentToolUseID === 'string' && o.parentToolUseID ? o.parentToolUseID : null;
           events.push({ ...base, key: `${ID}:${sid}:prog:${o.uuid || `o${off}`}`, type: 'progress', ...(pid ? { callId: pid } : {}), ...(/hook/i.test(dt) ? { heartbeat: true } : { toolStarted: true }) });
         } else if (o.type === 'user') {
-          if (o.isMeta) continue;
+          // isCompactSummary: the continuation summary written after a compaction is not a user prompt.
+          if (o.isMeta || o.isCompactSummary === true) continue;
           const rawText = textOf(o.message && o.message.content);
-          const text = clip(rawText, 160);
+          const shownText = textOf(o.message && o.message.content, { skipInjected: true });
+          const text = clip(shownText, 160);
           const ncid = notifiedCall(rawText);
           if (ncid) events.push({ ...base, key: `${ID}:${sid}:plan:n:${o.uuid || `o${off}`}`, type: 'progress', heartbeat: true, plan: { source: 'agents', op: 'finish', callId: ncid } });
-          if (!text || isInjectedWrapper(rawText)) {
+          if (!text || isInjectedWrapper(shownText)) {
             // tool_result-only / system-injected wrappers: nothing to show, but a tool result proves the
             // pending tool finished and that the session is alive.
             const c = o.message && o.message.content;

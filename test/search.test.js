@@ -37,10 +37,14 @@ test('redacts before storing and in results', () => {
   assert.match(r.results[0].snippet, /\[redacted\]/);
 });
 
-test('clips snippets to 400 chars', () => {
+test('indexes the first 400 chars and returns a 160-char window around the hit (R25-05)', () => {
   const s = createSearch();
   s.index(msg('a', 1, 'x'.repeat(1000)), {});
-  assert.equal(s.query('xx').results[0].snippet.length, 400);
+  assert.equal(s.query('xx').results[0].snippet.length, 160);
+  s.index(msg('a', 2, `${'x'.repeat(390)}hit${'x'.repeat(600)}`), {});
+  assert.equal(s.query('hit').results.length, 1);
+  s.index(msg('a', 3, `${'x'.repeat(400)}late`), {});
+  assert.equal(s.query('late').results.length, 0);
 });
 
 test('per-session and global caps evict the oldest first', () => {

@@ -49,16 +49,24 @@ function rowOf(x, label) {
 
 /** Display model: one row per repo, each with `branches` rows of the same shape. Tolerates missing or malformed input. */
 export function projectRows(payload) {
-  const list = Array.isArray(payload?.projects) ? payload.projects : [];
-  return list.filter((p) => p && typeof p === 'object').map((p) => ({
+  const list = (Array.isArray(payload?.projects) ? payload.projects : []).filter((p) => p && typeof p === 'object');
+  const nameOf = (p) => String(p.name ?? p.key ?? 'unknown');
+  const count = new Map();
+  for (const p of list) count.set(nameOf(p), (count.get(nameOf(p)) ?? 0) + 1);
+  // Two repos with the same folder name (~/a/app, ~/b/app): the key's '#hash' tells them apart.
+  const label = (p) => {
+    const n = nameOf(p), k = String(p.key ?? '');
+    return count.get(n) > 1 && k.includes('#') ? `${n} #${k.slice(k.lastIndexOf('#') + 1)}` : n;
+  };
+  return list.map((p) => ({
     key: String(p.key ?? p.name ?? '?'),
-    ...rowOf(p, String(p.name ?? p.key ?? 'unknown')),
+    ...rowOf(p, label(p)),
     branches: (Array.isArray(p.branches) ? p.branches : []).filter((b) => b && typeof b === 'object').map((b) => ({ ...rowOf(b, String(b.branch ?? 'unknown')), key: `${p.key}|${b.branch}` })),
   }));
 }
 
 export function createProjectsView(root, { fetchJson }) {
-  let range = '7d', data = null, lastFetch = 0, inflight = false, visible = false, gen = 0;
+  let range = '7d', data = null, failed = false, lastFetch = 0, inflight = false, visible = false, gen = 0;
   const collapsed = new Set();
 
   const head = el('div', 'toolbar');
@@ -66,7 +74,7 @@ export function createProjectsView(root, { fetchJson }) {
   const seg = el('div', 'seg');
   for (const [k, l] of RANGES) {
     const b = el('button', k === range ? 'on' : '', l); b.type = 'button';
-    b.addEventListener('click', () => { range = k; for (const x of seg.children) x.classList.toggle('on', x === b); data = null; draw(); refetch(true); });
+    b.addEventListener('click', () => { range = k; for (const x of seg.children) x.classList.toggle('on', x === b); data = null; failed = false; draw(); refetch(true); });
     seg.append(b);
   }
   head.append(seg, el('span', 'sub', 'Cost is API-equiv. (what the same tokens would cost at list prices), not money billed. Repo = git top-level of the session directory.'));
@@ -81,8 +89,10 @@ export function createProjectsView(root, { fetchJson }) {
     let d = null;
     try { d = await fetchJson(`/api/projects?range=${encodeURIComponent(r)}`); } catch { /* keep the previous table */ }
     inflight = false;
-    if (my === gen && r === range && d && Array.isArray(d.projects)) { data = d; draw(); }
+    if (my === gen && r === range && d && Array.isArray(d.projects)) { data = d; failed = false; draw(); }
     else if (r !== range) refetch(true);
+    // A failed load after a switch (data was cleared) must not leave "Loading…" up for good.
+    else if (my === gen && !data) { failed = true; draw(); }
   }
 
   function rowEl(r, { branch, hasKids, open }) {
@@ -102,7 +112,7 @@ export function createProjectsView(root, { fetchJson }) {
 
   function draw() {
     body.replaceChildren();
-    if (!data) { body.append(el('div', 'empty', visible ? 'Loading…' : '')); return; }
+    if (!data) { body.append(el('div', 'empty', !visible ? '' : failed ? 'Could not load. Choose it again to retry.' : 'Loading…')); return; }
     const rows = projectRows(data);
     const card = el('div', 'card');
     if (!rows.length) card.append(el('div', 'empty', 'No usage attributed to a project in this range yet.'));

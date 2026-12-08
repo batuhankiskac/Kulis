@@ -3,13 +3,17 @@
 import { fmtDuration, fmtAgo, fmtUsd } from './format.js';
 
 const ok = (n) => typeof n === 'number' && Number.isFinite(n);
+/** Whole percent for display that never shows 0 for a nonzero value or 100 short of full ('<1', '>99'). */
+export const roundPct = (p) => (p > 0 && p < 0.5 ? '<1' : p >= 99.5 && p < 100 ? '>99' : String(Math.round(p)));
+/** A value multiple for display: never '0.0' for real usage nor '10.0' for 9.96 (R90-01). */
+export const fmtMultiple = (m) => (!ok(m) ? '—' : m > 0 && m < 0.05 ? '<0.1' : m >= 9.95 ? String(Math.round(m)) : m.toFixed(1));
 export const clampPct = (p) => (ok(p) ? Math.max(0, Math.min(100, p)) : null);
 
 /** 'resets in 2h 10m' / 'reset time unknown' / 'resetting now'. */
 export function fmtReset(resetsAt, now = Date.now()) {
   if (!ok(resetsAt)) return 'reset time unknown';
   const d = resetsAt - now;
-  return d <= 0 ? 'resetting now' : `resets in ${fmtDuration(d)}`;
+  return d < 1000 ? 'resetting now' : `resets in ${fmtDuration(d)}`;
 }
 
 /** Fraction (0..1) of the window already elapsed, or null when unknown. */
@@ -97,25 +101,30 @@ export function mostUrgent(limits, now = Date.now()) {
 const SOURCE_WORD = { live: 'Live', cached: 'Cached', estimated: 'Estimated' };
 
 /** Where a window's percentage came from, with its age: 'Live · 2m ago', 'Cached · 3h ago', 'Estimated'. '' when unknown. */
-export function windowSourceText(w, now = Date.now()) {
+export function windowSourceText(w, now = Date.now(), generatedAt = null) {
   const word = SOURCE_WORD[w?.source];
   if (!word) return '';
   if (!ok(w?.ageMs) || w.ageMs < 0) return word;
-  return `${word} · ${fmtAgo(now - w.ageMs, now)}`;
+  // ageMs is relative to when the server built the payload: anchor it there, so an old payload keeps ageing.
+  const readAt = (ok(generatedAt) ? generatedAt : now) - w.ageMs;
+  return `${word} · ${fmtAgo(Math.min(readAt, now), now)}`;
 }
 
 /** Plan fragments for the planning panel: [{key, label, text}] in display order; empty when there is nothing to say. */
 export function planningRows(planning, now = Date.now()) {
   if (!planning || typeof planning !== 'object') return [];
   const rows = [];
-  if (ok(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${Math.round(clampPct(planning.remainingPct))}% left` });
-  if (ok(planning.projectedFullAt)) {
+  if (ok(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${roundPct(clampPct(planning.remainingPct))}% left` });
+  if (ok(planning.remainingPct) && planning.remainingPct <= 0) {
+    rows.push({ key: 'pace', label: 'Pace', text: 'Full. Waiting for the reset' }); // not "Full in 0s at this pace"
+  } else if (ok(planning.projectedFullAt)) {
     const toFull = fmtDuration(Math.max(0, planning.projectedFullAt - now));
     const text = planning.exhaustsBeforeReset === true ? `Full in ${toFull} at this pace, before the reset`
       : planning.exhaustsBeforeReset === false ? `Full in ${toFull} at this pace, after the reset (safe)` : `Full in ${toFull} at this pace`;
     rows.push({ key: 'pace', label: 'Pace', text });
   } else if (ok(planning.remainingPct)) {
-    rows.push({ key: 'pace', label: 'Pace', text: planning.exhaustsBeforeReset === false ? 'Will not fill before it resets' : 'No pace yet' });
+    rows.push({ key: 'pace', label: 'Pace', text: planning.exhaustsBeforeReset === false ? 'Will not fill before it resets'
+      : planning.exhaustsBeforeReset === true ? 'Slow pace, but it fills before the reset' : 'No pace yet' });
   }
   if (ok(planning.resetsAt)) rows.push({ key: 'reset', label: 'Reset', text: fmtReset(planning.resetsAt, now).replace(/^resets/, 'Resets').replace(/^reset time/, 'Reset time') });
   if (ok(planning.remainingUsd)) rows.push({ key: 'usd', label: 'Budget left', text: `about ${fmtUsd(planning.remainingUsd)} API-equiv.` });
@@ -175,6 +184,7 @@ export function claudeAuthText(a, now = Date.now()) {
     case 'expired':
       if (!a.enabled) return 'The stored Claude Code login has expired and automatic renewal is off (network.claudeTokenRefresh / KULIS_CLAUDE_TOKEN_REFRESH), so live Claude limits pause until the claude CLI renews it.';
       if (a.reason === 'refresh_token_expired' || a.reason === 'no_refresh_token') return 'The stored Claude Code login has expired and cannot be renewed. Run /login in the claude CLI to sign in again.';
+      if (a.reason === 'not_writable') return 'The stored Claude Code login has expired; its file cannot be rewritten (read-only), so Kulis does not renew it. Running the claude CLI once renews it.';
       if (a.reason === 'too_large') return 'The stored Claude Code login has expired; it is unusually large (over 256 KiB), so Kulis does not renew it. Running the claude CLI once renews it.';
       return 'The stored Claude Code login has expired.';
     default:

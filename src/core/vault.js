@@ -8,7 +8,8 @@
  *    absolute path, `..`, empty segment or dot segment (.obsidian, .git, .trash); an extension allowlist
  *    (.md/.markdown notes; png/jpg/jpeg/gif/webp images; never SVG); realpath containment inside
  *    realpath(root) with a separator-bounded prefix; a regular file; size caps (notes 1 MB, images 8 MB).
- *  - The walk skips dot entries, never follows directory symlinks and stops at 20,000 files or depth 12
+ *  - The walk skips dot entries and node_modules, never follows directory symlinks and stops at 20,000 files,
+ *    200,000 listed entries of any kind or depth 12
  *    (then `truncated` is true).
  *  - Notes are parsed once and cached by mtime+size. Unparseable frontmatter means no metadata.
  *  - Default: every note is visible. With hidePrivate (a courtesy filter for screen sharing, not a
@@ -23,11 +24,12 @@
  * NFC basename match (ties: shortest path, then alphabetical); else a frontmatter alias; else unresolved
  * and dropped. Graph edges are directed (source -> target) and de-duplicated per direction; forward links and backlinks stay directed.
  */
-import { readFile, readdir, stat, lstat, realpath } from 'node:fs/promises';
+import { readFile, readdir, stat, lstat, realpath, open } from 'node:fs/promises';
+import { constants as fsc } from 'node:fs';
 import path from 'node:path';
 import { foldText, searchNotes } from './vault-search.js';
 
-export const realFsSubset = { readFile, readdir, stat, lstat, realpath };
+export const realFsSubset = { readFile, readdir, stat, lstat, realpath, open };
 
 const NOTE_EXT = new Set(['.md', '.markdown']);
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -60,22 +62,70 @@ const baseOf = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
 
 // ------------------------------------------------------------------ frontmatter
 
+const countPrivate = (v) => (foldCase(v).match(/private/g) ?? []).length;
+
+// YAML double-quoted escapes (YAML 1.2 5.7). JSON.parse knew only a subset, so `"\x41bc"` or `"\e"` failed (R93-05).
+const DQ_ESC = { 0: '\0', a: '\x07', b: '\b', t: '\t', '\t': '\t', n: '\n', v: '\v', f: '\f', r: '\r', e: '\x1b',
+  '"': '"', '/': '/', '\\': '\\', N: '\x85', _: '\xa0', L: '\u2028', P: '\u2029' };
+const DQ_HEX = { x: 2, u: 4, U: 8 };
+// `\ ` (escaped space) is left out on purpose: joining a line that ends in `\` (an escaped line break) with a space
+// produces it, and decoding it as a space would turn `"priv\\n ate"` into "priv ate" (R94-04). It fails closed.
+function decodeDoubleQuoted(v) {
+  const s = v.slice(1, -1);
+  let out = '';
+  for (let k = 0; k < s.length; k++) {
+    const ch = s[k];
+    if (ch === '"') throw new Error('stray quote');
+    if (ch !== '\\') { out += ch; continue; }
+    const e = s[++k];
+    if (Object.hasOwn(DQ_ESC, e)) { out += DQ_ESC[e]; continue; }
+    const n = Object.hasOwn(DQ_HEX, e) ? DQ_HEX[e] : 0;
+    const h = n ? s.slice(k + 1, k + 1 + n) : '';
+    // Anything else cannot be decoded: fail closed rather than keep raw text that may hide a flag (R92-07).
+    if (!n || h.length !== n || !/^[0-9a-fA-F]+$/.test(h) || parseInt(h, 16) > 0x10ffff) throw new Error('undecodable escape');
+    out += String.fromCodePoint(parseInt(h, 16));
+    k += n;
+  }
+  return out;
+}
+
 function unquote(v) {
   if (v.length >= 2 && v[0] === '"' && v[v.length - 1] === '"') {
-    try {
-      return JSON.parse(v);
-    } catch {
-      return v.slice(1, -1);
-    }
+    const out = decodeDoubleQuoted(v);
+    // An escape that spells "private" (`"\u0070rivate"`) would balance a dropped flag in the R89-06 net (R91-01).
+    if (countPrivate(out) > countPrivate(v)) throw new Error('escaped private');
+    return out;
   }
   if (v.length >= 2 && v[0] === "'" && v[v.length - 1] === "'") return v.slice(1, -1).replace(/''/g, "'");
+  // An unterminated quote (`- "priv\` continued on a dropped line) is not text: fail closed (R94-04).
+  if (v[0] === '"' || v[0] === "'") throw new Error('unterminated quote');
+  return v;
+}
+
+/** Drops a ' # comment' outside quotes, in one linear scan (a regex is quadratic on long whitespace runs). */
+function stripComment(v) {
+  let q = '';
+  let opens = true; // a quote starts a string only at the start of the value or of a flow-list item: Don't stays plain
+  for (let k = 0; k < v.length; k++) {
+    const ch = v[k];
+    if (q) {
+      if (q === '"' && ch === '\\') k++;
+      else if (q === "'" && ch === "'" && v[k + 1] === "'") k++; // '' is an escaped quote, not the end (R93-04)
+      else if (ch === q) q = '';
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && opens) q = ch;
+    else if (ch === '#' && k > 0 && /\s/.test(v[k - 1])) return v.slice(0, k).trimEnd();
+    if (!/\s/.test(ch)) opens = ch === '[' || ch === ',';
+  }
   return v;
 }
 
 function scalar(raw) {
-  const v = raw.trim();
+  const v = stripComment(raw.trim());
+  if (/^\*[^\s*]/.test(v)) throw new Error('alias'); // `private: *y`: the value lives elsewhere, fail closed (R89-05)
   if (v[0] === '"' || v[0] === "'") return unquote(v);
-  const bare = v.replace(/\s+#.*$/, '');
+  const bare = v;
   if (bare === 'true') return true;
   if (bare === 'false') return false;
   if (bare === 'null' || bare === '~' || bare === '') return null;
@@ -86,17 +136,25 @@ function splitInline(inner) {
   const out = [];
   let cur = '';
   let q = '';
+  let closed = ''; // the quote that closed on the previous character ('' inside a single-quoted item is an escape)
+  let blank = true; // cur is all whitespace so far (re-trimming cur per quote was quadratic, R93-06)
   for (const ch of inner) {
+    const prev = closed;
+    closed = '';
     if (q) {
       cur += ch;
-      if (ch === q) q = '';
-    } else if (ch === '"' || ch === "'") {
+      if (ch === q) { q = ''; closed = ch; continue; }
+    } else if ((ch === '"' || ch === "'") && (blank || (ch === "'" && prev === "'"))) {
+      // A quote opens a string only at the start of an item: [o'brien, private] is two plain items.
       q = ch;
       cur += ch;
     } else if (ch === ',') {
       out.push(cur);
       cur = '';
+      blank = true;
+      continue;
     } else cur += ch;
+    if (!/\s/.test(ch)) blank = false;
   }
   if (cur.trim()) out.push(cur);
   return out.map((s) => scalar(s)).filter((s) => s !== null && s !== '');
@@ -120,33 +178,143 @@ function parseYamlSubset(block) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim() || /^\s*#/.test(line) || /^\s/.test(line)) continue;
+    // An explicit key (`? private\n: true`) is beyond this subset: fail closed rather than drop it (R88-02).
+    if (/^\?(\s|$)/.test(line)) throw new Error('explicit key');
     const m = matchKeyLine(line);
     if (!m) continue;
-    const key = unquote(m[1].trim());
+    const rawKey = m[1].trim().replace(/^(?:[&!][^\s,[\]{}]*\s+)+/, ''); // `&k private:` / `!!str private:` (R89-05)
+    if (/^"[^"]*\\/.test(rawKey)) throw new Error('escaped key'); // a YAML escape this subset cannot decode: fail closed
+    if (rawKey === '<<') throw new Error('merge key'); // merged keys come from elsewhere: fail closed
+    const key = unquote(rawKey);
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-    const rest = (m[2] ?? '').trim();
-    if (rest === '' || rest === '|' || rest === '>' || /^[|>][+-]?$/.test(rest)) {
+    // A trailing comment and leading node properties (`&anchor`, `!!bool`) do not change the value (R88-01/02):
+    // `private: # hide\n  true` and `tags: &t\n  - private` must not read as text and publish a private note.
+    const raw = (m[2] ?? '').trim();
+    const rest = (/^#(\s|$)/.test(raw) ? '' : stripComment(raw)).replace( // `#ff0000` stays a value (R9-05)
+      /^(?:[&!][^\s,[\]{}]*\s*)+/, '');
+    if (rest === '' || /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(rest)) {
       const folded = rest !== '';
       const items = [];
       const text = [];
       let j = i + 1;
       for (; j < lines.length; j++) {
         const l = lines[j];
-        if (l.trim() && !/^\s/.test(l) && !/^-\s/.test(l) && l.trim() !== '-') break;
+        // The last pushed piece decides: re-joining every line here was quadratic (R92-05).
+        const inFlow = !folded && text.length && text[0][0] === '[' && !text[text.length - 1].endsWith(']');
+        if (l.trim() && !/^\s/.test(l) && !/^#/.test(l) && !/^-\s/.test(l) && l.trim() !== '-' && !(inFlow && !matchKeyLine(l))) break; // a column-0 comment does not end the value (R89-04)
         const li = l.match(/^\s*-\s+(.*)$/);
         if (li && !folded) items.push(scalar(li[1]));
-        else if (folded && l.trim()) text.push(l.trim());
+        else if (folded && /^\s/.test(l) && l.trim()) text.push(l.trim()); // block scalar: `# heading` is content (R90-04)
+        else if (!folded && l.trim() && !/^\s*#/.test(l)) {
+          const t = stripComment(l.trim());
+          if (t) text.push(t);
+        }
       }
       i = j - 1;
-      data[key] = folded ? text.join(' ') : items.length ? items : null;
-    } else if (rest[0] === '[' && rest[rest.length - 1] === ']') {
-      data[key] = splitInline(rest.slice(1, -1));
+      if (folded) data[key] = text.join(' ');
+      else if (items.length) data[key] = items;
+      else if (text.length) {
+        // The value on the following, indented line(s): `private:\n  true`, `tags: [\n  work,\n  private\n]` (R87-03).
+        const v = text.join(' ').trim();
+        if (v[0] === '[' && v.endsWith(']')) data[key] = splitInline(v.slice(1, -1));
+        else if (v[0] === '[' && !v.includes(']')) throw new Error('unclosed flow list'); // fail closed: the note is bad
+        else data[key] = scalar(v); // `[WIP] long text`: not a list (invalid YAML), plain text
+      } else data[key] = null;
+    } else if (rest[0] === '[' && !stripComment(rest).endsWith(']')) {
+      // A flow list continued on indented lines (`tags: [work,\n  private]`): join until the closing bracket.
+      // Pieces are joined once at the end: growing one string and re-testing it per line was quadratic (R93-06).
+      const parts = [stripComment(rest)];
+      let open = true;
+      let j = i + 1;
+      for (; j < lines.length && open; j++) {
+        if (lines[j].trim() && !/^\s/.test(lines[j]) && matchKeyLine(lines[j])) break; // flow lines may sit in column 0
+        if (lines[j].trim() && !/^\s*#/.test(lines[j])) { // a comment (`# old]`) never closes the list (R89-03)
+          const t = stripComment(lines[j].trim());
+          parts.push(t);
+          open = !t.endsWith(']');
+        }
+      }
+      if (open) throw new Error('unclosed flow list'); // fail closed: a dropped `private` would publish the note
+      i = j - 1;
+      const v = parts.join(' ');
+      data[key] = splitInline(v.slice(1, -1));
+    } else if (rest[0] === '[' && stripComment(rest).endsWith(']')) {
+      data[key] = splitInline(stripComment(rest).slice(1, -1));
     } else if (rest[0] === '{') {
       data[key] = rest;
     } else {
-      data[key] = scalar(rest);
+      // A plain or quoted scalar continued on indented lines (`summary: notes about my\n  private life`) (R91-02).
+      let v = rest;
+      const q = v[0] === '"' || v[0] === "'" ? v[0] : '';
+      let j = i + 1;
+      if (q) {
+        // Each line is scanned once for the closing quote and the pieces are joined once: growing one string and
+        // indexing it per line was quadratic (a 1 MiB unclosed value took minutes) (R92-04, R93-06).
+        let esc = false;
+        const close = (p, from) => {
+          for (let x = from; x < p.length; x++) {
+            if (esc) { esc = false; continue; }
+            const ch = p[x];
+            if (q === '"' && ch === '\\') { esc = true; continue; }
+            if (ch !== q) continue;
+            if (q === "'" && p[x + 1] === "'") { x++; continue; } // '' is an escaped quote
+            return x;
+          }
+          return -1;
+        };
+        let at = close(rest, 1);
+        let tail;
+        if (at >= 0) {
+          v = rest.slice(0, at + 1);
+          tail = rest.slice(at + 1);
+        } else {
+          // Inside an open quote every line is content, a column-0 one included (R92-06).
+          const parts = [rest];
+          for (; j < lines.length; j++) {
+            const t = lines[j].trim();
+            if (!t) continue;
+            let chunk = ' ' + t;
+            if (esc) { // an escaped line break (`"priv\` / `ate"`) joins without a space (R93-05)
+              parts[parts.length - 1] = parts[parts.length - 1].slice(0, -1);
+              esc = false;
+              chunk = t;
+            }
+            at = close(chunk, 0);
+            if (at >= 0) {
+              parts.push(chunk.slice(0, at + 1));
+              tail = chunk.slice(at + 1);
+              j++;
+              break;
+            }
+            parts.push(chunk);
+          }
+          if (at < 0) throw new Error('unclosed quoted scalar');
+          v = parts.join('');
+        }
+        // After the closing quote only a spaced comment may follow: `"private"#hide` is not YAML, fail closed (R92-08).
+        if (!/^(?:\s+#.*|\s*)$/.test(tail)) throw new Error('text after closing quote');
+      } else {
+        const parts = [v];
+        for (; j < lines.length; j++) {
+          const l = lines[j];
+          if (l.trim() && !/^\s/.test(l)) break;
+          if (!l.trim() || /^\s*#/.test(l)) continue;
+          const t = stripComment(l.trim());
+          if (/:(\s|$)/.test(t)) throw new Error('mapping in plain scalar'); // invalid YAML: fail closed
+          parts.push(t);
+        }
+        v = parts.join(' ');
+      }
+      i = j - 1;
+      data[key] = scalar(v);
     }
   }
+  // Fail-closed net (R89-06): this is a YAML SUBSET, and every construct it drops can hide a privacy flag. If the block
+  // mentions "private" more often than the parsed keys and values do, something was not understood: treat the note as
+  // bad (hidden when hidePrivate) rather than publish it. A note that only mentions it in a comment is over-hidden.
+  // Counted after foldCase, as isPrivate compares: `PRİVATE`, `prıvate` and fullwidth spellings count too (R90-05).
+  const said = (foldCase(block).match(/private/g) ?? []).length;
+  if (said && said > (foldCase(JSON.stringify(data)).match(/private/g) ?? []).length) throw new Error('unexplained private');
   return data;
 }
 
@@ -219,14 +387,21 @@ const asList = (v) => {
   return [];
 };
 
-function isPrivate(fm) {
-  if (!fm) return false;
-  const low = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : v);
-  if (low(fm.visibility) === 'private') return true;
-  if (fm.private === true || low(fm.private) === 'true') return true;
-  if (low(fm.kulis) === 'private') return true;
-  const tags = [...asList(fm.tags), ...asList(fm.tag)].map((t) => t.replace(/^#/, '').toLowerCase());
-  return tags.includes('private');
+// Turkish dotted/dotless i fold to plain i, as in vault-search, so 'PRİVATE' typed with a Turkish caps lock still counts.
+const foldCase = (v) => v.normalize('NFKC').replace(/[İı]/g, 'i').toLowerCase();
+
+function isPrivate(raw) {
+  if (!raw || typeof raw !== 'object') return false;
+  // Keys are case-insensitive, and every spelling counts (Visibility: public + visibility: private stays hidden).
+  const all = (name) => Object.keys(raw).filter((k) => foldCase(k) === name).map((k) => raw[k]);
+  const low = (v) => (typeof v === 'string' ? foldCase(v.trim()) : v);
+  if (all('visibility').some((v) => low(v) === 'private')) return true;
+  // Truthy spellings as the config reader takes them (true/yes/on/1): a privacy filter should fail closed.
+  if (all('private').some((v) => v === true || v === 1 || ['true', 'yes', 'on', '1'].includes(low(v)))) return true;
+  if (all('kulis').some((v) => low(v) === 'private')) return true;
+  // Obsidian also splits a tag string on spaces (only tags: aliases keep their spaces).
+  const tags = [...all('tags'), ...all('tag')].flatMap(asList).flatMap((t) => t.split(/\s+/));
+  return tags.some((t) => foldCase(t.replace(/^#/, '')) === 'private');
 }
 
 // ------------------------------------------------------------------ links
@@ -257,9 +432,36 @@ export function extractLinks(body) {
     let t = m[2].split('|')[0].split('#')[0].split('^')[0].replace(/\\$/, '').trim();
     if (t) out.push({ target: nfc(t), kind: m[1] ? 'embed' : 'wiki' });
   }
-  for (const m of text.matchAll(/!?\[[^[\]\n]{0,1000}\]\((<[^>\n]{1,2000}>|[^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\)/g)) {
-    let href = m[1];
-    if (href[0] === '<') href = href.slice(1, -1);
+  // `<...>` targets are found with cached next-'>' / next-newline positions instead of a bounded regex run: a
+  // regex scan per start was quadratic on '[a](<' runs, and excluding '<' from the target (the previous fix)
+  // dropped links the renderer (web/lib/md.js parseDest) still shows.
+  const re = /!?\[[^[\]\n]{0,1000}\]\((?:(<)|([^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\))/g;
+  const tail = /(?:\s+"[^"\n]{0,1000}")?\)/y;
+  const plain = /([^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\)/y;
+  let gt = -1;
+  let nl = -1;
+  let tailAt = -1; // the '>' position the tail result below belongs to
+  let tailEnd = -1; // end of the matched tail, or -1 when it did not match
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    let href = m[2];
+    if (m[1]) {
+      const pos = re.lastIndex;
+      if (gt < pos) { gt = text.indexOf('>', pos); if (gt < 0) gt = Infinity; }
+      if (nl < pos) { nl = text.indexOf('\n', pos); if (nl < 0) nl = Infinity; }
+      // Every start before the same '>' would rerun the tail regex over the same text: remember its result.
+      if (gt !== tailAt && gt < nl) { tailAt = gt; tail.lastIndex = gt + 1; tailEnd = tail.test(text) ? tail.lastIndex : -1; }
+      if (gt < nl && gt - pos >= 1 && gt - pos <= 2000 && tailEnd >= 0) {
+        href = text.slice(pos, gt);
+        re.lastIndex = tailEnd;
+      } else {
+        // not an angle target: like the old regex, try the plain form starting at the '<'
+        plain.lastIndex = pos - 1;
+        const pm = plain.exec(text);
+        if (!pm) continue;
+        href = pm[1];
+        re.lastIndex = plain.lastIndex;
+      }
+    }
     if (!href || href[0] === '#' || href.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
     href = href.split('#')[0].split('?')[0];
     try {
@@ -309,7 +511,35 @@ export function buildCatalog(input) {
     const entries = extraAliases instanceof Map ? [...extraAliases] : Object.entries(extraAliases);
     for (const [a, rel] of entries) if (typeof rel === 'string') addAlias(a, nfc(rel));
   }
-  return { __catalog: true, paths, byKey, aliases };
+  return { __catalog: true, paths, byKey, aliases, suffix: new Map() };
+}
+
+/** Map of 'last k path segments' (lowercase, no note extension) -> first rel in candidate order. Built lazily. */
+const NO_SUFFIX = new Map();
+function suffixIndex(cat, k) {
+  if (!cat.suffix) cat.suffix = new Map();
+  // A link deeper than every note path can match nothing: without this bound each new depth in a link farm
+  // (`[[x/index]]`, `[[x/x/index]]`, ...) cost a full pass over the vault.
+  if (cat.maxSegs === undefined) {
+    let m = 0;
+    for (const rel of cat.paths) { let n = 1; for (let i = rel.indexOf('/'); i >= 0; i = rel.indexOf('/', i + 1)) n++; if (n > m) m = n; }
+    cat.maxSegs = m;
+  }
+  if (k > cat.maxSegs) return NO_SUFFIX;
+  let idx = cat.suffix.get(k);
+  if (!idx) {
+    idx = new Map();
+    for (const list of cat.byKey.values()) {
+      for (const rel of list) {
+        const segs = stripNoteExt(rel).toLowerCase().split('/');
+        if (segs.length < k) continue;
+        const s = segs.slice(-k).join('/');
+        if (!idx.has(s)) idx.set(s, rel);
+      }
+    }
+    cat.suffix.set(k, idx);
+  }
+  return idx;
 }
 
 /**
@@ -337,8 +567,10 @@ export function resolveLink(target, fromRel, catalog, kind = 'wiki') {
   const cands = cat.byKey.get(key);
   if (cands && cands.length) {
     if (!t.includes('/')) return cands[0];
-    const tail = '/' + nfc(stripNoteExt(t)).toLowerCase();
-    const hit = cands.find((c) => ('/' + stripNoteExt(c).toLowerCase()).endsWith(tail));
+    // Same as the first candidate whose path ends with '/' + t, through a per-catalog index of the last k
+    // segments: a scan of every same-basename note per link was O(links x notes) (46 s at 20k index.md files).
+    const segs = nfc(stripNoteExt(t)).toLowerCase().split('/');
+    const hit = suffixIndex(cat, segs.length).get(segs.join('/'));
     if (hit) return hit;
   }
   return cat.aliases.get(t.toLowerCase()) ?? null;
@@ -359,8 +591,16 @@ function titleFrom(fm, rest, rel) {
       fence = f[1];
       continue;
     }
-    const h = line.match(/^#\s+(.+?)\s*#*\s*$/);
-    if (h) return h[1].slice(0, 200);
+    // Linear scan (a regex with a lazy group and trailing \s runs is quadratic on a long whitespace run). A closing
+    // # run is stripped only when a space precedes it ("# C#" keeps its #).
+    const h = /^#\s+/.exec(line);
+    if (h) {
+      let t = line.slice(h[0].length).trimEnd();
+      let k = t.length;
+      while (k > 0 && t[k - 1] === '#') k--;
+      if (k > 0 && k < t.length && /\s/.test(t[k - 1])) t = t.slice(0, k).trimEnd();
+      if (t) return t.slice(0, 200);
+    }
   }
   return stripNoteExt(baseOf(rel));
 }
@@ -433,6 +673,10 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     }
     if (real === null) throw new VaultError('not_found');
     if (real !== base && !real.startsWith(base.endsWith(path.sep) ? base : base + path.sep)) throw new VaultError('bad_path');
+    // The target, not only the requested name, must be of the requested kind: an image-named symlink to a note would
+    // otherwise serve the note's text (private or not) through /api/vault/file.
+    const rk = NOTE_EXT.has(extOf(real)) ? 'note' : IMAGE_TYPES[extOf(real)] ? 'image' : null;
+    if (rk !== kind) throw new VaultError('bad_path');
     const inside = path.relative(base, real).split(path.sep);
     if (inside.some((seg) => seg.startsWith('.'))) throw new VaultError('bad_path');
     let st;
@@ -443,7 +687,32 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     }
     if (!st.isFile()) throw new VaultError('bad_path');
     if (st.size > (kind === 'note' ? MAX_NOTE_BYTES : MAX_IMAGE_BYTES)) throw new VaultError('too_large');
-    return { abs: real, rel: n, kind, size: st.size, mtimeMs: st.mtimeMs };
+    return { abs: real, rel: n, kind, size: st.size, mtimeMs: st.mtimeMs, dev: st.dev, ino: st.ino };
+  }
+
+  /** Read the file safeResolve checked, not whatever the path names by now: a directory or the file swapped for a
+   * symlink after the check must not lead outside the vault (or past the size cap). Falls back to a plain read only
+   * for an injected fs without open(). */
+  async function readChecked(info) {
+    const cap = info.kind === 'note' ? MAX_NOTE_BYTES : MAX_IMAGE_BYTES;
+    if (typeof fs.open !== 'function') return fs.readFile(info.abs);
+    // O_NONBLOCK: a FIFO swapped in after the check must not block a threadpool thread in open().
+    const fh = await fs.open(info.abs, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0));
+    try {
+      const st = await fh.stat();
+      if (!st.isFile() || (info.ino !== undefined && (st.ino !== info.ino || st.dev !== info.dev))) throw new VaultError('not_found');
+      if (st.size > cap) throw new VaultError('too_large');
+      const buf = Buffer.alloc(st.size);
+      let off = 0;
+      while (off < buf.length) {
+        const { bytesRead } = await fh.read(buf, off, buf.length - off, off);
+        if (!bytesRead) break;
+        off += bytesRead;
+      }
+      return off === buf.length ? buf : buf.subarray(0, off);
+    } finally {
+      await fh.close().catch(() => {});
+    }
   }
 
   async function walk() {
@@ -451,7 +720,16 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     let trunc = false;
     let queue = [{ abs: root, rel: '', depth: 0 }];
     let count = 0;
+    // Entries of any kind count toward a listing budget, so a vault holding node_modules or a build tree cannot
+    // make every rebuild read 100k+ unrelated files; once the note cap is hit, no further directory is listed.
+    let listed = 0;
+    const maxListed = Math.max(1000, maxFiles * 10);
     while (queue.length) {
+      // Past the note cap the walk goes on only until a note is actually skipped (that sets `trunc`), so a cap
+      // reached exactly is not reported as truncated; the listing budget bounds it either way and can hide notes
+      // in the folders not listed, so it marks the walk truncated.
+      if (count >= maxFiles && trunc) break;
+      if (listed >= maxListed) { trunc = true; break; }
       const batch = queue.splice(0, WALK_CONCURRENCY);
       const nextDirs = [];
       await Promise.all(batch.map(async (dir) => {
@@ -461,9 +739,10 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         } catch {
           return;
         }
+        listed += entries.length;
         for (const e of entries) {
           const name = e.name;
-          if (name.startsWith('.')) continue;
+          if (name.startsWith('.') || name === 'node_modules') continue;
           const rel = dir.rel ? `${dir.rel}/${nfc(name)}` : nfc(name);
           const abs = path.join(dir.abs, name);
           if (e.isSymbolicLink()) {
@@ -481,6 +760,10 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
               const base = await realRoot();
               const real = await fs.realpath(abs);
               if (real !== base && !real.startsWith(base.endsWith(path.sep) ? base : base + path.sep)) continue;
+              // Same rule as safeResolve: a symlink whose target is of another kind (todo.md -> todo.txt,
+              // pic.png -> note.md) can never be read, so it is not listed either.
+              const rk = NOTE_EXT.has(extOf(real)) ? 'note' : IMAGE_TYPES[extOf(real)] ? 'image' : null;
+              if (rk !== (NOTE_EXT.has(ext) ? 'note' : 'image')) continue;
             } catch {
               continue;
             }
@@ -513,7 +796,9 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       return null;
     }
     const cached = parsed.get(rel);
-    if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.abs === f.abs && !cached.retry) return cached;
+    // A note that missed the search budget is parsed again once room has been freed (deleted/shrunk notes).
+    const starvedFits = cached?.starved && textChars + cached.starved * 2 <= SEARCH_BUDGET_CHARS; // starved = the body length it needs
+    if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.abs === f.abs && !cached.retry && !starvedFits) return cached;
     if (cached) dropParsed(rel);
     const entry = { abs: f.abs, size: st.size, mtimeMs: st.mtimeMs, birthMs: st.birthtimeMs, title: stripNoteExt(baseOf(rel)), links: [], aliases: [], private: true, text: null, fold: null }; // fail closed until privacy is determined
     if (st.size <= MAX_NOTE_BYTES) {
@@ -521,7 +806,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         const info = await safeResolve(rel);
         let text;
         try {
-          text = (await fs.readFile(info.abs)).toString('utf8');
+          text = (await readChecked(info)).toString('utf8');
         } catch (e) {
           entry.retry = true; // transient (EMFILE, EBUSY): hidden for now, read again on the next scan
           throw e;
@@ -536,7 +821,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
           entry.text = body;
           entry.fold = foldText(body);
           textChars += body.length * 2;
-        }
+        } else entry.starved = Math.max(1, body.length);
       } catch {
         /* unreadable or escaping note: keep a bare entry */
       }
@@ -554,12 +839,15 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       await parseNote(rel, found.get(rel));
     });
     let hidden = 0;
+    const hiddenNames = new Set();
     const visible = [];
     for (const rel of noteRels) {
       const e = parsed.get(rel);
       if (!e) continue;
-      if (hidePrivate && e.private) hidden++;
-      else visible.push(rel);
+      if (hidePrivate && e.private) {
+        hidden++;
+        hiddenNames.add(baseOf(rel).toLowerCase());
+      } else visible.push(rel);
     }
     const images = [...found].filter(([, f]) => f.kind === 'image').map(([rel]) => rel).sort(cmpPath);
     const catalog = buildCatalog([...visible.map((rel) => ({ rel, aliases: parsed.get(rel).aliases })), ...images]);
@@ -632,7 +920,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     for (const d of dirMap.values()) d.dirs.sort((a, b) => a.name.localeCompare(b.name));
     truncated = trunc;
     return {
-      tree: treeRoot, nodes, groups, edges, fwd, back, hidden, images: images.length, visibleSet,
+      tree: treeRoot, nodes, groups, edges, fwd, back, hidden, hiddenNames, images: images.length, visibleSet,
       folders: dirMap.size - 1, truncated: trunc,
     };
   }
@@ -653,9 +941,14 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
     if (what === 'rescan' || what == null) {
       // Entries stay cached; a changed mtime+size triggers a re-parse on the next build.
     } else {
-      for (const p of what) {
-        for (const [rel, e] of parsed) {
-          if (e.abs === p || e.abs.startsWith(p + path.sep)) dropParsed(rel);
+      // One pass over the parsed entries, each checked against the changed set by its own ancestors
+      // (O(notes x depth), not O(paths x notes): a burst of paths used to block the event loop for seconds).
+      const changed = what instanceof Set ? what : new Set(what);
+      if (changed.size) {
+        for (const [rel, e] of [...parsed]) {
+          for (let a = e.abs, prev = null; a && a !== prev; prev = a, a = path.dirname(a)) {
+            if (changed.has(a)) { dropParsed(rel); break; }
+          }
         }
       }
     }
@@ -682,6 +975,8 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
 
   return {
     get rev() { return rev; },
+    /** Whether private notes are hidden: callers only need to fail closed on unknown paths when they are. */
+    get hidesPrivate() { return !!hidePrivate; },
     safeResolve,
     invalidate,
     async status() {
@@ -695,6 +990,15 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
         rev,
       };
     },
+    /**
+     * For callers that must decide whether an edited path may be named (app.js drawer): the visible note ids, the
+     * lower-case basenames of hidden (private) notes, and whether the walk was truncated (then a private note may be in
+     * neither set, so callers fail closed). Never sent in a payload.
+     */
+    async privacyView() {
+      const s = await ensure();
+      return { ids: s.visibleSet, hiddenNames: s.hiddenNames, truncated: !!s.truncated };
+    },
     async index() {
       const s = await ensure();
       return { tree: s.tree, nodes: s.nodes, groups: s.groups, edges: s.edges, truncated: s.truncated, rev };
@@ -704,9 +1008,9 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       if (info.kind !== 'note') throw new VaultError('bad_path');
       let text;
       try {
-        text = (await fs.readFile(info.abs)).toString('utf8');
-      } catch {
-        throw new VaultError('not_found');
+        text = (await readChecked(info)).toString('utf8');
+      } catch (e) {
+        throw e instanceof VaultError ? e : new VaultError('not_found');
       }
       const { data, rest, bad } = splitFrontmatter(text);
       if (hidePrivate && (bad || isPrivate(data))) throw new VaultError('not_found');
@@ -728,6 +1032,9 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       for (const nd of s.nodes) {
         const e = parsed.get(nd.id);
         if (!e) continue;
+        // During a rebuild the old snapshot is served while parsed entries already hold the new bodies: a note made
+        // private since the snapshot must not show its new text.
+        if (hidePrivate && e.private) continue;
         if (typeof e.fold !== 'string') partial++;
         notes.push({ id: nd.id, title: nd.t, text: e.text, fold: e.fold, mtimeMs: e.mtimeMs });
       }
@@ -739,7 +1046,7 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       const info = await safeResolve(rel);
       if (info.kind !== 'note') throw new VaultError('bad_path');
       const s = await ensure();
-      if (!s.visibleSet.has(info.rel)) throw new VaultError('not_found');
+      if (!s.visibleSet.has(info.rel) || (hidePrivate && (parsed.get(info.rel)?.private ?? true))) throw new VaultError('not_found');
       const segs = info.rel.split('/');
       const out = new Set([path.join(root, ...segs), path.join(root, ...info.rel.normalize('NFD').split('/')), info.abs]);
       const known = files.get(info.rel);
@@ -752,9 +1059,9 @@ export function createVault({ root, fs = realFsSubset, hidePrivate = false, maxF
       if (info.kind !== 'image') throw new VaultError('bad_path');
       let bytes;
       try {
-        bytes = await fs.readFile(info.abs);
-      } catch {
-        throw new VaultError('not_found');
+        bytes = await readChecked(info);
+      } catch (e) {
+        throw e instanceof VaultError ? e : new VaultError('not_found');
       }
       return { bytes, type: IMAGE_TYPES[extOf(info.rel)] };
     },

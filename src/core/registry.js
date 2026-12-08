@@ -27,8 +27,8 @@
  * - liveHints() reads small registry json files via a size-capped reader that honours `guard`.
  * - No network, never writes to agent directories.
  */
-import { stat, readFile } from 'node:fs/promises';
-import { readFileSync, statSync } from 'node:fs';
+import { stat, open } from 'node:fs/promises';
+import { readFileSync, statSync, constants as fsc } from 'node:fs';
 import { isBusyError } from '../adapters/safe.js';
 
 const DAY = 86_400_000;
@@ -47,6 +47,26 @@ async function defaultOpenSqlite() {
   return (p) => new DatabaseSync(p, { readOnly: true });
 }
 
+/** Whole-file read of a regular file, capped; a FIFO (or anything else) swapped in after discovery never blocks. */
+async function readJsonCapped(p) {
+  const fh = await open(p, fsc.O_RDONLY | (fsc.O_NONBLOCK ?? 0));
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) throw new Error('not a file');
+    if (st.size > MAX_JSON_BYTES) throw new Error('too large');
+    const buf = Buffer.alloc(st.size);
+    let off = 0;
+    while (off < buf.length) {
+      const { bytesRead } = await fh.read(buf, off, buf.length - off, off);
+      if (!bytesRead) break;
+      off += bytesRead;
+    }
+    return buf.toString('utf8', 0, off);
+  } finally {
+    await fh.close().catch(() => {});
+  }
+}
+
 export function createRegistry(
   adapters,
   {
@@ -59,9 +79,13 @@ export function createRegistry(
     maxFiles = 20000,
     backoffMs = 30_000,
     now = Date.now,
+    statFn = stat, // injectable for tests (e.g. a host that reports ctime as the birth time)
   } = {},
 ) {
   const list = Array.isArray(adapters) ? adapters.filter(Boolean) : [];
+  // A backoff deadline is never set more than 8 x backoffMs ahead; one further ahead was set before the clock
+  // stepped back and is due now (otherwise the adapter or db would stay skipped for the size of the step).
+  const waiting = (until, t) => until > t && until - t <= backoffMs * 8;
   const E = () => ({ ...env, now: now() });
   let initialDone = false;
   let progressVal = 0;
@@ -104,7 +128,7 @@ export function createRegistry(
 
   async function statOrNull(p) {
     try {
-      return await stat(p);
+      return await statFn(p);
     } catch {
       return null;
     }
@@ -130,6 +154,9 @@ export function createRegistry(
       a.reason = det.reason;
       a.since = undefined;
       a.failures = 0;
+      // Its data went away: drop the per-file state too (tailer offsets), or a file that reappears unchanged
+      // at the same path would never be read again.
+      for (const p of [...a.files.keys()]) forgetFile(a, p);
       return [];
     }
     let refs;
@@ -168,6 +195,10 @@ export function createRegistry(
       for (const p of [...a.files.keys()]) {
         if (!seen.has(p)) forgetFile(a, p);
       }
+    } else {
+      // A hinted scan (the watcher's usual case) for a deleted / renamed-away file: discovery no longer lists it, so
+      // the loop above never reaches it. Forget it here, or its per-file state lingers until a full scan (R89-01).
+      for (const p of hint) if (a.files.has(p) && !seen.has(p)) forgetFile(a, p);
     }
     return items;
   }
@@ -181,7 +212,10 @@ export function createRegistry(
     }
   }
 
-  /** Phase 2: process one work item. Returns events (never throws). */
+  /**
+   * Phase 2: process one work item, or one bounded batch of a huge jsonl file. Returns { events, more } (never
+   * throws); `more` means the tailer stopped at its byte cap and the caller should deliver these and call again.
+   */
   async function processItem({ a, ref, st }) {
     const ad = a.ad;
     let entry = a.files.get(ref.path);
@@ -190,15 +224,21 @@ export function createRegistry(
       a.files.set(ref.path, entry);
     }
     let records = [];
+    let more = false;
+    let reset = false;
+    let tailBad = 0; // counted only once parse() accepts the batch: a failing parse re-reads the file from 0
     if (ref.kind === 'jsonl') {
       try {
         const r = await tailer.read(ref.path);
         records = r.records;
-        a.badLines += r.badLines || 0;
+        more = r.more === true;
+        reset = r.reset === true;
+        tailBad = r.badLines || 0;
       } catch {
-        // Denied path or I/O error: skip this file for now (retry on next change).
-        a.files.delete(ref.path);
-        return [];
+        // Denied path or I/O error: skip this file for now (retry on next change). The tailer offset goes with the
+        // adapter's fileState: resuming mid-file with a fresh state would parse new lines without their context.
+        forgetFile(a, ref.path);
+        return { events: [], more: false };
       }
     }
     if (ref.kind === 'json') {
@@ -207,14 +247,24 @@ export function createRegistry(
       try {
         if (guard) guard(ref.path);
         if (st.size > MAX_JSON_BYTES) throw new Error('too large');
-        records = [{ obj: JSON.parse(await readFile(ref.path, 'utf8')), offset: 0 }];
+        records = [{ obj: JSON.parse(await readJsonCapped(ref.path)), offset: 0 }];
       } catch (e) {
         if (e && e.code === 'KULIS_DENIED') {
           a.files.delete(ref.path);
-          return [];
+          return { events: [], more: false };
         }
         a.badLines++;
       }
+    }
+    // A rewritten/truncated file is re-read from offset 0: the adapter's running state (per-model totals, last ts,
+    // model) described the old content and would count it twice, so it starts fresh with the re-read.
+    // An empty reset (truncated to 0, or still being rewritten) keeps the old state until the re-read brings lines:
+    // a fresh state with nothing to parse would make adapters emit their filename-hint fallback session.
+    if (reset) entry.resetPending = true;
+    if (entry.resetPending) {
+      if (!records.length) { a.badLines += tailBad; return { events: [], more, reset }; }
+      entry.fileState = { unknown: 0 };
+      entry.resetPending = false;
     }
     const unknownBefore = entry.fileState.unknown || 0;
     let events;
@@ -223,14 +273,15 @@ export function createRegistry(
     } catch (e) {
       forgetFile(a, ref.path);
       degrade(a, 'parse failed: ' + errMsg(e));
-      return [];
+      return { events: [], more: false };
     }
     a.badLines += Math.max(0, (entry.fileState.unknown || 0) - unknownBefore);
     entry.mtimeMs = st.mtimeMs;
     entry.size = st.size;
-    if (!Array.isArray(events)) events = [];
-    for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
-    return events;
+    a.badLines += tailBad;
+    events = Array.isArray(events) ? events.filter((ev) => ev && typeof ev === 'object') : [];
+    for (const ev of events) if (ev.sessionId) a.sessions.add(ev.sessionId);
+    return { events, more, reset };
   }
 
   /**
@@ -251,7 +302,7 @@ export function createRegistry(
     for (const p of (Array.isArray(paths) ? paths : []).filter((x) => typeof x === 'string' && x)) {
       let ss = a.sqlite.get(p);
       if (!ss) a.sqlite.set(p, (ss = { sig: null, cursor: null, off: false, busy: 0, retryAt: 0 }));
-      if (ss.off || now() < ss.retryAt) continue;
+      if (ss.off || waiting(ss.retryAt, now())) continue;
       let db = null;
       try {
         if (guard) guard(p);
@@ -260,14 +311,36 @@ export function createRegistry(
         const wal = await statOrNull(p + '-wal');
         const sig = `${main.mtimeMs}:${main.size}:${wal ? wal.mtimeMs + ':' + wal.size : ''}`;
         if (sig === ss.sig) continue;
+        // A database deleted and created again (new inode) starts its rowids over: a cursor from the old file would
+        // skip every new row until they passed the old high-water mark.
+        // The inode alone is not enough: a filesystem may hand the freed inode straight back to the new file, so the
+        // birth time (where the platform reports one) is part of the identity too.
+        // Some hosts (no statx) report ctime as the birth time, which changes on every write: a birth time equal to
+        // ctime is not trusted, and birth times are compared only when both sides have one.
+        const id = `${main.dev}:${main.ino}`;
+        const birth = main.birthtimeMs > 0 && main.birthtimeMs !== main.ctimeMs ? main.birthtimeMs : 0;
+        if (ss.ino !== undefined && (id !== ss.ino || (birth && ss.birth && birth !== ss.birth))) {
+          ss.cursor = null;
+          // The generation is passed to the adapter for information; adapters key rows by content (omp: rowid and
+          // timestamp) so a recreated db adds records and a db copied in place replaces them.
+          ss.gen = (ss.gen ?? 0) + 1;
+        }
+        ss.ino = id;
+        if (birth) ss.birth = birth;
         const open = openSqlite || (await defaultOpenSqlite());
         db = open(p);
-        const res = ad.sqlite.read(db, ss.cursor, { path: p }) || {};
-        ss.cursor = res.cursor ?? ss.cursor;
-        ss.sig = sig;
+        const res = ad.sqlite.read(db, ss.cursor, { path: p, gen: ss.gen ?? 0 }) || {};
+        const next = res.cursor ?? ss.cursor;
+        // Adapters read a bounded batch per call. While the cursor still moves there may be a backlog beyond it:
+        // leave the signature unrecorded so the next scan reads on even if the file does not change again.
+        const moved = JSON.stringify(next) !== JSON.stringify(ss.cursor);
+        ss.cursor = next;
+        ss.sig = moved ? null : sig;
         ss.busy = 0;
         const events = Array.isArray(res.events) ? res.events : [];
-        for (const ev of events) if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
+        for (const ev of events) {
+          if (ev && ev.sessionId) a.sessions.add(ev.sessionId);
+        }
         out.push(...events);
       } catch (e) {
         if (isBusyError(e)) {
@@ -312,7 +385,7 @@ export function createRegistry(
     // Phase 1: plan every adapter (so progress has a denominator).
     const plans = [];
     for (const a of A.values()) {
-      if (a.state === 'degraded' && now() < a.degradedUntil) continue;
+      if (a.state === 'degraded' && waiting(a.degradedUntil, now())) continue;
       ran.add(a);
       try {
         plans.push(...(await plan(a, hint, cutoff)));
@@ -325,9 +398,14 @@ export function createRegistry(
     let done = 0;
     for (const item of plans) {
       const a = item.a;
-      if (!(a.state === 'degraded' && now() < a.degradedUntil)) {
+      if (!(a.state === 'degraded' && waiting(a.degradedUntil, now()))) {
         try {
-          deliver(await processItem(item));
+          // A huge file comes in bounded batches, each delivered (and its records dropped) before the next is read.
+          // A reset after the first batch means the file is being rewritten under us: stop and let a later scan retry.
+          for (let r = await processItem(item), n = 0; ; r = await processItem(item), n++) {
+            deliver(r.events);
+            if (!r.more || (n > 0 && r.reset)) break;
+          }
         } catch (e) {
           degrade(a, 'scan failed: ' + errMsg(e));
         }
@@ -339,7 +417,7 @@ export function createRegistry(
 
     // Optional sqlite sources (omp agent.db).
     for (const a of A.values()) {
-      if (a.state === 'degraded' && now() < a.degradedUntil) continue;
+      if (a.state === 'degraded' && waiting(a.degradedUntil, now())) continue;
       try {
         deliver(await scanSqlite(a));
       } catch {
@@ -350,7 +428,7 @@ export function createRegistry(
     for (const a of ran) if (!failedNow.has(a)) a.failures = 0; // recovered: backoff starts over
     const t = now();
     for (const a of A.values()) {
-      if (!(a.state === 'degraded' && t < a.degradedUntil)) a.lastScanAt = t;
+      if (!(a.state === 'degraded' && waiting(a.degradedUntil, t))) a.lastScanAt = t;
       else a.lastScanAt = a.lastScanAt ?? null;
     }
     if (isInitial) {

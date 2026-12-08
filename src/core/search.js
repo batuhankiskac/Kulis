@@ -5,6 +5,7 @@
  * Invariants:
  *  - Text is passed through the injected redact() BEFORE it is stored (clipped to 400 chars afterwards), and the
  *    returned snippets are redacted once more, so a secret-like string never leaves through a result.
+ *    A returned snippet is a window of at most 160 chars around the first hit (the API clip), ranges relative to it.
  *  - Bounded: at most `perSession` (500) live snippets per session and `global` (50000) overall; the oldest
  *    inserted snippet is evicted first. Nothing is persisted; the initial scan refills the index on every start.
  *  - Events replayed with the same ev.key are indexed once (bounded key set), so tailer re-reads do not duplicate.
@@ -15,8 +16,9 @@
  */
 
 const CLIP = 400;
+// The API redactor clips strings to 160 chars; a longer snippet would lose the hit and leave ranges past its end.
+const SNIP = 160;
 const MAX_TOKENS = 8;
-const MAX_COLLECT = 5000;
 const KEY_CAP_FACTOR = 1;
 
 // Length-preserving lower-case fold: U+0130 (I with dot) lower-cases to two code units, which would shift ranges.
@@ -74,7 +76,7 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
   }
 
   function push(sid, harness, project, ts, kind, raw) {
-    const text = scrub(String(raw)).slice(0, CLIP);
+    const text = scrub(String(raw).normalize('NFC')).slice(0, CLIP).replace(/[\uD800-\uDBFF]$/, ''); // never half a surrogate pair
     if (!text.trim()) return;
     const e = { sid, harness, project, ts, kind, text, lower: fold(text), dead: false };
     queue.push(e);
@@ -120,6 +122,29 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
     }
   }
 
+  /** At most SNIP chars around the first hit ("…" marks cut ends), with ranges relative to the window. */
+  function windowed(text, tokens) {
+    const all = rangesOf(fold(text), tokens);
+    if (text.length <= SNIP) return { snippet: text, ranges: all };
+    const first = all.length ? all[0][0] : 0;
+    let start = Math.max(0, Math.min(first - 40, text.length - (SNIP - 1)));
+    if (start === 1) start = 0;
+    if (/[\uDC00-\uDFFF]/.test(text[start] ?? '') && start > 0) start += 1;
+    const pre = start > 0 ? '…' : '';
+    let end = start + SNIP - pre.length;
+    const post = end < text.length ? '…' : '';
+    if (post) end -= 1;
+    if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? '')) end -= 1;
+    const snippet = pre + text.slice(start, end) + post;
+    const off = pre.length - start;
+    const ranges = [];
+    for (const [a, b] of all) {
+      const lo = Math.max(a, start), hi = Math.min(b, end);
+      if (hi > lo) ranges.push([lo + off, hi + off]);
+    }
+    return { snippet, ranges };
+  }
+
   function rangesOf(lower, tokens) {
     const out = [];
     for (const t of tokens) {
@@ -144,12 +169,16 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
   function query(q, { limit = 50, budgetMs = 150 } = {}) {
     try {
       const lim = Math.max(1, Math.min(50, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 50));
-      const tokens = [...new Set(fold(String(q ?? '')).split(/\s+/).filter(Boolean))].slice(0, MAX_TOKENS);
+      // NFC on both sides: a decomposed é (macOS file names) must match the precomposed é the user types.
+      // Every token filters (an AND of what was typed: the route caps q at 200 chars, so at most ~100 short includes per
+      // entry, each breaking early); only the first MAX_TOKENS are highlighted in the snippet (R89-02).
+      const tokens = [...new Set(fold(String(q ?? '').normalize('NFC')).split(/\s+/).filter(Boolean))].slice(0, 128);
       if (!tokens.length) return { results: [], truncated: false };
       const deadline = now() + (Number.isFinite(Number(budgetMs)) ? Number(budgetMs) : 150);
       const hits = [];
       let truncated = false;
       let scanned = 0;
+      let matched = 0;
       for (let i = queue.length - 1; i >= head; i--) {
         if (scanned > 0 && scanned % 256 === 0 && now() >= deadline) {
           truncated = true;
@@ -166,17 +195,24 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
           }
         }
         if (!ok) continue;
-        hits.push(e);
-        if (hits.length >= MAX_COLLECT) {
-          truncated = true;
-          break;
+        // Keep the newest `lim` by ts (insertion order is per file/session, not time): a cap on the first N seen
+        // dropped recent sessions that were indexed early. Ties keep the newer insertion first.
+        matched++;
+        if (hits.length < lim) {
+          let p = hits.length;
+          while (p > 0 && hits[p - 1].ts < e.ts) p--;
+          hits.splice(p, 0, e);
+        } else if (e.ts > hits[lim - 1].ts) {
+          let p = lim - 1;
+          while (p > 0 && hits[p - 1].ts < e.ts) p--;
+          hits.splice(p, 0, e);
+          hits.pop();
         }
       }
-      hits.sort((a, b) => b.ts - a.ts);
-      if (hits.length > lim) truncated = true;
+      if (matched > lim) truncated = true;
       const results = hits.slice(0, lim).map((e) => {
-        const snippet = scrub(e.text);
-        return { sid: e.sid, harness: e.harness, project: e.project, ts: e.ts, kind: e.kind, snippet, ranges: rangesOf(fold(snippet), tokens) };
+        const { snippet, ranges } = windowed(scrub(e.text), tokens.slice(0, MAX_TOKENS));
+        return { sid: e.sid, harness: e.harness, project: e.project, ts: e.ts, kind: e.kind, snippet, ranges };
       });
       return { results, truncated };
     } catch {

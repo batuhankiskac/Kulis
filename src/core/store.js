@@ -60,6 +60,7 @@
  *   no-ops), and a finished session never shows running subagents or a running workflow.
  * - Returned sessions are the live objects: callers must treat them as read-only.
  */
+import { cutText } from './redact.js';
 import { computeStatus, DEFAULT_CFG, isTerminalStop } from './liveness.js';
 import { safeCount, safeCost } from '../adapters/safe.js';
 import { createHash } from 'node:crypto';
@@ -84,7 +85,7 @@ const PERF_RING_MAX = 24;
 const ERRORS_RECENT_MAX = 5;
 /** A live tok/s reading older than this is no longer "live". */
 const LIVE_TPS_MS = 60_000;
-/** Unclaimed spawn hints kept per harness. */
+/** Spawn hints kept per harness (the oldest by ts are dropped after the pass; links they made stay). */
 const SPAWN_MAX = 300;
 /** Event timestamps this far ahead of the store clock are clamped to it. */
 const MAX_SKEW_MS = 10 * 60_000;
@@ -200,7 +201,28 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       return;
     }
     if (s.parentId !== null && !(s.inferredParent && !inferred)) return; // keep the first definite parent
-    if (s.parentId !== null) detachChild(s.parentId, s.id, changed);
+    // Never close a cycle (A child of B, B child of A): each would keep the other "running" forever. A definite link
+    // outranks a guessed one: an inferred link on the way up from the new parent is dropped (the hint re-matches).
+    if (isAncestor(s.id, pid)) {
+      if (inferred) return;
+      let cur = sessions.get(pid);
+      let guess = null;
+      while (cur && cur.id !== s.id) {
+        if (cur.inferredParent) { guess = cur; break; }
+        cur = cur.parentId ? sessions.get(cur.parentId) : null;
+      }
+      if (!guess) return;
+      detachChild(guess.parentId, guess.id, changed);
+      guess.parentId = null;
+      guess.inferredParent = false;
+      changed.add(guess.id);
+      changed.adopt?.add(guess.harness);
+      if (isAncestor(s.id, pid)) return;
+    }
+    if (s.parentId !== null) {
+      detachChild(s.parentId, s.id, changed);
+      if (s.inferredParent && !inferred) changed.adopt?.add(s.harness); // the hint that held it may fit another session
+    }
     s.parentId = pid;
     s.inferredParent = inferred;
     changed.add(s.id);
@@ -292,51 +314,128 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
   }
 
   /**
-   * Match open spawn hints with parentless sessions of the spawned harness (see header: spawn adoption).
+   * Match spawn hints with parentless sessions of the spawned harness (see header: spawn adoption).
    * Greedy in time order: each hint (oldest first) takes the earliest unclaimed candidate in its window, so
    * two `omp -p` calls a few seconds apart pair with the two omp sessions in the same order. Candidates are
    * collected once per harness and sorted, so a pass costs O(candidates log candidates + hints * window).
-   * A claimed hint leaves the list (its key stays in spawnKeys, so a replay cannot re-adopt).
+   * The result must not depend on the order sessions were read in (a cold scan reads the newest file first):
+   * a claimed hint keeps its claim (sp.child) and every pass re-matches the hints over the parentless sessions
+   * plus the children they claimed with an inferred link, moving a link when a better fit has appeared.
+   * A hint whose child got a definite parent, or whose child is gone, is spent and leaves the list.
    */
-  function adopt(harnesses, changed) {
-    for (const h of harnesses) {
-      const list = spawns.get(h);
-      if (!list || !list.length) continue;
-      const cands = [];
-      for (const s of sessions.values()) if (s.harness === h && s.parentId === null && s.startedAt > 0) cands.push(s);
-      if (!cands.length) continue;
-      cands.sort((a, b) => a.startedAt - b.startedAt);
-      list.sort((a, b) => a.ts - b.ts);
-      const taken = new Set();
-      for (let k = 0; k < list.length; k++) {
+  const startCwd = (id) => meta.get(id)?.startCwd ?? sessions.get(id)?.cwd ?? null;
+  /**
+   * One plan over every harness with hints (omp spawning claude and claude spawning omp share one tree): the
+   * inferred links are derived state, re-planned from the current sessions and hints on every pass, so the tree
+   * depends neither on the order sessions were read in nor on which harness was triggered first.
+   */
+  let linkMoves = 0;
+  function adoptAll(_triggered, changed) {
+    for (let round = 0; round < 3; round++) {
+      const before = linkMoves;
+      adopt(changed);
+      if (linkMoves === before) return; // a refused link (live cycle check) can leave one more move to make
+    }
+  }
+
+  function adopt(changed) {
+    const held = (sp) => {
+      const c = sp.child ? sessions.get(sp.child) : null;
+      return c && c.parentId === sp.parentId && c.inferredParent ? c : null;
+    };
+    const all = [];
+    for (const [h, list] of spawns) {
+      for (let k = list.length - 1; k >= 0; k--) {
         const sp = list[k];
-        // first candidate with startedAt >= sp.ts - 2 s (binary search)
-        let lo = 0;
-        let hi = cands.length;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (cands[mid].startedAt < sp.ts - 2000) lo = mid + 1;
-          else hi = mid;
-        }
-        // The earliest eligible candidate wins, except that one running in the spawner's cwd is preferred when
-        // several fit. The cwd is only a tie-break: agents routinely `cd` elsewhere before launching a child.
-        const spCwd = sessions.get(sp.parentId)?.cwd ?? null;
-        let pick = null;
-        for (let i = lo; i < cands.length && cands[i].startedAt <= sp.ts + conf.spawnWindowMs; i++) {
-          const c = cands[i];
-          if (taken.has(c.id) || c.parentId !== null || c.id === sp.parentId || isAncestor(c.id, sp.parentId)) continue;
-          if (!pick) pick = c;
-          if (!spCwd || c.cwd === spCwd) {
-            if (c.cwd === spCwd) pick = c;
-            break;
-          }
-        }
-        if (pick) {
-          taken.add(pick.id);
-          linkParent(pick, { parentSessionId: sp.parentId, inferredParent: true }, changed);
-          list.splice(k--, 1);
+        if (!sp.child || held(sp)) continue;
+        const c = sessions.get(sp.child);
+        // Spent only when its child turned out to be the spawner's definite child; a child that went to another
+        // parent (or is gone) frees the hint for the next fitting session.
+        if (c && c.parentId === sp.parentId && !c.inferredParent) list.splice(k, 1);
+        else sp.child = undefined;
+      }
+      for (const sp of list) all.push({ sp, h });
+    }
+    if (!all.length) return;
+    const claimed = new Set(all.filter((x) => x.sp.child).map((x) => x.sp.child));
+    const byH = new Map();
+    for (const { h } of all) if (!byH.has(h)) byH.set(h, []);
+    for (const s of sessions.values()) {
+      const cl = byH.get(s.harness);
+      if (cl && s.startedAt > 0 && (s.parentId === null || claimed.has(s.id))) cl.push(s);
+    }
+    for (const cl of byH.values()) cl.sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    all.sort((a, b) => a.sp.ts - b.sp.ts || (a.sp.key < b.sp.key ? -1 : a.sp.key > b.sp.key ? 1 : 0));
+    const taken = new Set();
+    const plan = new Array(all.length).fill(null);
+    // Parent of x as this pass will leave it: planned links win; claimed children not (yet) planned are free.
+    const planned = new Map();
+    const parentAfter = (id) => (planned.has(id) ? planned.get(id) : claimed.has(id) ? null : sessions.get(id)?.parentId ?? null);
+    const plannedAncestor = (anc, id) => {
+      for (let cur = id, n = 0; cur && n < 10000; cur = parentAfter(cur), n++) if (cur === anc) return true;
+      return false;
+    };
+    for (let k = 0; k < all.length; k++) {
+      const { sp, h } = all[k];
+      const cands = byH.get(h);
+      // first candidate with startedAt >= sp.ts - 2 s (binary search)
+      let lo = 0;
+      let hi = cands.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cands[mid].startedAt < sp.ts - 2000) lo = mid + 1;
+        else hi = mid;
+      }
+      // The earliest eligible candidate wins, except that one running in the spawner's cwd is preferred when
+      // several fit. The cwd is only a tie-break: agents routinely `cd` elsewhere before launching a child.
+      const spCwd = sp.cwd ?? startCwd(sp.parentId);
+      let pick = null;
+      for (let i = lo; i < cands.length && cands[i].startedAt <= sp.ts + conf.spawnWindowMs; i++) {
+        const c = cands[i];
+        if (taken.has(c.id) || c.id === sp.parentId) continue;
+        if (plannedAncestor(c.id, sp.parentId)) continue; // never plan a cycle, counting this pass's own plan
+        if (!pick) pick = c;
+        const cCwd = startCwd(c.id);
+        if (!spCwd || cCwd === spCwd) {
+          if (cCwd === spCwd) pick = c;
+          break;
         }
       }
+      if (pick) {
+        taken.add(pick.id);
+        plan[k] = pick;
+        planned.set(pick.id, sp.parentId);
+      }
+    }
+    // Apply the plan as a whole: first release every inferred claim that ends up elsewhere (or nowhere), then link,
+    // so linkParent's live cycle check sees the tree the plan was checked against.
+    const release = (c) => {
+      linkMoves++;
+      detachChild(c.parentId, c.id, changed);
+      c.parentId = null;
+      c.inferredParent = false;
+      changed.add(c.id);
+    };
+    for (const { sp } of all) {
+      const old = held(sp);
+      if (old && planned.get(old.id) !== old.parentId) release(old);
+    }
+    for (let k = 0; k < all.length; k++) {
+      const pick = plan[k];
+      if (pick && pick.parentId !== null && pick.parentId !== all[k].sp.parentId) release(pick);
+    }
+    for (let k = 0; k < all.length; k++) {
+      const { sp } = all[k];
+      const pick = plan[k];
+      if (!pick) {
+        sp.child = undefined;
+        continue;
+      }
+      if (pick.parentId !== sp.parentId) {
+        linkParent(pick, { parentSessionId: sp.parentId, inferredParent: true }, changed);
+        if (pick.parentId === sp.parentId) linkMoves++;
+      }
+      sp.child = pick.parentId === sp.parentId ? pick.id : undefined;
     }
   }
 
@@ -350,6 +449,33 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     return ch;
   }
 
+  function ownsCopy(s, rec, old) {
+    if (rec.copied !== old.copied) return !rec.copied;
+    const os = sessions.get(old.sessionId);
+    if (!os) return true;
+    // A session that holds records copied from the other is derived from it (a fork of a resumed session holds
+    // copies of both): the source keeps the shared message, whichever file was read first.
+    if (meta.get(s.id)?.derivedFrom?.has(os.id)) return false;
+    if (meta.get(os.id)?.derivedFrom?.has(s.id)) return true;
+    const a = s.startedAt > 0 ? s.startedAt : Infinity;
+    const b = os.startedAt > 0 ? os.startedAt : Infinity;
+    return a < b;
+  }
+
+  /** The session that owns a usage key (copies of one message in several sessions are counted once). */
+  const usageOwner = (key) => usages.get(key)?.sessionId ?? null;
+  /** Time of the record the store kept for a usage key (a replay older than it was dropped). */
+  const usageTs = (key) => usages.get(key)?.ts ?? null;
+  /** A session the page shows at top level: no parent, or a parent that was never ingested (deleted, too old). */
+  const rootLike = (s) => s.parentId === null || !sessions.has(s.parentId);
+  /** An event time as applyOne stores it (far-future stamps clamped to now). */
+  // A far-future stamp the session saw before (a replay: restart, re-read) gets the clamp value it got then, so
+  // re-reading changes nothing; an unseen one is new activity (a live run on a clock that is ahead): now().
+  // Usage copies and replays compare raw stamps (rec.raw), so a fork's copy matches its source whatever its clamp.
+  // Trade-off: older unseen far stamps read after newer ones also get now() (order among them = arrival order).
+  const FUTURE_SEEN_MAX = 8192;
+  const clampTs = (t, sid) => (t > now() + MAX_SKEW_MS ? meta.get(sid)?.futureSeen?.get(t) ?? now() : t);
+
   function applyUsage(s, ev, changed) {
     const key = ev.key || `${ev.sessionId}:usage:${ev.ts}`;
     const rec = {
@@ -359,25 +485,37 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       model: ev.model ?? null,
       provider: ev.provider ?? null,
       ts: ev.ts,
+      raw: Number.isFinite(ev.rawTs) ? ev.rawTs : ev.ts, // the stamp as written: replay/copy checks compare it
       tokens: normTokens(ev.tokens),
       reportedCost: safeCost(ev.reportedCost) ?? 0,
       durationMs: finPos(ev.durationMs),
       ttftMs: finPos(ev.ttftMs),
       speedBasis: ev.speedBasis === 'measured' || ev.speedBasis === 'estimated' ? ev.speedBasis : null,
+      copied: typeof ev.copiedFrom === 'string' && ev.copiedFrom !== '',
       stopReason: typeof ev.stopReason === 'string' ? ev.stopReason.slice(0, 40) : null,
       errorStatus: Number.isInteger(ev.errorStatus) && ev.errorStatus >= 0 && ev.errorStatus < 1000 ? ev.errorStatus : null,
       // Defence in depth: adapters sanitise already; re-clip so nothing raw (HTML, paths) can reach a payload.
       errorText: sanitizeError(ev.errorText, ev.errorStatus),
     };
     const micro = Math.round(rec.reportedCost * MICRO);
+    if (rec.copied && ev.copiedFrom !== s.id) {
+      const sm0 = meta.get(s.id);
+      if (!sm0.derivedFrom) sm0.derivedFrom = new Set();
+      if (sm0.derivedFrom.size < 64) sm0.derivedFrom.add(ev.copiedFrom);
+    }
     const old = usages.get(key);
     if (old) {
-      if (rec.ts < old.ts) return; // stale replay of an older streaming snapshot
+      if (rec.ts < old.ts) return; // stale replay of an older streaming snapshot (as clamped: a far-future one loses)
+      // The same message at the same time in another session is a copy (a forked/resumed transcript repeats
+      // earlier records with their message ids). The owner must not depend on which file was read first (a cold
+      // scan reads newest first, so the fork comes first): a record marked as copied loses to an unmarked one,
+      // then the session that started earlier keeps it, and only a full tie keeps the first owner.
+      if (rec.raw === old.raw && old.sessionId !== rec.sessionId && !ownsCopy(s, rec, old)) return;
       const same =
         old.sessionId === rec.sessionId &&
         old.model === rec.model &&
         old.provider === rec.provider &&
-        old.ts === rec.ts &&
+        old.raw === rec.raw &&
         old.reportedCost === rec.reportedCost &&
         old.durationMs === rec.durationMs &&
         old.ttftMs === rec.ttftMs &&
@@ -590,11 +728,17 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     if (ev.type === 'tool_error') return; // insights-only signal (core/insights.js): no session, activity or status change
     const validTs = Number.isFinite(ev.ts);
     // A ts far ahead of the store clock (corrupt file, wrong machine clock) would keep the session running and first forever.
-    const ts = validTs ? (ev.ts > now() + MAX_SKEW_MS ? now() : ev.ts) : 0;
-    ev = ev.ts === ts ? ev : { ...ev, ts };
+    const far = validTs && ev.ts > now() + MAX_SKEW_MS;
+    const rawTs = ev.ts;
+    const ts = validTs ? (far ? clampTs(rawTs, ev.sessionId) : rawTs) : 0;
+    ev = ev.ts === ts ? ev : { ...ev, ts, rawTs: validTs ? rawTs : ts };
     const existed = sessions.has(ev.sessionId);
     const s = ensure(ev);
     const m = meta.get(s.id);
+    if (far) {
+      const fs = (m.futureSeen ??= new Map());
+      if (!fs.has(rawTs)) { fs.set(rawTs, ts); if (fs.size > FUTURE_SEEN_MAX) fs.delete(fs.keys().next().value); }
+    }
     if (!existed) {
       changed.add(s.id);
       changed.adopt.add(s.harness); // a new session may be the child an earlier spawn hint is waiting for
@@ -606,24 +750,45 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       s.startedAt = ts;
       m.startUnset = false;
       changed.add(s.id);
-      if (s.parentId === null) changed.adopt.add(s.harness);
+      // A parentless session, or one adopted by a spawn hint, may now fit another hint's window (or none).
+      if (s.parentId === null || s.inferredParent) changed.adopt.add(s.harness);
     }
-    if (ts > s.lastActivityAt) (s.lastActivityAt = ts), changed.add(s.id);
+    // A title (rename, generated summary) is metadata, not agent activity: it must not revive a finished turn.
+    if (ts > s.lastActivityAt && ev.type !== 'title') (s.lastActivityAt = ts), changed.add(s.id);
 
-    if (ev.cwd && s.cwd !== ev.cwd) {
-      s.cwd = ev.cwd;
-      s.project = baseName(ev.cwd) || s.project;
-      changed.add(s.id);
+    if (ev.cwd) {
+      // Shown cwd = the newest event's; the start cwd (earliest event's) is what spawn adoption compares, so
+      // neither depends on the order a session's events arrive in.
+      if (validTs && ts < (m.startCwdTs ?? Infinity)) {
+        const was = m.startCwd;
+        m.startCwd = ev.cwd;
+        m.startCwdTs = ts;
+        // The adoption tie-break compares start cwds (as a candidate and as a spawner): re-match on a change.
+        if (was !== ev.cwd) for (const h of spawns.keys()) changed.adopt.add(h);
+      }
+      if (!validTs || ts >= (m.cwdTs ?? -Infinity)) {
+        if (validTs) m.cwdTs = ts;
+        if (s.cwd !== ev.cwd) {
+          // With no timestamped cwd yet, the shown cwd stands in for the start cwd in the tie-break: re-match.
+          if (m.startCwd == null) for (const h of spawns.keys()) changed.adopt.add(h);
+          s.cwd = ev.cwd;
+          s.project = baseName(ev.cwd) || s.project;
+          changed.add(s.id);
+        }
+      }
     }
     linkParent(s, ev, changed);
     if (setModel(s, m, ev)) changed.add(s.id);
 
     // Stop reason bookkeeping: a later event without a stop reason means the agent moved on.
+    // moveTs: the newest turn output without a stop reason. An older stop (replayed or out of order) must not bring
+    // back a "your turn" the agent already moved past.
     if (ev.stopReason) {
       m.stopSeen = true;
-      if (ts >= m.stopTs) (m.stopReason = ev.stopReason), (m.stopTs = ts);
-    } else if ((ev.type === 'tool' || ev.type === 'message') && ts > m.stopTs && m.stopReason) {
-      m.stopReason = undefined;
+      if (ts >= m.stopTs && ts >= (m.moveTs ?? -Infinity)) (m.stopReason = ev.stopReason), (m.stopTs = ts);
+    } else if (ev.type === 'tool' || ev.type === 'message') {
+      if (ts > (m.moveTs ?? -Infinity)) m.moveTs = ts;
+      if (ts > m.stopTs && m.stopReason) m.stopReason = undefined;
     }
 
     // Pending tool bookkeeping. A call stays pending until its result (by call id when the harness gives one),
@@ -658,7 +823,10 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         if (tgt && ts >= tgt[1].ts) tgt[1].started = true;
       } else if (callKey !== ANON) {
         if (m.pend.has(callKey) && ts >= m.pend.get(callKey).ts) resolve(callKey);
-        else if (!m.pend.has(callKey)) m.doneCalls.add(callKey);
+        else if (!m.pend.has(callKey)) {
+          m.doneCalls.add(callKey); // a result whose call was never seen pending: same cap as resolve()
+          if (m.doneCalls.size > DONE_CALLS_MAX) m.doneCalls.delete(m.doneCalls.values().next().value);
+        }
       } else {
         const tgt = newest(ts);
         if (tgt) resolve(tgt[0]);
@@ -701,15 +869,16 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
       case 'tool': {
         const name = typeof ev.tool?.name === 'string' && ev.tool.name ? ev.tool.name : 'tool';
         const summary = typeof ev.tool?.summary === 'string' ? ev.tool.summary : '';
-        const text = (summary ? `${name} ${summary}` : name).slice(0, 200);
+        const text = cutText(summary ? `${name} ${summary}` : name, 200);
         pushTimeline(m, ev, 'tool', text);
         if (pushActivity(s, m, ev, 'tool', text)) changed.add(s.id);
         break;
       }
       case 'message':
         if (typeof ev.text === 'string' && ev.text) {
-          pushTimeline(m, ev, ev.role === 'user' ? 'user' : 'message', ev.text.slice(0, 200));
-          if (pushActivity(s, m, ev, 'message', ev.text.slice(0, 200))) changed.add(s.id);
+          const text = cutText(ev.text, 200); // never half a token: a cut secret escapes the output redactor
+          pushTimeline(m, ev, ev.role === 'user' ? 'user' : 'message', text);
+          if (pushActivity(s, m, ev, 'message', text)) changed.add(s.id);
         }
         break;
       case 'exit':
@@ -723,8 +892,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         if (spawnKeys.size > SPAWN_KEYS_MAX) spawnKeys.delete(spawnKeys.values().next().value);
         let list = spawns.get(h);
         if (!list) spawns.set(h, (list = []));
-        list.push({ key, ts, parentId: s.id });
-        if (list.length > SPAWN_MAX) list.splice(0, list.length - SPAWN_MAX); // oldest unclaimed hints go first
+        list.push({ key, ts, parentId: s.id, ...(ev.cwd ? { cwd: ev.cwd } : {}) });
         changed.adopt.add(h);
         break;
       }
@@ -757,7 +925,16 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     const changed = new Set();
     changed.adopt = new Set(); // harnesses whose spawn hints / new roots need a matching pass
     if (Array.isArray(events)) for (const ev of events) applyOne(ev, changed);
-    if (changed.adopt.size) adopt(changed.adopt, changed);
+    if (changed.adopt.size) {
+      adoptAll(changed.adopt, changed);
+      // Cap after the pass and by ts, not arrival: a cold scan reads the newest file first, so evicting on push
+      // would drop the newest hints before they were ever matched (and make the tree depend on read order).
+      for (const list of spawns.values()) {
+        if (list.length <= SPAWN_MAX) continue;
+        list.sort((a, b) => a.ts - b.ts || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+        list.splice(0, list.length - SPAWN_MAX);
+      }
+    }
     delete changed.adopt;
     enforceTimelineCap();
     emit(changed);
@@ -816,7 +993,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
           id: s.id,
           from: m.wasActive ? m.lastActive : 'idle',
           to: 'finished',
-          isRoot: s.parentId === null,
+          isRoot: rootLike(s),
           lastActivityAt: s.lastActivityAt,
           midTurn,
         });
@@ -835,7 +1012,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
             id: s.id,
             from: m.wasActive ? m.lastActive : 'idle',
             to: 'finished',
-            isRoot: s.parentId === null,
+            isRoot: rootLike(s),
             lastActivityAt: s.lastActivityAt,
             midTurn,
           });
@@ -866,7 +1043,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
           else if (!v.started && (!unstarted || v.ts < unstarted.ts)) unstarted = v;
         }
         pend = p;
-        if (s.parentId === null && !liveQuiet && (computed === 'waiting' || (isTerminalStop(m.stopReason) && !exited))) kind = 'input'; // a subagent's turn end is its parent's business
+        if (rootLike(s) && !liveQuiet && (computed === 'waiting' || (isTerminalStop(m.stopReason) && !exited))) kind = 'input'; // a subagent's turn end is its parent's business
         else if (unstarted && m.startMarkers && quiet >= conf.permissionMs) (kind = 'permission'), (pend = unstarted);
         else if (quiet >= conf.stallMs && !longTool && (alive === true || p)) kind = 'stalled';
         else if (p && quiet >= conf.permissionMs && !longTool) kind = 'tool-quiet';
@@ -885,7 +1062,7 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         if (at - s.attention.since >= hold && m.attNotified !== stamp) {
           m.attNotified = stamp;
           m.sawRunning = false;
-          transitions.push({ id: s.id, from: 'running', to: 'attention', kind, isRoot: s.parentId === null, lastActivityAt: s.lastActivityAt, ...(withTool ? { tool: pend.name } : {}) });
+          transitions.push({ id: s.id, from: 'running', to: 'attention', kind, isRoot: rootLike(s), lastActivityAt: s.lastActivityAt, ...(withTool ? { tool: pend.name } : {}) });
         }
       }
     }
@@ -987,6 +1164,9 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     list: () => [...sessions.values()],
     snapshot,
     usageRecords,
+    usageOwner,
+    usageTs,
+    clampTs,
     perfOf,
     onChange(fn) {
       listeners.add(fn);

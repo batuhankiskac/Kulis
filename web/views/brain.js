@@ -12,7 +12,7 @@
 import { parse, render } from '../lib/md.js';
 import { createGraph, groupColor, FORCES } from '../lib/graph.js';
 import { cleanRanges } from '../lib/search.js';
-import { hColor, hLabel, fmtAgo } from '../lib/format.js';
+import { hColor, hLabel, fmtAgo, fmtLocalDate } from '../lib/format.js';
 import { savePng, shareName } from '../lib/share.js';
 
 const PAGE = 200;
@@ -35,9 +35,13 @@ function readPrefs(storage) {
 }
 const enc = encodeURIComponent;
 const nfc = (s) => String(s ?? '').normalize('NFC').toLowerCase();
+/** Long enough for full-text search: two characters, or one Han/kana/Hangul character (a whole word) (R46-01). */
+export const searchable = (q) => q.length >= 2 || (q.length === 1 && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(q));
+
 const REASONS = {
   none: 'No vault is configured.',
   bad_json: 'The vault.json file could not be parsed.',
+  unreadable: 'The vault.json file could not be read.',
   not_absolute: 'The configured path is not an absolute path.',
   not_found: 'The configured folder does not exist.',
   not_dir: 'The configured path is not a folder.',
@@ -73,6 +77,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   let graph = null, loading = null, localOn = false, filter = '', filterTimer = null;
   let textHits = null, searchTimer = null, searchGen = 0;
   let aliasTo = new Map(), titles = new Map(), byPath = new Map(), byBase = new Map(), imgByBase = new Map(), imgPaths = new Set();
+  let resolved = new Map(); // target -> note (or null), per catalog: a note repeating a pathed link scanned every candidate each time (R94-03)
   const prefs = readPrefs(storage);
   const groupsOff = new Set(Array.isArray(prefs.off) ? prefs.off.filter((x) => typeof x === 'string').slice(0, 200) : []);
   const knobs = {};
@@ -138,7 +143,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
 
   // ---- catalog (resolves [[names]] against the index; the server only ever sees vault-relative paths)
   function buildCatalog() {
-    aliasTo = new Map(); titles = new Map(); byPath = new Map(); byBase = new Map(); imgByBase = new Map(); imgPaths = new Set();
+    aliasTo = new Map(); titles = new Map(); byPath = new Map(); byBase = new Map(); imgByBase = new Map(); imgPaths = new Set(); resolved = new Map();
     for (const nd of index?.nodes ?? []) {
       titles.set(nd.id, nd.t || nd.id);
       const key = nfc(nd.id).replace(/\.(md|markdown)$/, '');
@@ -156,6 +161,13 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     if (index?.tree) walk(index.tree);
   }
   function resolveNote(target) {
+    const k = String(target);
+    if (resolved.has(k)) return resolved.get(k);
+    const r = resolveNoteUncached(k);
+    if (resolved.size < 50000) resolved.set(k, r);
+    return r;
+  }
+  function resolveNoteUncached(target) {
     const t = nfc(String(target).split('#')[0].trim());
     if (!t) return null;
     const key = t.replace(/\.(md|markdown)$/, '');
@@ -268,7 +280,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   async function runTextSearch() {
     const q = filter.trim().slice(0, QUERY_MAX);
     const my = ++searchGen;
-    if (q.length < 2 || !status?.connected) { if (textHits) { textHits = null; renderTree(); graphFilter(); } return; }
+    if (!searchable(q) || !status?.connected) { if (textHits) { textHits = null; renderTree(); graphFilter(); } return; }
     let d;
     try { d = await fetchJson(`/api/vault/search?q=${enc(q)}&limit=${SEARCH_LIMIT}`); } catch { d = null; }
     if (my !== searchGen || q !== filter.trim().slice(0, QUERY_MAX)) return;
@@ -286,10 +298,11 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   function noteMessage(text) {
     mainEl.replaceChildren(el('div', 'brain-placeholder sub', text));
   }
-  async function showNote(rel) {
+  /** refresh: a live update of the note already shown (keep the scroll position; a failed fetch keeps it shown). */
+  async function showNote(rel, { refresh = false } = {}) {
     const my = ++token;
     current = rel;
-    openAncestors(rel);
+    if (!refresh) openAncestors(rel); // a live refresh must not undo the user collapsing a folder
     renderTree();
     graph?.setHighlight(rel);
     if (localOn) graph?.local(rel);
@@ -297,7 +310,14 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     let note;
     try { note = await fetchJson('/api/vault/note?path=' + enc(rel)); } catch { note = null; }
     if (my !== token) return;
-    if (!note || typeof note.body !== 'string') { noteMessage('This note is not available.'); return; }
+    if (!note || typeof note.body !== 'string') {
+      // A blip during a live refresh must not replace what is on screen; the next event or a reopen retries.
+      // A note gone from the index (deleted or moved) is not a blip.
+      if (refresh && mainEl.querySelector?.('.brain-md') && index?.nodes?.some((nd) => nd.id === rel)) return;
+      noteMessage('This note is not available.');
+      return;
+    }
+    const keepScroll = refresh ? mainEl.scrollTop : 0;
     const head = el('header', 'brain-nhead');
     head.append(el('h2', '', note.title || rel.split('/').pop()), el('div', 'sub mono', note.path ?? rel));
     const fm = note.frontmatter && typeof note.frontmatter === 'object' ? Object.entries(note.frontmatter) : [];
@@ -325,7 +345,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     if (!back.length) bl.append(el('div', 'sub', 'No other note links here.'));
     for (const b of back.slice(0, 100)) bl.append(link(b, titles.get(b) ?? b, 'brain-item'));
     mainEl.append(bl);
-    if (mainEl.scrollTop) mainEl.scrollTop = 0;
+    if (mainEl.scrollTop !== keepScroll) mainEl.scrollTop = keepScroll; // top on navigation, kept on a live refresh
     const w = await writersP;
     if (my !== token || !w || !Array.isArray(w.sessions)) return;
     mainEl.append(writersSection(w.sessions));
@@ -449,7 +469,12 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   function renderLegend() {
     legend.replaceChildren();
     const groups = index?.groups ?? [];
-    if (groups.length < 2) return;
+    if (groups.length < 2) {
+      // The legend (the only way to show a hidden folder again) is not drawn: a saved hidden folder must not keep
+      // hiding the whole graph.
+      if (groupsOff.size && groups.length && groups.every((g) => groupsOff.has(g))) { groupsOff.clear(); savePrefs(); graph?.setGroupsOff(groupsOff); }
+      return;
+    }
     const counts = new Array(groups.length).fill(0);
     for (const nd of index.nodes ?? []) counts[(nd.g ?? 0) | 0]++;
     groups.forEach((name, g) => {
@@ -501,7 +526,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     if (!panel.hidden) renderPanel();
   });
 
-  const day = (ms) => { const d = new Date(ms); return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : ''; };
+  const day = (ms) => fmtLocalDate(ms);
   function setTime(v) {
     const r = graph?.timeRange?.();
     if (!r || !(r[1] > r[0])) { timeLabel.textContent = 'This vault has no note dates.'; graph?.setTimeCut(null); return; }
@@ -597,14 +622,26 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
       else if (!current) noteMessage('Pick a note from the tree or click a node in the graph.');
     },
     hide() { visible = false; root.hidden = true; stopPlay(); },
+    /** SSE (re)connected: the server's vault rev is a per-process counter that restarts at 0 with the server, so
+     * forget the rev seen so far (or every later event would be dropped as old) and reload what is shown. */
+    resync() {
+      seenRev = -1;
+      // No index yet (no vault configured, or the server was down): the restarted server may have one now.
+      if (!index) { if (visible) refresh(); return; }
+      refresh().then(() => {
+        if (searchable(filter.trim())) runTextSearch();
+        if (current && index) return showNote(current, { refresh: true });
+        return null;
+      });
+    },
     onVaultEvent(ev) {
       const rev = ev?.rev;
       if (!Number.isFinite(rev) || rev <= seenRev) return;
       seenRev = rev;
       if (!status?.connected) { if (visible) refresh(); return; }
       refresh().then(() => {
-        if (filter.trim().length >= 2) runTextSearch();
-        if (current && index) return showNote(current);
+        if (searchable(filter.trim())) runTextSearch();
+        if (current && index) return showNote(current, { refresh: true });
         return null;
       });
     },
