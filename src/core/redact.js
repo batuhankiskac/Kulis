@@ -286,8 +286,9 @@ const MYSQL_CMD = /(?<![\w.-])(?:mysql|mariadb)[\w-]{0,32}(?![\w.-])/g;
 // A quoted value may be unclosed at the end of the text (a clipped head): it is still the password.
 const GLUED_P = /(^|[ \t])-p(?!\[redacted\])((?:"(?:[^"\n]{1,256}(?:"|$)|")|'(?:[^'\n]{1,256}(?:'|$)|')|\\[^\n]|[^\s"'`|;&\\]{1,256}){1,16})/g;
 const SSHPASS = /(?<![\w.-])(sshpass(?:[ \t]+-[^\s\-p]\S{0,64}){0,8}[ \t]+-p[ \t]*)((?:"(?:[^"\n]{1,256}(?:"|$)|")|'(?:[^'\n]{1,256}(?:'|$)|')|\\[^\n]|[^\s"'`|;&\\]{1,256}){1,16})/g;
-// A -p value that is exactly one variable reference ($PW, "${PW}", '$PW'): not a secret. "$U"literal is.
-const VAR_ONLY = /^(["']?)\$(?:\w+|\{\w+\})\1$/;
+// A -p value that is exactly one variable reference ($PW, "${PW}"): not a secret. "$U"literal is, and so is
+// '$PW' (single quotes stop expansion: a literal password that starts with '$').
+const VAR_ONLY = /^("?)\$(?:\w+|\{\w+\})\1$/;
 const LONG_FLAG = /(?<![\w-])--([A-Za-z][\w-]{0,63})([ \t]+)/g;
 const FLAG_SKIP_WORDS = new Set(['no', 'stdin', 'stdout', 'interactive', 'skip', 'disable', 'without', 'show', 'hide', 'change', 'update',
   'command', 'cmd', 'helper', 'store', 'cache', 'manager', 'min', 'prompt']);

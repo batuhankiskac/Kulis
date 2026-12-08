@@ -654,3 +654,19 @@ test('R75-01: goose epoch digits stored as TEXT keep their time; a missing creat
     assert.ok(Math.abs(events.find((e) => e.key === 'goose:g9:session').ts - (NOW - 30000)) < 1500);
   } finally { done(); }
 });
+
+test('R75-02: a gemini file seen truncated to empty mid-rewrite does not spawn a phantom short-id session', async () => {
+  const { home, done } = tmpHome();
+  try {
+    const f = path.join(home, '.gemini/tmp/proj/chats/session-2026-12-08T10-00-abcd1234.jsonl');
+    const lines = [{ sessionId: '11111111-2222-3333-4444-555555555555', startTime: iso(), directories: ['/w'] }, { id: 'm1', type: 'user', timestamp: iso(), content: 'hi' }];
+    put(f, jl(lines));
+    const { reg, events } = await run(['gemini'], home);
+    const all = [...events];
+    put(f, '');
+    all.push(...(await reg.scan()));
+    put(f, jl(lines));
+    all.push(...(await reg.scan()));
+    assert.deepEqual([...new Set(all.map((e) => e.sessionId))], ['11111111-2222-3333-4444-555555555555']);
+  } finally { done(); }
+});

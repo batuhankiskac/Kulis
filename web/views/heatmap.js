@@ -109,7 +109,7 @@ export function createHeatmapView(root, { fetchJson }) {
     for (const [k, v] of [
       ['Total', metric === 'usd' && grid.total <= 0 ? 'unpriced' : formatValue(metric, grid.total, fmt)],
       ['Peak hour', pk ? `${grid.days[pk.day].label ?? ''} ${String(pk.hour).padStart(2, '0')}:00 · ${formatValue(metric, pk.value, fmt)}` : '—'],
-      ['Busiest hour of day', `${String(busiest).padStart(2, '0')}:00`],
+      ['Busiest hour of day', grid.total > 0 ? `${String(busiest).padStart(2, '0')}:00` : '—'],
     ]) { const s = el('div', 'hm-stat'); s.append(el('small', '', k), el('b', '', v)); sum.append(s); }
     body.append(sum);
 
@@ -137,7 +137,7 @@ export function createHeatmapView(root, { fetchJson }) {
     const legend = el('div', 'hm-legend');
     legend.append(el('span', '', 'Less'));
     for (let l = 0; l <= 5; l++) legend.append(el('span', `hm-cell hm-l${l}`));
-    legend.append(el('span', '', `More (max ${formatValue(metric, grid.max, fmt)} per hour)`));
+    legend.append(el("span", "", grid.max > 0 ? `More (max ${formatValue(metric, grid.max, fmt)} per hour)` : "More"));
     card.append(legend);
     body.append(card);
 

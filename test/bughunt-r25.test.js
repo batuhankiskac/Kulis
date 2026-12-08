@@ -1601,3 +1601,11 @@ test('R74-03: a URL password holding "@" cut before its real host rolls back; "$
   assert.equal(r.str('mysql -u root -p"${PW}" db'), 'mysql -u root -p"${PW}" db');
   assert.equal(r.str('mysql -u root -p$PW db'), 'mysql -u root -p$PW db');
 });
+
+test('R75-03: a single-quoted -p value starting with $ is a literal password, not a variable', () => {
+  const r = createRedactor({});
+  assert.ok(!r.str("mysql -u root -p'$Tr0ngPass' mydb").includes('Tr0ngPass'));
+  assert.ok(!r.str("sshpass -p '$ecretPw9' ssh host").includes('ecretPw9'));
+  assert.ok(!r.str("mysql -u root -p'${Hunter2}' prod").includes('Hunter2'));
+  assert.equal(r.str('mysql -u root -p"$PW" db'), 'mysql -u root -p"$PW" db');
+});

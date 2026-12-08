@@ -223,3 +223,14 @@ test('R74-01: the cost metric on unpriced-only usage still draws the grid (total
   assert.equal(root.all((n) => n.className.includes('hm-cell') && n.attrs.role === 'gridcell').length, 3 * 24);
   v.hide();
 });
+
+test('R75-04: unpriced-only cost view shows no busiest hour or $0 max instead of a fake 00:00', async () => {
+  const root = new Node_('section');
+  const P = { days: 3, from: '2025-06-13', tz: 0, projects: ['alpha'], models: ['m-x'], rows: [[1, 14, 0, 0, 1000, 0, 2]] };
+  const v = createHeatmapView(root, { fetchJson: async () => P });
+  v.show(); await tick(); await tick();
+  root.all((n) => n.tag === 'button' && /Cost/.test(n.textContent))[0].listeners.click();
+  assert.doesNotMatch(root.textContent, /Busiest hour of day\s*00:00/);
+  assert.doesNotMatch(root.textContent, /max \$0/);
+  v.hide();
+});

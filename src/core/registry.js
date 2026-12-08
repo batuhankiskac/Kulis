@@ -254,7 +254,14 @@ export function createRegistry(
     }
     // A rewritten/truncated file is re-read from offset 0: the adapter's running state (per-model totals, last ts,
     // model) described the old content and would count it twice, so it starts fresh with the re-read.
-    if (reset) entry.fileState = { unknown: 0 };
+    // An empty reset (truncated to 0, or still being rewritten) keeps the old state until the re-read brings lines:
+    // a fresh state with nothing to parse would make adapters emit their filename-hint fallback session.
+    if (reset) entry.resetPending = true;
+    if (entry.resetPending) {
+      if (!records.length) return { events: [], more, reset };
+      entry.fileState = { unknown: 0 };
+      entry.resetPending = false;
+    }
     const unknownBefore = entry.fileState.unknown || 0;
     let events;
     try {
