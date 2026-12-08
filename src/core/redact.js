@@ -350,7 +350,12 @@ function scrubFlags(s) {
   for (let m; (m = MYSQL_CMD.exec(s)) !== null;) {
     const start = m.index + m[0].length;
     let end = start;
-    while (end < s.length && end - start < 4096 && !/[|;&\n]/.test(s[end])) end++;
+    // The command ends at | ; & or a newline outside quotes: a quoted -p password may contain them.
+    for (let q = ''; end < s.length && end - start < 4096; end++) {
+      const c = s[end];
+      if (c === '\n') break;
+      if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '|' || c === ';' || c === '&') break;
+    }
     const seg = s.slice(start, end);
     GLUED_P.lastIndex = 0;
     for (let g; (g = GLUED_P.exec(seg)) !== null;) {
@@ -398,6 +403,7 @@ export function scrubSecretText(s) {
 }
 
 const TOKEN_CHAR = /[A-Za-z0-9+/_=-]/;
+const RUN_STOP = /[\s"'<>{}[\]()\\^`|/?#,]|[^\x00-\x7f]/;
 
 /**
  * Cuts `t` to at most n chars with an ellipsis. A token-shaped run (ASCII token characters with a letter and a
@@ -415,9 +421,16 @@ export function cutText(t, n, { more = false, split = false } = {}) {
   const m = continues ? cut.match(/[A-Za-z0-9+/_=-]+$/) : null;
   if (split && !/\s/.test(t.slice(cut.length))) {
     // The head split the last run of t and the visible cut is inside it: no rule saw its far end (a URL password
-    // needs its '@host'), so the whole run back to the last whitespace goes.
-    const ws = cut.search(/\s\S*$/);
-    cut = ws >= 0 ? cut.slice(0, ws).trimEnd() : '';
+    // needs its '@host'). Drop the trailing credential-shaped part, back to the last char a URL userinfo, token or
+    // quoted value cannot contain (whitespace, quotes, brackets, '/', '?', '#', non-ASCII). CJK text, JSON and
+    // paths keep their head.
+    let i = cut.length;
+    while (i > 0 && !RUN_STOP.test(cut[i - 1])) i--;
+    cut = cut.slice(0, i);
+    // A '/' inside an unfinished 'scheme://user:pa/ss' is still the password: back to the '://' then.
+    const auth = cut.match(/:\/\/[^\s/@]*:[^\s@]*$/);
+    if (auth) cut = cut.slice(0, auth.index + 3);
+    cut = cut.trimEnd();
   } else if (m) {
     // Judge the last path segment only, and keep slug-like runs of short words (fix-login-bug-2024, handler_v2).
     const seg = m[0].slice(m[0].lastIndexOf('/') + 1);

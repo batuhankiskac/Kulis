@@ -1317,3 +1317,42 @@ test('R68-04: clipped heads keep unclosed -p passwords and head-split URL passwo
   assert.ok(!/Kq7/.test(r.str(clip('postgres://admin:' + 'Kq7.zP3!'.repeat(700) + '@db', 80))));
   assert.equal(r.str('mysql -u root -p"pw words" db'), 'mysql -u root -p"[redacted]" db');
 });
+
+test('R69-01: a head-split run keeps its CJK, JSON and URL-path head; only the credential-shaped tail goes', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const r = createRedactor({});
+  const ja = clip('日本語の文章です。'.repeat(700), 160);
+  assert.ok(ja.length > 100 && ja.startsWith('日本語'), ja);
+  const json = clip(JSON.stringify(Array.from({ length: 600 }, (_, i) => ({ id: i, name: 'item' + i }))), 160);
+  assert.ok(json.startsWith('[{"id":0,"name":"item0"}') && json.length > 100, json);
+  const curl = clip('curl https://example.com/api?q=' + 'a'.repeat(6000), 100);
+  assert.ok(curl.startsWith('curl https://example.com/api?'), curl);
+  const path = clip('Please read this file: ' + '/very/long/path/'.repeat(500), 160);
+  assert.ok(path.startsWith('Please read this file: /very/long/path/'), path);
+  // still safe: an unfinished URL password never shows, even with a '/' inside it
+  for (const u of ['postgres://admin:' + 'Kq7.zP3!'.repeat(700) + '@db', 'https://user:pa/' + 'Kq7zP3'.repeat(1000) + '@h']) {
+    const out = r.str(clip(u, 80));
+    assert.ok(!/Kq7|user:pa/.test(out), out);
+  }
+  const js = clip('{"password":"' + 'Zx9'.repeat(3000) + '"}', 80);
+  assert.ok(!/Zx9/.test(js), js);
+});
+
+test('R69-04: a quoted mysql -p password keeps whole when it contains ; & or |', () => {
+  const r = createRedactor({});
+  for (const pw of ['abc&def123xyz', 'Tr0ub4|dor&x', 'abc;def123xyz']) {
+    for (const q of ['"', "'"]) {
+      const out = r.str(`mysql -u root -p${q}${pw}${q} db; echo done`);
+      assert.equal(out, `mysql -u root -p${q}[redacted]${q} db; echo done`);
+    }
+  }
+});
+
+test('R69-01b: an unfinished URL password with quote, comma or bracket characters stays hidden', async () => {
+  const { clip } = await import('../src/adapters/safe.js');
+  const r = createRedactor({});
+  for (const sep of ["'", ',', ')', '[', '?', '#']) {
+    const out = r.str(clip('https://deploy:Ab1' + sep + 'Zq9'.repeat(3000) + '@host/x', 80));
+    assert.ok(!/deploy|Ab1|Zq9/.test(out), out);
+  }
+});

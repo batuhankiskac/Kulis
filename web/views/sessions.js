@@ -278,7 +278,7 @@ export function createDrawer(root, { getSession, select }) {
     try {
       const same = [...root.querySelectorAll(k.tag)].filter((e) => e.textContent === k.text);
       const t = same[Math.min(Math.max(0, k.i), same.length - 1)];
-      if (t && typeof t.focus === 'function') t.focus();
+      if (t && typeof t.focus === 'function') t.focus({ preventScroll: true });
     } catch { /* focus is a courtesy */ }
   }
   function render() {

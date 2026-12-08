@@ -164,7 +164,7 @@ test('R68-01: a drawer refresh keeps keyboard focus, and a missing detail endpoi
       contains(o) { for (let p = o; p; p = p.parentNode) if (p === this) return true; return false; },
       querySelectorAll(t) { const out = []; const walk = (x) => { for (const c of x.childNodes || []) { if (c.tagName && c.tagName.toLowerCase() === t) out.push(c); walk(c); } }; walk(this); return out; },
       addEventListener(t, f) { (this.listeners[t] ??= []).push(f); }, removeEventListener() {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; },
-      focus() { doc.activeElement = this; }, remove() {} };
+      focus(o) { doc.activeElement = this; doc.focusOpts = o; }, remove() {} };
     return new Proxy(n, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' ? () => null : undefined), set: (t, k, v) => ((t[k] = v), true) });
   };
   const saved = ['document', 'fetch', 'setTimeout', 'clearTimeout'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
@@ -182,6 +182,7 @@ test('R68-01: a drawer refresh keeps keyboard focus, and a missing detail endpoi
     drawer.update?.();
     const now = root.querySelectorAll('button').find((b) => b.textContent === 'Close');
     assert.ok(now && doc.activeElement === now, 'focus moved to the rebuilt Close button');
+    assert.equal(doc.focusOpts?.preventScroll, true, 'R69-02: restoring focus must not scroll the drawer back to the control');
   } finally {
     for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
   }
