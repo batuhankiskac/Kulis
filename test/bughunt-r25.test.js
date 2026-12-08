@@ -960,3 +960,28 @@ test('R61-01: the tailer reads a huge transcript in bounded batches and resumes 
     assert.deepEqual(seen, Array.from({ length: 200 }, (_, i) => i));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('R61-02: aliases keep their spaces, duplicate-case keys err toward hiding, a plain apostrophe keeps comments stripped', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { createVault, parseFrontmatter } = await import('../src/core/vault.js');
+  const bad = [];
+  if (parseFrontmatter("---\ntitle: Don't #1 fan\n---\n").title !== "Don't") bad.push('apostrophe kept the comment');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-r61-'));
+  try {
+    fs.writeFileSync(path.join(root, 'phoenix.md'), '---\naliases: Project Phoenix\n---\nx');
+    fs.writeFileSync(path.join(root, 'a.md'), '[[Project Phoenix]]');
+    fs.writeFileSync(path.join(root, 'b.md'), '[[Project]]');
+    fs.writeFileSync(path.join(root, 'dup.md'), '---\nVisibility: public\nvisibility: private\n---\nSECRET');
+    fs.writeFileSync(path.join(root, 'dup2.md'), '---\nTags: work\ntags: private\n---\nSECRET');
+    const v = createVault({ root, hidePrivate: true });
+    const idx = await v.index();
+    const ids = idx.nodes.map((n) => n.id);
+    if (ids.some((id) => /dup/.test(id))) bad.push('duplicate-case key exposed a private note');
+    const edges = (idx.edges ?? idx.links ?? []).map((e) => JSON.stringify(e));
+    const ix = (name) => String(ids.indexOf(name));
+    const linked = (from) => edges.some((e) => { const n = e.match(/-?\d+/g) || []; return n.includes(ix(from)) && n.includes(ix('phoenix.md')); });
+    if (!linked('a.md')) bad.push('[[Project Phoenix]] no longer resolves');
+    if (linked('b.md')) bad.push('[[Project]] resolves through a split alias');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  assert.deepEqual(bad, []);
+});

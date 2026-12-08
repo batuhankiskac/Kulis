@@ -386,6 +386,10 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R60-05 | src/core/vault.js parseYamlSubset | SEC | A flow list with a trailing comment (`tags: [work, private] # x`) was read as a string and split into "[work" / "private]" | confirmed by test R60-04, fixed: comment stripped before the flow-list check |
 | R60-06 | src/core/vault.js asList / isPrivate | SEC | Space-separated tag strings and capitalised keys (`Tags:`) were not seen as private | confirmed by test R60-04, fixed: tags split on whitespace, keys matched case-insensitively (errs toward hiding) |
 | R60-07 | src/core/vault.js isPrivate | SEC | `PRİVATE` (Turkish caps lock) lowered to "i̇" and missed; vault-search already folds İ | confirmed by test R60-04, fixed: shared İ/ı fold |
+| R61-01 | src/core/tailer.js read / registry processItem | RES | read() had no per-call cap, so a first read of a GB transcript held every parsed record at once (OOM risk) | confirmed by test R61-01, fixed: ~32 MB batches with `more`, registry parses and drops each batch |
+| R61-02 | src/core/vault.js asList | STATE | Regression of R60-06: whitespace splitting also hit aliases, so [[Project Phoenix]] stopped resolving and [[Project]] matched a split alias | confirmed by test R61-02, fixed: whitespace split only for tags inside isPrivate |
+| R61-03 | src/core/vault.js isPrivate | SEC | Regression of R60-06: with keys differing only in case the first won, so `Visibility: public` + `visibility: private` became visible | confirmed by test R61-02, fixed: every spelling of a key is checked |
+| R61-04 | src/core/vault.js stripComment | BND | Regression of R60-04: a mid-value apostrophe (`Don't #1`) opened a quote and kept the comment | confirmed by test R61-02, fixed: quotes open only at a value or flow-item start |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -459,3 +463,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 58 | 6 | 8 | 7 | 0 | 1 | 3 reviewers (1 opus, 2 sonnet); R57 regression (4, one data loss), adapters (1 + 1 deferred), weekly/heatmap (2); NOT low-yield |
 | 59 | 5 | 2 | 1 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); cline/roo/copilot NONE, projects/health NONE, R58 regression 2 (1 fixed, 1 deferred); confirmed <3, critical 0, false positives 0% -> not low-yield (FP rule fails) |
 | 60 | 9 | 7 | 7 | 0 | 1 | 3 reviewers (2 opus, 1 sonnet); R59 regression (2, one permanent history loss), vault privacy parser (4, private notes leaked), opencode/kilo (1); NOT low-yield |
+| 61 | 6 | 4 | 4 | 0 | 0 | 3 reviewers (1 opus, 2 sonnet); R60 regression (3, vault parser), tailer (1), planning/context/toast NONE (2 weak notes not counted); NOT low-yield |

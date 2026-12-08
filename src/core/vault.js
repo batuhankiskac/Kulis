@@ -77,13 +77,17 @@ function unquote(v) {
 /** Drops a ' # comment' outside quotes, in one linear scan (a regex is quadratic on long whitespace runs). */
 function stripComment(v) {
   let q = '';
+  let opens = true; // a quote starts a string only at the start of the value or of a flow-list item: Don't stays plain
   for (let k = 0; k < v.length; k++) {
     const ch = v[k];
     if (q) {
       if (q === '"' && ch === '\\') k++;
       else if (ch === q) q = '';
-    } else if (ch === '"' || ch === "'") q = ch;
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && opens) q = ch;
     else if (ch === '#' && k > 0 && /\s/.test(v[k - 1])) return v.slice(0, k).trimEnd();
+    if (!/\s/.test(ch)) opens = ch === '[' || ch === ',';
   }
   return v;
 }
@@ -231,7 +235,7 @@ export function parseFrontmatter(text) {
 
 const asList = (v) => {
   if (Array.isArray(v)) return v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
-  if (typeof v === 'string' && v.trim()) return v.split(/[,\s]+/).filter(Boolean); // Obsidian also splits a tag string on spaces
+  if (typeof v === 'string' && v.trim()) return v.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
   return [];
 };
 
@@ -240,14 +244,15 @@ const foldCase = (v) => v.normalize('NFKC').replace(/[İı]/g, 'i').toLowerCase(
 
 function isPrivate(raw) {
   if (!raw || typeof raw !== 'object') return false;
-  const fm = {};
-  for (const [k, v] of Object.entries(raw)) { const lk = k.toLowerCase(); if (!(lk in fm)) fm[lk] = v; } // keys are case-insensitive
+  // Keys are case-insensitive, and every spelling counts (Visibility: public + visibility: private stays hidden).
+  const all = (name) => Object.keys(raw).filter((k) => k.toLowerCase() === name).map((k) => raw[k]);
   const low = (v) => (typeof v === 'string' ? foldCase(v.trim()) : v);
-  if (low(fm.visibility) === 'private') return true;
-  if (fm.private === true || low(fm.private) === 'true') return true;
-  if (low(fm.kulis) === 'private') return true;
-  const tags = [...asList(fm.tags), ...asList(fm.tag)].map((t) => foldCase(t.replace(/^#/, '')));
-  return tags.includes('private');
+  if (all('visibility').some((v) => low(v) === 'private')) return true;
+  if (all('private').some((v) => v === true || low(v) === 'true')) return true;
+  if (all('kulis').some((v) => low(v) === 'private')) return true;
+  // Obsidian also splits a tag string on spaces (only tags: aliases keep their spaces).
+  const tags = [...all('tags'), ...all('tag')].flatMap(asList).flatMap((t) => t.split(/\s+/));
+  return tags.some((t) => foldCase(t.replace(/^#/, '')) === 'private');
 }
 
 // ------------------------------------------------------------------ links
