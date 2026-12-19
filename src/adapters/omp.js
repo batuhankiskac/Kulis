@@ -286,6 +286,7 @@ const adapter = {
             else if (m.role === 'toolResult') {
               // No visible activity, but it proves the tool ran: clears the pending-tool state and counts as life.
               events.push({ ...base, key: `${ID}:${sid}:res:${idk}`, type: 'progress', ...(typeof m.toolCallId === 'string' && m.toolCallId ? { callId: m.toolCallId } : {}) });
+              events.push({ ...base, key: `${ID}:${sid}:tres:${idk}`, type: 'tool_result', callId: typeof m.toolCallId === 'string' && m.toolCallId ? m.toolCallId : null, ok: m.isError !== true });
               if (m.isError === true) {
                 const tn = (typeof m.toolName === 'string' && m.toolName) || (typeof m.toolCallId === 'string' && st.callNames && st.callNames.get(m.toolCallId)) || '';
                 const c = m.content;

@@ -1,7 +1,10 @@
 // views/budget.js - API-equivalent spending budget guardrail (notifications only, no agent control).
 // Data: GET /api/budget -> {configured, warnPct, critPct, windows:{today,d7,d30:{spentUsd,partial,budgetUsd,
 //   remainingUsd,usedPct,level:'none'|'ok'|'warn'|'over'}}, projects:[{name,spentUsd,partial,budgetUsd,
-//   remainingUsd,usedPct,level}], anomaly:{todayUsd,baselineUsd,factor,flagged}, configPath, warnings:[]}.
+//   remainingUsd,usedPct,level}], anomaly:{todayUsd,baselineUsd,factor,flagged}, configPath, warnings:[],
+//   projection:{generatedAt,dayFraction,daily:{spentUsd,projectedEodUsd,budgetUsd,projectedOverBudget,
+//   remainingUsd},next7d:{paceUsd,projectedUsd,budgetUsd,projectedOverBudget,remainingUsd},next30d:{...,
+//   daysToBudget,hitsBudgetAt}}}.
 // Invariants (for the AI maintainer):
 //  - Read-only; same-origin fetch through the injected fetchJson; all text via textContent / el().
 //  - spentUsd null means unpriced (shown as an em dash, never $0). usedPct is already 0..100, not a 0..1 ratio.
@@ -137,6 +140,62 @@ function projectTable(projects) {
   return card;
 }
 
+const localDate = (t) => {
+  const n = num(t);
+  if (n === null) return DASH;
+  const d = new Date(n);
+  if (!Number.isFinite(d.getTime())) return DASH;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+function projectionCard(projection) {
+  const p = projection && typeof projection === 'object' ? projection : {};
+  const daily = p.daily && typeof p.daily === 'object' ? p.daily : {};
+  const next7 = p.next7d && typeof p.next7d === 'object' ? p.next7d : {};
+  const next30 = p.next30d && typeof p.next30d === 'object' ? p.next30d : {};
+  const card = el('div', 'card bud-projection');
+  card.append(el('h3', '', 'Projection'));
+  card.append(el('p', 'note', 'Estimated from recent pace. Informational only; budgets never pause or block agents.'));
+
+  const estimate = (v) => { const n = num(v); return n === null ? DASH : `~${fmtUsd(n)}`; };
+  const pace = (v) => { const n = num(v); return n === null ? DASH : `${fmtUsd(n)}/day`; };
+  const overNote = (v) => (v === true ? ' · projected over budget' : v === false ? ' · within budget' : '');
+  const daysText = (v) => {
+    const n = num(v);
+    if (n === null) return DASH;
+    if (n <= 0) return 'At or over monthly budget';
+    const r = Math.round(n * 10) / 10;
+    const base = `~${Number.isInteger(r) ? r : r.toFixed(1)} ${r === 1 ? 'day' : 'days'}`;
+    const at = num(next30.hitsBudgetAt);
+    return at === null ? base : `${base} (${localDate(at)})`;
+  };
+
+  const grid = el('div', 'bud-proj-grid');
+  const addRow = (label, value, over) => {
+    const row = el('div', `bud-proj-row${over === true ? ' over' : ''}`);
+    row.append(el('span', 'bud-proj-label', label), el('span', 'bud-proj-val', value));
+    grid.append(row);
+  };
+  const budgetPart = (budgetUsd) => {
+    const b = num(budgetUsd);
+    return b === null ? '' : ` of ${fmtUsd(b)} budget`;
+  };
+
+  const eod = num(daily.projectedEodUsd);
+  addRow('Today EOD estimate',
+    eod === null ? DASH : `~${fmtUsd(eod)}${budgetPart(daily.budgetUsd)}${overNote(daily.projectedOverBudget)}`,
+    daily.projectedOverBudget === true);
+  const paceRow = (section) => {
+    if (num(section.paceUsd) === null && num(section.projectedUsd) === null) return DASH;
+    return `${pace(section.paceUsd)} → ${estimate(section.projectedUsd)}${budgetPart(section.budgetUsd)}${overNote(section.projectedOverBudget)}`;
+  };
+  addRow('Next 7 days', paceRow(next7), next7.projectedOverBudget === true);
+  addRow('Next 30 days', paceRow(next30), next30.projectedOverBudget === true);
+  addRow('Days to monthly budget', daysText(next30.daysToBudget), num(next30.daysToBudget) === 0);
+  card.append(grid);
+  return card;
+}
+
 function setupCard(configPath) {
   const path = typeof configPath === 'string' && configPath ? configPath : DEFAULT_CONFIG_PATH;
   const card = el('div', 'card bud-setup');
@@ -200,6 +259,8 @@ export function createBudgetView(root, { fetchJson } = {}) {
     const grid = el('div', 'grid g3 bud-grid');
     for (const [key, label] of WINDOWS) grid.append(gaugeCard(label, wins[key]));
     body.append(grid);
+
+    body.append(projectionCard(data.projection));
 
     const anomaly = anomalyCard(data.anomaly);
     if (anomaly) body.append(anomaly);

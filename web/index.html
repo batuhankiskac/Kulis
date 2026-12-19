@@ -16,6 +16,9 @@
   <link rel="stylesheet" href="waiting.css">
   <link rel="stylesheet" href="curtain.css">
   <link rel="stylesheet" href="session-extras.css">
+  <link rel="stylesheet" href="analytics.css">
+  <link rel="stylesheet" href="today.css">
+  <link rel="stylesheet" href="palette.css">
 </head>
 <body>
   <header class="top">
@@ -25,6 +28,7 @@
     </a>
     <nav class="tabs" id="tabs" aria-label="Views">
       <a href="#live" data-view="live">Live</a>
+      <a href="#today" data-view="today">Today</a>
       <a href="#sessions" data-view="sessions">Sessions</a>
       <a href="#waiting" data-view="waiting">Waiting</a>
       <a href="#projects" data-view="projects">Projects</a>
@@ -35,6 +39,11 @@
           <a href="#limits" data-view="limits" role="menuitem">Limits</a>
           <a href="#budget" data-view="budget" role="menuitem">Budget</a>
           <a href="#runs" data-view="runs" role="menuitem">Workflows</a>
+          <a href="#tools" data-view="tools" role="menuitem">Tools</a>
+          <a href="#tests" data-view="tests" role="menuitem">Tests</a>
+          <a href="#waste" data-view="waste" role="menuitem">Waste</a>
+          <a href="#trends" data-view="trends" role="menuitem">Trends</a>
+          <a href="#commits" data-view="commits" role="menuitem">Commits</a>
           <a href="#stats" data-view="stats" role="menuitem">Stats</a>
           <a href="#models" data-view="models" role="menuitem">Models</a>
           <a href="#heatmap" data-view="heatmap" role="menuitem">Activity</a>
@@ -65,6 +74,7 @@
         <div class="tooltip" id="score-tip" hidden></div>
       </div>
     </section>
+    <section class="view" id="view-today" hidden></section>
     <section class="view" id="view-sessions" hidden></section>
     <section class="view" id="view-waiting" hidden></section>
     <section class="view" id="view-projects" hidden></section>
@@ -72,6 +82,11 @@
     <section class="view" id="view-limits" hidden></section>
     <section class="view" id="view-budget" hidden></section>
     <section class="view" id="view-runs" hidden></section>
+    <section class="view" id="view-tools" hidden></section>
+    <section class="view" id="view-tests" hidden></section>
+    <section class="view" id="view-waste" hidden></section>
+    <section class="view" id="view-trends" hidden></section>
+    <section class="view" id="view-commits" hidden></section>
     <section class="view" id="view-stats" hidden></section>
     <section class="view" id="view-models" hidden></section>
     <section class="view" id="view-heatmap" hidden></section>
@@ -80,6 +95,7 @@
   </main>
 
   <aside class="drawer" id="drawer" aria-hidden="true"></aside>
+  <div id="palette-root"></div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <script type="module" src="lib/nav.js"></script>
   <script type="module" src="app.js"></script>

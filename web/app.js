@@ -20,6 +20,14 @@ import { createBrainView } from './views/brain.js';
 import { createRunsView } from './views/runs.js';
 import { createBudgetView } from './views/budget.js';
 import { createWaitingView } from './views/waiting.js';
+import { createTodayView } from './views/today.js';
+import { createToolsView } from './views/tools.js';
+import { createTestsView } from './views/tests.js';
+import { createWasteView } from './views/waste.js';
+import { createTrendsView } from './views/trends.js';
+import { createCommitsView } from './views/commits.js';
+import { createPalette } from './views/palette.js';
+import { createPinStore } from './lib/pins.js';
 import { createCurtain } from './lib/curtain.js';
 import { parseHash, initNav } from './lib/nav.js';
 import { countNeedingUser } from './lib/attention.js';
@@ -37,6 +45,8 @@ const state = { sessions: new Map(), stats: null, health: null, providers: null,
 let view = 'live';
 const uiStorage = (() => { try { return window.localStorage; } catch { return null; } })();
 const curtain = createCurtain({ storage: uiStorage });
+const pins = createPinStore(uiStorage);
+const isCurtainActive = () => curtain.active();
 let pendingOpen = null;
 
 // ---- views ------------------------------------------------------------------------------------
@@ -45,6 +55,8 @@ const drawer = createDrawer($('drawer'), {
   getSession: (id) => state.sessions.get(id),
   select: (id) => drawer.open(id),
   maskDetail: (d) => (curtain.active() ? curtain.maskDetail(d) : d),
+  pins,
+  isCurtainActive,
 });
 const select = (id) => drawer.open(id);
 const score = createScore({ canvas: $('score'), tip: $('score-tip'), bar: $('score-bar'), fetchJson: getJson, onSelect: select });
@@ -54,12 +66,18 @@ function applyLive() {
 }
 
 const views = {
-  sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions }),
+  today: createTodayView($('view-today'), { fetchJson: getJson, select }),
+  sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions, pins, isCurtainActive }),
   waiting: createWaitingView($('view-waiting'), { fetchJson: getJson, select }),
   projects: createProjectsView($('view-projects'), { fetchJson: getJson }),
   limits: createLimitsView($('view-limits')),
   budget: createBudgetView($('view-budget'), { fetchJson: getJson }),
   runs: createRunsView($('view-runs'), { fetchJson: getJson, select }),
+  tools: createToolsView($('view-tools'), { fetchJson: getJson }),
+  tests: createTestsView($('view-tests'), { fetchJson: getJson }),
+  waste: createWasteView($('view-waste'), { fetchJson: getJson }),
+  trends: createTrendsView($('view-trends'), { fetchJson: getJson }),
+  commits: createCommitsView($('view-commits'), { fetchJson: getJson, select }),
   stats: createStatsView($('view-stats'), { fetchJson: getJson }),
   heatmap: createHeatmapView($('view-heatmap'), { fetchJson: getJson }),
   models: createModelsView($('view-models'), { fetchJson: getJson, fetchStatus: () => getJson('/api/provider-status') }),
@@ -168,12 +186,18 @@ function renderNow() {
   if (!dirtyViews) return;
   dirtyViews = false;
   renderKpis();
-  if (view === 'sessions') views.sessions.update();
+  if (view === 'today') views.today.update();
+  else if (view === 'sessions') views.sessions.update();
   else if (view === 'waiting') views.waiting.update();
   else if (view === 'projects') views.projects.update();
   else if (view === 'limits') views.limits.update({ limits: state.limits, loaded: state.limitsLoaded, health: state.health });
   else if (view === 'budget') views.budget.update();
   else if (view === 'runs') views.runs.update();
+  else if (view === 'tools') views.tools.update();
+  else if (view === 'tests') views.tests.update();
+  else if (view === 'waste') views.waste.update();
+  else if (view === 'trends') views.trends.update();
+  else if (view === 'commits') views.commits.update();
   else if (view === 'stats') views.stats.update(state.stats, state.models30);
   else if (view === 'models') views.models.update();
   else if (view === 'records') views.records.update(state.stats);
@@ -190,7 +214,7 @@ function route() {
   applyLive();
   if (view === 'health') refreshProviders();
   if (view === 'stats') refreshModels30();
-  for (const name of ['models', 'heatmap', 'projects', 'stats', 'runs', 'budget', 'waiting']) {
+  for (const name of ['models', 'heatmap', 'projects', 'stats', 'runs', 'budget', 'waiting', 'today', 'tools', 'tests', 'waste', 'trends', 'commits']) {
     if (view === name) views[name].show?.(); else views[name].hide?.();
   }
   if (view === 'brain') views.brain.show(parsed.arg); else views.brain.hide();
@@ -210,6 +234,11 @@ function maskResponse(path, data) {
   if (p === '/api/waiting') return curtain.maskWaiting(data);
   if (p === '/api/budget') return curtain.maskBudget(data);
   if (p === '/api/runs') return curtain.maskRuns(data);
+  if (p === '/api/tools') return curtain.maskTools(data);
+  if (p === '/api/tests') return curtain.maskTests(data);
+  if (p === '/api/waste') return curtain.maskWaste(data);
+  if (p === '/api/today') return curtain.maskToday(data);
+  if (p === '/api/commits') return curtain.maskCommits(data);
   if (p === '/api/archive') {
     const list = Array.isArray(data.sessions) ? data.sessions : [];
     return {
@@ -375,12 +404,31 @@ if (curtain.active()) {
   }
   if (searchEl) { searchEl.disabled = true; searchEl.placeholder = 'Search hidden while Curtain is on'; searchEl.title = 'Turn Curtain off to search transcripts.'; }
 }
-// Native app hook: the macOS menu bar / hotkey opens a session in the drawer.
-window.kulisOpenSession = (id) => {
+function openSessionId(id) {
   if (typeof id !== 'string' || !id) return;
   if (location.hash !== '#sessions') location.hash = '#sessions';
   if (state.sessions.has(id)) select(id); else pendingOpen = id;
-};
+}
+const palette = createPalette({
+  root: $('palette-root'),
+  getSessions: () => state.sessions,
+  pins,
+  fetchJson: getJson,
+  navigate: (hash) => { if (typeof hash === 'string' && hash) location.hash = hash; },
+  openSession: openSessionId,
+  toggleCurtain: () => curtainBtn.click(),
+  toggleSound: () => { setSound(!soundEnabled()); paintSound(); },
+  isCurtainActive,
+  isMac: /Mac|iPhone|iPad/.test((typeof navigator !== 'undefined' && (navigator.platform || navigator.userAgent)) || ''),
+});
+document.addEventListener('keydown', (e) => {
+  if (!e || e.altKey || (!e.metaKey && !e.ctrlKey)) return;
+  if (String(e.key || '').toLowerCase() !== 'k') return;
+  e.preventDefault();
+  palette.toggle();
+});
+// Native app hook: the macOS menu bar / hotkey opens a session in the drawer.
+window.kulisOpenSession = openSessionId;
 setInterval(() => { if (!document.hidden) { sampleBurn(); dirtyViews = true; scheduleRender(); } }, 1000);
 // Only the existing pricing poll runs on this timer; stats/providers refresh on navigation and SSE events, never by polling.
 setInterval(() => { if (!document.hidden && view === 'health') refreshPricing(); }, 15000);

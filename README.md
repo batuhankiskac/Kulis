@@ -139,9 +139,31 @@ You just watch, which is half the fun.
 * **Price and limit history.** Kulis watches list prices for the models you use and notifies once when input/output
   rates change between runs. Each limit window keeps a bounded sample history so Limits can draw a sparkline next to
   the gauge. Both are stored in the local history file (numbers, model names and timestamps only).
-* **Insights menu.** The top bar keeps Live, Sessions, Waiting, Projects and Brain as tabs and tucks Limits, Budget,
-  Workflows, Stats, Models, Activity, Records and Health into one square "Insights" menu (keyboard: Enter, Space or
-  Down opens it, arrows move, Esc closes). Deep links such as `#stats` keep working.
+* **Today.** A daily event feed (session started/finished, waiting started/resolved with wait time, alerts and new
+  records) plus today's session/token/cost totals and top model/harness/project. In memory only, resets at local
+  midnight; a day share card and Markdown/JSON export are local downloads.
+* **Tools and test/build health.** Tools shows calls, errors, error rate, observed p50/p95 latency (only where the
+  harness records call outcomes) and MCP server rollups from tool names such as `mcp__server__tool`. Tests recognises
+  common test/build commands from the tool summary and draws per-project pass/fail timelines, last test/build and
+  time spent red. Outcomes are linked by call id; harnesses without tool outcomes remain unknown, never guessed.
+* **Waste report.** Aggregates failed calls, retries after an error, and calls made while a session was flagged stuck
+  over today/7d/30d, broken down by category, model, harness and project. Unpriced calls keep tokens and a null USD
+  amount; category totals may overlap by design.
+* **Trends.** Daily series with 7-day and 30-day comparisons (previous period vs current), cache-hit and speed trends,
+  plus the models gaining or losing token share. Built from the same archive-merged stats.
+* **Budget projection.** The Budget view adds an estimated end-of-day total, next 7/30-day spend at the recent 7-day
+  pace and days until the monthly budget; partial/unpriced windows stay unknown instead of understating spend.
+* **Commits.** A local repo/commit timeline read from `.git/logs/HEAD` (no `git` child process, no network): short
+  SHA, message, kind and time-matched nearest session within ±30 minutes. The path to the repo never leaves memory.
+* **Workflow phase economics.** Workflows now shows phase durations, rework/retries, active agents and cost/calls per
+  phase from the run's bounded memory usage ring.
+* **Share and export, pins and command palette.** Session drawer and Today offer an anonymous PNG card plus
+  Markdown/JSON summary downloads; Sessions can pin sessions and keep a private local note (`localStorage`
+  `kulis.pins`); `⌘K`/`Ctrl+K` opens a command palette for views, actions, sessions, pins and vault notes.
+* **Insights menu.** The top bar keeps Live, Today, Sessions, Waiting, Projects and Brain as tabs and tucks Limits,
+  Budget, Workflows, Tools, Tests, Waste, Trends, Commits, Stats, Models, Activity, Records and Health into one square
+  "Insights" menu (keyboard: Enter, Space or Down opens it, arrows move, Esc closes). Deep links such as `#stats`
+  keep working.
 
 ## Quickstart
 
@@ -206,6 +228,20 @@ machine has not been tested yet.
 | `--show-paths` | off | Show full project paths instead of folder names only. |
 | `--vault <path>` | none | Notes vault folder for the Brain view (absolute path or one starting with `~`). Beats `vault.json`; never saved anywhere. Ignored with `--demo`. |
 | `vault.json` | none | `~/.config/kulis/vault.json` with the keys `path` (the vault folder) and `hidePrivate` (default `false`); see Notes vault below. |
+| `hidden.json` | none | `~/.config/kulis/hidden.json` with `projects` (folder names) and/or `paths` (absolute paths) to hide permanently; read-only. |
+
+`hidden.json` is a manual read-only privacy filter (top-level array is accepted as project names):
+
+```json
+{ "projects": ["private-repo"], "paths": ["/absolute/path/to/private-repo"] }
+```
+
+Project names match case-insensitively by basename; paths must be absolute and match at a directory boundary.
+Matching sessions are dropped before store, stats, search, notifications or archive (a cwd learned after an earlier
+ingest purges those in-memory records too). Archived cells and records are scrubbed on load/save (model cells for
+days with hidden activity are dropped because they cannot be un-aggregated). Archives hold no paths, so a `paths`
+entry also scrubs archived rows/project cells whose project name or key matches the path's final component; use
+`projects` for historical rows whose project name differs from that component. Remove an entry to show it again.
 
 ### Notes vault (Brain)
 
@@ -310,9 +346,10 @@ no home file.
   the history or the live scan is used, never both, so nothing is counted twice. Demo mode never reads or writes
   it; delete the file to forget the history.
 * **Curtain and the HUD.** Curtain is a client-side display mode: it masks names/text at the browser's rendering
-  boundary, disables transcript search and hides the Brain view while on; it does not change what the server reads
-  or stores. The HUD page is served like the rest of `web/` from loopback and only the loopback `/api/summary` is
-  polled. Neither feature writes a file or contacts the network.
+  boundary, disables transcript search and vault notes, masks Today/commits/tests/waste/tools payloads and hides
+  local pin notes while on; it does not change what the server reads or stores. The HUD page is served like the rest
+  of `web/` from loopback and only the loopback `/api/summary` is polled. Neither feature writes a file or contacts
+  the network.
 * **The notes vault (Brain).** Only when you configure one (`--vault` or `vault.json`; never in `--demo`). Kulis
   walks that folder read-only and serves Markdown notes and images from it to your own browser on loopback, through
   six dedicated endpoints. Every path is checked after `realpath` to stay inside the vault; dot-files and

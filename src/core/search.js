@@ -220,5 +220,26 @@ export function createSearch({ redact = (s) => s, now = Date.now, perSession = 5
     }
   }
 
-  return { index, query, size: () => live };
+  /** Drop every indexed entry for one session (late hidden-project discovery). */
+  function forgetSession(sid) {
+    try {
+      if (typeof sid !== 'string' || !sid) return false;
+      const s = bySid.get(sid);
+      if (!s) return false;
+      for (let i = s.head; i < s.list.length; i++) {
+        const e = s.list[i];
+        if (e && !e.dead) kill(e);
+      }
+      s.list = [];
+      s.head = 0;
+      s.count = 0;
+      bySid.delete(sid);
+      compact();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return { index, query, size: () => live, forgetSession };
 }

@@ -63,6 +63,10 @@
  *    (default 28), dayIdx 0 = `from`, the last day is today (future-dated usage ignored). projects/models keep the ACTIVITY_TOP
  *    biggest by tokens in the range, the rest fold into 'other', so rows are bounded by days*24*(ACTIVITY_TOP+1)^2 and are sparse.
  *    usd is API-equivalent (null counts 0). Names are the same labels as by.project / by.model; never absolute paths.
+ *  - DAILY (trends feed): daily(days=30, at) -> {days, tz, from, rows:[DayRow]} for the last days local days (1..90 clamped,
+ *    default 30), oldest first with empty days included. Derived from effective() (archive vs live never added), model cells
+ *    supply errors/errorRate/cacheSavedUsd/speedTps/speedBasis, buckets supply tokens/calls/api/billed/pricedCalls. A day
+ *    with no priced call has apiEquivalentUsd null (never 0); partial marks a priced+unpriced mix. models = top 8 by tokens.
  *  - Pure in-memory; no I/O.
  */
 
@@ -94,6 +98,8 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
   const pcells = new Map();
   /** Per session: last usage ts seen (for activeMs gaps). Bounded by trimming oldest when large. */
   const lastUsageTs = new Map();
+  /** sid -> Map(project-cell key -> credited activeMs), so forgetSession can undo its active time. */
+  const activeBySession = new Map();
   /** @type {Map<string, {day:number, harness:string, calls:number, tokens:number, roots:number, agents:number, buckets:object[]}>} */
   let archive = new Map();
   let archiveRecords = {};
@@ -259,8 +265,17 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     if (prev === undefined || rec.ts <= prev) return;
     const gap = rec.ts - prev;
     if (gap > PROJECT_IDLE_GAP) return;
-    const c = pcells.get(pcKey(rec));
-    if (c) c.activeMs += gap;
+    const ck = pcKey(rec);
+    const c = pcells.get(ck);
+    if (c) {
+      c.activeMs += gap;
+      let parts = activeBySession.get(rec.sessionId);
+      if (!parts) {
+        if (activeBySession.size >= MAX_LAST_USAGE) activeBySession.delete(activeBySession.keys().next().value);
+        activeBySession.set(rec.sessionId, (parts = new Map()));
+      }
+      parts.set(ck, (parts.get(ck) ?? 0) + gap);
+    }
   }
 
   function addUsage(u) {
@@ -318,6 +333,37 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     next.id = s.id;
     sessions.set(s.id, next);
     version++;
+  }
+
+  /** Remove all live usage and session accounting for one session (late hidden-project discovery). */
+  function forgetSession(id) {
+    if (typeof id !== 'string' || !id) return false;
+    let changed = false;
+    for (const [key, rec] of [...calls]) {
+      if (rec.sessionId !== id) continue;
+      bucketAdd(rec, -1);
+      cellAdd(rec, -1);
+      if (rec.err) recomputeLastError(cellKey(rec));
+      projectAdd(rec, -1);
+      calls.delete(key);
+      changed = true;
+    }
+    const parts = activeBySession.get(id);
+    if (parts) {
+      for (const [ck, ms] of parts) {
+        const c = pcells.get(ck);
+        if (c) c.activeMs = Math.max(0, c.activeMs - ms);
+      }
+      activeBySession.delete(id);
+      changed = true;
+    }
+    if (sessions.delete(id)) changed = true;
+    if (lastUsageTs.delete(id)) changed = true;
+    if (!changed) return false;
+    settleLastErrors();
+    settleProjects();
+    version++;
+    return true;
   }
 
   function newAgg() {
@@ -1007,6 +1053,113 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     return { days, records, models, projects: projectsOut, tz };
   }
 
+  /**
+   * Per-day usage for the last `days` local days (1..90 clamped, default 30), oldest first, empty days
+   * included. Uses the archive-merged cells (effective()) so archive vs live is chosen per (day, harness)
+   * exactly once. Errors/cache savings/speed come from effective model cells; absent cells stay null/unknown
+   * (errors 0 with errorRate null, speed null, never fabricated). Tokens/share prices come from buckets.
+   */
+  function daily(days = 30, at = now()) {
+    const dn = days === null || days === undefined || (typeof days === 'string' && days.trim() === '') ? NaN : Number(days);
+    const n = Number.isNaN(dn) ? 30 : Math.min(90, Math.max(1, Math.floor(dn)));
+    const ref = Number.isFinite(at) ? at : now();
+    const today = dayOf(Number.isFinite(ref) ? ref : Date.now());
+    const minDay = today - n + 1;
+    const rowMap = new Map();
+    for (let d = minDay; d <= today; d++) {
+      rowMap.set(d, {
+        day: dayLabel(d),
+        calls: 0, errors: 0, modelCalls: 0,
+        in: 0, out: 0, cacheRead: 0, cacheWrite: 0,
+        api: 0, billed: 0, pricedCalls: 0, unpricedCalls: 0,
+        cacheSaved: 0, cacheSavedPriced: 0,
+        hM: histNew(), hE: histNew(), measuredCalls: 0, estimatedCalls: 0,
+        models: new Map(),
+      });
+    }
+    const nn = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+    const label = (v) => {
+      try {
+        if (typeof v === 'string') return v.slice(0, 120) || 'unknown';
+        if (typeof v === 'number' && Number.isFinite(v)) return String(v).slice(0, 120);
+        return 'unknown';
+      } catch {
+        return 'unknown';
+      }
+    };
+    const eff = effective();
+    for (const b of eff.buckets) {
+      if (b.day < minDay || b.day > today) continue;
+      const r = rowMap.get(b.day);
+      if (!r) continue;
+      const calls = nn(b.calls);
+      // Older archives lack `priced`: treat every call as priced (same rule as addTo/exportArchive).
+      const priced = b.priced === undefined || b.priced === null ? calls : Math.min(calls, nn(b.priced));
+      const bIn = nn(b.in), bOut = nn(b.out), bCR = nn(b.cacheRead), bCW = nn(b.cacheWrite);
+      const bApi = nn(b.api);
+      const total = bIn + bOut + bCR + bCW;
+      r.calls += calls;
+      r.pricedCalls += priced;
+      r.unpricedCalls += calls - priced;
+      r.in += bIn; r.out += bOut; r.cacheRead += bCR; r.cacheWrite += bCW;
+      r.api += bApi;
+      r.billed += nn(b.billed);
+      const name = label(b.model);
+      let m = r.models.get(name);
+      if (!m) r.models.set(name, (m = { model: name, tokens: 0, api: 0, priced: 0, calls: 0 }));
+      m.tokens += total;
+      m.calls += calls;
+      m.api += bApi;
+      m.priced += priced;
+    }
+    for (const c of eff.models) {
+      if (c.day < minDay || c.day > today) continue;
+      const r = rowMap.get(c.day);
+      if (!r) continue;
+      r.errors += nn(c.errors);
+      r.modelCalls += nn(c.calls);
+      if (nn(c.pricedCalls) > 0) {
+        r.cacheSavedPriced += nn(c.pricedCalls);
+        r.cacheSaved += Number.isFinite(c.cacheSaved) ? c.cacheSaved : 0;
+      }
+      r.measuredCalls += nn(c.measuredCalls);
+      r.estimatedCalls += nn(c.estimatedCalls);
+      if (c.hM && histValid(c.hM)) r.hM = histMerge(r.hM, c.hM);
+      if (c.hE && histValid(c.hE)) r.hE = histMerge(r.hE, c.hE);
+    }
+    const rows = [];
+    for (let d = minDay; d <= today; d++) {
+      const r = rowMap.get(d);
+      const tokens = { in: r.in, out: r.out, cacheRead: r.cacheRead, cacheWrite: r.cacheWrite, total: r.in + r.out + r.cacheRead + r.cacheWrite };
+      const hasM = r.measuredCalls > 0;
+      const hasE = r.estimatedCalls > 0;
+      const h = hasM && hasE ? histMerge(r.hM, r.hE) : hasM ? r.hM : hasE ? r.hE : null;
+      const q = h ? histQuantile(h, 'tps', 0.5) : null;
+      const models = [...r.models.values()]
+        .sort((a, b) => b.tokens - a.tokens || (a.model < b.model ? -1 : a.model > b.model ? 1 : 0))
+        .slice(0, 8)
+        .map((m) => ({ model: m.model, tokens: m.tokens, apiEquivalentUsd: m.priced > 0 ? r9(m.api) : null, calls: m.calls }));
+      rows.push({
+        day: r.day,
+        calls: r.calls,
+        errors: r.errors,
+        errorRate: r.modelCalls > 0 ? r.errors / r.modelCalls : null,
+        tokens,
+        apiEquivalentUsd: r.pricedCalls > 0 ? r9(r.api) : null,
+        billedUsd: r9(r.billed),
+        pricedCalls: r.pricedCalls,
+        unpricedCalls: r.unpricedCalls,
+        partial: r.pricedCalls > 0 && r.unpricedCalls > 0,
+        cacheHit: cacheRatio(tokens),
+        cacheSavedUsd: r.cacheSavedPriced > 0 ? r9(r.cacheSaved) : null,
+        speedTps: q === null ? null : Math.round(q * 100) / 100,
+        speedBasis: hasM && hasE ? 'mixed' : hasM ? 'measured' : hasE ? 'estimated' : null,
+        models,
+      });
+    }
+    return { days: n, tz, from: dayLabel(minDay), rows };
+  }
+
   /** Hour-of-day activity for the last `days` local days (see ACTIVITY in the header). */
   function activity(days = 28, at = now()) {
     const dn = days === null || days === undefined || (typeof days === 'string' && days.trim() === '') ? NaN : Number(days);
@@ -1043,5 +1196,5 @@ export function createStats({ now = Date.now, tzOffsetMin } = {}) {
     return { days: n, from: dayLabel(minDay), tz, projects: P.list, models: M.list, rows };
   }
 
-  return { addUsage, upsertSession, compute, compare, providerHealth, loadArchive, exportArchive, projects, activity };
+  return { addUsage, upsertSession, forgetSession, compute, compare, providerHealth, loadArchive, exportArchive, projects, activity, daily };
 }

@@ -11,8 +11,8 @@ const { VIEWS, GROUPED, parseHash, initNav } = await import('../web/lib/nav.js')
 
 // ---- parseHash -------------------------------------------------------------------------------------------
 test('AC18 VIEWS and GROUPED are the documented lists', () => {
-  assert.deepEqual(VIEWS, ['live', 'sessions', 'waiting', 'projects', 'brain', 'limits', 'budget', 'runs', 'stats', 'models', 'heatmap', 'records', 'health']);
-  assert.deepEqual(GROUPED, ['limits', 'budget', 'runs', 'stats', 'models', 'heatmap', 'records', 'health']);
+  assert.deepEqual(VIEWS, ['live', 'today', 'sessions', 'waiting', 'projects', 'brain', 'limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'stats', 'models', 'heatmap', 'records', 'health']);
+  assert.deepEqual(GROUPED, ['limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'stats', 'models', 'heatmap', 'records', 'health']);
   for (const g of GROUPED) assert.ok(VIEWS.includes(g));
 });
 

@@ -57,7 +57,14 @@ import { mergeHints } from './core/liveness.js';
 import { loadPricing, createPricer, matchModel } from './core/pricing.js';
 import { createNotifier } from './core/notifier.js';
 import { createStats } from './core/stats.js';
-import { createWorkflowRuns, derivePhases } from './core/workflow-runs.js';
+import { createWorkflowRuns, derivePhases, phaseEconomics } from './core/workflow-runs.js';
+import { createToolHealth } from './core/tool-health.js';
+import { createTestHealth } from './core/test-health.js';
+import { createWasteTracker } from './core/waste.js';
+import { buildTrends } from './core/trends.js';
+import { createDayFeed } from './core/day-feed.js';
+import { loadHiddenConfig, createHiddenFilter, filterArchivedStats, filterSessionArchive } from './core/hidden.js';
+import { createRepoCommits } from './core/repo-commits.js';
 import { createSessionUsage } from './core/session-usage.js';
 import { createWaitTracker } from './core/waiting.js';
 import { loadBudgetConfig, normalizeBudgetConfig, evaluateBudget, createBudgetAlerts } from './core/budget.js';
@@ -121,6 +128,7 @@ export async function startApp(opts = {}) {
     limitsOverridePath,
     contextOverridePath,
     budgetOverridePath,
+    hiddenOverridePath,
     history: historyEnabled = true,
     seed,
     adapters = defaultAdapters, // test seam: replace the adapter list (e.g. to feed events the built-in adapters would clip)
@@ -167,15 +175,22 @@ export async function startApp(opts = {}) {
   }));
   const notifier = createNotifier({ notify: notify && !demo });
 
+  // Permanent hidden projects: manual read-only config (~/.config/kulis/hidden.json); demo reads no home file.
+  // Hidden events are dropped before store/stats/search (fail closed); archived cells and records are scrubbed.
+  const hiddenCfg = demo
+    ? { config: { projects: [], paths: [] }, warnings: [], error: null }
+    : loadHiddenConfig({ overridePath: hiddenOverridePath, home });
+  const hidden = createHiddenFilter(hiddenCfg.config);
+  const hiddenActive = hidden.hiddenCount > 0;
   // ---- persistent history + limits -------------------------------------------
   // Loaded BEFORE the first scan so the archive and the calibration state are in place when usage arrives.
   const history = !demo && historyEnabled ? createHistory({ home }) : null;
   const saved = history ? history.load() : { stats: null, limits: null, net: null, alerts: null, budget: null, prices: null, limitSamples: null, sessions: null };
-  if (saved.stats) stats.loadArchive(saved.stats);
+  if (saved.stats) stats.loadArchive(hiddenActive ? filterArchivedStats(saved.stats, hidden) : saved.stats);
   // Optional persisted state: compact session archive, limit-window samples, price snapshot and budget alert tracker.
   // All additive top-level keys in history.json; absent in older files (saved.* null).
   const archive = createSessionArchive({ now: clock });
-  if (saved.sessions) archive.loadState(saved.sessions);
+  if (saved.sessions) archive.loadState(hiddenActive ? filterSessionArchive(saved.sessions, hidden) : saved.sessions);
   const limitHistory = createLimitHistory({ state: saved.limitSamples });
   const priceWatch = createPriceWatch({ state: saved.prices });
   // Budget config is a read-only user file; demo uses a synthetic one and reads no home file.
@@ -183,6 +198,44 @@ export async function startApp(opts = {}) {
     ? normalizeBudgetConfig({ dailyUsd: 25, weeklyUsd: 80, monthlyUsd: 200 })
     : loadBudgetConfig({ overridePath: budgetOverridePath, home });
   const workflowRuns = createWorkflowRuns({ now: clock });
+  const toolHealth = createToolHealth({ now: clock });
+  const testHealth = createTestHealth({ now: clock });
+  const waste = createWasteTracker({ now: clock });
+  const repoCommits = createRepoCommits({ now: clock });
+  /** Demo-only deterministic tool/test diagnostics (the public demo must not depend on real transcripts or git). */
+  function seedDemoDiagnostics(at) {
+    const add = (sid, harness, project, name, summary, agoMs, durMs, ok) => {
+      const ts = at - agoMs;
+      const callId = sid;
+      const toolEv = { type: 'tool', key: `demo:diag:${callId}:t`, harness, sessionId: sid, ts, callId, tool: { name, summary } };
+      const resEv = { type: 'tool_result', key: `demo:diag:${callId}:r`, harness, sessionId: sid, ts: ts + durMs, callId, ok };
+      toolHealth.observe(toolEv); toolHealth.observe(resEv);
+      testHealth.observe(toolEv, { project, harness }); testHealth.observe(resEv, { project, harness });
+    };
+    const rows = [
+      ['demo:diag:a', 'claude', 'acme-api', 'Read', 'src/routes/orders.ts', 420000, 180, true],
+      ['demo:diag:a2', 'claude', 'acme-api', 'Edit', 'src/routes/orders.ts', 400000, 240, true],
+      ['demo:diag:a3', 'claude', 'acme-api', 'Bash', 'npm test', 390000, 38000, true],
+      ['demo:diag:a4', 'claude', 'acme-api', 'mcp__github__search_issues', 'rate limit', 350000, 940, true],
+      ['demo:diag:a5', 'claude', 'acme-api', 'mcp__github__search_issues', 'rate limit', 348000, 1250, false],
+      ['demo:diag:a6', 'claude', 'acme-api', 'Bash', 'npm test', 330000, 21000, true],
+      ['demo:diag:a7', 'omp', 'pixel-forge', 'bash', 'cargo test', 320000, 28000, true],
+      ['demo:diag:a8', 'omp', 'pixel-forge', 'bash', 'cargo test', 280000, 33000, false],
+      ['demo:diag:a9', 'omp', 'pixel-forge', 'mcp__postgres__query', 'select orders', 270000, 640, true],
+      ['demo:diag:b1', 'codex', 'moon-cafe', 'shell', 'npm run build', 260000, 12000, true],
+      ['demo:diag:b2', 'codex', 'moon-cafe', 'apply_patch', 'menu card', 250000, 310, true],
+      ['demo:diag:b3', 'codex', 'moon-cafe', 'shell', 'npm test', 240000, 21000, true],
+      ['demo:diag:b4', 'claude', 'acme-api', 'Bash', 'npm test', 180000, 51000, false],
+      ['demo:diag:b5', 'claude', 'acme-api', 'Bash', 'npm test', 3000000, 38000, true],
+      ['demo:diag:b6', 'claude', 'acme-api', 'Bash', 'npm run build', 9000000, 18000, true],
+      ['demo:diag:c1', 'omp', 'pixel-forge', 'bash', 'cargo build', 5400000, 12000, true],
+      ['demo:diag:c2', 'omp', 'pixel-forge', 'bash', 'cargo test', 900000, 33000, false],
+      ['demo:diag:c3', 'claude', 'acme-api', 'Edit', 'src/routes/orders.ts', 170000, 220, true],
+      ['demo:diag:c4', 'claude', 'acme-api', 'Read', 'package.json', 160000, 140, true],
+      ['demo:diag:c5', 'claude', 'acme-api', 'Write', 'docs/pagination.md', 150000, 300, true],
+    ];
+    for (const r of rows) add(...r);
+  }
   const usageBySession = createSessionUsage();
   const waitTracker = createWaitTracker({ now: clock });
   const limitsCfg = loadLimitsConfig({
@@ -222,11 +275,15 @@ export async function startApp(opts = {}) {
   const providerStatus = sw.status ? createProviderStatus({ fetchJson, now: clock, redact: (t) => redactor.str(t, 200) }) : null;
 
   // ---- insights, search, project attribution (in-memory, fed from ingest) --------------------------------
+  const dayFeed = createDayFeed({ now: clock });
   // alert(): conflict / stuck / limit notices. notifier.alert is null before markReady and for repeated keys.
   function alertNote(key, title, body) {
     const n = notifier.alert?.(key, redactor.str(String(title)), redactor.str(String(body)));
     // The notify frame shape (id, level, native) is the one the toast UI expects for every kind.
-    if (n) { try { bus.emit('notify', out({ id: n.key, level: 'warn', native: false, ...n })); } catch { /* listeners are best effort */ } }
+    if (n) {
+      try { dayFeed.addAlert({ kind: String(key).split(':')[0].replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'alert', level: 'warn', at: Date.now() }); } catch { /* day feed is best effort */ }
+      try { bus.emit('notify', out({ id: n.key, level: 'warn', native: false, ...n })); } catch { /* listeners are best effort */ }
+    }
     return n ?? null;
   }
   const insights = createInsights({ now: clock, alert: alertNote, shorten: (p) => redactor.path(p), label: (id) => label(id) });
@@ -266,9 +323,12 @@ export async function startApp(opts = {}) {
         const c = openrouter.exportCache([...seenUnpriced.values()]);
         if (c && Number.isFinite(c.fetchedAt) && Object.keys(c.prices ?? {}).length) net = { openrouter: c };
       }
+      const rawArchive = stats.exportArchive(Date.now());
+      const rawSessions = archive.exportState();
       return history.save({
-        stats: stats.exportArchive(Date.now()), limits: limits.exportState(), net, alerts: limitAlerts.exportState(),
-        budget: budgetAlerts.exportState(), prices: priceWatch.exportState(), limitSamples: limitHistory.exportState(), sessions: archive.exportState(),
+        stats: hiddenActive ? filterArchivedStats(rawArchive, hidden) : rawArchive, limits: limits.exportState(), net, alerts: limitAlerts.exportState(),
+        budget: budgetAlerts.exportState(), prices: priceWatch.exportState(), limitSamples: limitHistory.exportState(),
+        sessions: hiddenActive && Array.isArray(rawSessions) ? filterSessionArchive(rawSessions, hidden) : rawSessions,
       });
     } catch { return false; }
   }
@@ -528,6 +588,7 @@ export async function startApp(opts = {}) {
       ready,
       demo,
       version: VERSION,
+      hidden: { configured: hidden.hiddenCount, warnings: Array.isArray(hiddenCfg.warnings) ? hiddenCfg.warnings.slice(0, 10) : [] },
       history: history ? history.status() : { state: 'off' },
       live: liveLimits ? liveLimits.status() : { claude: { ...OFF_LIVE }, codex: { ...OFF_LIVE }, 'opencode-go': { ...OFF_LIVE } },
       network: { live: sw.live, prices: sw.prices, status: sw.status },
@@ -635,6 +696,95 @@ export async function startApp(opts = {}) {
     },
     /** Hour-of-day activity heat map feed for the last `days` local days (1..90, default 28). */
     activity: (days) => out(stats.activity(days, Date.now())),
+    /** Tool/MCP health from observed tool calls and outcomes (in-memory). */
+    tools: () => out(toolHealth.snapshot(Date.now())),
+    /** Test/build health from observed test/build tool outcomes (in-memory). */
+    tests: () => out(testHealth.snapshot(Date.now())),
+    /** Waste report: failed/retry/stuck calls over today/7d/30d plus active stuck sessions. */
+    waste: () => {
+      const now = Date.now();
+      const snap = waste.snapshot(now);
+      try {
+        const list = [];
+        const reasons = { repeat: 0, error: 0, burn: 0 };
+        for (const s of store.list()) {
+          const st = insights.stuck?.(s.id, now) ?? null;
+          if (!st) continue;
+          if (reasons[st.reason] !== undefined) reasons[st.reason] += 1;
+          list.push({ id: s.id, reason: st.reason, since: st.since, cost: costView(s.id).apiEquivalentUsd });
+        }
+        list.sort((a, b) => (b.since ?? 0) - (a.since ?? 0));
+        snap.stuck = { active: list.length, reasons, sessions: list.slice(0, 50) };
+      } catch { /* keep tracker snapshot */ }
+      return out(snap);
+    },
+    /** Usage trends over 30 days with 7d/30d comparisons and model movers. */
+    trends: () => {
+      const at = Date.now();
+      return out(buildTrends(stats.daily(60, at), { at, seriesDays: 30 }));
+    },
+    /** Today's event feed plus today's totals and top model/harness/project. */
+    today: () => {
+      const at = Date.now();
+      try { dayFeed.observe(store.list(), at); } catch { /* day feed is best effort */ }
+      const snap = dayFeed.snapshot(at);
+      const sv = statsNow();
+      const w = sv.windows?.today ?? {};
+      const bw = sv.byWindow?.today ?? {};
+      const topOf = (rows) => {
+        if (!Array.isArray(rows)) return null;
+        const hit = rows.find((r) => r && typeof r.name === 'string' && r.name && (r.tokens?.total ?? 0) > 0)
+          ?? rows.find((r) => r && typeof r.name === 'string' && r.name);
+        return hit ? hit.name : null;
+      };
+      const tok = w.tokens ?? {};
+      return out({
+        ...snap,
+        totals: {
+          sessions: num(w.sessions),
+          tokens: { in: num(tok.in), out: num(tok.out), cacheRead: num(tok.cacheRead), cacheWrite: num(tok.cacheWrite), total: num(tok.total) },
+          apiEquivalentUsd: w.apiEquivalentUsd ?? null,
+          billedUsd: w.billedUsd ?? null,
+          partial: w.partial === true,
+        },
+        top: { model: topOf(bw.model), harness: topOf(bw.harness), project: topOf(bw.project) },
+      });
+    },
+    /** Repo/commit timeline from local .git reflogs (no git exec), time-matched to sessions. */
+    commits: () => {
+      const at = Date.now();
+      const projMap = new Map();
+      const projectActivity = new Map();
+      const sessions = [];
+      for (const s of store.list()) {
+        const proj = projectOf(s.id, s);
+        if (!proj || hidden.isHiddenProject(proj.name)) continue;
+        sessions.push({ id: s.id, harness: s.harness, projectKey: proj.key, startedAt: s.startedAt, lastActivityAt: s.lastActivityAt, status: s.status });
+        const ts = Math.max(Number.isFinite(s.lastActivityAt) ? s.lastActivityAt : 0, Number.isFinite(s.startedAt) ? s.startedAt : 0);
+        if (ts > (projectActivity.get(proj.key) ?? -1)) projectActivity.set(proj.key, ts);
+        const root = proj.root || (demo ? `/demo/${proj.name}` : null);
+        if (!projMap.has(proj.key) && root && !hidden.isHiddenCwd(root)) {
+          projMap.set(proj.key, { key: proj.key, name: proj.name, root, branch: branchOf(s.id, proj) ?? null });
+        }
+      }
+      for (const [sid, ent] of projectBySid) {
+        const proj = ent?.proj;
+        if (!proj || !proj.root || projMap.has(proj.key)) continue;
+        if (hidden.isHiddenProject(proj.name) || hidden.isHiddenCwd(proj.root)) continue;
+        const s = store.get(sid);
+        const ts = s ? Math.max(Number.isFinite(s.lastActivityAt) ? s.lastActivityAt : 0, Number.isFinite(s.startedAt) ? s.startedAt : 0) : 0;
+        if (ts > (projectActivity.get(proj.key) ?? -1)) projectActivity.set(proj.key, ts);
+        projMap.set(proj.key, { key: proj.key, name: proj.name, root: proj.root, branch: branchOf(null, proj) ?? null });
+      }
+      const projects = [...projMap.values()]
+        .map((p) => ({ ...p, lastTs: projectActivity.get(p.key) ?? 0 }))
+        .sort((a, b) => b.lastTs - a.lastTs || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+        .slice(0, 20);
+      const readReflog = demo
+        ? (root) => (typeof demoRun?.reflog === 'function' ? demoRun.reflog(root) : null)
+        : (root) => resolver.readReflog(root);
+      return out(repoCommits.snapshot({ at, projects, sessions, readReflog }));
+    },
     /** Budget guardrail evaluation: spend vs configured budgets plus today-vs-30d anomaly. Read-only. */
     budget: () => {
       const ev = budgetNow();
@@ -654,9 +804,11 @@ export async function startApp(opts = {}) {
         const s = store.get(r.sessionId);
         if (!s) continue;
         const done = r.done || s.status === 'finished';
-        const phases = derivePhases({ ...r, done });
+        const runState = { ...r, done };
+        const phases = derivePhases(runState);
         const f = insightFields(r.sessionId);
         runs.push({
+          phaseEconomics: phaseEconomics(runState, usageBySession.list(r.sessionId)),
           key: r.key, sessionId: r.sessionId, harness: s.harness, runId: r.runId,
           label: label(r.sessionId), title: s.title ?? null, project: s.project ?? null, model: s.model ?? null,
           sessionStatus: s.status, done, current: r.current, phases,
@@ -733,6 +885,85 @@ export async function startApp(opts = {}) {
   };
 
   // ---- ingest ---------------------------------------------------------------
+  /** Sessions whose cwd/project/parent is permanently hidden (hidden.json): their events never reach store/stats/search. */
+  const hiddenSessions = new Set();
+  const hiddenLiveProjects = new Set();
+  const hiddenCwdMemo = new Map();
+  function cwdIsHidden(cwd) {
+    if (!hiddenActive || typeof cwd !== 'string' || !cwd) return false;
+    if (hiddenCwdMemo.has(cwd)) return hiddenCwdMemo.get(cwd);
+    let hit = false;
+    try {
+      if (hidden.isHiddenCwd(cwd)) hit = true;
+      else {
+        const proj = demo ? demoRun?.projectOf?.(cwd) : resolver.resolveProject(cwd);
+        hit = !!(proj && hidden.isHiddenProject(proj.name));
+      }
+    } catch { hit = false; }
+    if (hiddenCwdMemo.size >= 2000) hiddenCwdMemo.delete(hiddenCwdMemo.keys().next().value);
+    hiddenCwdMemo.set(cwd, hit);
+    return hit;
+  }
+  function filterHiddenEvents(events, newlyHidden) {
+    if (!hiddenActive) return events;
+    const queue = [];
+    const mark = (sid) => {
+      if (!sid || hiddenSessions.has(sid)) return;
+      hiddenSessions.add(sid);
+      if (Array.isArray(newlyHidden)) newlyHidden.push(sid);
+      queue.push(sid);
+    };
+    for (const ev of events) {
+      if (!ev || typeof ev !== 'object') continue;
+      const sid = typeof ev.sessionId === 'string' ? ev.sessionId : null;
+      if (!sid) continue;
+      if (cwdIsHidden(ev.cwd)) mark(sid);
+      else if (typeof ev.parentSessionId === 'string' && hiddenSessions.has(ev.parentSessionId)) mark(sid);
+      else {
+        const known = store.get(sid);
+        if (known && (cwdIsHidden(known.cwd) || (known.parentId && hiddenSessions.has(known.parentId)))) mark(sid);
+      }
+    }
+    for (let qi = 0; qi < queue.length && qi < 2000; qi++) {
+      const sid = queue[qi];
+      const known = store.get(sid);
+      if (known && Array.isArray(known.children)) for (const cid of known.children) mark(cid);
+      if (typeof store.parkedChildren === 'function') {
+        try { for (const cid of store.parkedChildren(sid)) mark(cid); } catch { /* best effort */ }
+      }
+      for (const ev of events) {
+        if (ev && typeof ev === 'object' && ev.parentSessionId === sid) mark(ev.sessionId);
+      }
+    }
+    if (hiddenSessions.size > 50000) while (hiddenSessions.size > 40000) hiddenSessions.delete(hiddenSessions.values().next().value);
+    return events.filter((ev) => !(ev && typeof ev === 'object' && typeof ev.sessionId === 'string' && hiddenSessions.has(ev.sessionId)));
+  }
+  /** Remove a session that was learned to belong to a hidden project after earlier events already reached memory. */
+  function purgeHiddenSession(id) {
+    try {
+      const s = store.get(id);
+      if (s && typeof s.project === 'string' && s.project) {
+        if (s.project !== 'unknown') {
+          hiddenLiveProjects.add(s.project);
+          if (hiddenLiveProjects.size > 400) hiddenLiveProjects.delete(hiddenLiveProjects.values().next().value);
+        }
+        try { testHealth.forgetProject?.(s.project); } catch { /* best effort */ }
+      }
+      try { store.forget?.(id); } catch { /* best effort */ }
+      try { stats.forgetSession?.(id); } catch { /* best effort */ }
+      // Drop the 2 s stats/summary caches so no hidden session survives in the next response.
+      statsMemo = { at: -Infinity, value: null };
+      medianMemo = { at: -Infinity, value: { claude: null, codex: null } };
+      try { search.forgetSession?.(id); } catch { /* best effort */ }
+      try { archive.forget?.(id); } catch { /* best effort */ }
+      try { dayFeed.forgetSession?.(id); } catch { /* best effort */ }
+      try { waste.forgetSession?.(id); } catch { /* best effort */ }
+      branchHints.delete(id);
+      projectBySid.delete(id);
+      dirty.delete(id);
+      costBySession.delete(id);
+    } catch { /* hiding must never break ingest */ }
+  }
   const dirty = new Set();
   store.onChange?.((ids) => { try { for (const id of ids ?? []) dirty.add(id); } catch { /* ignore */ } });
 
@@ -821,14 +1052,24 @@ export async function startApp(opts = {}) {
         durationMs: ev.durationMs, ttftMs: ev.ttftMs,
       });
     } catch { /* session usage ring is best effort */ }
+    const projectName = proj?.name ?? s?.project ?? '';
     stats.addUsage({
-      key: ev.key, ts: ev.ts, harness: ev.harness, provider, model, project: s?.project ?? '',
+      key: ev.key, ts: ev.ts, harness: ev.harness, provider, model, project: projectName, sessionId: ev.sessionId ?? null,
       tokens: ev.tokens, apiEquivalentUsd: p.apiEquivalentUsd, billedUsd: p.billedUsd,
       durationMs: ev.durationMs, ttftMs: ev.ttftMs, speedBasis: ev.speedBasis, stopReason: ev.stopReason,
       errorStatus: ev.errorStatus, errorText: ev.errorText, cacheSavedUsd,
-      ...(proj ? { projectKey: proj.key, projectName: proj.name, branch: branchOf(ev.sessionId, proj) ?? undefined, sessionId: ev.sessionId } : {}),
+      ...(proj ? { projectKey: proj.key, projectName: proj.name, branch: branchOf(ev.sessionId, proj) ?? undefined } : {}),
     });
     limits?.addUsage({ key: ev.key, ts: ev.ts, harness: ev.harness, provider, apiEquivalentUsd: p.apiEquivalentUsd });
+    try {
+      const st = insights.stuck ? insights.stuck(ev.sessionId, Date.now()) : null;
+      waste.observe({
+        key: ev.key, sid: ev.sessionId, ts: ev.ts, harness: ev.harness, model, provider,
+        project: projectName || null, tokens: ev.tokens, apiEquivalentUsd: p.apiEquivalentUsd,
+        billedUsd: p.billedUsd, basis: p.basis, stopReason: ev.stopReason,
+        errorStatus: ev.errorStatus, errorText: ev.errorText, stuck: st,
+      });
+    } catch { /* waste report is best effort */ }
     if (ev.errorStatus || ev.stopReason === 'error') noteError(provider, ev.ts);
     dirty.add(ev.sessionId);
   }
@@ -844,6 +1085,9 @@ export async function startApp(opts = {}) {
       insights.observe(ev, s ? { harness: s.harness, parentId: s.parentId ?? null } : undefined);
       search.index(ev, { harness: ev.harness, project: s?.project ?? '' });
       workflowRuns.observe(ev);
+      // Without a cwd we cannot prove the session is not hidden: keep global tool health free of it.
+      if (!(hiddenActive && !s?.cwd)) toolHealth.observe(ev);
+      testHealth.observe(ev, { project: s?.project ?? null, harness: s?.harness ?? ev.harness ?? null });
       if (ev.type === 'tool' || ev.type === 'tool_error' || ev.type === 'exit' || ev.type === 'end') {
         touched.add(ev.sessionId);
         if (ev.tool?.files?.length) for (const c of insights.bySession(ev.sessionId)) touched.add(c.peer);
@@ -853,6 +1097,9 @@ export async function startApp(opts = {}) {
 
   function ingest(events) {
     if (!events || !events.length) return;
+    const newlyHidden = [];
+    events = filterHiddenEvents(events, newlyHidden);
+    for (const id of newlyHidden) purgeHiddenSession(id);
     events = events.filter((ev) => !ev || ev.sessionId !== PSEUDO_SESSION);
     if (!events.length) return;
     const changed = store.apply(events);
@@ -879,11 +1126,13 @@ export async function startApp(opts = {}) {
 
   /** Compact session summary for the persistent archive; numbers and folder names only, never prompts or paths. */
   function noteArchive(s) {
-    if (!s) return;
+    if (!s || (hiddenActive && hiddenSessions.has(s.id))) return;
     const t = s.tokens ?? {};
     const c = costView(s.id);
+    const proj = projectOf(s.id, s);
     archive.upsert({
       id: s.id, harness: s.harness, model: s.model ?? null, project: s.project ?? null,
+      ...(proj?.key ? { projectKey: proj.key } : {}),
       startedAt: s.startedAt, lastActivityAt: s.lastActivityAt,
       tokens: { in: t.in, out: t.out, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite },
       apiEquivalentUsd: c.basis === 'none' || c.basis === 'unpriced' ? null : c.apiEquivalentUsd,
@@ -947,6 +1196,7 @@ export async function startApp(opts = {}) {
     const demoPrices = d.openrouterPrices();
     priceFallback = (m) => demoPrices[m] ?? null; // synthetic public-catalog price; demo never constructs a network client
     ingest(d.history());
+    seedDemoDiagnostics(Date.now());
   } else {
     // env.vars: only the path-related variables adapters honour (XDG_*, per-tool home overrides, APPDATA).
     const vars = {};
@@ -1101,6 +1351,11 @@ export async function startApp(opts = {}) {
   timers.push(setInterval(() => {
     if (closed) return;
     const sv = stats.compute(Date.now());
+    try {
+      const feedAt = Date.now();
+      dayFeed.observe(store.list(), feedAt);
+      dayFeed.observeRecords(statsNow().records, feedAt);
+    } catch { /* day feed is best effort */ }
     if (sv !== lastStatsRef) {
       lastStatsRef = sv; // memoized per (version, day): stringify only when it was recomputed
       const s = JSON.stringify(sv);

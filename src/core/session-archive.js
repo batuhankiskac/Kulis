@@ -76,13 +76,14 @@ function compactRecord(rec) {
   const end = finiteNum(rec.end);
   const model = clip(rec.model, 120);
   const project = clip(rec.project, 120);
+  const projectKey = clip(rec.projectKey, 200);
   const harness = clip(rec.harness, 40);
   const tokens = nonNeg(rec.tokens) ?? 0;
   const api = nonNeg(rec.api);
   const billed = nonNeg(rec.billed);
   const basis = typeof rec.basis === 'string' && BASES.has(rec.basis) ? rec.basis : null;
   const partial = rec.partial === true;
-  return { h, ts, end: end !== null ? end : ts, harness, model, project, tokens, api, billed, basis, partial };
+  return { h, ts, end: end !== null ? end : ts, harness, model, project, ...(projectKey ? { projectKey } : {}), tokens, api, billed, basis, partial };
 }
 
 export function createSessionArchive({ now = Date.now, maxSessions = 4000, maxPerDay = 80, keepDays = 400 } = {}) {
@@ -139,6 +140,7 @@ export function createSessionArchive({ now = Date.now, maxSessions = 4000, maxPe
       const harness = clip(rec.harness, 40);
       const model = clip(rec.model, 120);
       const project = clip(rec.project, 120);
+      const projectKey = clip(rec.projectKey, 200);
       const end = finiteNum(rec.lastActivityAt);
       const tokens = tokenTotal(rec.tokens);
       const basis = typeof rec.basis === 'string' && BASES.has(rec.basis) ? rec.basis : null;
@@ -147,7 +149,7 @@ export function createSessionArchive({ now = Date.now, maxSessions = 4000, maxPe
       const billed = nonNeg(rec.billedUsd);
       const partial = rec.partial === true;
       const row = {
-        h, ts, end: end !== null ? end : ts, harness, model, project, tokens, api, billed, basis, partial,
+        h, ts, end: end !== null ? end : ts, harness, model, project, ...(projectKey ? { projectKey } : {}), tokens, api, billed, basis, partial,
       };
       map.delete(h); // re-insert as newest for stable iteration order
       map.set(h, row);
@@ -167,7 +169,8 @@ export function createSessionArchive({ now = Date.now, maxSessions = 4000, maxPe
       const out = [];
       for (const r of map.values()) if (r.ts >= cutoff) out.push(r);
       out.sort((a, b) => b.ts - a.ts || a.h.localeCompare(b.h));
-      return out.slice(0, lim).map((r) => ({ ...r }));
+      // projectKey is kept in persisted state for hidden-project scrubbing, not in the public archive payload.
+      return out.slice(0, lim).map(({ projectKey: _pk, ...r }) => ({ ...r }));
     } catch {
       return [];
     }
@@ -208,5 +211,15 @@ export function createSessionArchive({ now = Date.now, maxSessions = 4000, maxPe
     }
   }
 
-  return { upsert, list, exportState, loadState, count };
+  /** Drop the archived record for a raw session id (late hidden-project discovery). */
+  function forget(id) {
+    try {
+      if (typeof id !== 'string' || !id.trim()) return false;
+      return map.delete(hashId(id.trim()));
+    } catch {
+      return false;
+    }
+  }
+
+  return { upsert, list, exportState, loadState, count, forget };
 }

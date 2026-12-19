@@ -358,6 +358,8 @@ const adapter = {
             noteInput(st, ts);
             events.push({ ...base, key: `${ID}:${sid}:res:${p.call_id}`, type: 'progress', callId: p.call_id });
             const ft = failureText(p);
+            // Additive normalized outcome: ok uses the existing failure/exit-code detection.
+            events.push({ ...base, key: `${ID}:${sid}:tres:${p.call_id}`, type: 'tool_result', callId: p.call_id, ok: ft === null });
             if (ft !== null) events.push({ ...base, key: `${ID}:${sid}:err:${p.call_id}`, type: 'tool_error', callId: p.call_id, sig: errorSig((st.callNames && st.callNames.get(p.call_id)) || '', ft) });
           } else if (p.type === 'message' && (p.role === 'assistant' || p.role === 'user') && Array.isArray(p.content)) {
             // Per block first: an injected block (image wrapper, context) before the prompt block must not hide it.

@@ -26,7 +26,10 @@
  *    file alone (token refresh write-back on non-macOS, see core/claude-auth.js): the exact file plus its own
  *    temp sibling, no symlink anywhere on the path, never any other file in ~/.claude. 'project-git' allows only <dir>/.git, <dir>/.git/HEAD and
  *    <dir>/.git/worktrees/<name>/HEAD (size-capped) so core/project.js can find a repo root and branch.
- *    Every other id still goes through isDeniedPath() first, so these files stay unreachable for adapters.
+ *    'project-reflog' allows only the regular-file reflog shapes <dir>/.git/logs/HEAD and
+ *    <...>/.git/worktrees/<name>/logs/HEAD (512 KiB cap, symlink/FIFO refused) so core/project.js can read commit
+ *    timelines without running git. Every other id still goes through isDeniedPath() first, so these files stay
+ *    unreachable for adapters.
  *  - No network, no child processes, no timers here.
  *  - Also hosts two small filesystem helpers shared by adapters (walkFiles, clip) so adapters stay
  *    pure parsers with one consistent, bounded, symlink-free directory walk.
@@ -77,6 +80,8 @@ export function isDeniedPath(p) {
 const EXACT_ID_ALLOWED = new Set(['claude-credentials', 'codex-auth', 'omp-auth-db']);
 /** Size caps for project-git reads: a `.git` pointer file / a HEAD file are tiny. */
 const GIT_FILE_MAX = 4096;
+/** Size cap for project-reflog reads (512 KiB): enough history, bounded so one huge file cannot hog memory. */
+const REFLOG_FILE_MAX = 512 * 1024;
 const WORKTREE_NAME = /^[A-Za-z0-9._+@,=-]{1,128}$/; // git keeps + @ , = in worktree names
 
 /** True for <dir>/.git, <dir>/.git/HEAD and <dir>/.git/worktrees/<name>/HEAD (absolute, lexical). */
@@ -108,6 +113,42 @@ function isAllowedProjectGit(abs) {
   try {
     const real = fs.realpathSync(abs); // parents may legitimately be links (/tmp, /var); the shape must survive
     return isProjectGitPath(real);
+  } catch {
+    return false;
+  }
+}
+
+/** True for <dir>/.git/logs/HEAD and <...>/.git/worktrees/<name>/logs/HEAD (absolute, lexical). */
+function isProjectReflogPath(p) {
+  if (typeof p !== 'string' || !path.isAbsolute(p) || p.includes('\0')) return false;
+  if (path.basename(p) !== 'HEAD') return false;
+  const logs = path.dirname(p);
+  if (path.basename(logs) !== 'logs') return false;
+  const gitdir = path.dirname(logs);
+  if (path.basename(gitdir) === '.git') return true;
+  const wt = path.dirname(gitdir);
+  return path.basename(wt) === 'worktrees' && path.basename(path.dirname(wt)) === '.git' && WORKTREE_NAME.test(path.basename(gitdir));
+}
+
+/**
+ * project-reflog: shape check on the lexical path, the real target and a 512 KiB cap. Only a regular file is
+ * readable (unlike project-git's `.git` directory): a symlink leaf, FIFO, socket or directory is refused.
+ */
+function isAllowedProjectReflog(abs) {
+  // Shape-only like project-git: a repo kept under a folder named 'oauth' or 'credentials' still has git metadata,
+  // while the two reflog shapes can never name a credential/config file. A symlinked leaf is refused below.
+  if (!isProjectReflogPath(abs)) return false;
+  let lst;
+  try {
+    lst = fs.lstatSync(abs);
+  } catch {
+    return true; // nonexistent: nothing to read
+  }
+  if (lst.isSymbolicLink() || !lst.isFile()) return false;
+  if (lst.size > REFLOG_FILE_MAX) return false;
+  try {
+    const real = fs.realpathSync(abs); // parents (/tmp, /var) may be links; the reflog shape must survive
+    return isProjectReflogPath(real);
   } catch {
     return false;
   }
@@ -181,6 +222,10 @@ const RULES = {
   // Git metadata for project/branch attribution (core/project.js): the repo marker and HEAD files only.
   'project-git'(p) {
     return isProjectGitPath(p);
+  },
+  // Git reflog for repo/commit timeline (core/project.js readReflog): only the two reflog file shapes.
+  'project-reflog'(p) {
+    return isProjectReflogPath(p);
   },
   agy(p, home) {
     // v1 is mtime-only: this allows stat() of presence markers. No adapter opens these files.
@@ -330,6 +375,7 @@ const ROOT_DIRS = {
 export function isAllowedPath(adapterId, p, env) {
   try {
     if (adapterId === 'project-git') return typeof p === 'string' && path.isAbsolute(p) && !p.includes('\0') && isAllowedProjectGit(path.resolve(p));
+    if (adapterId === 'project-reflog') return typeof p === 'string' && path.isAbsolute(p) && !p.includes('\0') && isAllowedProjectReflog(path.resolve(p));
     const exact = EXACT_ID_ALLOWED.has(adapterId);
     if (typeof p !== 'string' || (!exact && isDeniedPath(p)) || (exact && (p.includes('\0') || !p))) return false;
     const home = env && env.home;

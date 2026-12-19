@@ -14,6 +14,9 @@
  *    levels at once fires only the highest and marks the lower fired. State is JSON-safe and pruned
  *    to the 200 most recent instances, and restoring it never re-fires anything.
  * Side effects: loadBudgetConfig reads one file; createBudgetAlerts calls the injected alert().
+ * evaluateBudget() adds a pure, additive `projection` block derived from the same windows and the
+ * injected `now`. Projections fail closed: an unpriced/partial window, a day fraction under 5% (too
+ * noisy), or a missing budget yields null rather than 0 or a made-up number. Budgets never block.
  */
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,6 +34,8 @@ export const BUDGET_DEFAULTS = Object.freeze({
 const MAX_PROJECTS = 100;
 const MAX_CONFIG_BYTES = 64 * 1024;
 const MAX_ALERT_INSTANCES = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MIN_DAY_FRACTION = 0.05;
 const fin = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const r2 = (x) => Math.round(x * 100) / 100;
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
@@ -184,6 +189,20 @@ export function loadBudgetConfig({ overridePath, home } = {}) {
 
 const levelFor = (pct, warnPct, critPct) => (pct >= critPct ? 'over' : pct >= warnPct ? 'warn' : 'ok');
 
+/**
+ * Local fraction of the current day elapsed, 0..1. Uses the actual local midnight boundaries so
+ * 23/25-hour DST days stay correct. Invalid timestamps yield 0 (no daily projection).
+ */
+function localDayFraction(t) {
+  const d = new Date(t);
+  const time = d.getTime();
+  if (!Number.isFinite(time)) return 0;
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+  if (!(end > start)) return 0;
+  return Math.min(1, Math.max(0, (time - start) / (end - start)));
+}
+
 function evalWindow(w, budgetUsd, warnPct, critPct) {
   const spent = fin(w?.apiEquivalentUsd);
   const partial = w?.partial === true;
@@ -264,7 +283,11 @@ export function evaluateBudget({ config, windows = {}, projects = [], now = Date
   });
 
   const todayUsd = fin(w.today?.apiEquivalentUsd);
+  const d7Usd = fin(w.d7?.apiEquivalentUsd);
   const d30 = fin(w.d30?.apiEquivalentUsd);
+  const todayPartial = w.today?.partial === true;
+  const d7Partial = w.d7?.partial === true;
+  const d30Partial = w.d30?.partial === true;
   let baselineUsd = null;
   let factor = null;
   let flagged = false;
@@ -276,6 +299,57 @@ export function evaluateBudget({ config, windows = {}, projects = [], now = Date
     }
   }
 
+  // Additive projection. Every derived number is null unless its inputs are fully known; a partial
+  // (some unpriced calls) window is treated as unknown so estimates never silently understate spend.
+  const nowMs = fin(now) ?? Date.now();
+  const dayFraction = localDayFraction(nowMs);
+  const projectedEodUsd =
+    todayUsd !== null && !todayPartial && dayFraction >= MIN_DAY_FRACTION
+      ? r6(todayUsd / dayFraction)
+      : null;
+  const dailyProjection = {
+    spentUsd: todayUsd,
+    projectedEodUsd,
+    budgetUsd: daily,
+    projectedOverBudget: projectedEodUsd !== null && daily !== null ? projectedEodUsd > daily : null,
+    // Mirrors the existing window: budget - current window spent (null when either is unknown).
+    remainingUsd: evToday.remainingUsd,
+  };
+
+  const paceRaw = d7Usd !== null && !d7Partial ? d7Usd / 7 : null;
+  const paceUsd = paceRaw === null ? null : r6(paceRaw);
+  const projected7dUsd = paceRaw === null ? null : r6(paceRaw * 7);
+  const projected30dUsd = paceRaw === null ? null : r6(paceRaw * 30);
+  const next7d = {
+    paceUsd,
+    projectedUsd: projected7dUsd,
+    budgetUsd: weekly,
+    projectedOverBudget: projected7dUsd !== null && weekly !== null ? projected7dUsd > weekly : null,
+    remainingUsd: ev7.remainingUsd,
+  };
+
+  let daysToBudget = null;
+  if (monthly !== null && d30 !== null) {
+    const remainingMonthly = monthly - d30;
+    if (remainingMonthly <= 0) {
+      // A partial d30 sum is a lower bound, so at/over is still certain.
+      daysToBudget = 0;
+    } else if (paceRaw !== null && paceRaw > 0 && !d30Partial) {
+      const days = remainingMonthly / paceRaw;
+      if (Number.isFinite(days)) daysToBudget = r6(days);
+    }
+  }
+  const hitsBudgetAt = daysToBudget !== null ? nowMs + daysToBudget * DAY_MS : null;
+  const next30d = {
+    paceUsd,
+    projectedUsd: projected30dUsd,
+    budgetUsd: monthly,
+    projectedOverBudget: projected30dUsd !== null && monthly !== null ? projected30dUsd > monthly : null,
+    remainingUsd: ev30.remainingUsd,
+    daysToBudget,
+    hitsBudgetAt,
+  };
+
   return {
     configured: daily !== null || weekly !== null || monthly !== null || projectBudgets.length > 0,
     warnPct,
@@ -284,6 +358,13 @@ export function evaluateBudget({ config, windows = {}, projects = [], now = Date
     windows: { today: evToday, d7: ev7, d30: ev30 },
     projects: projectOut,
     anomaly: { todayUsd, baselineUsd, factor, flagged },
+    projection: {
+      generatedAt: nowMs,
+      dayFraction,
+      daily: dailyProjection,
+      next7d,
+      next30d,
+    },
   };
 }
 

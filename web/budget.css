@@ -36,3 +36,11 @@
 .bud-pre { margin: 0; padding: 10px 12px; background: var(--well); border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: auto; font: 12px/1.5 var(--mono); color: var(--text); }
 .bud-pre code { background: none; padding: 0; }
 .bud-used { font: 600 12px var(--mono); }
+.bud-projection { display: grid; gap: 8px; align-content: start; }
+.bud-projection h3 { margin: 0; }
+.bud-projection .note { margin: 0; }
+.bud-proj-grid { display: grid; gap: 6px; }
+.bud-proj-row { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; align-items: baseline; font-size: 12.5px; }
+.bud-proj-label { color: var(--dim); }
+.bud-proj-val { font: 600 12px var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.bud-proj-row.over .bud-proj-val { color: var(--bad); font-weight: 600; }

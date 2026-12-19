@@ -80,6 +80,8 @@ export function createCurtain({ storage = null } = {}) {
   const agentAlias = aliasMap('Agent');
   const fileAlias = aliasMap('File');
   const branchAlias = aliasMap('Branch');
+  const toolAlias = aliasMap('Tool');
+  const mcpAlias = aliasMap('MCP');
 
   function maskSession(s) {
     if (!isObj(s)) return s;
@@ -327,7 +329,110 @@ export function createCurtain({ storage = null } = {}) {
             ? { ...a, label: typeof a.label === 'string' && a.label !== '' ? `Subagent ${i + 1}` : a.label, phase: typeof a.phase === 'string' && a.phase !== '' ? 'phase' : a.phase }
             : a));
         }
+        if (Array.isArray(r.phaseTimeline)) {
+          r.phaseTimeline = r.phaseTimeline.map((p, i) => (isPlainObj(p) ? { ...p, title: `Phase ${i + 1}` } : p));
+        }
+        if (isPlainObj(r.phaseEconomics) && Array.isArray(r.phaseEconomics.phases)) {
+          r.phaseEconomics.phases = r.phaseEconomics.phases.map((p, i) => (isPlainObj(p) ? { ...p, title: `Phase ${i + 1}` } : p));
+        }
         return r;
+      });
+    }
+    return out;
+  }
+
+  function maskTools(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    if (Array.isArray(out.tools)) {
+      out.tools = out.tools.map((t) => {
+        if (!isPlainObj(t)) return t;
+        if (typeof t.name === 'string' && t.name !== '') t.name = toolAlias(t.name);
+        if (typeof t.mcp === 'string' && t.mcp !== '') t.mcp = mcpAlias(t.mcp);
+        return t;
+      });
+    }
+    if (Array.isArray(out.mcp)) {
+      out.mcp = out.mcp.map((m) => {
+        if (!isPlainObj(m)) return m;
+        if (typeof m.server === 'string' && m.server !== '') m.server = mcpAlias(m.server);
+        return m;
+      });
+    }
+    return out;
+  }
+
+  function maskTests(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    const hideRun = (run) => {
+      if (!isPlainObj(run)) return run;
+      if (typeof run.command === 'string' && run.command !== '') run.command = 'command hidden';
+      return run;
+    };
+    if (Array.isArray(out.projects)) {
+      out.projects = out.projects.map((p) => {
+        if (!isPlainObj(p)) return p;
+        if (typeof p.project === 'string' && p.project !== '') p.project = projectAlias(p.project);
+        if (isPlainObj(p.lastTest)) p.lastTest = hideRun(p.lastTest);
+        if (isPlainObj(p.lastBuild)) p.lastBuild = hideRun(p.lastBuild);
+        if (Array.isArray(p.timeline)) p.timeline = p.timeline.map(hideRun);
+        return p;
+      });
+    }
+    return out;
+  }
+
+  function maskWaste(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    if (isPlainObj(out.rows) && Array.isArray(out.rows.byProject)) {
+      out.rows.byProject = out.rows.byProject.map((r) => (isPlainObj(r) && typeof r.name === 'string' && r.name !== ''
+        ? { ...r, name: projectAlias(r.name) }
+        : r));
+    }
+    if (isPlainObj(out.stuck) && Array.isArray(out.stuck.sessions)) {
+      out.stuck.sessions = out.stuck.sessions.map((s) => (isPlainObj(s) && typeof s.project === 'string' && s.project !== ''
+        ? { ...s, project: projectAlias(s.project) }
+        : s));
+    }
+    return out;
+  }
+
+  function maskToday(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    if (Array.isArray(out.events)) {
+      out.events = out.events.map((e) => {
+        if (!isPlainObj(e)) return e;
+        if (typeof e.project === 'string' && e.project !== '') e.project = projectAlias(e.project);
+        if (typeof e.title === 'string' && e.title !== '') e.title = agentAlias(typeof e.sessionId === 'string' && e.sessionId ? e.sessionId : e.title);
+        if (typeof e.label === 'string' && e.label !== '') e.label = agentAlias(typeof e.sessionId === 'string' && e.sessionId ? e.sessionId : e.label);
+        return e;
+      });
+    }
+    if (isPlainObj(out.top) && typeof out.top.project === 'string' && out.top.project !== '') out.top.project = projectAlias(out.top.project);
+    return out;
+  }
+
+  function maskCommits(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    if (Array.isArray(out.projects)) {
+      out.projects = out.projects.map((p) => {
+        if (!isPlainObj(p)) return p;
+        if (typeof p.key === 'string' && p.key !== '') p.key = projectAlias(p.key);
+        if (typeof p.name === 'string' && p.name !== '') p.name = projectAlias(p.name);
+        if (typeof p.branch === 'string' && p.branch !== '') p.branch = branchAlias(p.branch);
+        if (Array.isArray(p.commits)) {
+          p.commits = p.commits.map((c) => {
+            if (!isPlainObj(c)) return c;
+            if (typeof c.message === 'string' && c.message !== '') c.message = 'Commit message hidden';
+            if (typeof c.ref === 'string' && c.ref !== '') c.ref = branchAlias(c.ref);
+            return c;
+          });
+        }
+        return p;
       });
     }
     return out;
@@ -348,5 +453,10 @@ export function createCurtain({ storage = null } = {}) {
     maskBudget,
     maskToast,
     maskRuns,
+    maskTools,
+    maskTests,
+    maskWaste,
+    maskToday,
+    maskCommits,
   };
 }

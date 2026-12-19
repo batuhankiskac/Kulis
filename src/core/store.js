@@ -1160,12 +1160,44 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
     return out;
   }
 
+  /** Drop one session (and its usage records) completely, e.g. when a hidden project is learned late. */
+  function forget(id) {
+    try {
+      if (typeof id !== 'string' || !id) return false;
+      const s = sessions.get(id);
+      if (!s) return false;
+      if (s.parentId) {
+        const p = sessions.get(s.parentId);
+        if (p && Array.isArray(p.children)) p.children = p.children.filter((c) => c !== id);
+      }
+      for (const cid of Array.isArray(s.children) ? s.children : []) {
+        const c = sessions.get(cid);
+        if (c && c.parentId === id) c.parentId = null;
+      }
+      for (const set of parked.values()) set.delete(id);
+      parked.delete(id);
+      const m = meta.get(id);
+      if (m && m.recs) for (const k of m.recs.keys()) usages.delete(k);
+      meta.delete(id);
+      sessions.delete(id);
+      for (const [h, list] of [...spawns]) {
+        const next = list.filter((sp) => sp.parentId !== id && sp.child !== id);
+        if (next.length) spawns.set(h, next); else spawns.delete(h);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     apply,
     tick,
     detail,
     get: (id) => sessions.get(id),
     list: () => [...sessions.values()],
+    forget,
+    parkedChildren: (parentId) => (parked.get(parentId) ? [...parked.get(parentId)] : []),
     snapshot,
     usageRecords,
     usageOwner,

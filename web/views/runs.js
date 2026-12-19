@@ -2,7 +2,9 @@
 // Data: GET /api/runs -> {generatedAt, runs:[{key, sessionId, harness, runId, label, project, model, sessionStatus,
 //   done, current, phases:[{title,status}], agents:[{id?,label,phase,active,startedAt,resultAt}], startedAt,
 //   lastTs, durationMs, endedAt, cost:{apiEquivalentUsd,billedUsd,basis,partial}, agentsTotal,
-//   stuck:{reason,since}|null, conflictCount}]}.
+//   stuck:{reason,since}|null, conflictCount,
+//   phaseEconomics?:{phases:[{title,startedAt,endedAt,durationMs,apiEquivalentUsd,billedUsd,calls,tokensTotal,
+//     pricedCalls,unpricedCalls,agents}], totalDurationMs}}]}. Optional phase row fields are additive.
 // Invariants (for the AI maintainer):
 //  - Read-only; same-origin fetch through the injected fetchJson; every piece of text reaches the DOM via
 //    textContent / el(). No HTML-string injection, no remote origins.
@@ -11,7 +13,7 @@
 //  - Missing/garbage payload keeps the previous data; with no data it degrades to a message, never a throw.
 //  - Missing numbers render as an em dash, never 'NaN'/'undefined'. A run with no sessionId gets no button.
 import { el, harnessChip, costChip } from '../lib/charts.js';
-import { fmtDuration, fmtAgo, shortModel, clip } from '../lib/format.js';
+import { fmtDuration, fmtAgo, shortModel, clip, fmtTokens } from '../lib/format.js';
 
 const POLL_MS = 5000;
 const PHASE_LIMIT = 50;
@@ -39,6 +41,81 @@ function costOf(run) {
   const c = run?.cost;
   if (!c || typeof c !== 'object') return null;
   return c;
+}
+
+/** Normalise run.phaseEconomics into {phases, totalDurationMs} or null when absent/empty. */
+function phaseEconOf(run) {
+  const pe = run?.phaseEconomics;
+  if (Array.isArray(pe)) return { phases: pe, totalDurationMs: null };
+  if (pe && typeof pe === 'object' && Array.isArray(pe.phases)) return pe;
+  return null;
+}
+
+/** Build a costChip-compatible cost from per-phase aggregates; unknown stays null (never fake $0). */
+function phaseCost(row) {
+  const billed = num(row.billedUsd);
+  const api = num(row.apiEquivalentUsd);
+  const priced = num(row.pricedCalls) ?? 0;
+  const unpriced = num(row.unpricedCalls) ?? 0;
+  const calls = num(row.calls) ?? 0;
+  const partial = unpriced > 0;
+  if (billed !== null && billed > 0) return { basis: 'billed', billedUsd: billed, partial };
+  if (api !== null) return { basis: 'notional', apiEquivalentUsd: api, partial };
+  if (billed !== null) return { basis: 'billed', billedUsd: billed, partial };
+  if (priced === 0 && (unpriced > 0 || calls > 0)) return { basis: 'unpriced' };
+  return null;
+}
+
+function phaseEconSection(pe, run) {
+  const rows = pe.phases.filter((p) => p && typeof p === 'object');
+  if (!rows.length) return null;
+  const section = el('div', 'run-econ');
+  const head = el('div', 'run-econ-head');
+  head.append(el('span', 'run-econ-title', 'Phase economics'));
+  const total = num(pe.totalDurationMs);
+  if (total !== null) head.append(el('span', 'run-econ-total sub', `total ${fmtDuration(total)}`));
+  section.append(head);
+
+  const list = el('div', 'run-econ-rows');
+  const seenTitles = new Set();
+  rows.forEach((row, i) => {
+    const line = el('div', 'run-econ-row');
+    const title = typeof row.title === 'string' && row.title ? clip(row.title, 60) : '\u2014';
+    const fullTitle = typeof row.title === 'string' ? row.title : '';
+    const isRework = row.rework === true || (fullTitle !== '' && seenTitles.has(fullTitle));
+    if (fullTitle) seenTitles.add(fullTitle);
+    const titleEl = el('span', 'run-econ-phase', title);
+    if (fullTitle) titleEl.title = fullTitle;
+    line.append(titleEl);
+    if (isRework) line.append(el('span', 'run-econ-rework', 'rework'));
+    const isLast = i === rows.length - 1;
+    if (isLast && run.done !== true && run.sessionStatus !== 'finished') {
+      line.append(el('span', 'run-econ-active', 'active'));
+    }
+
+    const duration = num(row.durationMs);
+    line.append(el('span', 'run-econ-dur mono', fmtDuration(duration)));
+
+    const cost = phaseCost(row);
+    const costEl = el('span', 'run-econ-cost');
+    if (cost) costEl.append(costChip(cost));
+    else costEl.append(el('span', 'sub', '\u2014'));
+    line.append(costEl);
+
+    const meta = el('span', 'run-econ-meta sub');
+    const calls = num(row.calls);
+    const bits = [];
+    if (calls !== null) bits.push(`${calls} call${calls === 1 ? '' : 's'}`);
+    const tokens = num(row.tokensTotal);
+    if (tokens !== null && tokens > 0) bits.push(`${fmtTokens(tokens)} tok`);
+    const agents = num(row.agents);
+    if (agents !== null) bits.push(`${agents} agent${agents === 1 ? '' : 's'}`);
+    if (bits.length) meta.append(el('span', null, bits.join(' \u00b7 ')));
+    line.append(meta);
+    list.append(line);
+  });
+  section.append(list);
+  return section;
 }
 
 function runCard(run, now, select) {
@@ -95,6 +172,12 @@ function runCard(run, now, select) {
   progRow.append(strip, el('span', 'run-count mono', `${prog.done}/${prog.total}`));
   card.append(progRow);
   if (prog.current) card.append(el('div', 'run-current', `Now: ${clip(prog.current.title, 100)}`));
+
+  const econ = phaseEconOf(run);
+  if (econ) {
+    const section = phaseEconSection(econ, run);
+    if (section) card.append(section);
+  }
 
   const agents = (Array.isArray(run.agents) ? run.agents : []).filter((a) => a && typeof a === 'object');
   if (agents.length) {

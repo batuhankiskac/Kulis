@@ -11,9 +11,14 @@
  *  - resolveBranch(root, hint) prefers the adapter-supplied hint (Claude gitBranch, Codex session_meta git.branch).
  *    Otherwise it reads HEAD: `ref: refs/heads/x` -> 'x', a detached sha -> '@' + 7 chars. Results are cached 30 s.
  *  - Every filesystem read goes through guard('project-git', path, env) (safe.js allows only <dir>/.git,
- *    <dir>/.git/HEAD and <dir>/.git/worktrees/<name>/HEAD). A denial or any I/O error is "not found", never a throw.
- *  - Bounded: LRU of 500 cwd -> project entries (5 min TTL) and 500 root -> branch entries (30 s TTL); the walk is
- *    capped at 64 levels. fsAccess:false (demo, tests) performs NO reads: the key derives from the cwd string.
+ *    <dir>/.git/HEAD and <dir>/.git/worktrees/<name>/HEAD) or, for readReflog, guard('project-reflog', path, env)
+ *    (safe.js allows only regular-file <gitdir>/logs/HEAD in the plain-repo and worktree shapes, 512 KiB cap).
+ *    A denial or any I/O error is "not found", never a throw.
+ *  - readReflog(root) returns the raw reflog text of the remembered (or freshly detected) gitdir for root, or null.
+ *    The root itself is never part of the return value. Cached 15 s per root (bounded). fsAccess:false returns null.
+ *  - Bounded: LRU of 500 cwd -> project entries (5 min TTL), 500 root -> branch entries (30 s TTL) and 64 root ->
+ *    reflog entries (15 s TTL); the walk is capped at 64 levels. fsAccess:false (demo, tests) performs NO reads:
+ *    the key derives from the cwd string.
  *  - Never throws; failures degrade to null (bad input) or the cwd fallback.
  */
 import fs from 'node:fs';
@@ -22,9 +27,13 @@ import crypto from 'node:crypto';
 import { assertReadable } from '../adapters/safe.js';
 
 const MAX_ENTRIES = 500;
+const MAX_REFLOG_ENTRIES = 64; // reflog texts are up to 512 KiB each: keep this cache small
 const PROJECT_TTL_MS = 5 * 60000;
 const BRANCH_TTL_MS = 30000;
+const REFLOG_TTL_MS = 15000;
 const MAX_DEPTH = 64;
+const GIT_FILE_MAX = 4096;
+const REFLOG_FILE_MAX = 512 * 1024;
 
 /** Map with insertion-order LRU and a TTL; get() refreshes recency. */
 function lru(max, ttlMs, now) {
@@ -84,19 +93,21 @@ export function parseHead(text) {
  * @param {(p:string)=>{isDirectory():boolean,isFile():boolean,size?:number}} [o.stat] sync, throws when missing
  */
 /**
- * Reads a tiny .git pointer or HEAD by handle: O_NONBLOCK so a FIFO swapped in after the guard's lstat cannot block
- * the main thread, O_NOFOLLOW for a leaf turned into a link, and fstat on the open handle for type and size (R80-01).
+ * Reads a tiny .git pointer/HEAD (max 4096) or a reflog (max 512 KiB) by handle: O_NONBLOCK so a FIFO swapped in after
+ * the guard's lstat cannot block the main thread, O_NOFOLLOW for a leaf turned into a link, and fstat on the open
+ * handle for type and size (R80-01).
  */
-function readGitFile(p) {
+function readGitFile(p, max = GIT_FILE_MAX) {
+  if (!Number.isFinite(max) || max <= 0) return null;
   const c = fs.constants;
   const fd = fs.openSync(p, c.O_RDONLY | (c.O_NONBLOCK ?? 0) | (c.O_NOFOLLOW ?? 0));
   try {
     const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.size > 4096) return null;
-    const buf = Buffer.alloc(4097);
+    if (!st.isFile() || st.size > max) return null;
+    const buf = Buffer.alloc(max + 1);
     let n = 0;
     for (let r; n < buf.length && (r = fs.readSync(fd, buf, n, buf.length - n, null)) > 0;) n += r;
-    return n > 4096 ? null : buf.toString('utf8', 0, n);
+    return n > max ? null : buf.toString('utf8', 0, n);
   } finally {
     fs.closeSync(fd);
   }
@@ -112,6 +123,7 @@ export function createProjectResolver({
 } = {}) {
   const projects = lru(MAX_ENTRIES, PROJECT_TTL_MS, now);
   const branches = lru(MAX_ENTRIES, BRANCH_TTL_MS, now);
+  const reflogs = lru(MAX_REFLOG_ENTRIES, REFLOG_TTL_MS, now);
   const gitdirs = new Map(); // root -> directory holding HEAD (bounded with the project cache)
 
   /** Guarded stat/read: null on denial, missing file or any error. */
@@ -126,8 +138,18 @@ export function createProjectResolver({
   const safeRead = (p) => {
     try {
       guard('project-git', p, env);
-      const t = readFile(p);
+      const t = readFile(p, GIT_FILE_MAX);
       return typeof t === 'string' && t.length <= 8192 ? t : null;
+    } catch {
+      return null;
+    }
+  };
+  /** Reflog read through the narrower project-reflog guard; same size cap as the reader. */
+  const safeReadReflog = (p) => {
+    try {
+      guard('project-reflog', p, env);
+      const t = readFile(p, REFLOG_FILE_MAX);
+      return typeof t === 'string' && t.length <= REFLOG_FILE_MAX ? t : null;
     } catch {
       return null;
     }
@@ -181,23 +203,29 @@ export function createProjectResolver({
     }
   }
 
+  /** Gitdir for a root: remembered from resolveProject, else detected from `.git` (directory or gitfile). */
+  function gitdirFor(root) {
+    const remembered = gitdirs.get(root);
+    if (remembered) return remembered;
+    let gitdir = path.join(root, '.git');
+    const st = safeStat(gitdir);
+    if (st) {
+      if (st.isFile()) {
+        const m = /^gitdir:\s*(.+)\s*$/m.exec(safeRead(gitdir) ?? '');
+        if (m) gitdir = path.resolve(root, m[1].trim());
+      }
+      remember(root, gitdir);
+    }
+    return gitdir;
+  }
+
   function resolveBranch(root, hint) {
     try {
       if (typeof hint === 'string' && hint.trim()) return hint.trim().slice(0, 200);
       if (!fsAccess || typeof root !== 'string' || !root) return null;
       const cached = branches.get(root);
       if (cached !== undefined) return cached;
-      let gitdir = gitdirs.get(root);
-      if (!gitdir) {
-        // Root not seen via resolveProject (e.g. after LRU eviction): detect a plain repo or a worktree gitdir file.
-        gitdir = path.join(root, '.git');
-        const st = safeStat(gitdir);
-        if (st && st.isFile()) {
-          const m = /^gitdir:\s*(.+)\s*$/m.exec(safeRead(gitdir) ?? '');
-          gitdir = m ? path.resolve(root, m[1].trim()) : gitdir;
-        }
-      }
-      const txt = safeRead(path.join(gitdir, 'HEAD'));
+      const txt = safeRead(path.join(gitdirFor(root), 'HEAD'));
       const b = txt === null ? null : parseHead(txt);
       branches.set(root, b);
       return b;
@@ -206,5 +234,22 @@ export function createProjectResolver({
     }
   }
 
-  return { resolveProject, resolveBranch };
+  /**
+   * Raw reflog text for root (`<gitdir>/logs/HEAD`), or null. The root path is only used to locate the file and is
+   * never returned; parsed output (core/repo-commits.js) drops author identity. Cached 15 s per root.
+   */
+  function readReflog(root) {
+    try {
+      if (!fsAccess || typeof root !== 'string' || !root || root.includes('\0') || !path.isAbsolute(root)) return null;
+      const cached = reflogs.get(root);
+      if (cached !== undefined) return cached;
+      const txt = safeReadReflog(path.join(gitdirFor(root), 'logs', 'HEAD'));
+      reflogs.set(root, txt);
+      return txt;
+    } catch {
+      return null;
+    }
+  }
+
+  return { resolveProject, resolveBranch, readReflog };
 }

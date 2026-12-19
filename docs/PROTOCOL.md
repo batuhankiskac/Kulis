@@ -28,9 +28,15 @@ characters and projects are shown by folder name unless the server runs with `--
 | `GET /api/limits` | `LimitsPayload`, below |
 | `GET /api/summary` | Small digest for menu-bar clients, below |
 | `GET /api/session?id=<id>` | `SessionDetail` for one session; **404** for an unknown or missing id |
-| `GET /api/budget` | `{configured, warnPct, critPct, anomalyFactor, windows: {today, d7, d30}, projects: ProjectBudget[], anomaly: {todayUsd, baselineUsd, factor, flagged}, configPath, warnings}` (see Budget) |
+| `GET /api/budget` | `{configured, warnPct, critPct, anomalyFactor, windows: {today, d7, d30}, projects: ProjectBudget[], anomaly: {todayUsd, baselineUsd, factor, flagged}, projection: {generatedAt, dayFraction, daily, next7d, next30d}, configPath, warnings}` (see Budget) |
 | `GET /api/waiting` | `{now, queue: WaitingRow[], totals, byHarness, recent}`: the waiting room and observed wait times (see Waiting room) |
-| `GET /api/runs` | `{generatedAt, runs: WorkflowRun[]}`: workflow/team runs reconstructed from plan events (see Workflows) |
+| `GET /api/runs` | `{generatedAt, runs: WorkflowRun[]}`: workflow/team runs reconstructed from plan events (see Workflows); each run also carries additive `phaseEconomics: {phases: [{title, startedAt, endedAt, durationMs, apiEquivalentUsd, billedUsd, calls, tokensTotal, pricedCalls, unpricedCalls, agents}], totalDurationMs}` |
+| `GET /api/tools` | `{generatedAt, tools: [{name, mcp, calls, errors, errorRate, p50Ms, p95Ms, latencySamples, lastTs, lastErrorAt}], mcp: [{server, calls, errors, errorRate, p50Ms, p95Ms, latencySamples, tools, lastTs, lastErrorAt}], totals: {calls, errors, latencySamples}}`: in-memory tool/MCP health from observed tool calls/results (no arguments, summaries or paths) |
+| `GET /api/tests` | `{generatedAt, projects: [{project, lastTest, lastBuild, pass, fail, unknown, redSince, redMs, timeline: [{ts, kind, ok, command, durationMs}]}], totals}`: per-project test/build outcomes from tool summaries and call-id-matched results |
+| `GET /api/waste` | `{generatedAt, windows: {today, d7, d30}, rows: {byHarness, byModel, byProject}, stuck: {active, reasons, sessions: [{id, reason, since, cost: number|null}]}}`: failed/retry/stuck usage aggregation; unpriced USD stays null |
+| `GET /api/trends` | `{generatedAt, series: [30 daily rows], comparisons: {d7: {current, previous, deltas}, d30: {...}}, models: [{model, tokens, previousTokens, tokenSharePct, shareDeltaPts, apiEquivalentUsd}]}` |
+| `GET /api/today` | `{generatedAt, day, events: [<=200 newest-first], summary, totals: {sessions, tokens, apiEquivalentUsd, billedUsd, partial}, top: {model, harness, project}}`: today's in-memory event feed plus today's stats |
+| `GET /api/commits` | `{generatedAt, total, projects: [{key, name, branch, commits: [{sha, short, ts, message, kind, ref?, matched: {id, harness, distanceMs}|null}]}]}`: local `.git/logs/HEAD` timeline (no git exec; repo roots never returned), commits time-matched to sessions within ±30 min |
 | `GET /api/archive?days=<n>` | `{days, sessions: ArchiveRow[]}`: compact archived session summaries (days clamped 1..400, default 30, at most 200 rows; see Session archive) |
 | `GET /api/hotspots?key=<project key>` | `{key, files: HotFile[], totalFiles, truncated}`: per-file edit hotspots of one project from the current scan window; **404** without a key (see Hot files) |
 | `GET /api/health` | `{adapters: AdapterHealth[], progress, ready, demo, version, history, uptimeMs, showPaths, serverTime}`; `providerHealth` (7 days, `ProviderHealth[]`) is an additive field; `live` is `{claude, codex, "opencode-go"}` with `{state: "ok"\|"off"\|"idle"\|"no-credentials"\|"backoff", lastOkAt: number\|null, failures: number, kind?: string}` per provider (the live plan-usage poll; never contains a token) and `network` is `{live, prices, status}` booleans, the resolved network switches (all `false` in demo); `claudeAuth` is `{enabled: boolean, source: "keychain"\|"file"\|null, tokenState: "valid"\|"expired"\|"refreshed"\|"refresh_failed"\|"write_failed"\|null, lastRefreshAt: number\|null, reason?: "disabled"\|"no_refresh_token"\|"refresh_token_expired"\|"invalid_grant"\|"backoff"\|"too_large"\|"write_retry", warning?: string}`, the state of the Claude Code login used for live limits and of its renewal (`enabled` is the resolved `network.claudeTokenRefresh` / `KULIS_CLAUDE_TOKEN_REFRESH` switch; `warning` is a fixed sentence present only while a renewed login could not be saved back; never contains a token; `{enabled: false, source: null, tokenState: null, lastRefreshAt: null}` in demo or when live limits are off); `history` is `{state: "ok"|"off"}` or `{state: "unusable", reason, movedTo?, savingDisabled?}` when `~/.config/kulis/history.json` could not be read (it is moved aside to `history.json.bad-<ms>` before the first save, never overwritten) |
@@ -55,6 +61,13 @@ characters and projects are shown by folder name unless the server runs with `--
 carry an additive `samples: [[ts, usedPct], ...]` array from the in-memory limit history when at least one sample exists.
 `GET /api/summary` carries the additive `active` list described under Summary. All new fields and endpoints are
 redacted by `out()` like the rest of the JSON API (`GET /api/archive` and `/api/hotspots` included).
+`GET /api/health` carries additive `hidden: {configured, warnings}` (no hidden project names). Adapters may emit an
+additive normalized `tool_result` event `{type:'tool_result', callId, ok}` after tool completion; the store ignores
+it and the in-memory tool/test health trackers consume it. `GET /api/budget` returns estimated projections as
+additive fields; partial/unpriced windows stay null. `hidden.json` filters matching projects before store/stats/search
+and scrubs archived aggregates; if a cwd is learned later, earlier in-memory records for that session are purged.
+Archived aggregates carry no paths, so path entries also match archived names/keys by their final component.
+Hidden projects are never included in any API payload.
 
 ### Session
 

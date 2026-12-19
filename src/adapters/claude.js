@@ -413,6 +413,8 @@ const adapter = {
                 const rk = `${o.uuid || `o${off}`}${i ? `:${i}` : ''}`;
                 const cid = typeof b.tool_use_id === 'string' && b.tool_use_id ? b.tool_use_id : null;
                 events.push({ ...base, key: `${ID}:${sid}:res:${rk}`, type: 'progress', ...(cid ? { callId: cid } : {}) });
+                // Additive normalized outcome: one per result block, autonomous from tool_error.
+                events.push({ ...base, key: `${ID}:${sid}:tres:${rk}`, type: 'tool_result', callId: cid, ok: b.is_error !== true });
                 if (cid && fs_.callNames && fs_.callNames.get(cid) === 'Workflow') {
                   const rm = /subagents[\\/]workflows[\\/]([A-Za-z0-9_-]{1,80})/.exec((textOf(b.content) || (typeof b.content === 'string' ? b.content : '')).slice(0, 4000));
                   if (rm) events.push({ ...base, key: `${ID}:${sid}:plan:wf:${rk}`, type: 'progress', heartbeat: true, plan: { source: 'workflow', op: 'phase', runId: rm[1], callId: cid } });

@@ -1,0 +1,79 @@
+/* today.css - Today view (event feed, summary cards) plus shared local pin/note/export styles used by sessions. */
+.today-toolbar { flex-wrap: wrap; }
+.today-toolbar .today-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.today-actions .icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+.today-body { display: flex; flex-direction: column; gap: 14px; }
+.today-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.today-stat { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; min-width: 0; }
+.today-stat-label { color: var(--faint); font-size: 11.5px; letter-spacing: .02em; }
+.today-stat-val { font-size: 22px; line-height: 1.2; }
+.today-stat-sub { color: var(--dim); font-size: 11px; }
+.today-feed-card { padding: 12px 14px 14px; }
+.today-feed-card h3 { margin: 0 0 8px; }
+.today-feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.today-ev {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  padding: 7px 6px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.today-ev:first-child { border-top: 0; }
+.today-ev.clickable { cursor: pointer; }
+.today-ev.clickable:hover, .today-ev.clickable:focus-visible { background: #ffffff08; }
+.today-time { color: var(--faint); font-size: 11.5px; min-width: 62px; }
+.today-type { color: var(--dim); font-size: 11.5px; font-weight: 600; min-width: 112px; }
+.today-ev.ev-alert .today-type { color: var(--warn); }
+.today-ev.ev-record .today-type { color: var(--ok); }
+.today-ev.ev-waiting_started .today-type, .today-ev.ev-waiting_resolved .today-type { color: var(--accent); }
+.today-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; flex: 1 1 240px; }
+.today-title { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.today-project { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
+.today-model { color: var(--faint); }
+.today-wait { color: var(--text); }
+.today-value { color: var(--text); }
+.today-level { font: 600 11px var(--mono); padding: 1px 6px; border: 1px solid var(--line2); border-radius: var(--r-ctl); color: var(--dim); }
+.today-level.lv-warn { color: var(--warn); border-color: #ffd166aa; }
+.today-level.lv-crit, .today-level.lv-error { color: var(--bad); border-color: #ff6b7daa; }
+.today-level.lv-info { color: var(--dim); }
+.today-open { margin-left: auto; padding: 3px 9px; font-size: 11px; }
+.today-empty { padding: 14px; }
+.today-note { padding: 0 2px; }
+
+/* Shared local pins / session note editor / export actions (drawer + sessions rows) */
+.pin-btn {
+  background: none;
+  border: 0;
+  padding: 1px 4px;
+  margin-right: 2px;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  border-radius: var(--r-ctl);
+}
+.pin-btn:hover { color: var(--accent); }
+.pin-btn.on { color: var(--warn); }
+.sess-tbl .name .pin-btn { flex: none; }
+.drawer-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+.drawer-actions .icon-btn { padding: 4px 9px; font-size: 11.5px; }
+.drawer-actions .pin-toggle.on { color: var(--text); }
+.pin-card { display: flex; flex-direction: column; gap: 6px; }
+.pin-card h3 { margin: 0; }
+.pin-note {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  background: var(--well);
+  color: var(--text);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-ctl);
+  padding: 7px 9px;
+  font: 12.5px/1.4 var(--sans);
+}
+.pin-note:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pin-hidden { color: var(--warn); }
+.pin-hint { font-size: 11px; }

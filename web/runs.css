@@ -24,3 +24,16 @@
 .run-agent .dot.s-idle { background: var(--faint); }
 .run-more { padding: 1px 4px; }
 .run-open { justify-self: start; }
+.run-econ { display: grid; gap: 5px; padding-top: 7px; border-top: 1px solid var(--line); }
+.run-econ-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
+.run-econ-title { font: 600 11.5px var(--sans); color: var(--dim); letter-spacing: .02em; text-transform: uppercase; }
+.run-econ-total { font-size: 11.5px; }
+.run-econ-rows { display: grid; gap: 3px; }
+.run-econ-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; min-width: 0; font-size: 12px; }
+.run-econ-phase { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24ch; }
+.run-econ-dur { font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+.run-econ-cost { display: inline-flex; align-items: center; }
+.run-econ-meta { display: inline-flex; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-econ-rework, .run-econ-active { font-size: 10.5px; padding: 0 5px; border-radius: var(--r-ctl); border: 1px solid var(--line); color: var(--dim); background: var(--well); white-space: nowrap; }
+.run-econ-rework { color: var(--warn, #ffd166); border-color: #ffd16655; }
+.run-econ-active { color: var(--accent); border-color: #f08a5d55; }

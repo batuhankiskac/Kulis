@@ -710,8 +710,31 @@ export function createDemo({ seed = 42, now = Date.now, emit = () => {}, liveHin
     return { key: projectKeyOf(cwd), name, root: null };
   };
 
+  /**
+   * Synthetic git reflog text for the public demo (no filesystem access). Same line shape as .git/logs/HEAD so
+   * the real parser and session matcher run in demo mode; identity is fictional and never surfaced.
+   */
+  function reflog(root) {
+    const name = String(root ?? '').split('/').filter(Boolean).pop() || 'project';
+    const pick = PROJECTS.includes(name) ? name : PROJECTS[0];
+    const offset = (PROJECTS.indexOf(pick) + 1) * 7;
+    const at = Math.floor(now() / 1000);
+    const sha = (salt) => {
+      let out = '';
+      let n = (seed + offset * 131 + salt * 977) >>> 0;
+      for (let i = 0; i < 40; i++) { n = (n * 1664525 + 1013904223) >>> 0; out += '0123456789abcdef'[n >>> 28]; }
+      return out;
+    };
+    const lines = [
+      [1, 26 * 60, 'commit: Add pagination to orders endpoint'],
+      [2, 9 * 60, 'commit: Harden input validation'],
+      [3, 2 * 60, 'merge: Feature branch into main'],
+    ];
+    return lines.map(([n, ago, msg]) => `${sha(n - 1)} ${sha(n)} Demo Builder <demo@example.test> ${at - ago} +0000\t${msg}`).join('\n');
+  }
+
   /** Live sessions the demo currently drives (roots + subagents; not the backdated attention scene). */
   const liveCount = () => live.size;
 
-  return { history, start, stop, limits, providerStatus, openrouterPrices, projectOf, step, liveCount };
+  return { history, start, stop, limits, providerStatus, openrouterPrices, projectOf, reflog, step, liveCount };
 }
