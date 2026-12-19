@@ -5,23 +5,12 @@ orchestra warm up, play and take its bow.
 
 Kulis is a local, read-only dashboard for every AI coding agent running on your machine.
 Claude Code with its subagents, Codex, OpenCode, Gemini CLI, Goose, Cline and a dozen more harnesses
-(see [Supported harnesses](#supported-harnesses)) all show up on one live stage: who is playing right now, what they are doing, how many tokens they burn
+(see [Supported harnesses](#supported-harnesses)) all show up on one live score: who is playing right now, what they are doing, how many tokens they burn
 and what that would cost at API prices. It is not a control plane. You cannot start, stop or message an agent from it.
 You just watch, which is half the fun.
 
-![The Kulis stage](docs/screenshots/stage.jpg)
-
 ## What you get
 
-* **The stage.** A canvas orchestra pit. Each root session is a conductor, its subagents are
-  musicians on an arc, colour-coded by harness. Every tool call flies as a note whose glyph and
-  colour say what it was (read/search, edit, shell, web, delegate), and edges light up while
-  something travels on them. Each working agent has a music stand with its current action
-  (`✎ store.js`, `$ npm test`) and live tok/s; a new subagent receives a score sheet with its
-  short task title, and sends a ✓ note back when it is done. A caption ticker tells the last few
-  events in plain words, and hovering an agent lists what it did last. Token throughput drives
-  glow and tempo, waiting agents sway, idle ones dim, and finished ones bow and walk off to the
-  backstage shelf.
 * **Sessions.** A collapsible tree of orchestrators and subagents with model, current activity,
   duration, tokens and cost, plus a detail drawer.
 * **Session summary.** The drawer opens on a card that reads "so far" while a session runs and as totals once it
@@ -45,8 +34,8 @@ You just watch, which is half the fun.
 * **Notifications.** A native macOS notification plus an in-dashboard toast (and an optional
   chime) when an agent finishes or needs you. No startup flood, no duplicates, bursts are batched
   and subagent finishes are merged into one toast.
-* **Plan limits.** Claude 5-hour and weekly usage and the Codex plan windows, read **live** with your own
-  existing login (see Privacy for exactly what is fetched), or, when the live reading is unavailable or switched
+* **Plan limits.** Claude 5-hour and weekly usage, the Codex plan windows and the OpenCode Go 5-hour, weekly and
+  monthly usage, read **live** with your own existing login (see Privacy for exactly what is fetched), or, when the live reading is unavailable or switched
   off, from the cache Claude Code keeps in `~/.claude.json` / the rollout reading Codex wrote, or estimated locally
   and calibrated against the last official reading. Every window is labelled **live**, **cached** or **estimated**
   with the age of its reading. A planning panel shows the remaining percentage, when the window would fill at the
@@ -55,7 +44,7 @@ You just watch, which is half the fun.
   crosses 80% and 95% and when a window that was at 80% or more resets. Requests per minute for capped free providers
   such as NVIDIA NIM, and what 30 days of subscription use would have cost at API prices against the plan price.
 * **Same-file conflicts.** When two different sessions (including subagents and parallel lanes) edit the same file
-  within 10 minutes, the sessions get a badge, a red dashed line joins the two agents on the stage and one
+  within 10 minutes, the sessions get a badge, a red dashed line joins the two agents on the score and one
   notification is sent per pair, file and window.
 * **Stuck loops.** A session that repeats the same tool call 4 times in a row, hits the same error 3 times in a row,
   or burns tokens for 20 minutes without any edit or new kind of tool call is flagged with the reason and notified
@@ -64,7 +53,7 @@ You just watch, which is half the fun.
   branch for today, 7 days, 30 days or all history. Unpriced usage stays `unpriced`, never $0. Kept in the local
   history file.
 * **Search and replay.** The search box in the header does full-text search over the prompts, replies, tool names and
-  file paths of the sessions Kulis has read (redacted, in memory only). A scrubber under the stage replays the last
+  file paths of the sessions Kulis has read (redacted, in memory only). The Score can be dragged back through the last
   24 hours of agent activity; the Live button returns to real time.
 * **Stats and records.** Today, 7 and 30 day totals, breakdowns by model, provider, project and
   harness, a weekday-by-hour heatmap, streaks and a trophy cabinet of fun records. Kept beyond the
@@ -73,7 +62,7 @@ You just watch, which is half the fun.
   call, live per running session (with a small sparkline) and per model. Harnesses that record
   durations (oh-my-pi) give **measured** numbers. Claude Code and Codex record none, so their speed
   is an **estimated** lower bound from timestamps, tagged `est.`; when it cannot be derived, nothing
-  is shown. The stage glow and the throughput KPI use the measured decode speed when available.
+  is shown. The throughput KPI uses the measured decode speed when available.
 * **Model comparison.** The Models tab puts models side by side over today, 7 or 30 days: median and
   p90 tok/s, median TTFT, calls, error rate, cache hit rate, tokens, cost (API-equiv. or billed) and
   cache savings. The aggregates are kept in the local history file, so they outlive harness retention.
@@ -103,19 +92,18 @@ You just watch, which is half the fun.
   optional-missing, with a hint naming the script to run in a terminal. It only reads files; it never runs anything.
 * **Pipeline progress.** Where a session is in its multi-step work, at a glance: a compact bar of done/total
   steps with the current step name and `sub N done / M running` for subagents, on the session row, in the drawer
-  and on the stage. It is built only from counted data (a saved workflow's phases, a task list the agent keeps,
+  and in the score tooltip. It is built only from counted data (a saved workflow's phases, a task list the agent keeps,
   subagent calls) and is absent when a harness exposes nothing. Kulis never shows a percentage it did not count.
-* **Score.** The Stage tab opens on a score: one line per agent, one dot per tool call (its colour says what
+* **Score.** The Live tab is a score: one line per agent, one dot per tool call (its colour says what
   kind), time running left to right. Hand-offs to subagents are curves between lines, a session that waits on
   you is a band. Pick 1 minute to 24 hours, drag to look back through the last day, click a line to open the
   session. Recent dots are exact; older stretches are filled from the replay ring (kind of work per time step).
   More agents than fit are reached with the mouse wheel. Save image / Record 8 s save the view with agent names,
   projects and file names hidden, as a local PNG or WebM. The Brain graph has the same Save image button (no note names).
-  The older theatre view is one click away (Stage) and the choice is remembered.
 * **Activity heat map.** Insights > Activity lays the last 7 to 90 days out as local days by hour of day, coloured by
   tokens or API-equivalent cost, with hover numbers, a project and a model filter and per-project / per-model
   breakdowns, to answer when and on what you burn the most (`GET /api/activity`).
-* **Insights menu.** The top bar keeps Stage, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models, Activity,
+* **Insights menu.** The top bar keeps Live, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models, Activity,
   Records and Health into one square "Insights" menu (keyboard: Enter, Space or Down opens it, arrows move, Esc
   closes). Deep links such as `#stats` keep working.
 
@@ -251,6 +239,11 @@ which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Ove
   then shows local USD only until a reading that this machine's transcripts cover arrives.
 * **Codex** writes the official plan windows into every rollout, and Kulis can also ask the usage endpoint the Codex
   CLI uses for `/status`; the newest reading wins.
+* **OpenCode Go** (used through omp) is read live from `opencode.ai` with the OpenCode Go API key omp already stores,
+  as three percentages: 5-hour (starts at first use), weekly (resets Monday 00:00 UTC) and monthly (billing cycle).
+  A window whose reset has passed since the last reading is shown as rolled over (0%, estimated). The card appears
+  only when omp holds such a key or local usage with provider `opencode-go` exists; no plan price is shown (the
+  reading does not say whether it is Go or Go Plus).
 * **Antigravity** keeps no local quota data, so it is listed as "no local limit data".
 
 ## Privacy and guarantees
@@ -289,8 +282,12 @@ which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Ove
 * **Credentials are off limits.** Files such as `*.key`, `auth*`, `*oauth*`, `*credential*`,
   `*cache.json`, `whoami*`, `config*` and `.env*`, and any database table that looks like
   auth, credentials, tokens or keys, are refused by a central denylist, and covered by tests. The only exceptions
-  are two exact files, read only for live plan limits and only by name: `~/.claude/.credentials.json` (non-macOS) and
-  `~/.codex/auth.json`, plus one fixed macOS Keychain lookup (`security find-generic-password -s "Claude Code-credentials" -w`).
+  are read only for live plan limits and only by name: two exact files, `~/.claude/.credentials.json` (non-macOS) and
+  `~/.codex/auth.json`; one fixed macOS Keychain lookup (`security find-generic-password -s "Claude Code-credentials" -w`);
+  and, with your approval, the OpenCode Go API key that omp stores in its own database `~/.omp/agent/agent.db`. That
+  database is opened read-only (never through a link) and one fixed query reads only the `data` column of the newest
+  enabled `opencode-go` API-key row of `auth_credentials`; only the `key` inside it is kept, and only for the request.
+  The omp adapter itself still cannot read that table.
   The Claude login (Keychain item or that one file) is also the only thing Kulis may write back, see below.
 * **No telemetry, and exactly these outbound requests.** Kulis never sends usage data, identifiers or anything about
   your sessions anywhere. Every request is a plain HTTPS `GET` (the Claude token renewal is a `POST`) through one module
@@ -302,6 +299,7 @@ which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Ove
   | `api.anthropic.com` | your Claude Code OAuth token (Keychain item `Claude Code-credentials` on macOS, otherwise `~/.claude/.credentials.json`) | at most every 5 minutes, with exponential backoff on errors | live 5-hour and weekly plan usage |
   | `platform.claude.com` | the refresh token of that same Claude Code login, in the `POST` body | only when the stored access token has expired (or expires within 5 minutes); after a failure at most every 30 minutes doubling to 6 hours, and never again with a refresh token that was refused | renew the expired Claude Code login, exactly like the `claude` CLI does |
   | `chatgpt.com` | your Codex login token and account id from `~/.codex/auth.json` | at most every 5 minutes, with exponential backoff | live Codex plan windows |
+  | `opencode.ai` | the OpenCode Go API key omp stores in `~/.omp/agent/agent.db` (sent only to `opencode.ai`) | at most every 5 minutes, with exponential backoff; never without a stored key | live OpenCode Go 5-hour, weekly and monthly usage (percent only) |
   | `openrouter.ai` | none | at most once a day, and only when a model has no bundled price | public model prices, used only as a fallback and marked `openrouter` |
   | `status.anthropic.com`, `status.openai.com` | none | only while that provider shows a spike of errors, at most every 5 minutes | public status page summary shown next to the errors |
 
@@ -354,7 +352,7 @@ adapters (pure parsers)  ->  core (tailer, watcher, registry, store, pricing, no
 * `src/core/`: the tailer is the only transcript reader (byte-offset tailing, partial-line carry,
   truncation handling); the watcher uses `fs.watch` as a hint and a stat-only rescan as the correctness path.
 * `src/server.js`, `src/app.js`: wiring, redaction, SSE protocol v1. See [docs/PROTOCOL.md](docs/PROTOCOL.md).
-* `web/`: the UI. `stage.js` is the canvas orchestra; `views/` are the data pages.
+* `web/`: the UI. `views/score.js` is the live Score canvas; `views/` are the data pages.
 
 ## Writing an adapter
 

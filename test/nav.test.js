@@ -11,7 +11,7 @@ const { VIEWS, GROUPED, parseHash, initNav } = await import('../web/lib/nav.js')
 
 // ---- parseHash -------------------------------------------------------------------------------------------
 test('AC18 VIEWS and GROUPED are the documented lists', () => {
-  assert.deepEqual(VIEWS, ['stage', 'sessions', 'projects', 'brain', 'limits', 'stats', 'models', 'heatmap', 'records', 'health']);
+  assert.deepEqual(VIEWS, ['live', 'sessions', 'projects', 'brain', 'limits', 'stats', 'models', 'heatmap', 'records', 'health']);
   assert.deepEqual(GROUPED, ['limits', 'stats', 'models', 'heatmap', 'records', 'health']);
   for (const g of GROUPED) assert.ok(VIEWS.includes(g));
 });
@@ -20,10 +20,10 @@ test('AC18 parseHash maps every existing deep link', () => {
   for (const v of VIEWS) assert.deepEqual(parseHash(`#${v}`), { view: v, arg: null }, v);
 });
 
-test('AC18 parseHash: unknown, empty and odd input fall back to stage', () => {
+test('AC18 parseHash: unknown, empty and odd input fall back to live', () => {
   for (const h of ['', '#', '#nope', '#STAGE-x', undefined, null, 42]) {
     const r = parseHash(h);
-    assert.equal(r.view, 'stage', String(h));
+    assert.equal(r.view, 'live', String(h));
     assert.equal(r.arg, null, String(h));
   }
 });
@@ -140,7 +140,7 @@ function build() {
   doc.activeElement = doc.body;
   const nav = new El(doc, 'nav', { id: 'tabs' });
   doc.body.append(nav);
-  const mainLinks = ['stage', 'sessions', 'projects', 'brain'].map((v) => new El(doc, 'a', { 'data-view': v, href: `#${v}` }));
+  const mainLinks = ['live', 'sessions', 'projects', 'brain'].map((v) => new El(doc, 'a', { 'data-view': v, href: `#${v}` }));
   mainLinks.forEach((a) => { a.textContent = a.attrs['data-view']; });
   const wrap = new El(doc, 'div', { class: 'tab-group-wrap' });
   const trigger = new El(doc, 'button', { class: 'tab-group', 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
@@ -266,7 +266,7 @@ test('AC18 index.html: tabs, Insights trigger and menu links', () => {
 });
 
 test('AC18 index.html keeps the ids, adds the Brain section and the new stylesheets', () => {
-  for (const id of ['top-limit', 'search', 'search-results', 'stage-replay']) assert.match(html, new RegExp(`id="${id}"`), id);
+  for (const id of ['top-limit', 'search', 'search-results', 'score']) assert.match(html, new RegExp(`id="${id}"`), id);
   const sec = tagsOf('section').find((t) => /id="view-brain"/.test(t));
   assert.ok(sec, 'section#view-brain');
   assert.match(sec, /\bclass="view"/);

@@ -14,12 +14,12 @@
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#stage" aria-label="Kulis home">
+    <a class="brand" href="#live" aria-label="Kulis home">
       <svg viewBox="0 0 40 28" width="34" height="24" aria-hidden="true"><path d="M0 0h40v6c-5 0-5 8-10 8S25 6 20 6s-5 8-10 8S5 6 0 6z" fill="#c8344a"/><circle cx="20" cy="21" r="5" fill="#f08a5d"/></svg>
       <span class="brand-name">Kulis</span><span class="brand-sub">backstage</span>
     </a>
     <nav class="tabs" id="tabs" aria-label="Views">
-      <a href="#stage" data-view="stage">Stage</a>
+      <a href="#live" data-view="live">Live</a>
       <a href="#sessions" data-view="sessions">Sessions</a>
       <a href="#projects" data-view="projects">Projects</a>
       <a href="#brain" data-view="brain">Brain</a>
@@ -49,29 +49,11 @@
   <section class="kpis" id="kpis" aria-label="Live totals"></section>
 
   <main>
-    <section class="view" id="view-stage" hidden>
-      <div class="stage-mode" id="stage-mode" role="group" aria-label="How the live agents are shown">
-        <button type="button" class="score-btn" id="mode-score" aria-pressed="true">Score</button>
-        <button type="button" class="score-btn" id="mode-stage" aria-pressed="false">Stage</button>
-      </div>
+    <section class="view" id="view-live" hidden>
       <div class="score-wrap" id="score-wrap">
         <div class="score-bar" id="score-bar"></div>
         <canvas id="score" aria-label="Score of the running agents: one line per agent, one note per tool call"></canvas>
         <div class="tooltip" id="score-tip" hidden></div>
-      </div>
-      <div class="stage-wrap" id="stage-wrap" hidden>
-        <canvas id="stage" aria-label="Live orchestra of running agents"></canvas>
-        <div class="hud hud-tl" id="hud-legend"></div>
-        <div class="hud hud-strip" id="hud-strip">
-          <div class="replay" id="stage-replay"></div>
-          <div class="ticker" id="stage-ticker" aria-label="Latest stage events"></div>
-          <div class="burn" id="hud-burn"></div>
-        </div>
-        <div class="hud hud-empty" id="hud-empty" hidden>
-          <strong>The stage is quiet.</strong>
-          <span>Start an agent in any terminal and it will walk on.</span>
-        </div>
-        <div class="tooltip" id="stage-tip" hidden></div>
       </div>
     </section>
     <section class="view" id="view-sessions" hidden></section>

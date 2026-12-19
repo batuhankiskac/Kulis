@@ -1,12 +1,12 @@
 {
-  "updated": "2026-12-05",
+  "updated": "2026-12-19",
   "_note": "Editable. USD per 1M tokens, vendor FIRST-PARTY list prices (official first) (standard tier, lowest context tier unless noted) checked 2026-12-05; 'note' fields flag tiers/promos, 'source' marks a closest-proxy entry. Models with no official paid price (free-only, preview, local) are deliberately left unpriced. First matching model entry wins; user overrides in ~/.config/kulis/pricing.json are checked first. Entry 'match' is a case-insensitive glob (* and ?) or /regex/flags (unanchored). Optional 'provider' (string or array) restricts an entry to those providers. Missing cacheReadPerM/cacheWritePerM fall back to inputPerM. Entries with \"source\":\"openrouter\" are a second-tier fallback (OpenRouter's headline price, checked 2026-12-05) used only where no official vendor price was found; they sit after the official entries (except where a more specific OpenRouter variant must precede an official family rule).",
   "_sources": {
     "anthropic": "previously verified",
     "openai": "developers.openai.com/api/docs/pricing 2026-12-05",
     "google": "aistudio.google.com/docs/pricing 2026-12-05",
     "xai": "docs.grok.com/docs/models 2026-12-05",
-    "mistral": "docs.mistral.ai/inference/pricing 2026-12-05",
+    "mistral": "docs.mistral.ai/inference/pricing 2026-12-05; Mistral 5 from mistral.ai/news/mistral-5 2026-12-19",
     "deepseek": "api-docs.deepseek.com/quick_start/pricing 2026-12-05",
     "zai": "docs.z.ai/guides/overview/pricing 2026-12-05",
     "stepfun": "platform.stepfun.ai/docs/en/pricing/details 2026-12-05",
@@ -124,6 +124,8 @@
     {"match": "/grok-4\\.[67]/", "inputPerM": 2, "outputPerM": 6, "cacheReadPerM": 0.5, "note": "<200k prompt tier; >=200k is double."},
     {"match": "/grok-4\\.5/", "inputPerM": 2, "outputPerM": 6, "cacheReadPerM": 0.3, "note": "<200k prompt tier; >=200k is double."},
     {"match": "/grok-4\\.(3|20)/", "inputPerM": 1.25, "outputPerM": 2.5, "cacheReadPerM": 0.2, "note": "<200k prompt tier; >=200k is double."},
+    {"match": "/mistral-5(-0)?-flash/", "inputPerM": 0.21, "outputPerM": 0.6, "cacheReadPerM": 0.025, "note": "Preview list price from mistral.ai/news/mistral-5 (2026-12-17); batch is 50% off. Vibe reports it as mistral-5-0-flash."},
+    {"match": "/mistral-5(-0)?-nano/", "inputPerM": 0.105, "outputPerM": 0.3, "cacheReadPerM": 0.0125, "note": "Preview list price from mistral.ai/news/mistral-5 (2026-12-17); batch is 50% off."},
     {"match": "/mistral-large-4/", "inputPerM": 0.7, "outputPerM": 2.1},
     {"match": "/mistral-small-4/", "inputPerM": 0.15, "outputPerM": 0.6},
     {"match": "/ministral.*14b/", "inputPerM": 0.2, "outputPerM": 0.2},

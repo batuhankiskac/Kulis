@@ -62,7 +62,7 @@ export function fmtPct(x) {
   return `${Math.round(p)}%`;
 }
 
-// ---- harness palette (shared by stage, views and chips) -----------------------------------
+// ---- harness palette (shared by the score, views and chips) -----------------------------------
 export const HARNESS = {
   claude: { label: 'Claude Code', color: '#f08a5d' },
   omp: { label: 'oh-my-pi', color: '#7aa2ff' },
@@ -77,12 +77,12 @@ export const HARNESS = {
 export function learnHarnesses(adapters) {
   for (const a of adapters ?? []) {
     if (!a?.id || HARNESS[a.id]) continue;
-    const color = /^#[0-9a-f]{6}$/i.test(a.color ?? '') ? a.color : null; // hex only: stage.js parses hex
+    const color = /^#[0-9a-f]{6}$/i.test(a.color ?? '') ? a.color : null; // hex only: hex parsing downstream
     HARNESS[a.id] = { label: String(a.label ?? a.id), color: color ?? hColor(a.id) };
   }
 }
 export const HARNESS_ORDER = ['claude', 'omp', 'codex', 'vibe', 'agy'];
-// Hex only: stage.js converts these with a hex parser.
+// Hex only: score converts these with a hex parser.
 const FALLBACK_COLORS = ['#6fc7e8', '#f283c3', '#b5d96a', '#a99bff', '#ff9f7a', '#5fd9c2', '#e8c46a', '#d59bf0'];
 /** Colour for a harness id. Unknown ids hash to a stable colour so two unlisted harnesses stay distinguishable. */
 export const hColor = (id) => {
@@ -112,7 +112,7 @@ export function shortModel(m) {
 /** Truncate with an ellipsis. */
 export const clip = (s, n) => (typeof s !== 'string' ? '' : s.length > n ? (n <= 0 ? '' : head(s, n - 1) + '…') : s);
 
-// ---- token speed, context fill (Models tab, session rows, stage) ---------------------------------
+// ---- token speed, context fill (Models tab, session rows) ---------------------------------
 /** Decode speed: '84 tok/s' (harness-measured) or '84 tok/s est.' (derived from timestamps, a lower bound). Missing -> dash. */
 export function fmtTps(tps, basis) {
   if (!ok(tps) || tps <= 0) return DASH;
@@ -138,7 +138,7 @@ export function isLiveMeasured(s, now = Date.now()) {
 }
 /**
  * Highest live MEASURED decode speed over running sessions, or null.
- * Invariant: estimated speeds are lower bounds and never drive the stage/KPI; null makes callers fall back to the token-delta burn rate.
+ * Invariant: estimated speeds are lower bounds and never drive the KPI; null makes callers fall back to the token-delta burn rate.
  */
 export function liveDecodeTps(sessions, now = Date.now()) {
   let best = null;

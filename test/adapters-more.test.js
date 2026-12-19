@@ -670,3 +670,43 @@ test('R75-02: a gemini file seen truncated to empty mid-rewrite does not spawn a
     assert.deepEqual([...new Set(all.map((e) => e.sessionId))], ['11111111-2222-3333-4444-555555555555']);
   } finally { done(); }
 });
+
+test('vibe unified layout: listing-summary tokens (cached is part of input), journal tools/messages, internal dirs ignored', async () => {
+  const { home, done } = tmpHome();
+  try {
+    const root = path.join(home, '.vibe', 'logs', 'session');
+    const sid = '745e6275-7158-4ae8-aa9e-eac0b48b7400';
+    const dir = path.join(root, 'unified', sid);
+    const t = Date.parse(iso());
+    const sess = (inTok, outTok, cached, status, upd) => ({ id: sid, parentSessionId: null, title: 'Paraya Bak project', status: { type: status }, createdAt: t, updatedAt: upd, tokenUsage: { inputTokens: inTok, outputTokens: outTok, cachedInputTokens: cached } });
+    put(path.join(dir, 'listing-summary.json'), { summary_version: 1, entry: { session: sess(1000, 50, 800, 'idle', t + 1000), metadata: { cwd: '/home/demo/v', active_model: 'mistral-x-flash' } } });
+    put(path.join(dir, 'meta.json'), { session_id: sid, start_time: iso(), config: { model_name: 'mistral-x-flash' }, environment: { working_directory: '/home/demo/v' } });
+    const fx = (op, st, upd) => ({ op, entry: { id: 'effect-a1', type: 'effect', title: 'file_system.bash', toolCallId: 'c1', generationStatus: st, createdAt: t + 10, updatedAt: upd, detail: { input: { command: 'ls -la' } } } });
+    put(path.join(dir, 'journal', '0000000000000001.jsonl'), jl([
+      { type: 'core_input', payload: {} },
+      { type: 'projection_delta', payload: { delta: [fx('append_entry', 'in_progress', t + 10)] } },
+      { type: 'projection_delta', payload: { delta: [fx('replace_entry', 'completed', t + 20)] } },
+      { type: 'projection_delta', payload: { delta: [{ op: 'append_entry', entry: { id: 'assistant-1', type: 'message', role: 'assistant', content: [{ text: 'done' }], createdAt: t + 30 } }] } },
+      { type: 'projection_delta', payload: { delta: [{ op: 'set_envelope', state: { session: sess(2000, 90, 1500, 'running', t + 2000) } }] } },
+    ]));
+    // A subagent dir has no meta.json; internal state files and plugin packages are never sessions.
+    const child = path.join(root, 'unified', 'child-0d4f05aeae6166d3ed4d2585');
+    put(path.join(child, 'listing-summary.json'), { entry: { session: { id: 'child-0d4f05aeae6166d3ed4d2585', parentSessionId: sid, title: 'lane', status: { type: 'idle' }, createdAt: t, updatedAt: t, tokenUsage: { inputTokens: 10, outputTokens: 2, cachedInputTokens: 0 } }, metadata: {} } });
+    for (const f of ['chunks/ab.json', 'generations/0001/manifest.json', 'history-index/x.json', 'context-breakdown.json', 'owner.json']) put(path.join(dir, f), {});
+    put(path.join(root, 'plugins', 'packages', 'd3', 'abc', 'plugin.json'), {});
+    const { events } = await run(['vibe'], home);
+    assert.deepEqual([...new Set(events.map((e) => e.sessionId))].sort(), ['child-0d4f05aeae6166d3ed4d2585', sid].sort());
+    const u = events.filter((e) => e.type === 'usage' && e.sessionId === sid);
+    assert.ok(u.every((e) => e.key === `vibe:${sid}:usage`), 'one cumulative key per session');
+    const newest = u.reduce((a, b) => (b.ts > a.ts ? b : a));
+    assert.deepEqual(newest.tokens, { in: 500, out: 90, cacheRead: 1500, cacheWrite: 0 });
+    assert.equal(u.find((e) => e.ts === t + 1000).stopReason, 'end_turn');
+    const tools = events.filter((e) => e.type === 'tool');
+    assert.deepEqual([...new Set(tools.map((e) => e.key))], [`vibe:${sid}:fx:effect-a1`]);
+    assert.equal(tools[0].tool.name, 'bash');
+    assert.equal(tools[0].tool.summary, 'ls -la');
+    assert.ok(events.some((e) => e.type === 'progress' && e.callId === 'c1'), 'the completed effect resolves the call');
+    assert.ok(events.some((e) => e.type === 'message' && e.text === 'done'));
+    assert.equal(events.find((e) => e.sessionId !== sid && e.type === 'session').parentSessionId, sid);
+  } finally { done(); }
+});

@@ -254,3 +254,27 @@ test('attention: a live-pid session quiet for finishMs stops asking for input an
   s.tick(last + cfg.finishMs + 12 * S, waitingHint);
   assert.equal(s.get('L').attention?.kind, 'input', 'new activity revives the normal waiting state');
 });
+
+test('attention: an open CLI whose turn ended is not "stalled" days later (it only sits there)', () => {
+  const s = mk();
+  s.apply([session('W', T0), msg('W', T0 + S), usage('W', T0 + 2 * S, { stopReason: 'end_turn' })]);
+  const open = new Map([['W', { pidAlive: true, registryStatus: 'waiting' }]]);
+  s.tick(T0 + 3 * S, open);
+  assert.equal(s.get('W').attention?.kind, 'input');
+  s.tick(T0 + 2 * S + cfg.stallMs, open);
+  assert.equal(s.get('W').attention, null, 'past finishMs: neither "your turn" nor "stalled"');
+  s.tick(T0 + 45 * 60 * MINUTE, open);
+  assert.equal(s.get('W').attention, null);
+  assert.equal(s.get('W').status, 'idle');
+});
+
+test('attention: an unresolved call on an open CLI stops being "stalled" after pendingHoldMs', () => {
+  const s = createStore({ now: () => T0, cfg: { ...cfg, pendingHoldMs: 1800 * S } });
+  s.apply([session('X', T0), tool('X', T0 + S, 'Bash')]);
+  const open = new Map([['X', { pidAlive: true }]]);
+  s.tick(T0 + 2 * S, open);
+  s.tick(T0 + S + cfg.stallMs, open);
+  assert.equal(s.get('X').attention?.kind, 'stalled');
+  s.tick(T0 + S + 1800 * S, open);
+  assert.equal(s.get('X').attention, null);
+});

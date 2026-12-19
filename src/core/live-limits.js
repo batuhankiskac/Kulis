@@ -19,6 +19,13 @@
  *      (its stored token had expired, the request returned 401), so the shape is the documented one:
  *        five_hour / seven_day / seven_day_<model|apps> : {utilization:number percent 0..100, resets_at:ISO string}|null
  *      A window whose utilization is not a finite number in 0..100 is dropped, never clamped.
+ *  - OpenCode Go: GET https://opencode.ai/inference/go/v1/usage
+ *      headers: Authorization (bearer OpenCode Go API key that omp stored in ~/.omp/agent/agent.db, read by
+ *      core/credentials.js readOpencodeGoKey). Verified with a real request (HTTP 200). Shape:
+ *        usage.rolling / usage.weekly / usage.monthly : {status:string, percent:number 0..100, resetsAt:ISO string}
+ *      rolling = 5-hour window that starts at first use; weekly resets Monday 00:00 UTC; monthly at each billing
+ *      cycle. Percent only (no dollar amounts, no plan type). 401 = bad key, 403 = key not covered by Go. A window
+ *      whose percent is not a finite number in 0..100 is dropped, never clamped.
  *
  * Maintainer notes (invariants):
  *  - Credentials are read ONLY inside a due poll (injected readers from core/credentials.js) and the
@@ -41,8 +48,11 @@ export const MIN_INTERVAL_MS = 300_000;
 export const MAX_BACKOFF_MS = 3_600_000;
 export const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 export const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
+export const OPENCODE_GO_USAGE_URL = 'https://opencode.ai/inference/go/v1/usage';
 
-const PROVIDERS = ['claude', 'codex'];
+const PROVIDERS = ['claude', 'codex', 'opencode-go'];
+/** OpenCode Go window keys in display order. */
+export const OPENCODE_GO_WINDOWS = ['rolling', 'weekly', 'monthly'];
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 /** Percentage 0..100 or null (no clamping: an out-of-range value means we misread the payload). */
@@ -103,19 +113,38 @@ export function parseCodexUsage(json, atMs) {
 }
 
 /**
+ * OpenCode Go usage body -> {windows:{rolling?, weekly?, monthly?: {pct, resetsAt}}} or null when no window is
+ * usable. Pure.
+ */
+export function parseOpencodeGoUsage(json) {
+  const u = json && typeof json === 'object' ? json.usage : null;
+  if (!u || typeof u !== 'object') return null;
+  const windows = {};
+  for (const key of OPENCODE_GO_WINDOWS) {
+    const w = u[key];
+    if (!w || typeof w !== 'object') continue;
+    const pct = pctOf(w.percent);
+    if (pct === null) continue;
+    windows[key] = { pct, resetsAt: resetMs(typeof w.resetsAt === 'string' ? w.resetsAt : null) };
+  }
+  return Object.keys(windows).length ? { windows } : null;
+}
+
+/**
  * @param {{now?:()=>number,
  *          fetchJson:(url:string, o:{headers:Record<string,string>})=>Promise<{ok:boolean,status?:number,json?:any,kind?:string,retryAfterS?:number}>,
  *          readClaudeToken:()=>Promise<{token:string}|null>|{token:string}|null,
  *          readCodexToken:()=>Promise<{token:string,accountId?:string|null}|null>|{token:string,accountId?:string|null}|null,
- *          onReading:(provider:'claude'|'codex', reading:object, atMs:number)=>void,
- *          enabled?:{claude?:boolean, codex?:boolean}}} o
+ *          readOpencodeGoKey?:()=>Promise<{token:string}|null>|{token:string}|null,
+ *          onReading:(provider:'claude'|'codex'|'opencode-go', reading:object, atMs:number)=>void,
+ *          enabled?:{claude?:boolean, codex?:boolean, 'opencode-go'?:boolean}}} o
  */
-export function createLiveLimits({ now = Date.now, fetchJson, readClaudeToken, readCodexToken, onReading, enabled = {} } = {}) {
-  const on = { claude: enabled.claude === true, codex: enabled.codex === true };
+export function createLiveLimits({ now = Date.now, fetchJson, readClaudeToken, readCodexToken, readOpencodeGoKey, onReading, enabled = {} } = {}) {
+  const on = { claude: enabled.claude === true, codex: enabled.codex === true, 'opencode-go': enabled['opencode-go'] === true };
   const st = {};
   for (const p of PROVIDERS) st[p] = { nextAt: 0, failures: 0, inflight: null, state: on[p] ? 'idle' : 'off', lastOkAt: null, kind: undefined };
 
-  const readers = { claude: readClaudeToken, codex: readCodexToken };
+  const readers = { claude: readClaudeToken, codex: readCodexToken, 'opencode-go': readOpencodeGoKey };
 
   async function run(provider) {
     const s = st[provider];
@@ -139,9 +168,11 @@ export function createLiveLimits({ now = Date.now, fetchJson, readClaudeToken, r
     if (provider === 'claude') {
       url = CLAUDE_USAGE_URL;
       headers['anthropic-beta'] = 'oauth-2025-04-20';
-    } else {
+    } else if (provider === 'codex') {
       url = CODEX_USAGE_URL;
       if (typeof cred.accountId === 'string' && cred.accountId) headers['ChatGPT-Account-Id'] = cred.accountId;
+    } else {
+      url = OPENCODE_GO_USAGE_URL;
     }
     cred = null;
 
@@ -155,7 +186,7 @@ export function createLiveLimits({ now = Date.now, fetchJson, readClaudeToken, r
     let kind = null;
     let retryAfterS;
     if (res && res.ok === true) {
-      const reading = provider === 'claude' ? parseClaudeUsage(res.json) : parseCodexUsage(res.json, t1);
+      const reading = provider === 'claude' ? parseClaudeUsage(res.json) : provider === 'codex' ? parseCodexUsage(res.json, t1) : parseOpencodeGoUsage(res.json);
       if (reading) {
         try {
           onReading?.(provider, reading, t1);

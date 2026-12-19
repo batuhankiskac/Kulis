@@ -21,7 +21,8 @@
  *    the cache bookkeeping below); they ride the existing patch/stats/health frames as optional additive fields.
  *    ~/.config/kulis/context.json (context windows) is only READ, hand-edited by the user; never written.
  *  - Network (see README "Privacy"): the ONLY outbound calls are made by core/live-limits.js (plan-usage endpoints,
- *    with the user's own Claude/Codex login token, header only, never stored/logged), core/claude-auth.js (renews an
+ *    with the user's own Claude/Codex login token or the OpenCode Go API key omp stores in ~/.omp/agent/agent.db,
+ *    header only, never stored/logged), core/claude-auth.js (renews an
  *    EXPIRED Claude Code login with its stored refresh token at platform.claude.com and writes it back to the
  *    Keychain / ~/.claude/.credentials.json like the CLI does; Codex logins are never refreshed) and core/extras.js
  *    (anonymous: OpenRouter public prices once a day, status pages on provider error spikes). All of them go through
@@ -62,7 +63,7 @@ import { createRedactor } from './core/redact.js';
 import { createLimits, loadLimitsConfig, createClaudeAccountReader, summarizeLimits, resolveNetworkSwitches, resolveClaudeTokenRefresh, limitsChangeKey } from './core/limits.js';
 import { createHistory } from './core/history.js';
 import { fetchJson as netFetchJson } from './core/net.js';
-import { readCodexToken, createClaudeCredentialStore } from './core/credentials.js';
+import { readCodexToken, readOpencodeGoKey, createClaudeCredentialStore } from './core/credentials.js';
 import { createClaudeAuth } from './core/claude-auth.js';
 import { createLiveLimits } from './core/live-limits.js';
 import { createOpenRouterPrices, createProviderStatus } from './core/extras.js';
@@ -368,7 +369,7 @@ export async function startApp(opts = {}) {
       inferredParent: !!s.inferredParent,
       project: s.project ?? '',
       cwd: s.cwd ? redactor.path(s.cwd) : null,
-      model: s.model ?? null,
+      model: s.model ?? parentModel(s, s.harness) ?? null,
       provider: s.provider ?? null,
       title: s.title ?? null,
       startedAt: s.startedAt,
@@ -404,6 +405,8 @@ export async function startApp(opts = {}) {
   let liveLimits = null;
   /** Claude login provider for live polling, incl. the opt-out token refresh (null when off / demo / injected reader). */
   let claudeAuth = null;
+  /** True once the OpenCode Go key reader returned a key (a boolean only; the key itself is never kept here). */
+  let opencodeGoKeySeen = false;
 
   // Setup status is read asynchronously (files only); health serves the last result.
   const SETUP_STALE_MS = 15_000;
@@ -478,7 +481,7 @@ export async function startApp(opts = {}) {
       demo,
       version: VERSION,
       history: history ? history.status() : { state: 'off' },
-      live: liveLimits ? liveLimits.status() : { claude: { ...OFF_LIVE }, codex: { ...OFF_LIVE } },
+      live: liveLimits ? liveLimits.status() : { claude: { ...OFF_LIVE }, codex: { ...OFF_LIVE }, 'opencode-go': { ...OFF_LIVE } },
       network: { live: sw.live, prices: sw.prices, status: sw.status },
       // Claude login state (enums, timestamps, one fixed warning sentence; never a token).
       claudeAuth: claudeAuth ? claudeAuth.status() : { enabled: false, source: null, tokenState: null, lastRefreshAt: null },
@@ -498,6 +501,7 @@ export async function startApp(opts = {}) {
     return statsMemo.value;
   };
   const present = (harness) => {
+    if (harness === 'opencode-go') return opencodeGoKeySeen; // not a harness: the plan exists when omp holds its key
     if (!registry) return false;
     try { return registry.health().some((h) => h.id === harness && h.state !== 'absent'); } catch { return false; }
   };
@@ -650,6 +654,21 @@ export async function startApp(opts = {}) {
     return a.filter((t) => t >= cut).length;
   };
 
+  /** usage key -> event of a model-less subagent whose parent's model is not known yet (see applyUsageEvent). */
+  const orphanUsage = new Map();
+  const ORPHAN_MAX = 2000;
+  /** Model of the parent session when it runs on the same harness (a subagent of another tool is not inferred). */
+  function parentModel(s, harness) {
+    const par = s?.parentId ? store.get(s.parentId) : null;
+    return par && par.harness === harness && typeof par.model === 'string' && par.model ? par.model : null;
+  }
+  function retryOrphans() {
+    for (const ev of [...orphanUsage.values()]) {
+      const s = store.get(ev.sessionId);
+      if (s?.model || parentModel(s, ev.harness)) applyUsageEvent(ev);
+    }
+  }
+
   /** Price one usage event and feed cost, cache, stats (with project/branch) and the limits ledger. Replace-by-key. */
   function applyUsageEvent(ev) {
     // The store counts a message copied into several sessions (forks) once, for one owner: cost, cache and stats
@@ -661,9 +680,13 @@ export async function startApp(opts = {}) {
     // Compared as the store saw it: a far-future stamp is clamped there before its own stale check.
     if (Number.isFinite(keptTs) && Number.isFinite(ev.ts) && (store.clampTs?.(ev.ts, ev.sessionId) ?? ev.ts) < keptTs) return;
     const s = store.get(ev.sessionId);
-    const model = ev.model ?? s?.model ?? null;
+    const inherited = ev.model || s?.model ? null : parentModel(s, ev.harness);
+    const model = ev.model ?? s?.model ?? inherited;
     const provider = ev.provider ?? s?.provider ?? null;
     const p = pricer.price({ key: ev.key, model, provider, tokens: ev.tokens, reportedCost: ev.reportedCost });
+    // A subagent whose harness never names its model (Vibe child-* sessions) is priced at its parent's model; until
+    // the parent's model is known (files are read in any order) it waits in orphanUsage and is retried per batch.
+    if (!model && s?.parentId && orphanUsage.size < ORPHAN_MAX) orphanUsage.set(ev.key, ev); else orphanUsage.delete(ev.key);
     if (model && (p.basis === 'unpriced' || p.source === 'openrouter') && seenUnpriced.size < 200) seenUnpriced.set(`${model}\u0000${provider ?? ''}`, { model, provider });
     if (model && p.source === 'openrouter' && fallbackPriced.size < 200) fallbackPriced.set(`${model}\u0000${provider ?? ''}`, { model, provider, source: 'openrouter' });
     if (p.basis === 'unpriced' && openrouter && unpricedEvents.length < UNPRICED_EVENTS_MAX) unpricedEvents.push(ev);
@@ -717,6 +740,7 @@ export async function startApp(opts = {}) {
       if (ev.type !== 'usage' || !ev.tokens) continue;
       applyUsageEvent(ev);
     }
+    if (orphanUsage.size) retryOrphans();
     for (const id of changed) {
       const s = store.get(id);
       if (!s) continue;
@@ -850,6 +874,15 @@ export async function startApp(opts = {}) {
   // backed off inside live-limits / extras; the 60 s timer below only asks whether one is due.
   const reader = (kind) => {
     const injected = credentialReaders?.[kind];
+    if (kind === 'opencode-go') {
+      // Under test only an injected reader may run: the real ~/.omp/agent/agent.db is never opened by a test.
+      const read = typeof injected === 'function' ? injected : underTest ? async () => null : () => readOpencodeGoKey({ env: netEnv, home });
+      return async () => {
+        const k = await read();
+        if (k) opencodeGoKeySeen = true; // only the fact; the key goes straight back to live-limits
+        return k;
+      };
+    }
     if (typeof injected === 'function') return injected;
     if (kind === 'codex') return () => readCodexToken({ env: netEnv, home, now: clock });
     // Claude: the login goes through claude-auth (renews an expired token when tokenRefresh is on). Under test
@@ -865,7 +898,8 @@ export async function startApp(opts = {}) {
       fetchJson,
       readClaudeToken: reader('claude'),
       readCodexToken: reader('codex'),
-      enabled: { claude: true, codex: true },
+      readOpencodeGoKey: reader('opencode-go'),
+      enabled: { claude: true, codex: true, 'opencode-go': true },
       onReading: (provider, reading, at) => {
         if (limits.ingestLive(provider, reading, at)) {
           try { bus.emit('limits', api.limits()); } catch { /* limits are best-effort */ }

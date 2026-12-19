@@ -46,7 +46,7 @@ test('AC17 fmtAgo is relative and tolerates a fixed clock', () => {
   for (const bad of [undefined, null, NaN]) assert.equal(typeof fmtAgo(bad, now), 'string');
 });
 
-const webFiles = ['index.html', 'styles.css', 'app.js', 'stage.js', 'views/sessions.js', 'views/stats.js', 'views/records.js', 'views/health.js', 'lib/charts.js', 'lib/format.js', 'lib/toast.js', 'lib/sound.js', 'lib/attention.js', 'lib/limits.js', 'lib/timeline.js', 'views/limits.js', 'views/timeline.js', 'views/weekly.js'];
+const webFiles = ['index.html', 'styles.css', 'app.js', 'views/score.js', 'views/sessions.js', 'views/stats.js', 'views/records.js', 'views/health.js', 'lib/charts.js', 'lib/format.js', 'lib/toast.js', 'lib/sound.js', 'lib/attention.js', 'lib/limits.js', 'lib/timeline.js', 'views/limits.js', 'views/timeline.js', 'views/weekly.js'];
 
 test('AC17 all web files exist', () => {
   for (const f of webFiles) assert.ok(existsSync(join(repo, 'web', f)), `web/${f}`);
@@ -67,13 +67,13 @@ test('AC17 sound is off by default and persisted under kulis.sound', () => {
   assert.match(src, /localStorage/);
 });
 
-test('AC17 stage honors hidden tab and reduced motion', () => {
-  const src = readFileSync(join(repo, 'web/stage.js'), 'utf8') + readFileSync(join(repo, 'web/app.js'), 'utf8');
+test('AC17 score honors hidden tab and reduced motion', () => {
+  const src = readFileSync(join(repo, 'web/views/score.js'), 'utf8') + readFileSync(join(repo, 'web/app.js'), 'utf8');
   assert.match(src, /visibilitychange|document\.hidden|visibilityState/);
   assert.match(src, /prefers-reduced-motion/);
 });
 
-test('AC17 index.html hosts a canvas stage and loads app module', () => {
+test('AC17 index.html hosts the score canvas and loads app module', () => {
   const html = readFileSync(join(repo, 'web/index.html'), 'utf8');
   assert.match(html, /<canvas/i);
   assert.match(html, /app\.js/);

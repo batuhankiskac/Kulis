@@ -24,6 +24,11 @@
         "pro": { "name": "Pro", "monthlyUsd": 200 }
       }
     },
+    "opencode-go": {
+      "label": "OpenCode Go",
+      "usage": [{ "provider": "opencode-go" }],
+      "note": "live percent-only reading from opencode.ai with the OpenCode Go API key omp stores"
+    },
     "agy": {
       "label": "Antigravity",
       "usage": [{ "harness": "agy" }],

@@ -1,4 +1,4 @@
-// lib/progress.js - pipeline progress strip (session row, drawer, Stage tooltip).
+// lib/progress.js - pipeline progress strip (session row, drawer, Score tooltip).
 // Invariants: built from DOM nodes only (createElement/textContent, no HTML strings); every value shown is COUNTED
 // (steps done / total, subagents finished / running) - there is no percentage text anywhere; returns null when the
 // session has nothing counted, so callers simply skip it. Read-only, no timers, no network.

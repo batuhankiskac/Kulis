@@ -95,7 +95,8 @@ test('A25 net.js is the only fetch caller and every host literal in it is in HOS
   assert.match(code(f), /\bfetch\s*\(|fetchImpl/);
   const { HOSTS } = await import('../src/core/net.js');
   // platform.claude.com: Claude OAuth token refresh (core/claude-auth.js), added deliberately with user approval.
-  assert.deepEqual([...HOSTS].sort(), ['api.anthropic.com', 'chatgpt.com', 'openrouter.ai', 'platform.claude.com', 'status.anthropic.com', 'status.openai.com']);
+  // opencode.ai: OpenCode Go plan usage with the key omp stores (core/live-limits.js), added with user approval.
+  assert.deepEqual([...HOSTS].sort(), ['api.anthropic.com', 'chatgpt.com', 'opencode.ai', 'openrouter.ai', 'platform.claude.com', 'status.anthropic.com', 'status.openai.com']);
   const c = code(f);
   const literals = new Set();
   for (const m of c.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) literals.add(m[1].toLowerCase());
@@ -233,4 +234,22 @@ test('AC16 the ~/.claude.json reader keeps the path guard and never logs', () =>
   const c = code(join(repo, 'src/core/limits.js'));
   assert.match(c, /assertReadable\('claude-account', file/);
   assert.doesNotMatch(c, /console\.|process\.std(out|err)/);
+});
+
+test('A29 omp agent.db is queried for a credential only by credentials.js, with one fixed SQL literal', () => {
+  const bad = [];
+  for (const f of src) {
+    const r = rel(f);
+    if (r !== 'src/core/credentials.js' && /auth_credentials|omp-auth-db/.test(code(f)) && r !== 'src/adapters/safe.js') bad.push(r);
+  }
+  assert.deepEqual(bad, []);
+  const c = code(join(repo, 'src/core/credentials.js'));
+  // Exactly one prepare(), on the exported constant; the constant is one plain string with no interpolation.
+  assert.deepEqual([...c.matchAll(/\.prepare\(([^)]*)\)/g)].map((m) => m[1]), ['OPENCODE_GO_SQL']);
+  assert.match(c, /export const OPENCODE_GO_SQL = "SELECT data FROM auth_credentials WHERE provider = 'opencode-go' AND credential_type = 'api_key' AND disabled_cause IS NULL ORDER BY updated_at DESC, rowid DESC LIMIT 1";/);
+  assert.match(c, /new DatabaseSync\(p, \{ readOnly: true \}\)/);
+  assert.match(c, /guard\('omp-auth-db', file/);
+  // The adapters' sqlite guard still refuses the credentials table.
+  const s = code(join(repo, 'src/adapters/safe.js'));
+  assert.match(s, /const DENIED_TABLE = \/auth\|cred\|token\|key\|secret\/i;/);
 });

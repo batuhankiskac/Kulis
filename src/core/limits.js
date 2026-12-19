@@ -4,7 +4,7 @@
  *
  * Sources (this module itself never fetches and never reads credentials; live readings are fetched by
  * core/live-limits.js and handed in through ingestLive()):
- *  - Live: ingestLive('claude'|'codex', reading, atMs) takes an official reading fetched with the user's own
+ *  - Live: ingestLive('claude'|'codex'|'opencode-go', reading, atMs) takes an official reading fetched with the user's own
  *    login. A Claude live reading replaces the current one only when atMs is newer than its fetchedAtMs and
  *    then goes through the same calibration as a cached one; a Codex live reading is observed like a rollout
  *    reading (newest ts wins, equal ts is a duplicate). Percentages outside 0..100 or non-finite are dropped
@@ -15,6 +15,13 @@
  *    drops everything else at once. The file holds account data: never log it, never return more than this.
  *  - Codex: `limits` events from the codex adapter (rollout token_count.rate_limits): official as of the
  *    last Codex call.
+ *  - OpenCode Go: ingestLive('opencode-go', {windows:{rolling?, weekly?, monthly?:{pct, resetsAt}}}, atMs), the
+ *    live percent-only reading fetched with the OpenCode Go API key omp stores (newest ts wins). Three windows:
+ *    rolling = 5-hour window starting at first use, weekly = resets Monday 00:00 UTC, monthly = billing cycle. A
+ *    window whose reset has passed since the reading is shown rolled over (0%, estimated): the rolling one then
+ *    has no known reset (the next one starts at first use), weekly advances in 7-day steps, monthly in calendar
+ *    months (UTC). No USD calibration and no plan price (the response has no plan type). Shown only when a
+ *    reading exists, local usage with provider opencode-go exists, or present('opencode-go') (a key was found).
  *  - Request caps (NVIDIA NIM 40/min): usage events counted in a sliding 60 s window.
  *  - Caps, plan prices and which usage counts toward which plan: pricing/limits.json (+ user override).
  *
@@ -248,6 +255,32 @@ function sourceOf(estimated, live, ageMs, rolled = false) {
   return estimated ? 'estimated' : 'cached';
 }
 
+/** OpenCode Go windows: [id, label, fixed length in ms or null for the calendar-month window]. */
+const GO_WINDOWS = [['rolling', '5-hour', 5 * HOUR], ['weekly', 'Weekly', 7 * DAY], ['monthly', 'Monthly', null]];
+
+/** Validated OpenCode Go windows ({id:{pct 0..100, resetsAt|null}}) or null when none is usable. Pure. */
+function goWindowsOf(ws) {
+  if (!ws || typeof ws !== 'object') return null;
+  const out = {};
+  for (const [id] of GO_WINDOWS) {
+    const x = ws[id];
+    if (!x || num(x.pct) === null || x.pct < 0 || x.pct > 100) continue;
+    out[id] = { pct: x.pct, resetsAt: num(x.resetsAt) };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** t shifted by n calendar months in UTC, the day clamped to the target month's length. Pure. */
+function addMonthsUtc(t, n) {
+  const d = new Date(t);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  const dim = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, dim));
+  return d.getTime();
+}
+
 function windowLabel(minutes) {
   if (minutes === 300) return '5-hour';
   if (minutes === 10080) return 'Weekly';
@@ -286,7 +319,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
   };
 
   // ---- persisted state (validated: it is our own file but still untrusted input) ----
-  const st = { claude: { samples: { five_hour: [], seven_day: [] }, reading: null, tier: null, calibrated: [], rejected: null }, codex: { reading: null, recent: [] } };
+  const st = { claude: { samples: { five_hour: [], seven_day: [] }, reading: null, tier: null, calibrated: [], rejected: null }, codex: { reading: null, recent: [] }, go: { reading: null, recent: [] } };
   try {
     const c = state?.claude;
     if (c && typeof c === 'object') {
@@ -301,6 +334,11 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     }
     const x = state?.codex;
     if (x && typeof x === 'object' && x.reading && num(x.reading.ts)) st.codex.reading = x.reading;
+    const g = state?.opencodeGo;
+    if (g && typeof g === 'object' && g.reading && num(g.reading.ts)) {
+      const windows = goWindowsOf(g.reading.windows);
+      if (windows) st.go.reading = { ts: g.reading.ts, windows };
+    }
   } catch { /* ignore a bad state */ }
 
   const matchers = Object.entries(providersCfg).map(([id, p]) => ({
@@ -372,6 +410,24 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     return false;
   }
 
+  /** Take an OpenCode Go live reading; newest ts wins. Returns true when it became the current reading. */
+  function observeGo(reading, ts) {
+    const windows = goWindowsOf(reading?.windows);
+    if (!windows) return false;
+    const r = { ts, windows };
+    const rec = st.go.recent;
+    if (!rec.some((x) => x.ts === ts)) {
+      rec.push(r);
+      rec.sort((a, b) => a.ts - b.ts);
+      if (rec.length > 200) rec.splice(0, rec.length - 200);
+    }
+    if (!st.go.reading || replaces(ts, st.go.reading.ts, false)) {
+      st.go.reading = r;
+      return true;
+    }
+    return false;
+  }
+
   function logClaude(reading) {
     if (!reading || !num(reading.fetchedAtMs) || claudeLog.some((x) => x.ts === reading.fetchedAtMs)) return;
     claudeLog.push({ ts: reading.fetchedAtMs, windows: reading.windows });
@@ -388,6 +444,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     try {
       if (!reading || typeof reading !== 'object' || !num(atMs)) return false;
       if (provider === 'codex') return observeCodex(reading, atMs, 'live', true);
+      if (provider === 'opencode-go') return observeGo(reading, atMs);
       if (provider !== 'claude') return false;
       const windows = {};
       for (const wid of ['five_hour', 'seven_day']) {
@@ -738,6 +795,63 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     };
   }
 
+  // ---- opencode go ----
+  function goProvider(at, present) {
+    const r = st.go.reading;
+    const cfg = providersCfg['opencode-go'] ?? {};
+    const hasLocal = firstTs('opencode-go') !== null;
+    if (!r && !hasLocal && !present('opencode-go')) return null;
+    const windows = [];
+    for (const [id, label, fixedW] of GO_WINDOWS) {
+      const w = r?.windows?.[id];
+      if (!w) continue;
+      let reset = w.resetsAt;
+      let usedPct = w.pct;
+      let estimated = false;
+      if (reset !== null && reset <= at) {
+        // Rolled over since the reading: nothing official is known about the new instance.
+        usedPct = 0;
+        estimated = true;
+        if (id === 'rolling') reset = null; // the next 5-hour window starts at first use
+        else if (id === 'weekly') reset += Math.ceil((at - reset + 1) / fixedW) * fixedW;
+        else for (let i = 0; i < 240 && reset <= at; i++) reset = addMonthsUtc(reset, 1);
+      }
+      const W = fixedW ?? (reset !== null ? reset - addMonthsUtc(reset, -1) : 30 * DAY);
+      // Pace from consecutive live readings of THIS window instance (last 2 h), as for Codex.
+      const pts = estimated || w.resetsAt === null ? [] : st.go.recent.filter((x) => x.ts >= at - PLAN_WINDOW_MS && x.windows[id] && x.windows[id].resetsAt !== null && Math.abs(x.windows[id].resetsAt - w.resetsAt) < INSTANCE_TOL_MS);
+      let projection = null;
+      if (pts.length >= 2) {
+        const a = pts[0];
+        const b = pts[pts.length - 1];
+        const hours = (b.ts - a.ts) / HOUR;
+        if (hours > 0) {
+          const pctPerHour = Math.max(0, (b.windows[id].pct - a.windows[id].pct) / hours);
+          let fullAt = pctPerHour > 0 ? Math.round(b.ts + ((100 - b.windows[id].pct) / pctPerHour) * HOUR) : null;
+          if (fullAt !== null && reset !== null && fullAt >= reset) fullAt = null;
+          if (at - b.ts <= 30 * MIN && (fullAt === null || fullAt > at)) projection = { pctPerHour: r2(pctPerHour), fullAt };
+        }
+      }
+      const shown = usedPct < 100 ? Math.min(99.9, r1(usedPct)) : r1(usedPct);
+      const win = { id, label, usedPct: shown, estimated, resetsAt: reset, windowMs: W, projection, localUsd: r4(usd('opencode-go', reset !== null ? reset - W : at - W, at)) };
+      const ageMs = Math.max(0, at - r.ts);
+      win.source = sourceOf(estimated, true, ageMs, estimated);
+      win.ageMs = ageMs;
+      win.planning = planWindow(win, { samples: pts.map((x) => ({ ts: x.ts, usedPct: x.windows[id].pct })), usdPerPct: null, medianSessionUsd: null, now: at });
+      windows.push(win);
+    }
+    return {
+      id: 'opencode-go',
+      label: typeof cfg.label === 'string' ? cfg.label : 'OpenCode Go',
+      plan: null,
+      source: r ? 'official' : hasLocal ? 'local' : 'none',
+      asOf: r ? r.ts : null,
+      note: r ? null : 'No live OpenCode Go reading yet (it needs the OpenCode Go API key that omp stores)',
+      windows,
+      rates: [],
+      value: null,
+    };
+  }
+
   function rateProviders(at) {
     const out = [];
     for (const rc of ratesCfg) {
@@ -781,8 +895,12 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
       const x = codexProvider(at, present, num(med?.codex));
       if (x) providers.push(x);
     } catch { /* idem */ }
+    try {
+      const g = goProvider(at, present);
+      if (g) providers.push(g);
+    } catch { /* idem */ }
     for (const [id, p] of Object.entries(providersCfg)) {
-      if (id === 'claude' || id === 'codex' || !present(id)) continue;
+      if (id === 'claude' || id === 'codex' || id === 'opencode-go' || !present(id)) continue;
       providers.push({ id, label: typeof p.label === 'string' ? p.label : id, plan: null, source: 'none', asOf: null, note: typeof p.note === 'string' ? p.note : 'no local limit data', windows: [], rates: [], value: null });
     }
     providers.push(...rateProviders(at));
@@ -794,6 +912,7 @@ export function createLimits({ now = Date.now, config, state = null, readClaudeA
     return {
       claude: { samples: st.claude.samples, reading: st.claude.reading, tier: st.claude.tier, calibrated: st.claude.calibrated, rejected: st.claude.rejected },
       codex: { reading: st.codex.reading },
+      opencodeGo: { reading: st.go.reading },
     };
   }
 

@@ -1045,7 +1045,11 @@ export function createStore({ now = Date.now, cfg = {}, redact = (x) => x } = {}
         pend = p;
         if (rootLike(s) && !liveQuiet && (computed === 'waiting' || (isTerminalStop(m.stopReason) && !exited))) kind = 'input'; // a subagent's turn end is its parent's business
         else if (unstarted && m.startMarkers && quiet >= conf.permissionMs) (kind = 'permission'), (pend = unstarted);
-        else if (quiet >= conf.stallMs && !longTool && (alive === true || p)) kind = 'stalled';
+        // A live CLI whose turn is over (liveQuiet) is simply left open: not stalled. With an unresolved call it may
+        // still be stuck, but only until pendingHoldMs; after that an open-but-abandoned window would pin a
+        // "may be stuck" row on the Score and the Waiting counter for days. (Permission prompts above still win.)
+        else if (liveQuiet && quiet >= conf.pendingHoldMs) kind = null;
+        else if (quiet >= conf.stallMs && !longTool && (p || (alive === true && !liveQuiet))) kind = 'stalled';
         else if (p && quiet >= conf.permissionMs && !longTool) kind = 'tool-quiet';
       }
       // `since` is when the condition began (from the transcript), not when this tick noticed it, so a

@@ -18,8 +18,9 @@
  *    optional {NAME: value} snapshot of process.env injected by the app) feeds XDG_* and per-tool
  *    overrides; without it everything resolves relative to env.home, so tests with a fake home are
  *    hermetic regardless of the developer's real environment.
- *  - Three ids are explicit exceptions to the secret denylist (EXACT_ID_ALLOWED / project-git below):
- *    'claude-credentials' (<home>/.claude/.credentials.json) and 'codex-auth' (<home>/.codex/auth.json) are
+ *  - Four ids are explicit exceptions to the secret denylist (EXACT_ID_ALLOWED / project-git below):
+ *    'claude-credentials' (<home>/.claude/.credentials.json), 'codex-auth' (<home>/.codex/auth.json) and
+ *    'omp-auth-db' (<home>/.omp/agent/agent.db, for the OpenCode Go API key that omp stores; user-approved) are
  *    exact-path allowances used ONLY by core/credentials.js to read an access token for the live limit poll;
  *    they never allow a symlink. assertClaudeCredentialsWritable() is the matching WRITE allowance for the Claude
  *    file alone (token refresh write-back on non-macOS, see core/claude-auth.js): the exact file plus its own
@@ -73,7 +74,7 @@ export function isDeniedPath(p) {
 // ---------------------------------------------------------------- allowlist
 
 /** Ids whose exact path is allowed even though isDeniedPath() would refuse it (credential files). */
-const EXACT_ID_ALLOWED = new Set(['claude-credentials', 'codex-auth']);
+const EXACT_ID_ALLOWED = new Set(['claude-credentials', 'codex-auth', 'omp-auth-db']);
 /** Size caps for project-git reads: a `.git` pointer file / a HEAD file are tiny. */
 const GIT_FILE_MAX = 4096;
 const WORKTREE_NAME = /^[A-Za-z0-9._+@,=-]{1,128}$/; // git keeps + @ , = in worktree names
@@ -170,6 +171,12 @@ const RULES = {
   },
   'codex-auth'(p, home) {
     return p === path.join(home, '.codex', 'auth.json');
+  },
+  // omp's agent.db, opened read-only by core/credentials.js readOpencodeGoKey() for ONE fixed query (the OpenCode Go
+  // API key row of auth_credentials). Exact path, never through a link. Adapters keep using the 'omp' id, whose
+  // sqlite access still refuses every auth/credential table through guardTable().
+  'omp-auth-db'(p, home) {
+    return p === path.join(home, '.omp', 'agent', 'agent.db');
   },
   // Git metadata for project/branch attribution (core/project.js): the repo marker and HEAD files only.
   'project-git'(p) {

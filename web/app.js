@@ -1,13 +1,12 @@
-// app.js - browser entry: SSE client, state, router, KPI strip, burn-rate HUD.
+// app.js - browser entry: SSE client, state, router, KPI strip, burn-rate KPIs.
 //
 // Invariants (for the AI maintainer):
 //  - Read-only dashboard: the only network calls are same-origin GETs to /api/* (EventSource
 //    for /api/events, fetch for /api/stats and /api/pricing). No external origins, no telemetry.
 //  - State is replaced wholesale on every SSE 'hello' (reconnects resend a fresh snapshot;
 //    there is no resume), and patched per session id on 'patch'.
-//  - Rendering is throttled: the stage updates its layout on change, DOM views repaint at most
+//  - Rendering is throttled: the score updates on change, DOM views repaint at most
 //    every RENDER_MS and only when visible. Animation pauses when the tab is hidden.
-import { createStage } from './stage.js';
 import { createScore } from './views/score.js';
 import { createSessionsView, createDrawer } from './views/sessions.js';
 import { createStatsView, tokensOf, apiOf, billedOf, unpricedOf } from './views/stats.js';
@@ -24,45 +23,24 @@ import { mostUrgent, fmtReset, fullestWindow, topIndicator, roundPct } from './l
 import { highlight, debounce, KIND_LABEL } from './lib/search.js';
 import { initToasts, toast } from './lib/toast.js';
 import { soundEnabled, setSound, chime } from './lib/sound.js';
-import { fmtUsd, fmtTokens, fmtAgo, hColor, hLabel, HARNESS_ORDER, learnHarnesses, liveDecodeTps } from './lib/format.js';
+import { fmtUsd, fmtTokens, fmtAgo, hLabel, learnHarnesses, liveDecodeTps } from './lib/format.js';
 import { el } from './lib/charts.js';
-import { NOTE_CATS, NOTE_ORDER } from './lib/story.js';
 
 const RENDER_MS = 700;
 const $ = (id) => document.getElementById(id);
-// Honour reduced motion for all CSS animation too (see styles.css) and for the stage (stage.js).
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-void reducedMotion; // stage.js reads the media query itself ('prefers-reduced-motion')
 
 const state = { sessions: new Map(), stats: null, health: null, providers: null, models30: null, pricing: null, providerStatus: null, limits: null, limitsLoaded: false, demo: false, connected: false };
-let view = 'stage';
+let view = 'live';
 
 // ---- views ------------------------------------------------------------------------------------
 initToasts($('toasts'));
 const drawer = createDrawer($('drawer'), { getSession: (id) => state.sessions.get(id), select: (id) => drawer.open(id) });
 const select = (id) => drawer.open(id);
-const stage = createStage({ canvas: $('stage'), tip: $('stage-tip'), ticker: $('stage-ticker'), replay: $('stage-replay'), fetchJson: getJson, onSelect: select });
-// ?debug exposes the stage (read-only layout boxes) for visual checks from the devtools console.
-if (new URLSearchParams(location.search).has('debug')) window.kulisStage = stage;
 const score = createScore({ canvas: $('score'), tip: $('score-tip'), bar: $('score-bar'), fetchJson: getJson, onSelect: select });
-// The live view has two faces: the Score (default) and the older Stage. The choice is remembered.
-const MODE_KEY = 'kulis.liveview';
-let liveMode = 'score';
-try { if (localStorage.getItem(MODE_KEY) === 'stage') liveMode = 'stage'; } catch { /* storage blocked */ }
-function applyLiveMode() {
-  const on = view === 'stage';
-  $('score-wrap').hidden = liveMode !== 'score';
-  $('stage-wrap').hidden = liveMode !== 'stage';
-  $('mode-score').setAttribute('aria-pressed', String(liveMode === 'score')); $('mode-score').classList.toggle('on', liveMode === 'score');
-  $('mode-stage').setAttribute('aria-pressed', String(liveMode === 'stage')); $('mode-stage').classList.toggle('on', liveMode === 'stage');
-  if (on && liveMode === 'stage') { stage.resize(); stage.start(); } else stage.stop();
-  if (on && liveMode === 'score') { score.resize(); score.start(); } else score.stop();
+// The live view is the Score only; it animates just while its view is showing.
+function applyLive() {
+  if (view === 'live') { score.resize(); score.start(); } else score.stop();
 }
-for (const m of ['score', 'stage']) $(`mode-${m}`).addEventListener('click', () => {
-  liveMode = m;
-  try { localStorage.setItem(MODE_KEY, m); } catch { /* storage blocked */ }
-  applyLiveMode();
-});
 
 const views = {
   sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions }),
@@ -108,7 +86,7 @@ function burn() {
   return { api: (api / dt) * 60, billed: (billed / dt) * 60, tps: tok / dt };
 }
 
-// ---- KPI strip + stage HUD -------------------------------------------------------------------------
+// ---- KPI strip -------------------------------------------------------------------------
 const kpiEls = {};
 function kpi(id, label) {
   const d = el(id === 'limit' ? 'a' : 'div', 'kpi'); if (id === 'limit') { d.href = '#limits'; d.hidden = true; } const l = el('label', '', label); const b = el('b', '', '-'); const s = el('small', '', '');
@@ -159,36 +137,6 @@ function renderTopLimit() {
   a.title = `Closest limit: ${w.label ?? ''} at ${roundPct(ind.pct)}%${w.estimated ? ' (estimated)' : ''} · ${fmtReset(w.resetsAt, Date.now())}`;
 }
 
-let hudSig = '';
-function renderHud() {
-  const counts = {};
-  let live = 0;
-  for (const s of state.sessions.values()) if (s.status !== 'finished') { counts[s.harness] = (counts[s.harness] ?? 0) + 1; live++; }
-  const b = burn();
-  const decode = liveDecodeTps(state.sessions);
-  const need = countNeedingUser(state.sessions);
-  const sig = JSON.stringify([counts, need, b.api.toFixed(3), b.billed.toFixed(3), (decode ?? b.tps).toFixed(0), decode !== null]);
-  if (sig !== hudSig) {
-    hudSig = sig;
-    const lg = $('hud-legend'); lg.replaceChildren();
-    const ids = [...new Set([...HARNESS_ORDER, ...Object.keys(counts)])].filter((h) => counts[h]);
-    for (const h of ids) { const sp = el('span'); const i = el('i'); i.style.background = hColor(h); sp.append(i, document.createTextNode(`${hLabel(h)} ${counts[h]}`)); lg.append(sp); }
-    if (need) { const sp = el('span', 'hud-need'); sp.append(el('i'), document.createTextNode(`${need} need${need === 1 ? 's' : ''} you`)); lg.append(sp); }
-    // Second row: what the flying notes mean (glyph + colour per tool category, see lib/story.js).
-    const notes = el('div', 'hud-notes');
-    for (const k of NOTE_ORDER) { const c = NOTE_CATS[k]; const sp = el('span'); const g = el('b', '', c.glyph); g.style.color = c.color; sp.append(g, document.createTextNode(c.label)); notes.append(sp); }
-    lg.append(notes);
-    const hb = $('hud-burn'); hb.replaceChildren();
-    const mk = (label, val, cls) => { const d = el('div'); const l = el('label', '', label); const v = el('b', cls, val); d.append(l, v); hb.append(d); };
-    mk('burn · API-equiv. (notional)', `${fmtUsd(b.api)}/min`, 'chip-notional-text');
-    mk('burn · billed (real)', `${fmtUsd(b.billed)}/min`, '');
-    mk(decode !== null ? 'decode tok/s' : 'throughput', `${fmtTokens(Math.round(decode ?? b.tps))} tok/s`, '');
-    hb.querySelector('.chip-notional-text')?.style.setProperty('color', 'var(--warn)');
-    hb.children[1]?.querySelector('b')?.style.setProperty('color', 'var(--ok)');
-  }
-  $('hud-empty').hidden = live > 0 || stage.replaying(); // a replayed past moment is not 'quiet'
-}
-
 // ---- rendering ----------------------------------------------------------------------------------------
 let dirtyViews = true, lastRender = 0, timer = 0;
 function scheduleRender() {
@@ -202,8 +150,7 @@ function renderNow() {
   if (!dirtyViews) return;
   dirtyViews = false;
   renderKpis();
-  if (view === 'stage') renderHud();
-  else if (view === 'sessions') views.sessions.update();
+  if (view === 'sessions') views.sessions.update();
   else if (view === 'projects') views.projects.update();
   else if (view === 'limits') views.limits.update({ limits: state.limits, loaded: state.limitsLoaded, health: state.health });
   else if (view === 'stats') views.stats.update(state.stats, state.models30);
@@ -214,11 +161,11 @@ function renderNow() {
 }
 
 function route() {
-  const parsed = parseHash(location.hash || '#stage');
+  const parsed = parseHash(location.hash || '#live');
   view = parsed.view;
   nav.setActive(view);
   for (const s of document.querySelectorAll('.view')) s.hidden = s.id !== `view-${view}`;
-  applyLiveMode();
+  applyLive();
   if (view === 'health') refreshProviders();
   if (view === 'stats') refreshModels30();
   if (view === 'models') views.models.show(); else views.models.hide();
@@ -274,15 +221,13 @@ function connect() {
         state.health = d.snapshot?.health ?? state.health; if (d.snapshot?.health) state.health.receivedAt = Date.now(); learnHarnesses(state.health?.adapters);
         state.demo = !!d.snapshot?.demo;
         document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
-        stage.setSessions(state.sessions, { reset: true }); score.setSessions(state.sessions, { reset: true });
+        score.setSessions(state.sessions, { reset: true });
         views.brain.resync?.();
         refreshStats(); refreshPricing(); refreshLimits(); refreshModels30(); setLive(true);
         break;
       case 'patch': {
         const list = d.sessions ?? [];
         for (const s of list) state.sessions.set(s.id, s);
-        stage.setSessions(state.sessions);
-        stage.noteChanged(list);
         score.setSessions(state.sessions); score.noteChanged(list);
         break;
       }

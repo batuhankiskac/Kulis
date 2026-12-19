@@ -34,9 +34,18 @@
  *  - Codex: ~/.codex/auth.json through assertReadable('codex-auth'). Shape: {tokens:{access_token, account_id}}.
  *    The access token is a JWT; its expiry is the payload `exp` claim (seconds). Only the payload segment is
  *    decoded, the signature is never checked (we are not authenticating anyone, only skipping stale tokens).
+ *  - OpenCode Go (user-approved): the API key omp stores in its own SQLite database ~/.omp/agent/agent.db, table
+ *    auth_credentials, rows provider='opencode-go' AND credential_type='api_key' AND disabled_cause IS NULL, column
+ *    `data` = JSON {"key": "<api key>", "source": ...}. The newest row by updated_at wins. The path goes through
+ *    assertReadable('omp-auth-db') (exact path, no symlink), must be a regular file, and is opened with
+ *    DatabaseSync {readOnly:true} (omp keeps it in WAL mode; a read-only open never writes or checkpoints). Exactly
+ *    one fixed SQL string (OPENCODE_GO_SQL) is run: no interpolation, no other table or column, one row at most.
+ *    Only `key` is taken from the JSON; the handle is closed before returning. Adapters still cannot reach this
+ *    table: their sqlite access goes through safe.guardTable(), which refuses auth/credential tables.
  *  - Never called in demo mode (app.js does not construct the live poller there).
  * Side effects: /usr/bin/security subprocesses (darwin, Claude only: reads, and `security -i` for a write-back),
- * reads of the two files above, and the atomic rewrite of ~/.claude/.credentials.json (non-Keychain write-back).
+ * reads of the two files above and one read-only query on ~/.omp/agent/agent.db, and the atomic rewrite of
+ * ~/.claude/.credentials.json (non-Keychain write-back).
  */
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
@@ -44,6 +53,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { execFile, spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { assertReadable, assertClaudeCredentialsWritable } from '../adapters/safe.js';
 
 const SECURITY = '/usr/bin/security';
@@ -463,5 +473,42 @@ export async function readCodexToken({ readFile = defaultReadFile, guard = asser
     return { token, accountId, expiresAt };
   } catch {
     return null;
+  }
+}
+
+/**
+ * The ONLY statement ever run on omp's agent.db by this module: a fixed literal, never built from input.
+ * Exported so a test can pin it.
+ */
+export const OPENCODE_GO_SQL = "SELECT data FROM auth_credentials WHERE provider = 'opencode-go' AND credential_type = 'api_key' AND disabled_cause IS NULL ORDER BY updated_at DESC, rowid DESC LIMIT 1";
+
+const defaultOpenDb = (p) => new DatabaseSync(p, { readOnly: true });
+
+/**
+ * OpenCode Go API key that omp stored (see header). Never throws; null when there is no usable key.
+ * @param {{openDb?:(p:string)=>{prepare:Function, close:Function}, guard?:Function, env?:{home?:string}, home?:string}} [o]
+ * @returns {Promise<{token:string}|null>}
+ */
+export async function readOpencodeGoKey({ openDb = defaultOpenDb, guard = assertReadable, env, home } = {}) {
+  let db = null;
+  try {
+    const h = home ?? env?.home ?? os.homedir();
+    const file = path.join(path.resolve(h), '.omp', 'agent', 'agent.db');
+    guard('omp-auth-db', file, env ?? { home: h });
+    // A FIFO or device at the path would block or misbehave inside sqlite: regular files only (lstat: no link).
+    const st = fsSync.lstatSync(file);
+    if (!st.isFile()) return null;
+    db = openDb(file);
+    const row = db.prepare(OPENCODE_GO_SQL).get();
+    const raw = row && typeof row.data === 'string' ? row.data : null;
+    if (raw === null || raw.length > 64 * 1024) return null;
+    const o = JSON.parse(raw);
+    const key = o && typeof o === 'object' && !Array.isArray(o) ? o.key : null;
+    if (typeof key !== 'string' || key.length < 8 || key.length > 512 || /[\s\0]/.test(key) || /[^\x21-\x7e]/.test(key)) return null;
+    return { token: key };
+  } catch {
+    return null;
+  } finally {
+    if (db) try { db.close(); } catch { /* already closed */ }
   }
 }

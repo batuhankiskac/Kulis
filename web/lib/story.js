@@ -1,8 +1,8 @@
-// story.js - pure helpers that turn session snapshots into the Stage's "story": what each agent is doing
+// story.js - pure helpers that turn session snapshots into the Score's "story": what each agent is doing
 // (tool category, short action for its music stand), who handed what to whom, and plain-word ticker lines.
 //
 // Invariants (for the AI maintainer):
-//  - Pure: no DOM, no clock reads (pass `now`), no network. Tested from Node (test/stage-story.test.js).
+//  - Pure: no DOM, no clock reads (pass `now`), no network. Tested from Node (test/story.test.js).
 //  - Input is the redacted snapshot the browser already has (activity[] items {ts, type, text}; text of a tool
 //    item is "<name> <summary>"). Nothing here fetches more detail.
 //  - Privacy: every string produced is SHORT (clipped titles, basenames, first command line, URL host). A tool
@@ -201,7 +201,7 @@ export function tickerText(ev) {
 
 /**
  * Ticker buffer: keeps the last `max` lines. Hand-offs, finishes and attention always enter; tool lines are
- * sampled (at most one per toolGapMs) so a busy stage does not turn the strip into a blur.
+ * sampled (at most one per toolGapMs) so a busy score does not turn the strip into a blur.
  */
 export function createTicker({ max = 3, toolGapMs = 1800 } = {}) {
   const lines = [];

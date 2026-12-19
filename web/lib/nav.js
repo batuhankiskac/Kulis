@@ -2,15 +2,15 @@
 // Invariants: read-only UI; labels via textContent; no HTML strings are ever built; deep links such as #stats stay
 // plain <a href> anchors, so the menu is only a presentation layer over the same hash routes.
 
-export const VIEWS = ['stage', 'sessions', 'projects', 'brain', 'limits', 'stats', 'models', 'heatmap', 'records', 'health'];
+export const VIEWS = ['live', 'sessions', 'projects', 'brain', 'limits', 'stats', 'models', 'heatmap', 'records', 'health'];
 export const GROUPED = ['limits', 'stats', 'models', 'heatmap', 'records', 'health'];
 
-/** '#brain/<encoded rel path>' -> {view:'brain', arg:'<decoded>'}; unknown hashes map to the stage. Bad encoding gives arg null. */
+/** '#brain/<encoded rel path>' -> {view:'brain', arg:'<decoded>'}; unknown hashes map to the live view. Bad encoding gives arg null. */
 export function parseHash(hash) {
   const h = String(hash ?? '').replace(/^#/, '');
   const cut = h.indexOf('/');
   const head = cut < 0 ? h : h.slice(0, cut);
-  const view = VIEWS.includes(head) ? head : 'stage';
+  const view = VIEWS.includes(head) ? head : 'live';
   let arg = null;
   if (view === 'brain' && cut >= 0 && cut < h.length - 1) {
     try { arg = decodeURIComponent(h.slice(cut + 1)); } catch { arg = null; }

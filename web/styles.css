@@ -9,7 +9,7 @@
  *    the border style is information, do not unify it.
  *  - Display type (brand, titles, trophy figures) is the playbill serif; live numbers stay mono/tabular
  *    so they do not jitter while streaming.
- *  - Radius scale: --r-ctl for controls and chips, --r-card for panels, --r-stage for the stage only.
+ *  - Radius scale: --r-ctl for controls and chips, --r-card for panels, --r-score for the live Score panel only.
  */
 :root {
   --bg: #0a0910; --bg2: #100e18; --panel: #15121f; --panel2: #1b1728; --well: #0d0b14; --line: #2a2438; --line2: #382f4d; --line3: #5a4a70;
@@ -20,7 +20,7 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   --display: "Bodoni 72", "Didot", "Bodoni MT", "Playfair Display", "Libre Bodoni", Georgia, serif;
-  --r-ctl: 3px; --r-card: 8px; --r-stage: 14px;
+  --r-ctl: 3px; --r-card: 8px; --r-score: 14px;
   --radius: var(--r-card);
 }
 * { box-sizing: border-box; }
@@ -78,19 +78,18 @@ a.kpi:hover { background: #ffffff06; }
 
 main { flex: 1; min-height: 0; position: relative; }
 .view { position: absolute; inset: 0; overflow: auto; padding: 14px 20px 28px; }
-/* The stage scrolls rather than squashes: below ~520 px the floor cannot hold a readable crowd. */
-#view-stage { padding: 12px 20px 16px; overflow: hidden auto; }
-#view-stage:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
-#view-stage > .stage-wrap, #view-stage > .score-wrap { flex: 1 1 auto; height: auto; }
-.stage-wrap[hidden], .score-wrap[hidden] { display: none; }
-.stage-mode { display: flex; gap: 0; flex: none; align-self: flex-end; }
+/* The live view (the Score) scrolls rather than squashes on short viewports. */
+#view-live { padding: 12px 20px 16px; overflow: hidden auto; }
+#view-live:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
+#view-live > .score-wrap { flex: 1 1 auto; height: auto; }
+.score-wrap[hidden] { display: none; }
 .score-btn { background: var(--panel); color: var(--dim); border: 1px solid var(--line2); border-radius: 0; font: inherit; font-size: 12px; padding: 4px 12px; cursor: pointer; margin-left: -1px; }
 .score-btn:first-child { margin-left: 0; border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
 .score-btn:last-child { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; }
 .score-btn:hover { color: var(--text); }
 .score-btn.on { color: var(--text); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); position: relative; z-index: 1; }
 .score-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 2; }
-.score-wrap { position: relative; display: flex; flex-direction: column; width: 100%; min-height: 360px; border-radius: var(--r-stage); overflow: hidden; border: 1px solid var(--line); background: #0b0a12; }
+.score-wrap { position: relative; display: flex; flex-direction: column; width: 100%; min-height: 360px; border-radius: var(--r-score); overflow: hidden; border: 1px solid var(--line); background: #0b0a12; }
 .score-bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
 .score-seg { display: flex; }
 .score-live { border-radius: var(--r-ctl) !important; }
@@ -101,34 +100,6 @@ main { flex: 1; min-height: 0; position: relative; }
 .score-key i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 #score { flex: 1 1 auto; min-height: 0; width: 100%; display: block; cursor: grab; }
 .score-wrap .tooltip { position: absolute; pointer-events: none; white-space: nowrap; }
-.stage-wrap { position: relative; width: 100%; height: 100%; min-height: 520px; border-radius: var(--r-stage); overflow: hidden; border: 1px solid var(--line); background: #07060c; box-shadow: 0 30px 80px #000a, inset 0 0 0 1px #ffffff06; }
-#stage { width: 100%; height: 100%; display: block; }
-.hud { position: absolute; font-size: 12px; pointer-events: none; }
-.hud-tl { left: 80px; top: 14px; display: flex; gap: 16px; flex-wrap: wrap; max-width: 55%; }
-.hud-tl span { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; text-shadow: 0 1px 6px #000; }
-.hud-tl i { width: 8px; height: 8px; border-radius: 1px; display: inline-block; }
-/* Legend second row: what the flying notes mean. */
-.hud-tl .hud-notes { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.hud-tl .hud-notes span { color: var(--dim); font-weight: 500; font-size: 11px; gap: 5px; }
-.hud-tl .hud-notes b { font: 400 14px/1 var(--sans); text-shadow: 0 0 6px currentColor; }
-/* Bottom strip: caption ticker (the story in plain words, newest last) + burn meter, one ruled bar between the curtains. */
-.hud-strip { left: max(70px, 7.5%); right: max(70px, 7.5%); bottom: 10px; display: flex; align-items: stretch; background: #0a0910e0; border: 1px solid var(--line2); border-radius: var(--r-ctl); backdrop-filter: blur(6px); }
-.hud-strip .ticker { flex: 1 1 auto; min-width: 0; padding: 5px 14px 6px; display: flex; flex-direction: column; justify-content: flex-end; font: 12px/15px var(--sans); }
-.tk-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
-.tk-line:last-child { font-weight: 600; }
-.tk-line.tk-old { color: var(--faint); font-weight: 400; }
-.tk-g { display: inline-block; width: 16px; font-weight: 700; }
-.tk-old .tk-g { opacity: .55; }
-.hud-strip .burn { display: flex; flex: none; border-left: 1px solid var(--line); }
-.hud-strip .burn div { display: flex; flex-direction: column; justify-content: center; line-height: 1.2; padding: 6px 16px 7px; border-left: 1px solid var(--line); }
-.hud-strip .burn div:first-child { border-left: 0; }
-.hud-strip .burn label { font-size: 10.5px; color: var(--faint); white-space: nowrap; }
-.hud-strip .burn b { font: 700 15px var(--mono); }
-body:has(#view-stage:not([hidden])) .toasts { bottom: 96px; } /* on the Stage, keep toasts off the ticker/burn strip */
-/* Narrow: the legend drops below the backstage shelf instead of running into it. Toasts clear the strip. */
-@media (max-width: 900px) { .stage-wrap .hud-tl { top: 84px; max-width: 92%; } .hud-strip { left: 12px; right: 12px; } .hud-strip .burn div { padding: 6px 9px; } .hud-strip .burn div:nth-child(2) { display: none; } }
-.hud-empty { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; color: var(--dim); }
-.hud-empty strong { font: 700 28px var(--display); color: var(--text); }
 .tooltip { position: absolute; z-index: 3; background: #120f1bf2; border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 9px 12px; font-size: 12px; max-width: 320px; pointer-events: none; box-shadow: 0 10px 30px #000a; }
 .tooltip b { display: block; font-size: 13px; margin-bottom: 2px; }
 .tooltip .act { color: var(--dim); font-family: var(--mono); font-size: 11px; margin-top: 4px; word-break: break-word; }
@@ -268,7 +239,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 @media (max-width: 900px) {
   .top { flex-wrap: wrap; gap: 0 18px; } .tabs { order: 3; flex-basis: 100%; gap: 20px; overflow-x: auto; } .tabs a { padding: 10px 1px; white-space: nowrap; } .brand { padding: 10px 0; } .top-right { margin-left: auto; }
   .kpis { grid-template-columns: repeat(3, 1fr); grid-auto-flow: row; } .kpi:nth-child(7) { grid-column: 1 / -1; border-left: 0; padding-left: 2px; } .kpi:nth-child(4) { border-left: 0; padding-left: 2px; } .kpi:nth-child(n+4) { border-top: 1px solid var(--line); }
-  .g3, .g4, .g2 { grid-template-columns: 1fr; } .brand-sub { display: none; } .hud-tl { max-width: 90%; left: 14px; top: 48px; } input[type=search] { min-width: 0; flex: 1 1 100%; }
+  .g3, .g4, .g2 { grid-template-columns: 1fr; } .brand-sub { display: none; } input[type=search] { min-width: 0; flex: 1 1 100%; }
 }
 /* ---- attention: who needs the human, and why ---------------------------------------------------
    One lamp language everywhere: warm = waiting for a reply, curtain red = waiting for approval,
@@ -281,8 +252,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .attn-banner { margin: 12px 0 4px; padding: 8px 12px; border: 1px solid var(--line2); border-left: 2px solid var(--faint); border-radius: var(--r-ctl); font-size: 12.5px; background: var(--well); color: var(--text); }
 .attn-banner.attn-input { border-left-color: var(--warn); } .attn-banner.attn-permission { border-left-color: var(--bad); } .attn-banner.attn-stalled { border-left-color: var(--dim); }
 .tooltip .tip-attn { margin-top: 4px; font-weight: 600; font-size: 12px; }
-.hud-need { color: var(--warn); }
-.hud-tl .hud-need i { background: var(--warn); border-radius: 50%; box-shadow: 0 0 8px 1px #ffd166aa; }
 
 /* ---- limits ------------------------------------------------------------------------------------- */
 .lim-card .lim-title { color: var(--text); font-size: 14px; justify-content: flex-start; }
@@ -365,7 +334,7 @@ td.lv-hot { color: var(--bad); } td.lv-warn { color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #ffffff1c; border-radius: 2px; }
 
-/* ---- top-bar limit gauge, session search, insight badges, planning, projects, replay ---------------------------------
+/* ---- top-bar limit gauge, session search, insight badges, planning, projects, ---------------------------------
    Square-ish controls only (--r-ctl), existing colour tokens, no remote origins. */
 .top-limit { display: inline-flex; align-items: baseline; gap: 7px; padding: 4px 9px; border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--well); font-size: 12px; color: var(--dim); white-space: nowrap; }
 .top-limit i { width: 6px; height: 6px; border-radius: 1px; background: var(--ok); align-self: center; }
@@ -416,15 +385,6 @@ td.lv-hot { color: var(--bad); } td.lv-warn { color: var(--warn); }
 .proj-tbl tr.proj-branch td { font-weight: 400; color: var(--dim); background: #ffffff04; }
 .proj-tbl td.proj-unpriced { color: var(--faint); font-style: italic; }
 
-.replay { flex: 1 0 100%; order: -1; display: flex; align-items: center; gap: 12px; padding: 6px 14px; border-bottom: 1px solid var(--line); pointer-events: auto; }
-.replay-title { font: 700 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); white-space: nowrap; }
-.replay-range { flex: 1 1 auto; min-width: 80px; accent-color: var(--curtain); cursor: pointer; }
-.replay-label { font: 12px var(--mono); color: var(--dim); min-width: 18ch; text-align: right; white-space: nowrap; }
-.replay-live { padding: 3px 10px; }
-.replay-live.on { color: var(--ok); border-color: #4fe3b0aa; }
-.stage-wrap.replaying { box-shadow: inset 0 0 0 2px #ffd16666, 0 30px 80px #000a; }
-.stage-wrap.replaying .replay-label { color: var(--warn); }
-.hud-strip { flex-wrap: wrap; }
 
 /* ---- nav: four top-level views plus one "Insights" menu --------------------------------------------------
    The earlier narrow-width rules above wrapped the tabs onto their own scrolling row; with five items the bar

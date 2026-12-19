@@ -79,7 +79,7 @@ test('statusChip / incidentList: level colours, clipping, null when nothing know
 
 test('new UI assets: no remote origins, no pill radii, wiring present in index.html', () => {
   const read = (f) => readFileSync(join(WEB, f), 'utf8');
-  for (const f of ['views/projects.js', 'lib/search.js', 'lib/limits.js', 'lib/attention.js', 'stage.js', 'app.js', 'views/limits.js', 'views/health.js', 'views/models.js', 'index.html']) {
+  for (const f of ['views/projects.js', 'lib/search.js', 'lib/limits.js', 'lib/attention.js', 'app.js', 'views/limits.js', 'views/health.js', 'views/models.js', 'index.html']) {
     assert.doesNotMatch(read(f).replace(/http:\/\/www\.w3\.org\/2000\/svg/g, ''), /https?:\/\//, f);
   }
   const css = read('styles.css');
@@ -87,6 +87,6 @@ test('new UI assets: no remote origins, no pill radii, wiring present in index.h
   assert.ok(block.length > 500);
   assert.doesNotMatch(block, /border-radius:\s*(9|[1-9]\d)+px|border-radius:\s*50%/);
   const html = read('index.html');
-  for (const id of ['data-view="projects"', 'id="view-projects"', 'id="top-limit"', 'id="search"', 'id="search-results"', 'id="stage-replay"']) assert.ok(html.includes(id), id);
+  for (const id of ['data-view="projects"', 'id="view-projects"', 'id="top-limit"', 'id="search"', 'id="search-results"', 'id="view-live"']) assert.ok(html.includes(id), id);
   assert.match(read('app.js'), /'projects'/);
 });

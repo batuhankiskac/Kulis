@@ -31,7 +31,7 @@ test('liveDecodeTps: max measured speed over running sessions only', () => {
   const m = new Map([
     ['a', { status: 'running', speed: { tps: 40, basis: 'measured' } }],
     ['b', { status: 'running', speed: { tps: 90, basis: 'measured' } }],
-    ['c', { status: 'running', speed: { tps: 500, basis: 'estimated' } }], // estimates never drive the stage
+    ['c', { status: 'running', speed: { tps: 500, basis: 'estimated' } }], // estimates never drive the KPI
     ['d', { status: 'finished', speed: { tps: 900, basis: 'measured' } }],
     ['e', { status: 'running' }],
   ]);

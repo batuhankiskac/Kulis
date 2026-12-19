@@ -1,6 +1,6 @@
 /**
  * adapters/vibe.js - Mistral Vibe adapter (pure parser).
- * Confidence: FROM DOCS. ~/.vibe/logs/session held only an empty `active/` directory on the development
+ * Confidence: VERIFIED for the unified layout below; the older per-session layout is FROM DOCS: ~/.vibe/logs/session held only an empty `active/` directory on the development
  * machine, so no real session was available; the layout below is taken from mistralai/mistral-vibe source
  * (vibe/core/session/session_loader.py, session_index.py, core/types.py SessionMetadata/LLMMessage).
  *
@@ -11,6 +11,18 @@
  *    environment.working_directory, title, config{active_model, model_name}, stats{session_prompt_tokens,
  *    session_completion_tokens, session_cached_tokens}?}. `stats` is read when present (older builds); newer
  *    builds may omit it, in which case Vibe shows no tokens.
+ * Unified layout (Vibe 3.x desktop/session_api, verified on real files 2026-12-19): ~/.vibe/logs/session/unified/<session id>/
+ *  - listing-summary.json {entry.session{id, parentSessionId, title, preview, status{type}, createdAt, updatedAt,
+ *    tokenUsage{inputTokens, outputTokens, cachedInputTokens}}, entry.metadata{cwd, active_model}}. tokenUsage is
+ *    CUMULATIVE for the session and inputTokens INCLUDES cachedInputTokens.
+ *  - meta.json (root sessions only; child-* subagent dirs have none): session_id is the full id = directory name.
+ *  - journal/<seq>.jsonl: a rotating recovery journal. Only `projection_delta` records are read: set_envelope
+ *    carries the same session object as the summary (live token totals), append_entry/replace_entry carry
+ *    entries {type:'effect' (tool call, title 'file_system.bash'), 'message' (role, content[{text}]), ...}
+ *    with createdAt. Everything else in the directory (chunks/, generations/, history-index/, tool-results/,
+ *    scratchpad/, ...) is internal state and is never read: it used to turn into hundreds of empty sessions.
+ *  - The cumulative total uses ONE key per session (vibe:<id>:usage) from both the summary and the journal; the
+ *    store keeps the newest by ts, so the older of the two never wins. Its tokens are dated at the last update.
  * Never touched: ~/.vibe/*cache.json (whoami, managed config), logs/session/active/** (lock files), vibe.log, vibehistory.
  *
  * Invariants:
@@ -46,11 +58,108 @@ function usageOf(o) {
   return { in: inp, out, cacheRead: cr, cacheWrite: cw };
 }
 
+const UNIFIED = 'unified';
+const NOT_SESSIONS = new Set(['plugins', 'continue-pointers']);
+const UNIFIED_JSON = new Set(['listing-summary.json', 'meta.json']);
+/** unified/<id>/{listing-summary.json, meta.json} and unified/<id>/journal/<seq>.jsonl only. */
+function isUnifiedFile(rel) {
+  if (rel.length === 3) return UNIFIED_JSON.has(rel[2]);
+  return rel.length === 4 && rel[2] === 'journal' && rel[3].endsWith('.jsonl');
+}
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+/** Vibe tool ids are namespaced ('file_system.bash', 'self.wait'): the last part is the tool. */
+const toolName = (t) => String(t).split('.').pop() || String(t);
+const textOf = (content) => {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  for (const c of content) if (c && typeof c.text === 'string' && c.text) return c.text;
+  return '';
+};
+
+/** Events of one unified-layout record (summary, meta or journal line). Pure; [] when unrecognised. */
+function unifiedEvents(hint, ref, o, st, stamp) {
+  const out = [];
+  const name = path.basename(ref.path || '');
+  const base = (ts) => ({ harness: ID, sessionId: hint, ts });
+  const sessionEvents = (s, md) => {
+    const created = toMs(s.createdAt);
+    const updated = toMs(s.updatedAt) ?? stamp;
+    const par = str(s.parentSessionId);
+    const cwd = str(md && md.cwd) || str(md && md.origin_cwd);
+    const title = str(s.title) || str(s.preview);
+    out.push({ ...base(created ?? updated), key: `${ID}:${hint}:session`, type: 'session', ...(par && par !== hint ? { parentSessionId: par } : {}), ...(cwd ? { cwd } : {}), ...(title ? { title: clip(title, 120) } : {}) });
+    const model = str(md && md.active_model) || st.model;
+    if (model && model !== st.model) {
+      st.model = model;
+      out.push({ ...base(updated), key: `${ID}:${hint}:model`, type: 'model', model, provider: 'mistral' });
+    }
+    const u = obj(s.tokenUsage);
+    if (u) {
+      const input = safeCount(u.inputTokens);
+      const cached = Math.min(input, safeCount(u.cachedInputTokens));
+      const outTok = safeCount(u.outputTokens);
+      // An idle session finished its turn: it is waiting for the human (same signal as Claude's end_turn).
+      const idle = obj(s.status) && s.status.type === 'idle';
+      if (input || outTok) out.push({ ...base(updated), key: `${ID}:${hint}:usage`, type: 'usage', ...(st.model ? { model: st.model } : {}), provider: 'mistral', tokens: { in: input - cached, out: outTok, cacheRead: cached, cacheWrite: 0 }, ...(idle ? { stopReason: 'end_turn' } : {}) });
+    }
+  };
+  if (name === 'listing-summary.json') {
+    const e = obj(o.entry);
+    const s = e && obj(e.session);
+    if (!s) return out;
+    sessionEvents(s, obj(e.metadata));
+    return out;
+  }
+  if (name === 'meta.json') {
+    if (!str(o.session_id)) return out;
+    const cfg = obj(o.config) || {};
+    const env_ = obj(o.environment) || {};
+    const model = str(cfg.model_name) || str(cfg.active_model);
+    const t0 = toMs(o.start_time) ?? stamp;
+    const par = str(o.parent_session_id);
+    out.push({ ...base(t0), key: `${ID}:${hint}:meta`, type: 'session', ...(par && par !== hint ? { parentSessionId: par } : {}), ...(str(env_.working_directory) ? { cwd: env_.working_directory } : {}), ...(str(o.title) ? { title: clip(o.title, 120) } : {}) });
+    if (model) {
+      st.model = model;
+      out.push({ ...base(toMs(o.end_time) ?? t0), key: `${ID}:${hint}:model`, type: 'model', model, provider: 'mistral' });
+    }
+    return out;
+  }
+  // journal line
+  if (o.type !== 'projection_delta') return out;
+  const p = obj(o.payload);
+  const deltas = p && Array.isArray(p.delta) ? p.delta : [];
+  for (const d of deltas) {
+    if (!obj(d)) continue;
+    const env = obj(d.state);
+    if (d.op === 'set_envelope' && env && obj(env.session)) {
+      sessionEvents(env.session, null);
+      continue;
+    }
+    const e = obj(d.entry);
+    if (!e || !str(e.id)) continue;
+    const ts = toMs(e.createdAt) ?? stamp;
+    if (e.type === 'effect' && str(e.title)) {
+      const det = obj(e.detail);
+      const inp = (det && obj(det.input)) || {};
+      const summary = clip(inp.command || inp.path || inp.file_path || inp.pattern || inp.query || inp.url || '', 100);
+      const done = e.generationStatus === 'completed' || e.generationStatus === 'failed';
+      const callId = str(e.toolCallId) || e.id;
+      // The call (same key for its in_progress and completed copies), then its result as a progress event.
+      out.push({ ...base(ts), key: `${ID}:${hint}:fx:${e.id}`, type: 'tool', tool: { name: toolName(e.title), summary }, callId });
+      if (done) out.push({ ...base(Math.max(ts, toMs(e.updatedAt) ?? ts)), key: `${ID}:${hint}:fx:${e.id}:done`, type: 'progress', callId });
+    } else if (e.type === 'message' && (e.role === 'assistant' || e.role === 'user')) {
+      const text = textOf(e.content);
+      if (text) out.push({ ...base(ts), key: `${ID}:${hint}:${e.role}:${e.id}`, type: 'message', role: e.role, text: clip(text, 160) });
+    }
+  }
+  return out;
+}
+
 const adapter = {
   id: ID,
   label: 'Mistral Vibe',
   color: '#fa520f',
-  confidence: 'from docs',
+  confidence: 'verified', // the unified layout was checked against real sessions; the old layout is still from docs
   apiVersion: 1,
 
   roots(env) {
@@ -62,7 +171,7 @@ const adapter = {
     try {
       const p = sessionDir(env);
       if (!p || !dirExists(p)) return { state: 'absent', reason: 'no ~/.vibe/logs/session directory' };
-      return { state: 'ok', reason: 'session log directory present (layout from source, no real session available to verify) [from docs]' };
+      return { state: 'ok', reason: dirExists(path.join(p, UNIFIED)) ? 'unified session store present (verified against real sessions)' : 'session log directory present (older per-session layout, from source) [from docs]' };
     } catch (e) {
       return { state: 'absent', reason: String(e && e.message) };
     }
@@ -80,10 +189,17 @@ const adapter = {
         accept: (rel, name) => {
           if (rel.includes('active') || name.startsWith('.')) return false;
           if (name.endsWith('.lock.json') || name.endsWith('.lock')) return false;
+          if (rel[0] === UNIFIED) return isUnifiedFile(rel);
+          if (NOT_SESSIONS.has(rel[0])) return false; // Vibe's own plugin store / resume pointers, not sessions
           return name.endsWith('.json') || name.endsWith('.jsonl');
         },
       });
       return files.map((f) => {
+        if (f.rel[0] === UNIFIED) {
+          const name = f.rel[f.rel.length - 1];
+          const kind = name.endsWith('.jsonl') ? 'jsonl' : 'json';
+          return { adapterId: ID, path: f.path, kind, sessionHint: f.rel[1], layout: UNIFIED };
+        }
         const b = path.basename(f.path).replace(/\.jsonl?$/, '');
         const dir = f.rel.length >= 2 ? f.rel[f.rel.length - 2] : b;
         const short = /_([0-9a-f]{8})$/i.exec(dir);
@@ -110,6 +226,13 @@ const adapter = {
         const o = rec && rec.obj;
         if (!o || typeof o !== 'object' || Array.isArray(o)) {
           st.unknown++;
+          continue;
+        }
+        if (ref.layout === UNIFIED || (ref.path && ref.path.split(/[\\/]/).includes(UNIFIED))) {
+          const evs = unifiedEvents(hint, ref, o, st, stamp);
+          if (evs.length) st.recognized++;
+          else if (ref.kind === 'json') st.unknown++;
+          events.push(...evs);
           continue;
         }
         if (ref.kind === 'json') {

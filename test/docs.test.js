@@ -31,6 +31,8 @@ test('AC18 README has the required sections', async () => {
   for (const sw of ['live', 'network', 'KULIS_LIVE_LIMITS=0', 'KULIS_NET=0', '--demo', 'claudeTokenRefresh', 'KULIS_CLAUDE_TOKEN_REFRESH=0']) assert.ok(priv.includes(sw), `privacy lists switch ${sw}`);
   assert.match(priv, /\.claude\/\.credentials\.json|Claude Code-credentials/, 'names the Claude credential source');
   assert.match(priv, /\.codex\/auth\.json/, 'names the Codex credential source');
+  assert.match(priv, /\.omp\/agent\/agent\.db/, 'names the OpenCode Go key source (omp agent.db)');
+  assert.match(priv, /sent only to `opencode\.ai`/, 'says where the OpenCode Go key goes');
   // A28: the Claude login renewal is described truthfully (what is written where, how, and that Codex is never refreshed).
   assert.doesNotMatch(priv, /never refreshed or rotated/i, 'the old "never refreshed" claim is gone');
   assert.match(priv, /security -i/, 'names the Keychain write-back');

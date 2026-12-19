@@ -99,7 +99,7 @@ test('AC17 progress.js and its consumers use DOM nodes, not HTML strings', () =>
   const src = fs.readFileSync(path.join(ROOT, 'web/lib/progress.js'), 'utf8');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(src));
   assert.match(src, /renderProgress/);
-  for (const f of ['web/views/sessions.js', 'web/stage.js']) {
+  for (const f of ['web/views/sessions.js']) {
     const t = fs.readFileSync(path.join(ROOT, f), 'utf8');
     assert.match(t, /renderProgress/, `${f} uses the progress renderer`);
     assert.match(t, /progress/, `${f} reads session.progress`);
