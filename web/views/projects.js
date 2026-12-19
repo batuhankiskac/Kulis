@@ -8,6 +8,8 @@
 //    (some calls unpriced) carries a trailing '+' and an explanatory tooltip: the figure is a lower bound.
 //  - Costs are API-equivalent (list price of the same tokens), not money billed; the note says so.
 //  - Fetches on show() and on range change only (no polling), like the Models view; stale responses are dropped.
+//  - Hot files are fetched on demand per project (GET /api/hotspots?key=...), cached per project for the current range,
+//    and the cache is cleared on range change. Responses from a previous selection/range are dropped.
 import { el } from '../lib/charts.js';
 import { fmtTokens, fmtUsd, fmtAgo } from '../lib/format.js';
 
@@ -47,6 +49,27 @@ function rowOf(x, label) {
   };
 }
 
+const hotspotCount = (v) => {
+  const n = num(v);
+  return n === null || n < 0 ? DASH : String(Math.trunc(n));
+};
+const hotspotText = (v) => (typeof v === 'string' && v.length ? v : DASH);
+
+/** Display model for the hot-files drilldown; tolerates missing or malformed input. Server order is preserved. */
+export function hotspotRows(payload, cap = 50) {
+  const list = (Array.isArray(payload?.files) ? payload.files : []).filter((f) => f && typeof f === 'object');
+  return list.slice(0, Math.max(0, cap)).map((f) => {
+    const ts = num(f.lastTs);
+    return {
+      path: hotspotText(f.path),
+      edits: hotspotCount(f.edits),
+      sessions: hotspotCount(f.sessions),
+      conflicts: hotspotCount(f.conflicts),
+      last: ts ? fmtAgo(ts) : DASH,
+    };
+  });
+}
+
 /** Display model: one row per repo, each with `branches` rows of the same shape. Tolerates missing or malformed input. */
 export function projectRows(payload) {
   const list = (Array.isArray(payload?.projects) ? payload.projects : []).filter((p) => p && typeof p === 'object');
@@ -68,13 +91,48 @@ export function projectRows(payload) {
 export function createProjectsView(root, { fetchJson }) {
   let range = '7d', data = null, failed = false, lastFetch = 0, inflight = false, visible = false, gen = 0;
   const collapsed = new Set();
+  let hotKey = null, hotLabel = '', hotState = 'idle', hotPayload = null, hotGen = 0;
+  const hotCache = new Map();
+
+  function clearHot() {
+    hotGen++;
+    hotKey = null; hotLabel = ''; hotState = 'idle'; hotPayload = null;
+  }
+
+  function closeHot() {
+    clearHot();
+    draw();
+  }
+
+  async function openHot(key, label) {
+    if (hotKey === key) { closeHot(); return; }
+    hotKey = key; hotLabel = label;
+    const my = ++hotGen;
+    if (hotCache.has(key)) {
+      hotState = 'ok'; hotPayload = hotCache.get(key);
+      draw();
+      return;
+    }
+    hotState = 'loading'; hotPayload = null;
+    draw();
+    let d = null;
+    try { d = await fetchJson(`/api/hotspots?key=${encodeURIComponent(key)}`); } catch { /* fall through to error state */ }
+    if (my !== hotGen || hotKey !== key) return; // stale: another project/range/hide won
+    if (d && typeof d === 'object') {
+      hotCache.set(key, d);
+      hotPayload = d; hotState = 'ok';
+    } else {
+      hotPayload = null; hotState = 'error';
+    }
+    draw();
+  }
 
   const head = el('div', 'toolbar');
   head.append(el('h2', 'view-title', 'Projects'));
   const seg = el('div', 'seg');
   for (const [k, l] of RANGES) {
     const b = el('button', k === range ? 'on' : '', l); b.type = 'button';
-    b.addEventListener('click', () => { range = k; for (const x of seg.children) x.classList.toggle('on', x === b); data = null; failed = false; draw(); refetch(true); });
+    b.addEventListener('click', () => { range = k; for (const x of seg.children) x.classList.toggle('on', x === b); data = null; failed = false; hotCache.clear(); clearHot(); draw(); refetch(true); });
     seg.append(b);
   }
   head.append(seg, el('span', 'sub', 'Cost is API-equiv. (what the same tokens would cost at list prices), not money billed. Repo = git top-level of the session directory.'));
@@ -101,6 +159,13 @@ export function createProjectsView(root, { fetchJson }) {
     if (branch) w.style.paddingLeft = '26px';
     else { const c = el('span', `caret${hasKids ? ' has' : ''}`, hasKids ? (open ? '▾' : '▸') : ''); w.append(c); }
     const t = el('span', branch ? 't mono' : 't', r.name); t.title = r.name; w.append(t);
+    if (!branch) {
+      const hb = el('button', `proj-hot${hotKey === r.key ? ' on' : ''}`, 'Hot files');
+      hb.type = 'button';
+      hb.setAttribute('aria-label', `Hot files for ${r.name}`);
+      hb.addEventListener('click', (ev) => { ev?.stopPropagation?.(); openHot(r.key, r.name); });
+      w.append(hb);
+    }
     name.append(w);
     const cost = el('td', `num${r.unpriced ? ' proj-unpriced' : ''}`, r.usd);
     if (r.unpriced) cost.title = 'No call here could be priced: the model is missing from the price tables, so the cost is unknown (not $0).';
@@ -134,11 +199,55 @@ export function createProjectsView(root, { fetchJson }) {
       t.append(tb); card.append(t);
     }
     body.append(card);
+    if (hotKey) body.append(hotspotPanel());
+  }
+
+  function hotspotPanel() {
+    const card = el('div', 'card hotspots');
+    const hd = el('div', 'hot-head');
+    hd.append(el('h3', '', `Hot files — ${hotLabel}`));
+    const close = el('button', 'hot-close', 'Close');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close hot files');
+    close.addEventListener('click', closeHot);
+    hd.append(close);
+    card.append(hd);
+    if (hotState === 'loading') {
+      card.append(el('div', 'empty', 'Loading…'));
+      return card;
+    }
+    if (hotState === 'error') {
+      card.append(el('div', 'empty', 'Could not load hot files. Close and choose the project to retry.'));
+      return card;
+    }
+    const rows = hotspotRows(hotPayload, 50);
+    if (!rows.length) {
+      card.append(el('div', 'empty', 'No file edits found in this range yet.'));
+    } else {
+      const t = el('table', 'tbl hot-tbl');
+      const hr = el('tr');
+      for (const h of ['File', 'Edits', 'Sessions', 'Conflicts', 'Last edited']) hr.append(el('th', '', h));
+      const th = el('thead'); th.append(hr); t.append(th);
+      const tb = el('tbody');
+      for (const f of rows) {
+        const tr = el('tr');
+        const file = el('td'); const path = el('span', 'mono', f.path); path.title = f.path; file.append(path);
+        tr.append(file, el('td', 'num', f.edits), el('td', 'num', f.sessions), el('td', 'num', f.conflicts), el('td', '', f.last));
+        tb.append(tr);
+      }
+      t.append(tb); card.append(t);
+    }
+    if (hotPayload?.truncated) {
+      const total = num(hotPayload.totalFiles);
+      card.append(el('div', 'note warn', `Truncated: showing ${rows.length}${total !== null ? ` of ${total}` : ''} files (more exist in scanned sessions).`));
+    }
+    card.append(el('div', 'note', 'Based on scanned sessions; edits come from file-edit tools.'));
+    return card;
   }
 
   return {
     show() { visible = true; draw(); refetch(true); },
-    hide() { visible = false; },
+    hide() { visible = false; clearHot(); },
     update() { /* no timer-driven refetch: data loads on show() and on range change only */ },
   };
 }

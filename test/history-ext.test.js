@@ -14,7 +14,7 @@ const withHome = (fn) => {
 };
 
 test('A11 load on a fresh home returns all four keys as null plus savedAt', () => withHome((home) => {
-  assert.deepEqual(createHistory({ home, now: () => NOW }).load(), { stats: null, limits: null, net: null, alerts: null, savedAt: null });
+  assert.deepEqual(createHistory({ home, now: () => NOW }).load(), { stats: null, limits: null, net: null, alerts: null, budget: null, prices: null, limitSamples: null, sessions: null, savedAt: null });
 }));
 
 test('A11 save writes v:1 with net and alerts; load returns them', { skip: process.platform === 'win32' && 'POSIX modes' }, () => withHome((home) => {
@@ -28,7 +28,7 @@ test('A11 save writes v:1 with net and alerts; load returns them', { skip: proce
   assert.deepEqual(raw.alerts, alerts);
   assert.equal(fs.statSync(h.path).mode & 0o777, 0o600);
   assert.deepEqual(fs.readdirSync(kulisStateDir(home)), ['history.json'], 'atomic: no temp file left');
-  assert.deepEqual(createHistory({ home }).load(), { stats: { days: {} }, limits: { claude: {} }, net, alerts, savedAt: NOW });
+  assert.deepEqual(createHistory({ home }).load(), { stats: { days: {} }, limits: { claude: {} }, net, alerts, budget: null, prices: null, limitSamples: null, sessions: null, savedAt: NOW });
   // unchanged content is skipped; a change to only net or only alerts is written
   assert.equal(h.save({ stats: { days: {} }, limits: { claude: {} }, net, alerts }), false);
   assert.equal(h.save({ stats: { days: {} }, limits: { claude: {} }, net: { x: 1 }, alerts }), true);

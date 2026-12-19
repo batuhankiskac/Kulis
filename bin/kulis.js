@@ -2,13 +2,16 @@
 /**
  * bin/kulis.js - CLI entry. Parses the command and flags, then opens the window or runs the server.
  *
- * Commands: (none)/app = open the Kulis window; serve = run only the local server; install-app /
- * uninstall-app = manage ~/Applications/Kulis.app (macOS).
+ * Commands: (none)/app = open the Kulis window; serve = run only the local server; status = ask a running
+ * server what it reports; install-app / uninstall-app = manage ~/Applications/Kulis.app (macOS).
  *
  * Invariants: read-only dashboard; binds 127.0.0.1 only; no network. Exits non-zero on bad flags.
- * Flags: --port N, --idle-ms N, --finish-ms N, --no-notify, --demo, --show-paths, --vault <path>, --help.
+ * Flags: --port N, --idle-ms N, --finish-ms N, --no-notify, --demo, --show-paths, --vault <path>, --json, --help.
  */
-import { startApp } from '../src/app.js';
+import http from 'node:http';
+import os from 'node:os';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const HELP = `Kulis - read-only backstage dashboard for AI coding agents
 
@@ -17,6 +20,7 @@ Usage: kulis [command] [options]
 Commands:
   (none), app       open Kulis in its own window (macOS app; a chromeless browser window elsewhere)
   serve             run only the local server and print its address
+  status            ask the running Kulis server what it reports (never starts one)
   install-app       build or refresh ~/Applications/Kulis.app (macOS)
   uninstall-app     remove ~/Applications/Kulis.app
 
@@ -28,10 +32,11 @@ Options:
   --demo            serve synthetic data, touch no agent directories
   --show-paths      show full project paths instead of folder names
   --vault <path>    show this notes folder (Markdown, read-only) in the Brain view
+  --json            with status: print one JSON object
   -h, --help        show this help
 `;
 
-const COMMANDS = ['app', 'serve', 'install-app', 'uninstall-app'];
+const COMMANDS = ['app', 'serve', 'status', 'install-app', 'uninstall-app'];
 
 function parse(argv) {
   const o = {};
@@ -47,7 +52,7 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const [flag, inline] = argv[i].split(/=(.*)/s);
     const val = () => (inline !== undefined ? inline : argv[++i]);
-    if (inline !== undefined && ['--no-notify', '--demo', '--show-paths', '-h', '--help'].includes(flag)) {
+    if (inline !== undefined && ['--no-notify', '--demo', '--show-paths', '--json', '-h', '--help'].includes(flag)) {
       console.error(`kulis: ${flag} takes no value`); process.exit(2);
     }
     switch (flag) {
@@ -61,6 +66,7 @@ function parse(argv) {
       case '--no-notify': o.notify = false; break;
       case '--demo': o.demo = true; break;
       case '--show-paths': o.showPaths = true; break;
+      case '--json': o.json = true; break;
       case '--vault': {
         const v = argv[i].startsWith('--vault=') ? argv[i].slice('--vault='.length) : val();
         if (!v || v.startsWith('--')) { console.error('kulis: --vault needs a folder path'); process.exit(2); }
@@ -76,7 +82,107 @@ function parse(argv) {
 
 const { command, flags, ...opts } = parse(process.argv.slice(2));
 
+const KIND_TEXT = { input: 'waiting for input', permission: 'waiting for permission', stalled: 'stalled' };
+
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Port for `status`: explicit --port, else the installed app's launch.json, else the default. */
+function resolveStatusPort(port) {
+  if (port !== undefined) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      console.error('kulis: --port needs a whole number from 1 to 65535 for status');
+      process.exit(2);
+    }
+    return port;
+  }
+  try {
+    const cfg = JSON.parse(readFileSync(join(os.homedir(), 'Applications', 'Kulis.app', 'Contents', 'Resources', 'launch.json'), 'utf8'));
+    if (isObject(cfg) && Number.isInteger(cfg.port) && cfg.port > 0 && cfg.port <= 65535) return cfg.port;
+  } catch {}
+  return 4317;
+}
+
+/** One bounded loopback GET. Resolves to { status, body }; never rejects. */
+function getJson(port, path, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (v) => { if (!settled) { settled = true; resolve(v); } };
+    let req;
+    try {
+      req = http.get({ host: '127.0.0.1', port, path, headers: { Host: `127.0.0.1:${port}` }, agent: false, timeout: timeoutMs }, (res) => {
+        const chunks = [];
+        let size = 0;
+        res.on('data', (c) => {
+          size += c.length;
+          if (size > 8 * 1024 * 1024) { res.destroy(); finish({ status: null, body: null }); return; }
+          chunks.push(c);
+        });
+        res.on('end', () => {
+          let body = null;
+          try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+          finish({ status: res.statusCode, body });
+        });
+        res.on('error', () => finish({ status: null, body: null }));
+      });
+    } catch {
+      finish({ status: null, body: null });
+      return;
+    }
+    req.on('timeout', () => { req.destroy(); finish({ status: null, body: null }); });
+    req.on('error', () => finish({ status: null, body: null }));
+  });
+}
+
+async function probeStatus(port) {
+  const summary = await getJson(port, '/api/summary');
+  if (summary.status === 200 && isObject(summary.body)) return summary.body;
+  if (summary.status === 404) {
+    const snap = await getJson(port, '/api/snapshot');
+    if (snap.status === 200 && isObject(snap.body)) {
+      const t = isObject(snap.body.totals) ? snap.body.totals : {};
+      return {
+        running: typeof t.running === 'number' ? t.running : 0,
+        waiting: typeof t.waiting === 'number' ? t.waiting : 0,
+        attention: [],
+        today: null,
+        limits: [],
+      };
+    }
+  }
+  return null;
+}
+
+function fmtToday(today) {
+  if (today === null || today === undefined) return '—';
+  if (typeof today === 'number' && Number.isFinite(today)) return `$${today.toFixed(2)}`;
+  if (isObject(today)) {
+    const usd = today.apiEquivalentUsd;
+    return typeof usd === 'number' && Number.isFinite(usd) ? `$${usd.toFixed(2)}` : 'unpriced';
+  }
+  return '—';
+}
+
+function printStatus(port, summary) {
+  console.log(`Kulis is running at http://127.0.0.1:${port}`);
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  console.log(`Running: ${n(summary.running)} · Waiting on you: ${n(summary.waiting)} · Today: ${fmtToday(summary.today)}`);
+  const attention = Array.isArray(summary.attention) ? summary.attention : [];
+  for (const a of attention.slice(0, 12)) {
+    if (!isObject(a)) continue;
+    const text = KIND_TEXT[a.kind] ?? String(a.kind ?? '');
+    console.log(`  - ${a.label ?? a.id ?? 'session'} — ${text}`);
+  }
+  const limits = Array.isArray(summary.limits) ? summary.limits : [];
+  for (const l of limits) {
+    if (!isObject(l)) continue;
+    const pct = typeof l.usedPct === 'number' && Number.isFinite(l.usedPct) ? l.usedPct : 0;
+    console.log(`  - ${l.label ?? l.id ?? 'limit'}: ${pct}%${l.estimated ? ' (est.)' : ''}`);
+  }
+}
+
 async function serve({ announce = true } = {}) {
+  // Loaded lazily so read-only commands (status, --help) never pull in the server modules.
+  const { startApp } = await import('../src/app.js');
   // Signals are handled from the start: startApp resolves only after the initial scan, and a quit during indexing
   // must still close the app (watchers, history save) instead of hitting Node's default handler. A second signal
   // while waiting quits at once.
@@ -106,7 +212,20 @@ async function serve({ announce = true } = {}) {
   return app;
 }
 
-if (command === 'serve') {
+if (command === 'status') {
+  const port = resolveStatusPort(opts.port);
+  const url = `http://127.0.0.1:${port}`;
+  const summary = await probeStatus(port);
+  if (summary) {
+    if (opts.json) console.log(JSON.stringify({ running: true, port, url, summary }));
+    else printStatus(port, summary);
+    process.exitCode = 0;
+  } else {
+    if (opts.json) console.log(JSON.stringify({ running: false, port, url, error: 'not_answering' }));
+    else console.error(`Kulis is not answering at ${url}`);
+    process.exitCode = 1;
+  }
+} else if (command === 'serve') {
   await serve();
 } else if (command === 'install-app') {
   const { installApp } = await import('../src/desktop.js');

@@ -9,24 +9,33 @@
 //   3. Menu bar item (NSStatusItem) that lives as long as the app: running agents, whether something needs
 //      the user, today's API-equivalent cost and the most used limit. Polls GET /api/summary every few seconds
 //      (falls back to /api/snapshot totals while an older server answers 404). Its menu lists the sessions that
-//      need attention and the limit windows, plus "Open Kulis" and "Quit Kulis".
-//   4. Closing the window only hides it: the server and the menu bar item keep running. While the window is
+//      need attention (clicking one opens that session) and the limit windows, plus "Open first waiting",
+//      "Mini HUD", "Start at Login", "Open Kulis" and "Quit Kulis".
+//   4. Optional Mini HUD: a floating non-activating NSPanel loading the loopback page hud.html. It shows and
+//      hides from the menu (or the app stays untouched while hidden) and can be dragged anywhere.
+//   5. Closing the main window only hides it: the server and the menu bar item keep running. While the window is
 //      hidden the app is an accessory (no Dock icon, no app menu); "Open Kulis", the menu bar item, a click on
-//      the Dock icon or launching the app again brings the window back and restores the Dock icon.
-//   5. Quit (menu bar, app menu, Cmd-Q) stops the child it started. A server it did not start is left alone.
-//   6. Downloads: `<a download>` links (including blob: URLs) are saved by WKDownload into ~/Downloads under a
+//      the Dock icon or launching the app again brings the window back and restores the Dock icon. The Dock
+//      badge shows how many sessions are waiting for the user.
+//   6. Quit (menu bar, app menu, Cmd-Q) stops the child it started. A server it did not start is left alone.
+//   7. Downloads: `<a download>` links (including blob: URLs) are saved by WKDownload into ~/Downloads under a
 //      non-clobbering name and revealed in Finder; a failure shows an alert.
+//   8. Global hotkey Option+Cmd+K opens the first waiting session.
 //
 // Invariants:
-//   - Loads only http://127.0.0.1:<port>. Any other navigation is handed to the default browser.
+//   - Loads only http://127.0.0.1:<port>: the main dashboard and the Mini HUD page (hud.html), both served by
+//     the same loopback server. Any other navigation is handed to the default browser.
 //     The only extra scheme allowed is blob:, which the page itself creates for downloads.
 //   - Read-only like the rest of Kulis: this file starts and stops the Kulis server and nothing else. The only
-//     network traffic is GET requests to the loopback server (/api/health, /api/summary, /api/snapshot).
-//   - The only file it writes is a download the user triggered, into ~/Downloads.
+//     network traffic this file makes is GET requests to the loopback server (/api/health, /api/summary,
+//     /api/snapshot); the HUD page itself polls /api/summary over the same loopback server.
+//   - No extra files are written: the only file it writes is a download the user triggered, into ~/Downloads.
 //   - `--make-icon <dir>` renders the icon PNGs for iconutil and exits without opening a window.
 
 import Cocoa
 import WebKit
+import Carbon
+import ServiceManagement
 
 let INK = NSColor(srgbRed: 0x0d / 255.0, green: 0x0b / 255.0, blue: 0x14 / 255.0, alpha: 1)
 
@@ -82,6 +91,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var deadPolls = 0              // consecutive unanswered polls of an adopted (external) server
     var pollTimer: Timer?
     var downloadTargets: [ObjectIdentifier: URL] = [:]
+    var hudPanel: NSPanel?        // optional floating Mini HUD
+    var hudWeb: WKWebView?        // the HUD's own page; never shares the main web view
+    var hudNeedsLoad = false      // HUD was opened before the server address was known
+    var pendingSessionId: String? // open requested before the main page finished loading
+    var lastWaiting = 0           // last waiting count shown, so attention is requested once per rise
+    var hotKeyRef: EventHotKeyRef?
+    var hotKeyHandlerRef: EventHandlerRef?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
@@ -113,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         note_("Raising the curtain…", detail: "")
+        registerHotKey()
         start()
         pollTimer = Timer(timeInterval: 4, repeats: true) { [weak self] _ in self?.poll() }
         RunLoop.main.add(pollTimer!, forMode: .common) // common mode: keep ticking while the menu is open
@@ -189,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard base == nil, let u = URL(string: "http://127.0.0.1:\(port)/") else { return }
         base = u
         web.load(URLRequest(url: u))
+        if hudPanel != nil { hudNeedsLoad = false; loadHud() } // reload the HUD whenever the server address changes
     }
 
     /// True when a Kulis server answers /api/health on the port.
@@ -226,17 +244,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let u = action.request.url else { decisionHandler(.cancel); return }
-        if action.shouldPerformDownload { decisionHandler(.download); return } // <a download>, blob: included
-        let local = u.scheme == "about" || u.scheme == "blob" || (u.host == "127.0.0.1" && u.port == base?.port)
+        let isMain = webView === web
+        if isMain && action.shouldPerformDownload { decisionHandler(.download); return } // <a download>, blob: included
+        let local = u.scheme == "about" || (isMain && u.scheme == "blob") || (u.host == "127.0.0.1" && u.port == base?.port)
         if local { decisionHandler(.allow) } else { NSWorkspace.shared.open(u); decisionHandler(.cancel) }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        decisionHandler(response.canShowMIMEType ? .allow : .download)
+        if webView === web { decisionHandler(response.canShowMIMEType ? .allow : .download); return }
+        decisionHandler(response.canShowMIMEType ? .allow : .cancel)
     }
 
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        guard webView === web else { return } // downloads exist only on the main page
+        download.delegate = self
+    }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        guard webView === web else { return }
+        download.delegate = self
+    }
 
     // MARK: downloads
 
@@ -266,8 +292,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === web else { return } // a HUD load failure never reloads the main page
         // The server printed its address a moment before it accepted connections: try once more.
         if let u = base { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.web.load(URLRequest(url: u)) } }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === web else { return }
+        if let id = pendingSessionId { pendingSessionId = nil; sendOpenSession(id) }
     }
 
     @objc func reload(_ sender: Any?) { if let u = base { web.load(URLRequest(url: u)) } }
@@ -279,6 +311,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func applicationWillTerminate(_ note: Notification) {
         quitting = true
         pollTimer?.invalidate()
+        if let ref = hotKeyRef { UnregisterEventHotKey(ref); hotKeyRef = nil }
+        if let handler = hotKeyHandlerRef { RemoveEventHandler(handler); hotKeyHandlerRef = nil }
         if let p = child, p.isRunning { p.terminate() } // SIGTERM: the server closes its watchers and exits
     }
 
@@ -298,6 +332,124 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     @objc func quit(_ sender: Any?) { NSApp.terminate(nil) }
+
+    // MARK: session bridge
+
+    /// Open the main window and ask the page to show one session. If the page is not ready yet, keep the id
+    /// until didFinish so the call is never lost.
+    func openSession(_ id: String) {
+        openWindow(nil)
+        if base != nil, let w = web, w.url != nil, !w.isLoading { sendOpenSession(id) }
+        else { pendingSessionId = id }
+    }
+
+    /// Evaluate `window.kulisOpenSession(id)` with the id safely encoded as a JSON string.
+    func sendOpenSession(_ id: String) {
+        guard let w = web,
+              let data = try? JSONSerialization.data(withJSONObject: [id]),
+              let arr = String(data: data, encoding: .utf8), arr.count >= 2 else { return }
+        let json = String(arr.dropFirst().dropLast()) // strip the array brackets: one valid JSON string literal
+        w.evaluateJavaScript("window.kulisOpenSession?.(\(json))", completionHandler: nil)
+    }
+
+    @objc func openAttention(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String, !id.isEmpty { openSession(id) }
+        else { openWindow(nil) }
+    }
+
+    @objc func openFirstWaiting(_ sender: Any?) {
+        if let first = attentionList().first, let id = first["id"] as? String, !id.isEmpty { openSession(id) }
+        else { openWindow(nil) }
+    }
+
+    // MARK: Mini HUD
+
+    /// Floating HUD panel, created on first use and hidden (not destroyed) when toggled off.
+    @objc func toggleHud(_ sender: Any?) {
+        if let p = hudPanel, p.isVisible { p.orderOut(nil); return }
+        let p = hudPanel ?? makeHud()
+        if base == nil { hudNeedsLoad = true }
+        else if hudWeb?.url == nil || hudNeedsLoad { hudNeedsLoad = false; loadHud() }
+        p.orderFrontRegardless()
+    }
+
+    func makeHud() -> NSPanel {
+        let w = CGFloat(330), h = CGFloat(250)
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+                        styleMask: [.titled, .closable, .nonactivatingPanel, .fullSizeContentView],
+                        backing: .buffered, defer: false)
+        p.title = "Kulis HUD"
+        p.titleVisibility = .hidden
+        p.titlebarAppearsTransparent = true
+        p.isMovableByWindowBackground = true
+        p.isFloatingPanel = true
+        p.level = .floating
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.hidesOnDeactivate = false
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.isReleasedWhenClosed = false
+        if !p.setFrameUsingName("KulisHUD"), let vf = NSScreen.main?.visibleFrame { // default: top-right corner
+            p.setFrameOrigin(NSPoint(x: vf.maxX - w - 16, y: vf.maxY - h - 16))
+        }
+        p.setFrameAutosaveName("KulisHUD")
+        let hud = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        hud.navigationDelegate = self
+        hud.setValue(false, forKey: "drawsBackground") // transparent panel, no white flash
+        hud.translatesAutoresizingMaskIntoConstraints = false
+        let holder = NSView()
+        holder.addSubview(hud)
+        NSLayoutConstraint.activate([
+            hud.topAnchor.constraint(equalTo: holder.topAnchor), hud.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+            hud.leadingAnchor.constraint(equalTo: holder.leadingAnchor), hud.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+        ])
+        p.contentView = holder
+        hudWeb = hud
+        hudPanel = p
+        return p
+    }
+
+    func loadHud() {
+        guard let b = base, let hud = hudWeb else { return }
+        hud.load(URLRequest(url: b.appendingPathComponent("hud.html")))
+    }
+
+    // MARK: login item and hotkey
+
+    @available(macOS 13.0, *)
+    func loginEnabled() -> Bool {
+        let st = SMAppService.mainApp.status
+        return st == .enabled || st == .requiresApproval
+    }
+
+    @objc func toggleLogin(_ sender: Any?) {
+        if #available(macOS 13.0, *) {
+            do {
+                if loginEnabled() { try SMAppService.mainApp.unregister() }
+                else { try SMAppService.mainApp.register() }
+            } catch { NSApp.presentError(error) }
+        }
+    }
+
+    /// Option+Cmd+K: open the first waiting session, even while the app is in the background.
+    func registerHotKey() {
+        let signature: OSType = 0x4B554C49 // 'KULI'
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, userData -> OSStatus in
+            guard let userData = userData else { return noErr }
+            let app = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
+            var hk = EventHotKeyID()
+            if GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hk) == noErr,
+               hk.signature == 0x4B554C49 {
+                DispatchQueue.main.async { app.openFirstWaiting(nil) }
+            }
+            return noErr
+        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandlerRef)
+        guard status == noErr else { return }
+        let id = EventHotKeyID(signature: signature, id: 1)
+        RegisterEventHotKey(UInt32(kVK_ANSI_K), UInt32(cmdKey | optionKey), id, GetApplicationEventTarget(), 0, &hotKeyRef)
+    }
 
     // MARK: menu bar item
 
@@ -382,6 +534,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard let s = summary else {
             btn.attributedTitle = NSAttributedString(string: base == nil ? " …" : " –", attributes: [.font: font])
             btn.toolTip = base == nil ? "Kulis: server not running" : "Kulis: server not answering"
+            NSApp.dockTile.badgeLabel = nil // unknown waiting count: clear the badge, keep lastWaiting so a flaky poll never re-alerts
             return
         }
         let running = Int(num(s["running"]) ?? 0), waiting = needsUser()
@@ -394,6 +547,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         out.append(NSAttributedString(string: text, attributes: [.font: font]))
         btn.attributedTitle = out
         btn.toolTip = "Kulis: \(running) running, \(waiting) need you, \(costText) today (API equivalent)"
+        updateBadge(waiting)
+    }
+
+    /// Dock badge shows how many sessions wait; a fresh rise from zero also bounces the Dock icon once.
+    func updateBadge(_ waiting: Int) {
+        NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
+        if waiting > 0 && lastWaiting == 0 { _ = NSApp.requestUserAttention(.informationalRequest) }
+        lastWaiting = waiting
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -413,7 +574,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 for a in att.prefix(12) {
                     let kind = (a["kind"] as? String) ?? ""
                     let what = ["input": "waiting for input", "permission": "waiting for permission", "stalled": "stalled"][kind] ?? kind
-                    let i = NSMenuItem(title: "\((a["label"] as? String) ?? "session") — \(what)", action: #selector(openWindow(_:)), keyEquivalent: ""); i.target = self
+                    let i = NSMenuItem(title: "\((a["label"] as? String) ?? "session") — \(what)", action: #selector(openAttention(_:)), keyEquivalent: ""); i.target = self
+                    i.representedObject = a["id"]
                     menu.addItem(i)
                 }
                 if att.count > 12 { label("+\(att.count - 12) more") }
@@ -434,6 +596,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         } else {
             label(base == nil ? "Server not running" : "Server not answering")
         }
+        menu.addItem(.separator())
+        let first = NSMenuItem(title: "Open first waiting", action: #selector(openFirstWaiting(_:)), keyEquivalent: ""); first.target = self
+        first.isEnabled = needsUser() > 0 || !attentionList().isEmpty
+        menu.addItem(first)
+        let hud = NSMenuItem(title: "Mini HUD", action: #selector(toggleHud(_:)), keyEquivalent: ""); hud.target = self
+        hud.state = (hudPanel?.isVisible == true) ? .on : .off
+        menu.addItem(hud)
+        let login = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin(_:)), keyEquivalent: ""); login.target = self
+        if #available(macOS 13.0, *) { login.state = loginEnabled() ? .on : .off } else { login.isEnabled = false }
+        menu.addItem(login)
         menu.addItem(.separator())
         let open = NSMenuItem(title: "Open Kulis", action: #selector(openWindow(_:)), keyEquivalent: ""); open.target = self; menu.addItem(open)
         let q = NSMenuItem(title: "Quit Kulis", action: #selector(quit(_:)), keyEquivalent: ""); q.target = self; menu.addItem(q)

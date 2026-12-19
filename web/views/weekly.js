@@ -20,19 +20,21 @@ export function modelBars(models, full) {
 }
 
 /** Pure: what goes on the card. Exported so a test can assert that nothing identifying leaks in. */
-export function cardModel(stats) {
-  const w = stats?.windows?.d7 ?? {};
-  const bw = stats?.byWindow?.d7 ?? {};
+export function cardModel(stats, windowKey = 'd7') {
+  const monthly = windowKey === 'd30';
+  const days = monthly ? 30 : 7;
+  const w = stats?.windows?.[monthly ? 'd30' : 'd7'] ?? {};
+  const bw = stats?.byWindow?.[monthly ? 'd30' : 'd7'] ?? {};
   const rank = (list) => (Array.isArray(list) ? list : [])
     .map((e) => ({ name: String(e.name ?? e.key ?? '?'), tokens: tokensOf(e), usd: apiOf(e) }))
     .filter((e) => e.tokens > 0)
     // Tokens first: the number printed and the bar drawn; an unpriced model (usd 0) must not drop off the card.
     .sort((a, b) => b.tokens - a.tokens || b.usd - a.usd);
-  // history.days counts days WITH data; the span the d7 window covers is from the first day to today.
+  // history.days counts days WITH data; the span the window covers is from the first day to today.
   const first = stats?.history?.firstDay;
   const span = typeof first === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(first)
     ? Math.floor((Date.parse(`${fmtLocalDate(Date.now())}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86400000) + 1 : NaN;
-  const covered = Number.isFinite(span) && span > 0 && span < 7 ? span : 7;
+  const covered = Number.isFinite(span) && span > 0 && span < days ? span : days;
   // stats.records are ALL-TIME bests (not the last 7 days): the labels say so, the strip never implies a week.
   const rec = stats?.records ?? {};
   const facts = [];
@@ -45,7 +47,7 @@ export function cardModel(stats) {
   const orch = rec.mostSubagents?.count ?? rec.mostSubagents?.value;
   if (Number.isFinite(orch)) facts.push({ label: 'Top orchestra ever', value: `${orch} subagents` });
   return {
-    range: covered === 7 ? 'Last 7 days' : `Last ${covered} day${covered === 1 ? '' : 's'}`,
+    range: covered === days ? `Last ${days} days` : `Last ${covered} day${covered === 1 ? '' : 's'}`,
     tokens: tokensOf(w), usd: unpricedOf(w) ? null : apiOf(w), sessions: n(w.sessions), agents: n(w.agents),
     busiestHour: typeof stats?.busiestHour === 'object' ? stats.busiestHour?.hour : stats?.busiestHour,
     streak: stats?.streak?.current, bestStreak: stats?.streak?.best,
@@ -62,8 +64,9 @@ function scallops(c, w, color, depth) {
 }
 
 /** Draw the card onto `canvas` (sized here). Returns the canvas. */
-export function drawCard(canvas, stats, now = Date.now()) {
-  const m = cardModel(stats);
+export function drawCard(canvas, stats, now = Date.now(), windowKey = 'd7') {
+  const monthly = windowKey === 'd30';
+  const m = cardModel(stats, windowKey);
   canvas.width = CARD_W; canvas.height = CARD_H;
   const c = canvas.getContext('2d');
   // backdrop: the same room as the page, lit from above
@@ -81,7 +84,7 @@ export function drawCard(canvas, stats, now = Date.now()) {
   // title block
   c.fillStyle = '#ece8f5'; c.font = `700 54px ${SERIF}`; c.fillText('Kulis', 64, 112);
   const kw = c.measureText('Kulis').width;
-  c.fillStyle = '#6a6382'; c.font = `italic 400 24px ${SERIF}`; c.fillText('my week backstage', 64 + kw + 16, 112);
+  c.fillStyle = '#6a6382'; c.font = `italic 400 24px ${SERIF}`; c.fillText(monthly ? 'my month backstage' : 'my week backstage', 64 + kw + 16, 112);
   c.textAlign = 'right'; c.fillStyle = '#9a93b0'; c.font = `600 16px ${SANS}`;
   c.fillText(m.range.toUpperCase().split('').join(' '), CARD_W - 64, 108);
   c.textAlign = 'left';
@@ -102,7 +105,7 @@ export function drawCard(canvas, stats, now = Date.now()) {
   // left column: top models as square meters
   c.fillStyle = '#9a93b0'; c.font = `700 13px ${SANS}`; c.fillText('T O P   M O D E L S', 64, 326);
   const widths = modelBars(m.models, 250);
-  if (!m.models.length) { c.fillStyle = '#6a6382'; c.font = `400 18px ${SANS}`; c.fillText('Nothing played this week.', 64, 366); }
+  if (!m.models.length) { c.fillStyle = '#6a6382'; c.font = `400 18px ${SANS}`; c.fillText(monthly ? 'Nothing played this month.' : 'Nothing played this week.', 64, 366); }
   m.models.forEach((x, i) => {
     const y = 352 + i * 44;
     c.fillStyle = '#ece8f5'; c.font = `600 18px ${SANS}`; c.fillText(x.name, 64, y + 14);

@@ -10,7 +10,7 @@ export function initToasts(el) { host = el; }
 const KIND_TTL = { permission: 14000, input: 10000, stalled: 10000 };
 const KINDS = new Set(['finished', 'input', 'permission', 'stalled', 'batch']);
 
-export function toast({ title, body, level = 'info', kind, ttl }) {
+export function toast({ title, body, level = 'info', kind, ttl }, { onClick = null } = {}) {
   if (!host) return;
   const k = KINDS.has(kind) ? kind : null;
   ttl ??= KIND_TTL[k] ?? 7000;
@@ -34,6 +34,10 @@ export function toast({ title, body, level = 'info', kind, ttl }) {
   }
   requestAnimationFrame(() => t.classList.add('in'));
   const kill = () => { t.classList.remove('in'); setTimeout(() => t.remove(), 350); };
-  t.addEventListener('click', kill);
+  if (typeof onClick === 'function') {
+    t.classList.add('toast-link');
+    t.title = 'Open session';
+    t.addEventListener('click', () => { kill(); try { onClick(); } catch { /* opening a session is best effort */ } });
+  } else t.addEventListener('click', kill);
   setTimeout(kill, ttl);
 }

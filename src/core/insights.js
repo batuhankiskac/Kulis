@@ -420,6 +420,15 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     return out.sort((x, y) => y.lastTs - x.lastTs);
   }
 
+  /** Active conflicts with RAW paths (never shortened), newest first; callers must shorten before sending. */
+  function rawConflicts(at = now()) {
+    const out = [];
+    for (const c of pairs.values()) {
+      if (c.lastTs >= at - CONFLICT_WINDOW_MS) out.push({ a: c.a, b: c.b, path: c.path, lastTs: c.lastTs });
+    }
+    return out.sort((x, y) => y.lastTs - x.lastTs);
+  }
+
   function bySession(sid, at = now()) {
     const out = [];
     for (const c of pairs.values()) {
@@ -523,5 +532,5 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     return list ? list.map((e) => ({ sid: e.sid, ts: e.ts })).sort((a, b) => b.ts - a.ts) : [];
   }
 
-  return { observe, conflicts, bySession, stuck, replay, stats, files, lastStuck, editsOf };
+  return { observe, conflicts, rawConflicts, bySession, stuck, replay, stats, files, lastStuck, editsOf };
 }

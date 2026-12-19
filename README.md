@@ -103,9 +103,45 @@ You just watch, which is half the fun.
 * **Activity heat map.** Insights > Activity lays the last 7 to 90 days out as local days by hour of day, coloured by
   tokens or API-equivalent cost, with hover numbers, a project and a model filter and per-project / per-model
   breakdowns, to answer when and on what you burn the most (`GET /api/activity`).
-* **Insights menu.** The top bar keeps Live, Sessions, Projects and Brain as tabs and tucks Limits, Stats, Models, Activity,
-  Records and Health into one square "Insights" menu (keyboard: Enter, Space or Down opens it, arrows move, Esc
-  closes). Deep links such as `#stats` keep working.
+* **Workflows.** Insights > Workflows lists the saved workflow / team runs Kulis observed from plan events: one card per
+  run with its phase strip (completed, current, pending), agent list and active count, project, model, run time,
+  full session cost and stuck/conflict badges. A run that belongs to a finished session is shown completed. The view
+  is built only from the plan events adapters already emit; it never starts or edits a workflow.
+* **Budget guardrails.** Insights > Budget compares today, the last 7 days and the last 30 days of API-equivalent
+  spend against your own budgets, with a per-project budget table and a "today vs 30-day average" anomaly flag.
+  Crossing your warning or over-budget threshold sends one notification per period. It is notification only: Kulis
+  never blocks, pauses or modifies an agent. The optional config is `~/.config/kulis/budget.json` (read-only,
+  `{"dailyUsd": 10, "weeklyUsd": 50, "monthlyUsd": 150, "projects": {"my-repo": 40}, "warnPct": 80, "critPct": 100}`).
+* **Waiting room.** The Waiting tab shows every session that needs the human (your turn, approval, gone quiet) sorted by
+  how long it has been waiting, with wait-time totals, median/longest resolved waits today, per-harness breakdown and
+  recent resolutions. It measures the time Kulis observed agents waiting on you; it never replies or approves.
+  The "Waiting on you" KPI links straight to it.
+* **Session film.** The session drawer adds a scrubber over one session's recorded calls and timeline events: a
+  context-window curve, cumulative API-equivalent spend, per-call token/context numbers and the selected event or
+  call. It is built from the same bounded in-memory usage ring and timeline the drawer already uses, so it needs no
+  extra transcript read and is not persisted.
+* **Hot files.** The Projects view adds a per-repo "Hot files" drilldown: file name, edit count, number of sessions
+  touching it, active conflict count and last edit, aggregated from the files the adapters' edit tools reported.
+  It covers the current scan window, keeps at most 120 files per project and never shows absolute paths.
+* **Session compare.** In Sessions, Compare mode lets you pick two sessions and shows a side-by-side table of
+  harness, model, project, status, run time, tokens, cost, speed, cache, context, subagents and conflict/stuck flags.
+* **Curtain.** One button in the header masks project, session, file, branch and note names as stable aliases
+  ("Project 1", "Agent 1", "File 1"), hides activity/timeline text and errors, disables transcript search and covers
+  the Brain view (notes stay hidden while Curtain is on). The choice persists in `localStorage` (`kulis.curtain`) and
+  reloads the page once, so no unmasked text from before the toggle remains in the DOM. It is a screen-sharing
+  courtesy, not a security boundary.
+* **Mini HUD.** `GET /hud.html` is a compact always-visible panel (running/waiting counts, today's cost, closest limit,
+  sessions that need you, active agents). The macOS app can show it in a floating panel from the menu bar ("Mini HUD");
+  in a browser the same page is available at `http://127.0.0.1:4317/hud.html`.
+* **Session archive.** After harness transcripts age out, Stats keeps a compact archive table of session summaries
+  (day, harness, model, project folder, tokens, cost) from the local history file — numbers and folder names only, no
+  prompts, titles or paths. The Stats card now offers both a weekly and a monthly share card.
+* **Price and limit history.** Kulis watches list prices for the models you use and notifies once when input/output
+  rates change between runs. Each limit window keeps a bounded sample history so Limits can draw a sparkline next to
+  the gauge. Both are stored in the local history file (numbers, model names and timestamps only).
+* **Insights menu.** The top bar keeps Live, Sessions, Waiting, Projects and Brain as tabs and tucks Limits, Budget,
+  Workflows, Stats, Models, Activity, Records and Health into one square "Insights" menu (keyboard: Enter, Space or
+  Down opens it, arrows move, Esc closes). Deep links such as `#stats` keep working.
 
 ## Quickstart
 
@@ -126,6 +162,7 @@ Chrome, Edge or Brave window on it. Without one of those it prints the address t
 npm run serve        # server only, prints http://127.0.0.1:4317 (for a browser tab or a remote shell)
 npm run install-app  # rebuild the macOS app, for example after moving this folder
 npm run demo         # the window with synthetic data: safe for screenshots and showing people
+node bin/kulis.js status [--json]   # ask a running Kulis server for a one-screen summary
 npm test             # node --test
 ```
 
@@ -246,6 +283,14 @@ which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Ove
   reading does not say whether it is Go or Go Plus).
 * **Antigravity** keeps no local quota data, so it is listed as "no local limit data".
 
+### Budget config
+
+`~/.config/kulis/budget.json` is optional, read-only and bounded to 64 KB; bad JSON or invalid entries are ignored
+with a warning shown in the Budget view. It accepts `dailyUsd`, `weeklyUsd`, `monthlyUsd`, `projects` (folder name ->
+USD budget over the last 30 days), `warnPct` (default 80), `critPct` (default 100) and `anomalyFactor` (default 2).
+Budgets are compared with API-equivalent spend, never with money billed. Demo mode uses a synthetic budget and reads
+no home file.
+
 ## Privacy and guarantees
 
 * **Read-only, with one deliberate exception.** Kulis never writes to, locks or modifies anything inside an agent
@@ -258,10 +303,16 @@ which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Ove
   optional scripts under `setup/` do change the machine, by design, and only when you run them: see
   "Setup: the workflow around Kulis" for the exact list. No dashboard code calls them, and a test keeps it so.
 * **One file of its own.** The only file of its own Kulis writes is `~/.config/kulis/history.json` (mode
-  0600, atomic rename): daily usage aggregates, record summaries and the limits calibration, so stats
-  survive harnesses pruning old transcripts. Per day and harness either the history or the live scan
-  is used, never both, so nothing is counted twice. Demo mode never reads or writes it; delete the
-  file to forget the history.
+  0600, atomic rename): daily usage aggregates, record summaries, the limits calibration, the optional budget
+  alert tracker, a snapshot of prices for used models, bounded limit-window samples and the compact session
+  archive. The archive stores a short hash of the session id, harness, model, project folder name, timestamps,
+  token totals and cost figures only — never prompts, titles, paths or credentials. Per day and harness either
+  the history or the live scan is used, never both, so nothing is counted twice. Demo mode never reads or writes
+  it; delete the file to forget the history.
+* **Curtain and the HUD.** Curtain is a client-side display mode: it masks names/text at the browser's rendering
+  boundary, disables transcript search and hides the Brain view while on; it does not change what the server reads
+  or stores. The HUD page is served like the rest of `web/` from loopback and only the loopback `/api/summary` is
+  polled. Neither feature writes a file or contacts the network.
 * **The notes vault (Brain).** Only when you configure one (`--vault` or `vault.json`; never in `--demo`). Kulis
   walks that folder read-only and serves Markdown notes and images from it to your own browser on loopback, through
   six dedicated endpoints. Every path is checked after `realpath` to stay inside the vault; dot-files and
@@ -429,9 +480,9 @@ no tokens; `dev_data` events have no session id), **Kiro** (no token data, sever
 
 Kulis v0.1. Several adapters are "from docs" and wait for a real machine to confirm them (see the table above and the TODO in
 [docs/ADAPTERS.md](docs/ADAPTERS.md)). Out of scope: controlling agents, remote or multi-machine access, authentication,
-a database of its own (the history file holds daily aggregates only), storing login tokens of its own, refreshing any
-login other than the expired Claude Code one described under Privacy, and any network use beyond the hosts listed
-there.
+a database of its own (the local history file holds compact aggregates, summaries and numeric state only), storing
+login tokens of its own, refreshing any login other than the expired Claude Code one described under Privacy, and any
+network use beyond the hosts listed there.
 
 ## License
 

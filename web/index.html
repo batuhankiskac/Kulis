@@ -11,6 +11,11 @@
   <link rel="stylesheet" href="progress.css">
   <link rel="stylesheet" href="heatmap.css">
   <link rel="stylesheet" href="drawer.css">
+  <link rel="stylesheet" href="runs.css">
+  <link rel="stylesheet" href="budget.css">
+  <link rel="stylesheet" href="waiting.css">
+  <link rel="stylesheet" href="curtain.css">
+  <link rel="stylesheet" href="session-extras.css">
 </head>
 <body>
   <header class="top">
@@ -21,12 +26,15 @@
     <nav class="tabs" id="tabs" aria-label="Views">
       <a href="#live" data-view="live">Live</a>
       <a href="#sessions" data-view="sessions">Sessions</a>
+      <a href="#waiting" data-view="waiting">Waiting</a>
       <a href="#projects" data-view="projects">Projects</a>
       <a href="#brain" data-view="brain">Brain</a>
       <div class="tab-menu">
         <button class="tab-group" id="tab-group" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tab-menu">Insights</button>
         <div class="tab-menu-list" id="tab-menu" role="menu" aria-label="Insights" hidden>
           <a href="#limits" data-view="limits" role="menuitem">Limits</a>
+          <a href="#budget" data-view="budget" role="menuitem">Budget</a>
+          <a href="#runs" data-view="runs" role="menuitem">Workflows</a>
           <a href="#stats" data-view="stats" role="menuitem">Stats</a>
           <a href="#models" data-view="models" role="menuitem">Models</a>
           <a href="#heatmap" data-view="heatmap" role="menuitem">Activity</a>
@@ -41,6 +49,7 @@
         <input type="search" id="search" placeholder="Search sessions..." autocomplete="off" spellcheck="false" aria-label="Search session transcripts" aria-controls="search-results" maxlength="200">
         <div class="search-results" id="search-results" role="listbox" hidden></div>
       </div>
+      <button class="icon-btn" id="curtain-btn" type="button" title="Curtain: hide project, session, file and note names and text across the live UI" aria-pressed="false" aria-label="Curtain privacy mode">Curtain</button>
       <button class="icon-btn" id="sound-btn" type="button" title="Chime when an agent finishes (off by default)" aria-pressed="false" aria-label="Finish chime"><span class="lbl">Finish chime</span></button>
       <span class="live" id="live"><i></i><b id="live-text">connecting</b></span>
     </div>
@@ -57,9 +66,12 @@
       </div>
     </section>
     <section class="view" id="view-sessions" hidden></section>
+    <section class="view" id="view-waiting" hidden></section>
     <section class="view" id="view-projects" hidden></section>
     <section class="view" id="view-brain" hidden></section>
     <section class="view" id="view-limits" hidden></section>
+    <section class="view" id="view-budget" hidden></section>
+    <section class="view" id="view-runs" hidden></section>
     <section class="view" id="view-stats" hidden></section>
     <section class="view" id="view-models" hidden></section>
     <section class="view" id="view-heatmap" hidden></section>

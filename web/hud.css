@@ -1,0 +1,59 @@
+/* Kulis mini HUD: compact dark panel over a transparent page so the native panel can round its own corners. */
+:root {
+  --hud-bg: rgba(16, 13, 22, .92);
+  --hud-line: #2a2438;
+  --hud-text: #ece8f5;
+  --hud-dim: #9a93b0;
+  --hud-faint: #6a6382;
+  --hud-ok: #4fe3b0;
+  --hud-warn: #ffd166;
+  --hud-crit: #ff6b7d;
+  --hud-accent: #f08a5d;
+  --hud-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --hud-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: transparent; color: var(--hud-text); font: 12px/1.35 var(--hud-sans); }
+.hud {
+  width: 330px;
+  height: 250px;
+  padding: 10px 12px 12px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-line);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+}
+.hud-row-more { color: var(--hud-faint); font: 10px var(--hud-mono); }
+.hud-head { display: flex; align-items: center; gap: 7px; }
+.hud-title { font-weight: 700; letter-spacing: .3px; font-size: 13px; }
+.hud-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--hud-ok); box-shadow: 0 0 6px var(--hud-ok); }
+.hud[data-state="offline"] .hud-dot { background: var(--hud-faint); box-shadow: none; }
+.hud-state { margin-left: auto; color: var(--hud-faint); font: 11px var(--hud-mono); }
+.hud[data-state="offline"] .hud-state { color: var(--hud-crit); }
+.hud-today { display: flex; align-items: baseline; gap: 8px; }
+.hud-today-label { color: var(--hud-faint); text-transform: uppercase; font-size: 10px; letter-spacing: .6px; }
+.hud-today-cost { font: 600 18px/1 var(--hud-mono); font-variant-numeric: tabular-nums; }
+.hud-counts { margin-left: auto; display: flex; gap: 9px; color: var(--hud-dim); font-size: 11px; }
+.hud-count b { font-family: var(--hud-mono); color: var(--hud-text); }
+.hud-worst { display: flex; flex-direction: column; gap: 3px; }
+.hud-worst-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.hud-worst-label { color: var(--hud-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hud-worst-pct { font: 11px var(--hud-mono); color: var(--hud-dim); }
+.hud-worst[data-level="warn"] .hud-worst-pct { color: var(--hud-warn); }
+.hud-worst[data-level="crit"] .hud-worst-pct { color: var(--hud-crit); }
+.hud-bar { height: 4px; background: #ffffff14; border-radius: 2px; overflow: hidden; }
+.hud-bar-fill { display: block; height: 100%; width: 0%; background: var(--hud-ok); transition: width .25s ease; }
+.hud-worst[data-level="warn"] .hud-bar-fill { background: var(--hud-warn); }
+.hud-worst[data-level="crit"] .hud-bar-fill { background: var(--hud-crit); }
+.hud-worst-text { color: var(--hud-faint); font: 10px var(--hud-mono); min-height: 12px; }
+.hud-section { display: flex; flex-direction: column; gap: 3px; min-height: 0; }
+.hud-h { margin: 0; color: var(--hud-faint); font: 600 10px/1.2 var(--hud-sans); text-transform: uppercase; letter-spacing: .6px; }
+.hud-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.hud-list:empty::before { content: "—"; color: var(--hud-faint); font-size: 11px; }
+.hud-row { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.hud-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hud-row-meta { margin-left: auto; color: var(--hud-dim); font: 10px var(--hud-mono); white-space: nowrap; }
+.hud-row-kind { color: var(--hud-accent); }

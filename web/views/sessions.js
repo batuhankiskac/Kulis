@@ -9,6 +9,8 @@ import { renderProgress } from '../lib/progress.js';
 import { roundPct } from '../lib/limits.js';
 import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.js';
 import { summaryCard, costTreeCard, vaultCard } from './drawer-cards.js';
+import { filmCard } from './film.js';
+import { compareModel } from '../lib/compare.js';
 
 const ROOT_LIMIT = 150;
 const totalTok = (t) => (t?.in ?? 0) + (t?.out ?? 0) + (t?.cacheRead ?? 0) + (t?.cacheWrite ?? 0);
@@ -57,7 +59,7 @@ export function cacheSavedLabel(_ca) {
 }
 
 export function createSessionsView(root, { select, getSessions }) {
-  const state = { filter: 'active', q: '', limit: ROOT_LIMIT };
+  const state = { filter: 'active', q: '', limit: ROOT_LIMIT, compare: false, picked: [] };
   const collapsed = new Set();
   const rows = new Map();
   let lastSig = '';
@@ -72,7 +74,8 @@ export function createSessionsView(root, { select, getSessions }) {
     seg.append(b);
   }
   const count = el('span', 'sub');
-  bar.append(search, seg, count);
+  const compareBtn = el('button', 'icon-btn compare-btn', 'Compare'); compareBtn.type = 'button'; compareBtn.setAttribute('aria-pressed', 'false');
+  bar.append(search, seg, compareBtn, count);
   const table = el('table', 'tbl sess-tbl');
   const thead = el('thead'); const hr = el('tr');
   for (const h of ['Session', 'Harness', 'Model', 'Now', 'Speed / cache / ctx', 'Run time', 'Tokens', 'Cost', 'Last seen']) hr.append(el('th', '', h));
@@ -81,7 +84,16 @@ export function createSessionsView(root, { select, getSessions }) {
   table.append(thead, tbody);
   const more = el('button', 'icon-btn more-btn', 'Show more'); more.hidden = true;
   more.addEventListener('click', () => { state.limit += ROOT_LIMIT; render(); });
+  const panel = el('div', 'card compare-panel'); panel.hidden = true;
+  const layout = () => root.replaceChildren(bar, ...(state.compare ? [panel] : []), table, more);
   root.append(bar, table, more);
+  compareBtn.addEventListener('click', () => {
+    state.compare = !state.compare;
+    if (!state.compare) state.picked = [];
+    compareBtn.setAttribute('aria-pressed', String(state.compare));
+    layout();
+    render();
+  });
 
   function match(s) {
     if (!state.q) return true;
@@ -126,10 +138,12 @@ export function createSessionsView(root, { select, getSessions }) {
 
   function paint(tr, { s, depth, kids, needsBelow }, now) {
     const ak = attentionKind(s);
-    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, needsBelow, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000)].join('|');
+    const picked = state.compare && state.picked.includes(s.id);
+    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, needsBelow, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000), picked].join('|');
     if (tr._sig === sig) return;
     const fresh = tr._sig !== undefined && tr._lastAct !== s.lastActivityAt;
     tr._sig = sig; tr._lastAct = s.lastActivityAt;
+    markPicked(tr, picked);
     const td = tr._cells;
     // name cell
     const name = el('div', 'name');
@@ -163,6 +177,58 @@ export function createSessionsView(root, { select, getSessions }) {
     if (fresh && s.status === 'running') { tr.classList.remove('flash'); void tr.offsetWidth; tr.classList.add('flash'); }
   }
 
+  function markPicked(tr, on) {
+    tr.classList.toggle('picked', on);
+    // Some minimal DOM stubs make classList a no-op; keep className truthful as well.
+    const cls = String(tr.className ?? '');
+    if (on && !/\bpicked\b/.test(cls)) tr.className = `${cls ? cls + ' ' : ''}picked`;
+    else if (!on && /\bpicked\b/.test(cls)) tr.className = cls.split(/\s+/).filter((c) => c && c !== 'picked').join(' ');
+  }
+
+  function togglePick(id) {
+    const i = state.picked.indexOf(id);
+    if (i >= 0) state.picked.splice(i, 1);
+    else {
+      if (state.picked.length >= 2) state.picked.shift();
+      state.picked.push(id);
+    }
+    render();
+  }
+
+  function renderCompare(sessions, now) {
+    if (!state.compare) { panel.hidden = true; panel.replaceChildren(); return; }
+    panel.hidden = false;
+    const live = state.picked.filter((id) => sessions.has(id));
+    if (live.length !== state.picked.length) state.picked = live;
+    if (state.picked.length < 2) {
+      panel.replaceChildren(el('div', 'compare-hint', 'Pick two sessions to compare'));
+      if (state.picked.length === 1) panel.append(el('div', 'compare-sub', '1 of 2 picked. Click another row.'));
+      return;
+    }
+    const idA = state.picked[0], idB = state.picked[1];
+    const a = sessions.get(idA), b = sessions.get(idB);
+    const model = compareModel(a, b, now);
+    if (!model) { panel.replaceChildren(el('div', 'compare-hint', 'Pick two sessions to compare')); return; }
+    const titleOf = (s) => s?.title || s?.project || (typeof s?.model === 'string' && s.model ? shortModel(s.model) : '') || String(s?.id ?? '').slice(0, 8);
+    const tbl = el('table', 'compare-tbl');
+    const thead = el('thead'); const hr = el('tr');
+    hr.append(el('th', '', 'Field'), el('th', '', titleOf(a)), el('th', '', titleOf(b)));
+    thead.append(hr);
+    const tbody = el('tbody');
+    for (const r of model.rows) {
+      const row = el('tr');
+      row.append(el('th', '', r.label), el('td', '', r.a), el('td', '', r.b));
+      tbody.append(row);
+    }
+    tbl.append(thead, tbody);
+    const actions = el('div', 'compare-actions');
+    const act = (label, fn) => { const btn = el('button', 'icon-btn', label); btn.type = 'button'; btn.addEventListener('click', fn); actions.append(btn); };
+    act('Open A', () => select(idA));
+    act('Open B', () => select(idB));
+    act('Clear', () => { state.picked = []; render(); });
+    panel.replaceChildren(tbl, actions);
+  }
+
   function render() {
     const sessions = getSessions();
     const now = Date.now();
@@ -174,7 +240,7 @@ export function createSessionsView(root, { select, getSessions }) {
       let tr = rows.get(id);
       if (!tr) {
         tr = el('tr', 's'); tr._cells = cells(tr);
-        tr.addEventListener('click', () => select(id));
+        tr.addEventListener('click', () => { if (state.compare) togglePick(id); else select(id); });
         rows.set(id, tr);
       }
       paint(tr, item, now);
@@ -187,6 +253,7 @@ export function createSessionsView(root, { select, getSessions }) {
     if (!flat.length) {
       if (!tbody.querySelector('.none')) { const tr = el('tr', 'none'); const td = el('td', 'empty', 'Nothing here yet.'); td.colSpan = 9; tr.append(td); tbody.append(tr); }
     } else tbody.querySelector('.none')?.remove();
+    renderCompare(sessions, now);
   }
 
   return { update: render };
@@ -238,7 +305,7 @@ function appendPerf(root, s, detail, now) {
   }
 }
 
-export function createDrawer(root, { getSession, select }) {
+export function createDrawer(root, { getSession, select, maskDetail = (x) => x }) {
   let openId = null;
   // Timeline detail from GET /api/session. null = not loaded or endpoint missing (falls back to s.activity).
   let detail = null, detailId = null, pollTimer = 0, missing = false;
@@ -297,7 +364,7 @@ export function createDrawer(root, { getSession, select }) {
     root.append(x, el('h2', '', s.title || s.project || s.id));
     const head = el('div', 'row'); head.append(harnessChip(s.harness), el('span', `chip-status s-${s.status}`, `● ${s.status}`), costChip(s.cost));
     root.append(head);
-    const dd = detail && detailId === s.id ? detail : null;
+    const dd = detail && detailId === s.id ? maskDetail(detail) : null;
     // false = the detail endpoint is missing: the files stat reads '—' instead of waiting forever.
     for (const card of [summaryCard(s, dd ?? (missing ? false : null), getSession, now), vaultCard(dd, close)]) if (card) root.append(card);
     const ak = attentionKind(s);
@@ -333,7 +400,9 @@ export function createDrawer(root, { getSession, select }) {
       if (s.progress.source === 'workflow' && s.progress.steps?.length) card.append(el('div', 'note', 'The bar follows the running workflow; the agent\'s own task list is below.'));
       root.append(card);
     }
-    appendPerf(root, s, detail && detailId === s.id ? detail : null, now);
+    appendPerf(root, s, dd, now);
+    const fc = filmCard(dd, now);
+    if (fc) root.append(fc);
     if (s.parentId) {
       const p = el('div', 'section-title', 'Parent'); root.append(p);
       const b = el('button', 'link', getSession(s.parentId)?.title || getSession(s.parentId)?.project || s.parentId); b.type = 'button'; b.addEventListener('click', () => select(s.parentId));
@@ -350,13 +419,13 @@ export function createDrawer(root, { getSession, select }) {
       root.append(el('div', 'section-title', 'Subagent lanes'), lanes);
       if (Number(lanes.dataset.hidden) > 0) root.append(el('div', 'sub', `${lanes.dataset.hidden} more subagents not shown.`));
     }
-    if (detail && detailId === s.id) {
+    if (dd) {
       root.append(el('div', 'section-title', 'Timeline'));
-      const pn = pendingNote(detail, now); if (pn) root.append(pn);
-      root.append(timelineChart(detail, s, now));
+      const pn = pendingNote(dd, now); if (pn) root.append(pn);
+      root.append(timelineChart(dd, s, now));
       const key = el('div', 'tl-key');
       for (const [c, l] of [['tl-k-user', 'you'], ['tl-k-msg', 'agent message'], ['tl-k-tool', 'tool call'], ['tl-k-gap', 'quiet stretch']]) { const sp = el('span'); sp.append(el('i', c), document.createTextNode(l)); key.append(sp); }
-      root.append(key, timelineList(detail, now));
+      root.append(key, timelineList(dd, now));
     } else {
       root.append(el('div', 'section-title', 'Recent activity'));
       const ul = el('ul', 'actlist');

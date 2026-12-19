@@ -1,0 +1,38 @@
+/* budget.css - Budget view: API-equivalent spend gauge cards, anomaly note, project table, setup help.
+   Square-ish meters (1px radius), level colours reuse --ok / --warn / --bad tokens. No remote origins. */
+.budget-body { display: grid; gap: 14px; }
+.bud-grid { gap: 14px; }
+.bud-card { display: grid; gap: 8px; align-content: start; }
+.bud-card h3 { margin: 0; justify-content: space-between; }
+.bud-spent { font: 700 24px/1.2 var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.bud-meter { height: 9px; background: #ffffff0a; border: 1px solid var(--line2); border-radius: 1px; overflow: hidden; }
+.bud-meter i { display: block; height: 100%; width: 0; background: currentColor; transition: width .6s cubic-bezier(.2,.8,.2,1); }
+.bud-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--dim); }
+.bud-rem.over { color: var(--bad); font-weight: 600; }
+.bud-level { font: 600 11.5px var(--sans); }
+.bud-level.bud-lv-none { color: var(--faint); }
+.bud-level.bud-lv-ok { color: var(--ok); }
+.bud-level.bud-lv-warn { color: var(--warn); }
+.bud-level.bud-lv-over { color: var(--bad); }
+.bud-used.bud-lv-none { color: var(--faint); }
+.bud-used.bud-lv-ok { color: var(--ok); }
+.bud-used.bud-lv-warn { color: var(--warn); }
+.bud-used.bud-lv-over { color: var(--bad); }
+.bud-card.bud-lv-ok .bud-meter { color: var(--ok); }
+.bud-card.bud-lv-warn .bud-meter { color: var(--warn); }
+.bud-card.bud-lv-over .bud-meter { color: var(--bad); }
+.bud-card.bud-lv-none .bud-meter { color: var(--faint); }
+.bud-anomaly { border-left: 2px solid var(--warn); }
+.bud-anomaly h3 { color: var(--warn); }
+.bud-anomaly .note { margin: 0; }
+.bud-projects { overflow-x: auto; }
+.bud-projects h3 { margin-bottom: 8px; }
+.bud-warnings { border-left: 2px solid var(--warn); }
+.bud-warn-list { margin: 0; padding-left: 18px; color: var(--dim); font-size: 12.5px; }
+.bud-warn-list li { padding: 2px 0; }
+.bud-setup { display: grid; gap: 8px; }
+.bud-setup h3 { margin: 0; }
+.bud-setup .note { margin: 0; }
+.bud-pre { margin: 0; padding: 10px 12px; background: var(--well); border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: auto; font: 12px/1.5 var(--mono); color: var(--text); }
+.bud-pre code { background: none; padding: 0; }
+.bud-used { font: 600 12px var(--mono); }

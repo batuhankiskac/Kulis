@@ -3,7 +3,7 @@
 // (and the whole endpoint may be absent) and the view degrades to a plain note instead of throwing.
 // Estimates are drawn differently from official readings (dashed frame + hatched fill) on purpose,
 // the same way dashed cost chips mean "notional": the border style is information.
-import { el } from '../lib/charts.js';
+import { el, sparkline } from '../lib/charts.js';
 import { hColor, fmtUsd, fmtDuration } from '../lib/format.js';
 import { clampPct, roundPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple, windowSourceText, planningRows, claudeAuthText, fmtMultiple } from '../lib/limits.js';
 
@@ -16,6 +16,17 @@ function gauge(pct, { level, estimated, elapsed }) {
   g.append(fill);
   if (elapsed !== null) { const t = el('u'); t.style.left = elapsed * 100 + '%'; t.title = `${Math.round(elapsed * 100)}% of the window has passed`; g.append(t); }
   return g;
+}
+
+/** Finite, clamped used-percent values from a window's optional [ts, usedPct] sample history. Malformed entries are ignored. */
+export function sampleSeries(w) {
+  const out = [];
+  if (!Array.isArray(w?.samples)) return out;
+  for (const s of w.samples) {
+    const p = Array.isArray(s) ? s[1] : null;
+    if (Number.isFinite(p)) out.push(Math.max(0, Math.min(100, p)));
+  }
+  return out;
 }
 
 function windowRow(w, now, generatedAt) {
@@ -35,6 +46,17 @@ function windowRow(w, now, generatedAt) {
   if (srcText) { const t = el('span', `src-tag src-${w.source}`, srcText); t.title = w.source === 'live' ? 'Read from the provider with your existing login.' : w.source === 'cached' ? 'An older official reading (local cache or session log).' : 'Computed from local usage, not read from the provider.'; meta.append(t); }
   else if (w.estimated) meta.append(el('span', 'tag-est', 'estimate'));
   if (Number.isFinite(w.localUsd)) meta.append(el('span', '', `${fmtUsd(w.localUsd)} API-equiv. spent here`));
+  const series = sampleSeries(w);
+  if (series.length > 1) {
+    // Compact history in the meta row: flex-wrap keeps it out of the way on narrow cards.
+    const wrap = el('span', 'lim-spark');
+    wrap.title = 'Usage samples for this window';
+    wrap.style.display = 'inline-flex';
+    wrap.style.alignItems = 'center';
+    const color = level === 'hot' ? '#ff6b7d' : level === 'warn' ? '#ffd166' : '#f08a5d';
+    wrap.append(sparkline(series, { w: 90, h: 16, color }));
+    meta.append(wrap);
+  }
   row.append(meta);
   const pace = el('div', `lim-pace lv-${level}`, paceText(w, now));
   row.append(pace);

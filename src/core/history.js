@@ -17,7 +17,12 @@
  *  - Optional top-level keys (absent in older v:1 files, which load unchanged with null): `net` (the OpenRouter
  *    price cache: {openrouter:{fetchedAt, prices}} limited to models seen locally as unpriced, at most 200;
  *    prices and timestamps only) and `alerts` (limit alert tracker state, planning.js: ids, levels, timestamps).
- *    They are written only when non-null, so a run without network extras produces the same file as before.
+ *    `budget` (budget tracker state, numbers/timestamps only), `prices` (price watch snapshots and change log,
+ *    model names and numbers only), `limitSamples` (limit history samples: provider/window ids, reset times
+ *    and [timestamp, percent] pairs) and `sessions` (compact session archive: sha1-prefix hashes, timestamps,
+ *    harness/model/project names clipped, token counts and USD numbers). None of these hold raw session ids,
+ *    transcripts, prompts, paths or tokens: only what the dashboard shows. They are written only when non-null,
+ *    so a run without these sections produces the same file as before (same pattern as net/alerts).
  *    stats.projects (per-day project/branch cells) lives inside `stats`. Replay and search are never persisted.
  *  - Double counting is impossible by construction: stats.loadArchive() uses an archive cell only INSTEAD of
  *    the live cell (per local day and harness, richer source wins), never in addition to it.
@@ -52,7 +57,7 @@ export const historyPath = (home) => path.join(kulisStateDir(home), FILE);
 
 /**
  * @param {{home:string, now?:()=>number}} o
- * @returns {{load:()=>{stats:object|null, limits:object|null, net:object|null, alerts:object|null, savedAt:number|null}, save:(data:{stats:object, limits:object, net?:object|null, alerts?:object|null})=>boolean, status:()=>object, path:string}}
+ * @returns {{load:()=>{stats:object|null, limits:object|null, net:object|null, alerts:object|null, budget:object|null, prices:object|null, limitSamples:object|null, sessions:Array|null, savedAt:number|null}, save:(data:{stats:object, limits:object, net?:object|null, alerts?:object|null, budget?:object|null, prices?:object|null, limitSamples?:object|null, sessions?:Array|null})=>boolean, status:()=>object, path:string}}
  */
 const DAY_LABEL = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MAPS = ['days', 'models', 'projects'];
@@ -95,7 +100,7 @@ export function createHistory({ home, now = Date.now }) {
   let saveFailed = false; // the last save attempt threw (read-only or full state dir): surfaced in status()
 
   function load() {
-    const empty = { stats: null, limits: null, net: null, alerts: null, savedAt: null };
+    const empty = { stats: null, limits: null, net: null, alerts: null, budget: null, prices: null, limitSamples: null, sessions: null, savedAt: null };
     issue = null;
     try {
       const st = fs.lstatSync(file);
@@ -117,6 +122,10 @@ export function createHistory({ home, now = Date.now }) {
         limits: j.limits && typeof j.limits === 'object' ? j.limits : null,
         net: plainObj(j.net),
         alerts: plainObj(j.alerts),
+        budget: plainObj(j.budget),
+        prices: plainObj(j.prices),
+        limitSamples: plainObj(j.limitSamples),
+        sessions: Array.isArray(j.sessions) ? j.sessions : null,
         savedAt: Number.isFinite(j.savedAt) ? j.savedAt : null,
       };
     } catch (e) {
@@ -144,6 +153,10 @@ export function createHistory({ home, now = Date.now }) {
       const extra = {};
       if (plainObj(data?.net)) extra.net = data.net;
       if (plainObj(data?.alerts)) extra.alerts = data.alerts;
+      if (plainObj(data?.budget)) extra.budget = data.budget;
+      if (plainObj(data?.prices)) extra.prices = data.prices;
+      if (plainObj(data?.limitSamples)) extra.limitSamples = data.limitSamples;
+      if (Array.isArray(data?.sessions)) extra.sessions = data.sessions;
       const body = JSON.stringify({ stats: data?.stats ?? null, limits: data?.limits ?? null, ...extra });
       if (body === lastWritten) return false;
       const dir = kulisStateDir(home);

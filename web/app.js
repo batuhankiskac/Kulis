@@ -17,6 +17,10 @@ import { createHealthView } from './views/health.js';
 import { createLimitsView } from './views/limits.js';
 import { createProjectsView } from './views/projects.js';
 import { createBrainView } from './views/brain.js';
+import { createRunsView } from './views/runs.js';
+import { createBudgetView } from './views/budget.js';
+import { createWaitingView } from './views/waiting.js';
+import { createCurtain } from './lib/curtain.js';
 import { parseHash, initNav } from './lib/nav.js';
 import { countNeedingUser } from './lib/attention.js';
 import { mostUrgent, fmtReset, fullestWindow, topIndicator, roundPct } from './lib/limits.js';
@@ -31,10 +35,17 @@ const $ = (id) => document.getElementById(id);
 
 const state = { sessions: new Map(), stats: null, health: null, providers: null, models30: null, pricing: null, providerStatus: null, limits: null, limitsLoaded: false, demo: false, connected: false };
 let view = 'live';
+const uiStorage = (() => { try { return window.localStorage; } catch { return null; } })();
+const curtain = createCurtain({ storage: uiStorage });
+let pendingOpen = null;
 
 // ---- views ------------------------------------------------------------------------------------
 initToasts($('toasts'));
-const drawer = createDrawer($('drawer'), { getSession: (id) => state.sessions.get(id), select: (id) => drawer.open(id) });
+const drawer = createDrawer($('drawer'), {
+  getSession: (id) => state.sessions.get(id),
+  select: (id) => drawer.open(id),
+  maskDetail: (d) => (curtain.active() ? curtain.maskDetail(d) : d),
+});
 const select = (id) => drawer.open(id);
 const score = createScore({ canvas: $('score'), tip: $('score-tip'), bar: $('score-bar'), fetchJson: getJson, onSelect: select });
 // The live view is the Score only; it animates just while its view is showing.
@@ -44,9 +55,12 @@ function applyLive() {
 
 const views = {
   sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions }),
+  waiting: createWaitingView($('view-waiting'), { fetchJson: getJson, select }),
   projects: createProjectsView($('view-projects'), { fetchJson: getJson }),
   limits: createLimitsView($('view-limits')),
-  stats: createStatsView($('view-stats')),
+  budget: createBudgetView($('view-budget'), { fetchJson: getJson }),
+  runs: createRunsView($('view-runs'), { fetchJson: getJson, select }),
+  stats: createStatsView($('view-stats'), { fetchJson: getJson }),
   heatmap: createHeatmapView($('view-heatmap'), { fetchJson: getJson }),
   models: createModelsView($('view-models'), { fetchJson: getJson, fetchStatus: () => getJson('/api/provider-status') }),
   records: createRecordsView($('view-records')),
@@ -89,7 +103,11 @@ function burn() {
 // ---- KPI strip -------------------------------------------------------------------------
 const kpiEls = {};
 function kpi(id, label) {
-  const d = el(id === 'limit' ? 'a' : 'div', 'kpi'); if (id === 'limit') { d.href = '#limits'; d.hidden = true; } const l = el('label', '', label); const b = el('b', '', '-'); const s = el('small', '', '');
+  const link = id === 'limit' || id === 'wait';
+  const d = el(link ? 'a' : 'div', 'kpi');
+  if (id === 'limit') { d.href = '#limits'; d.hidden = true; }
+  if (id === 'wait') { d.href = '#waiting'; d.title = 'Waiting room: sessions waiting on you'; }
+  const l = el('label', '', label); const b = el('b', '', '-'); const s = el('small', '', '');
   d.append(l, b, s); $('kpis').append(d); kpiEls[id] = { d, b, s };
 }
 for (const [id, l] of [['run', 'Playing now'], ['wait', 'Waiting on you'], ['burn', 'Burn / min'], ['tps', 'Tokens / sec'], ['tok', 'Tokens today'], ['cost', 'Today'], ['limit', 'Closest limit']]) kpi(id, l);
@@ -151,12 +169,16 @@ function renderNow() {
   dirtyViews = false;
   renderKpis();
   if (view === 'sessions') views.sessions.update();
+  else if (view === 'waiting') views.waiting.update();
   else if (view === 'projects') views.projects.update();
   else if (view === 'limits') views.limits.update({ limits: state.limits, loaded: state.limitsLoaded, health: state.health });
+  else if (view === 'budget') views.budget.update();
+  else if (view === 'runs') views.runs.update();
   else if (view === 'stats') views.stats.update(state.stats, state.models30);
   else if (view === 'models') views.models.update();
   else if (view === 'records') views.records.update(state.stats);
   else if (view === 'health') views.health.update({ health: state.health, pricing: state.pricing, providers: state.providers, status: state.providerStatus });
+  if (pendingOpen && state.sessions.has(pendingOpen)) { const id = pendingOpen; pendingOpen = null; select(id); }
   drawer.update();
 }
 
@@ -168,17 +190,45 @@ function route() {
   applyLive();
   if (view === 'health') refreshProviders();
   if (view === 'stats') refreshModels30();
-  if (view === 'models') views.models.show(); else views.models.hide();
-  if (view === 'heatmap') views.heatmap.show(); else views.heatmap.hide();
-  if (view === 'projects') views.projects.show(); else views.projects.hide();
+  for (const name of ['models', 'heatmap', 'projects', 'stats', 'runs', 'budget', 'waiting']) {
+    if (view === name) views[name].show?.(); else views[name].hide?.();
+  }
   if (view === 'brain') views.brain.show(parsed.arg); else views.brain.hide();
   dirtyViews = true; renderNow();
 }
 window.addEventListener('hashchange', route);
 
 // ---- data --------------------------------------------------------------------------------------------
+/** Curtain mode masks identifiable names/paths at the fetch boundary, so no raw name reaches the DOM. */
+function maskResponse(path, data) {
+  if (!curtain.active() || !data || typeof data !== 'object') return data;
+  const p = String(path).split('?')[0];
+  if (p === '/api/stats') return curtain.maskStats(data);
+  if (p === '/api/projects') return curtain.maskProjects(data);
+  if (p === '/api/activity') return curtain.maskActivity(data);
+  if (p === '/api/hotspots') return curtain.maskHotspots(data);
+  if (p === '/api/waiting') return curtain.maskWaiting(data);
+  if (p === '/api/budget') return curtain.maskBudget(data);
+  if (p === '/api/runs') return curtain.maskRuns(data);
+  if (p === '/api/archive') {
+    const list = Array.isArray(data.sessions) ? data.sessions : [];
+    return {
+      ...data,
+      sessions: list.map((s) => {
+        if (!s || typeof s !== 'object' || !s.project) return s;
+        const m = curtain.maskProjects({ projects: [{ name: s.project }] });
+        return { ...s, project: m?.projects?.[0]?.name ?? s.project };
+      }),
+    };
+  }
+  return data;
+}
 async function getJson(path) {
-  try { const r = await fetch(path, { headers: { Accept: 'application/json' } }); return r.ok ? await r.json() : null; } catch { return null; }
+  try {
+    const r = await fetch(path, { headers: { Accept: 'application/json' } });
+    if (!r.ok) return null;
+    return maskResponse(path, await r.json());
+  } catch { return null; }
 }
 // An SSE frame that lands while a fetch is in flight is newer than that fetch's answer: the answer must not win.
 let statsGen = 0, limitsGen = 0;
@@ -217,7 +267,7 @@ function connect() {
         // A (re)connect snapshot carries whatever accrued while disconnected: re-baseline the burn meter, or that
         // whole gap would count as growth inside one 30 s window.
         prevCost.clear(); samples.length = 0;
-        state.sessions = new Map((d.snapshot?.sessions ?? []).map((s) => [s.id, s]));
+        state.sessions = new Map((d.snapshot?.sessions ?? []).map((s) => [s.id, curtain.active() ? curtain.maskSession(s) : s]));
         state.health = d.snapshot?.health ?? state.health; if (d.snapshot?.health) state.health.receivedAt = Date.now(); learnHarnesses(state.health?.adapters);
         state.demo = !!d.snapshot?.demo;
         document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
@@ -227,16 +277,23 @@ function connect() {
         break;
       case 'patch': {
         const list = d.sessions ?? [];
-        for (const s of list) state.sessions.set(s.id, s);
-        score.setSessions(state.sessions); score.noteChanged(list);
+        const shown = curtain.active() ? list.map((s) => curtain.maskSession(s)) : list;
+        for (const s of shown) state.sessions.set(s.id, s);
+        score.setSessions(state.sessions); score.noteChanged(shown);
         break;
       }
-      case 'stats': statsGen++; state.stats = d; break;
+      case 'stats': statsGen++; state.stats = curtain.active() ? curtain.maskStats(d) : d; break;
       case 'health': state.health = d; if (d && typeof d === 'object') d.receivedAt = Date.now(); learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') { refreshPricing(); refreshProviders(); } break;
       case 'limits': if (d && Array.isArray(d.providers)) { limitsGen++; state.limits = d; state.limitsLoaded = true; } break;
       // Every frame is an unnamed SSE message with its type inside; the Brain view refetches on its own.
       case 'vault': views.brain.onVaultEvent(d); return;
-      case 'notify': toast(d); if (d?.kind !== 'stalled') chime(); break;
+      case 'notify': {
+        const masked = curtain.active() ? curtain.maskToast(d) : d;
+        const onOpen = d && state.sessions.has(d.id) ? () => select(d.id) : null;
+        toast(masked, onOpen ? { onClick: onOpen } : undefined);
+        if (d?.kind !== 'stalled') chime();
+        break;
+      }
       default: return;
     }
     scheduleRender();
@@ -267,6 +324,7 @@ function paintResults(d, q) {
   resultsEl.hidden = false;
 }
 const runSearch = debounce(async () => {
+  if (curtain.active()) { closeResults(); return; }
   const q = searchEl.value.trim();
   const my = ++searchGen;
   if (q.length < 2) { closeResults(); return; }
@@ -289,7 +347,40 @@ function paintSound() { const on = soundEnabled(); soundBtn.title = `Chime when 
 soundBtn.addEventListener('click', () => { setSound(!soundEnabled()); paintSound(); });
 paintSound();
 
+// ---- curtain (privacy) toggle --------------------------------------------------------------------------------
+// A live screen-share mode: names, paths and transcript text are masked at the fetch/SSE boundary. Toggling
+// persists the choice and reloads once, so no unmasked text from before the toggle can remain in the DOM.
+const curtainBtn = $('curtain-btn');
+function paintCurtain() {
+  const on = curtain.active();
+  curtainBtn.setAttribute('aria-pressed', String(on));
+  curtainBtn.title = on ? 'Curtain is on: names, paths and text are hidden. Click to turn it off.' : 'Curtain: hide project, session, file and note names and text across the live UI';
+}
+curtainBtn.addEventListener('click', () => {
+  curtain.setActive(!curtain.active());
+  paintCurtain();
+  try { location.reload(); } catch { /* reload not available: the button state still reflects storage */ }
+});
+paintCurtain();
+
 // ---- boot ---------------------------------------------------------------------------------------------------
+// Curtain: cover the Brain view (note text and titles are never masked in place) and disable transcript search.
+if (curtain.active()) {
+  const brain = $('view-brain');
+  if (brain) {
+    brain.classList.add('curtain-on');
+    const cover = el('div', 'curtain-cover');
+    cover.append(el('h2', '', 'Curtain is on'), el('p', 'sub', 'Notes, note names and transcript search are hidden while Curtain is on. Turn Curtain off to browse Brain.'));
+    brain.append(cover);
+  }
+  if (searchEl) { searchEl.disabled = true; searchEl.placeholder = 'Search hidden while Curtain is on'; searchEl.title = 'Turn Curtain off to search transcripts.'; }
+}
+// Native app hook: the macOS menu bar / hotkey opens a session in the drawer.
+window.kulisOpenSession = (id) => {
+  if (typeof id !== 'string' || !id) return;
+  if (location.hash !== '#sessions') location.hash = '#sessions';
+  if (state.sessions.has(id)) select(id); else pendingOpen = id;
+};
 setInterval(() => { if (!document.hidden) { sampleBurn(); dirtyViews = true; scheduleRender(); } }, 1000);
 // Only the existing pricing poll runs on this timer; stats/providers refresh on navigation and SSE events, never by polling.
 setInterval(() => { if (!document.hidden && view === 'health') refreshPricing(); }, 15000);

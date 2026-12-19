@@ -1,0 +1,23 @@
+/* waiting.css - Waiting room view: stat cards, waiting queue table, harness breakdown, recent resolves.
+   Same tokens and square-ish controls as styles.css. No remote origins. */
+.waiting-body { display: grid; gap: 14px; }
+.wt-stats { gap: 14px; }
+.wt-stat { display: grid; gap: 4px; }
+.wt-stat-label { color: var(--faint); font-size: 11.5px; }
+.wt-stat-val { font: 700 21px/1.25 var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.wt-stat.wt-live .wt-stat-val { color: var(--warn); }
+.wt-queue-card { overflow-x: auto; }
+.wt-queue th, .wt-harness th { white-space: nowrap; }
+.wt-kind { font: 600 12px var(--sans); white-space: nowrap; }
+.wt-kind.kind-input { color: var(--warn); }
+.wt-kind.kind-permission { color: var(--bad); }
+.wt-kind.kind-stalled { color: var(--dim); }
+.wt-kind.kind-unknown { color: var(--faint); }
+.wt-session { display: inline-block; max-width: 42ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.wt-tool { color: var(--dim); max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-act { text-align: right; white-space: nowrap; }
+.wt-open { padding: 3px 10px; }
+.wt-harness-card h3, .wt-recent-card h3 { margin-bottom: 8px; }
+.wt-recent { list-style: none; margin: 0; padding: 0; display: grid; }
+.wt-recent li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 0; border-top: 1px solid #ffffff0a; font-size: 12.5px; }
+.wt-recent li:first-child { border-top: 0; }

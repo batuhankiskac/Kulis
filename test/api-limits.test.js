@@ -89,7 +89,8 @@ test('demo: limits, summary with every attention kind, session detail and stats 
     assert.ok(lim.providers.find((p) => p.id === 'nvidia-nim').rates[0].cap === 40);
 
     const sum = JSON.parse((await get(app.port, '/api/summary')).body);
-    assert.deepEqual(Object.keys(sum).sort(), ['attention', 'limits', 'running', 'today', 'waiting']);
+    assert.deepEqual(Object.keys(sum).sort(), ['active', 'attention', 'limits', 'running', 'today', 'waiting']);
+    assert.ok(Array.isArray(sum.active));
     const kinds = new Set(sum.attention.map((a) => a.kind));
     for (const k of ['permission', 'stalled']) assert.ok(kinds.has(k), `demo shows ${k}`);
     assert.ok(!kinds.has('tool-quiet'), 'the soft tool-quiet hint is never listed under "needs you"');
@@ -134,7 +135,7 @@ test('A22/A24 demo limits carry source, ageMs and planning; health carries live 
       if (w.estimated) assert.equal(w.source, 'estimated');
     }
     const sum = JSON.parse((await get(app.port, '/api/summary')).body);
-    assert.deepEqual(Object.keys(sum).sort(), ['attention', 'limits', 'running', 'today', 'waiting'], 'summary keeps its top-level fields');
+    assert.deepEqual(Object.keys(sum).sort(), ['active', 'attention', 'limits', 'running', 'today', 'waiting'], 'summary keeps its top-level fields');
     for (const l of sum.limits) assert.ok(!('source' in l) || typeof l.source === 'string');
     const h = JSON.parse((await get(app.port, '/api/health')).body);
     assert.deepEqual(h.network, { live: false, prices: false, status: false });

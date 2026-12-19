@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Kulis HUD</title>
+  <link rel="stylesheet" href="hud.css">
+</head>
+<body>
+  <main class="hud" id="hud" data-state="loading" aria-live="polite">
+    <header class="hud-head">
+      <span class="hud-title">Kulis</span>
+      <span class="hud-dot" id="hud-dot" aria-label="live"></span>
+      <span class="hud-state" id="hud-state"></span>
+    </header>
+
+    <section class="hud-today">
+      <span class="hud-today-label">today</span>
+      <span class="hud-today-cost" id="hud-today">—</span>
+      <span class="hud-counts">
+        <span class="hud-count"><b id="hud-running">0</b> running</span>
+        <span class="hud-count"><b id="hud-waiting">0</b> waiting</span>
+      </span>
+    </section>
+
+    <section class="hud-worst" id="hud-worst" data-level="ok">
+      <div class="hud-worst-row">
+        <span class="hud-worst-label" id="hud-worst-label">no limit reading</span>
+        <span class="hud-worst-pct" id="hud-worst-pct"></span>
+      </div>
+      <div class="hud-bar"><i class="hud-bar-fill" id="hud-worst-bar"></i></div>
+      <div class="hud-worst-text" id="hud-worst-text"></div>
+    </section>
+
+    <section class="hud-section">
+      <h2 class="hud-h">needs you</h2>
+      <ul class="hud-list" id="hud-attention"></ul>
+    </section>
+
+    <section class="hud-section">
+      <h2 class="hud-h">active</h2>
+      <ul class="hud-list" id="hud-active"></ul>
+    </section>
+  </main>
+  <script type="module" src="hud.js"></script>
+</body>
+</html>

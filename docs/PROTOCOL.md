@@ -28,6 +28,11 @@ characters and projects are shown by folder name unless the server runs with `--
 | `GET /api/limits` | `LimitsPayload`, below |
 | `GET /api/summary` | Small digest for menu-bar clients, below |
 | `GET /api/session?id=<id>` | `SessionDetail` for one session; **404** for an unknown or missing id |
+| `GET /api/budget` | `{configured, warnPct, critPct, anomalyFactor, windows: {today, d7, d30}, projects: ProjectBudget[], anomaly: {todayUsd, baselineUsd, factor, flagged}, configPath, warnings}` (see Budget) |
+| `GET /api/waiting` | `{now, queue: WaitingRow[], totals, byHarness, recent}`: the waiting room and observed wait times (see Waiting room) |
+| `GET /api/runs` | `{generatedAt, runs: WorkflowRun[]}`: workflow/team runs reconstructed from plan events (see Workflows) |
+| `GET /api/archive?days=<n>` | `{days, sessions: ArchiveRow[]}`: compact archived session summaries (days clamped 1..400, default 30, at most 200 rows; see Session archive) |
+| `GET /api/hotspots?key=<project key>` | `{key, files: HotFile[], totalFiles, truncated}`: per-file edit hotspots of one project from the current scan window; **404** without a key (see Hot files) |
 | `GET /api/health` | `{adapters: AdapterHealth[], progress, ready, demo, version, history, uptimeMs, showPaths, serverTime}`; `providerHealth` (7 days, `ProviderHealth[]`) is an additive field; `live` is `{claude, codex, "opencode-go"}` with `{state: "ok"\|"off"\|"idle"\|"no-credentials"\|"backoff", lastOkAt: number\|null, failures: number, kind?: string}` per provider (the live plan-usage poll; never contains a token) and `network` is `{live, prices, status}` booleans, the resolved network switches (all `false` in demo); `claudeAuth` is `{enabled: boolean, source: "keychain"\|"file"\|null, tokenState: "valid"\|"expired"\|"refreshed"\|"refresh_failed"\|"write_failed"\|null, lastRefreshAt: number\|null, reason?: "disabled"\|"no_refresh_token"\|"refresh_token_expired"\|"invalid_grant"\|"backoff"\|"too_large"\|"write_retry", warning?: string}`, the state of the Claude Code login used for live limits and of its renewal (`enabled` is the resolved `network.claudeTokenRefresh` / `KULIS_CLAUDE_TOKEN_REFRESH` switch; `warning` is a fixed sentence present only while a renewed login could not be saved back; never contains a token; `{enabled: false, source: null, tokenState: null, lastRefreshAt: null}` in demo or when live limits are off); `history` is `{state: "ok"|"off"}` or `{state: "unusable", reason, movedTo?, savingDisabled?}` when `~/.config/kulis/history.json` could not be read (it is moved aside to `history.json.bad-<ms>` before the first save, never overwritten) |
 | `GET /api/models?window=today\|7d\|30d` | `{window, rows: ModelRow[], providers: ProviderHealth[]}`; an unknown or missing window means `7d`, and `window` echoes the one used (see Token speed, models and errors) |
 | `GET /api/activity?days=<n>` | `{days, from, tz, projects: string[], models: string[], rows: [dayIdx, hour, projectIdx, modelIdx, tokens, usd, calls][]}`: hour-of-day activity for the heat map (Activity view). `days` is clamped to 1..90 (default 28); `from` is the oldest local day `YYYY-MM-DD` (dayIdx 0), the last day is today; `hour` is the local hour 0-23, `tz` the server's UTC offset in minutes. `projects` and `models` hold at most 12 names plus an `"other"` bucket, so `rows` is sparse and bounded by days x 24 x 13 x 13. `usd` is API-equivalent. Names are the labels of `by.project` / `by.model`, never paths |
@@ -45,6 +50,11 @@ characters and projects are shown by folder name unless the server runs with `--
 | `GET /api/vault/search?q=<text>&limit=<n>` | `{q, results: [{id, t, snippet, ranges, n, inTitle}], total, truncated, partial, rev}`: content search over note titles, paths and body text (see Vault); **404** without a vault |
 | `GET /api/vault/sessions?path=<rel>` | `{path, sessions: [{id, harness, title, project, ts, n}]}`: agent sessions that recently edited this note, newest first (see Vault); same path rules and status codes as `/api/vault/note` |
 | `GET /api/events` | Server-Sent Events stream, described below |
+
+`GET /api/session?id=` also carries the additive `usage` array described under Session film. `GET /api/limits` windows
+carry an additive `samples: [[ts, usedPct], ...]` array from the in-memory limit history when at least one sample exists.
+`GET /api/summary` carries the additive `active` list described under Summary. All new fields and endpoints are
+redacted by `out()` like the rest of the JSON API (`GET /api/archive` and `/api/hotspots` included).
 
 ### Session
 
@@ -98,6 +108,14 @@ reported as `running`.
   kind of tool call and at least 15 calls. It clears when the behaviour changes (a different call, an edit, a new kind of
   call) or the session ends. One notification per episode.
 * `Conflict` (snapshot field `conflicts`): `{a, b, path, lastTs}` with `a` and `b` session ids, the pairs still inside the 10 minute window.
+
+### Session film (`usage` on SessionDetail)
+
+`usage` is an additive, optional array on `SessionDetail` and on the `drawerFacts` result, newest last, capped to the
+last 240 usage calls of one session:
+`[{ts, model, provider, tokens: {in, out, cacheRead, cacheWrite}, apiEquivalentUsd, billedUsd, basis, durationMs, ttftMs}]`.
+`apiEquivalentUsd` is `null` when that call was unpriced (never 0). It comes from the in-memory usage ring built while
+Kulis runs; nothing here is persisted.
 
 ### SessionDetail (`/api/session?id=`)
 
@@ -273,7 +291,54 @@ failed calls in the last 10 minutes (at most every 5 minutes, cached 15 minutes,
 Older files load unchanged and an absent key loads as `null`. `net`: `{openrouter: {fetchedAt, prices: {modelId: {inPerM, outPerM, cacheReadPerM?}}}}`,
 only for models seen locally without a bundled price (at most 200; prices and timestamps only). `alerts`: the limit alert tracker (`{instances, current}`:
 window instance ids, the levels already notified, timestamps; at most 50 instances). `stats.projects`: the per-day project/branch cells above. Replay and search are
-never written.
+never written. New optional top-level keys (all absent in older files, `null` when absent):
+
+* `budget`: the budget alert tracker state (`{v: 1, instances}` with fired thresholds per period instance, capped).
+* `prices`: the last observed list prices of used models (`{models: {"<provider>|<model>": {m, p, i, o, c, ts}}}`).
+* `limitSamples`: bounded limit-window samples (`{v: 1, keys: {"<provider>|<window>": {p, w, r, s: [[ts, usedPct], ...]}}}`).
+* `sessions`: compact archived session summaries (`[{h, ts, end, harness, model, project, tokens, api, billed, basis, partial}]`)
+  where `h` is a 12-hex prefix of a hash of the session id — never the raw session id, a title, prompt, path or credential.
+
+### Budget (`/api/budget`)
+
+`{configured, warnPct, critPct, anomalyFactor, windows: {today, d7, d30}, projects: [{name, spentUsd, partial, budgetUsd, remainingUsd, usedPct, level}], anomaly: {todayUsd, baselineUsd, factor, flagged}, configPath, warnings}`.
+Each window is `{spentUsd, partial, budgetUsd, remainingUsd, usedPct, level}` with `level: "none"|"ok"|"warn"|"over"`.
+`spentUsd` is API-equivalent and `null` when no call in that window could be priced; `budgetUsd` is `null` when no
+budget is configured for the period. `projects` lists configured project budgets matched by folder name. The anomaly
+compares today's API-equivalent spend with the average of the previous 29 days (`baselineUsd`); `flagged` is true when
+it reaches `anomalyFactor` times that baseline. Config comes from the read-only `~/.config/kulis/budget.json` (never
+written by Kulis); demo mode uses a synthetic config and reads no home file. Alerts fire once per period instance and
+threshold through the normal `notify` channel.
+
+### Waiting room (`/api/waiting`)
+
+`{now, queue: [{id, harness, kind, since, waitedMs, status, tool, title, project, model}], totals: {waiting, longestMs, resolvedToday, totalWaitedTodayMs, medianWaitTodayMs, longestWaitTodayMs}, byHarness: [{harness, waiting, longestMs, resolvedToday, totalWaitedTodayMs}], recent: [{id, harness, kind, since, resolvedAt, waitedMs}]}`.
+Only `input`, `permission` and `stalled` attention states enter the queue (`tool-quiet` is excluded). `waitedMs` is the
+time from the attention's `since` to now; resolved waits are those attention episodes that cleared while Kulis was
+observing them, kept in memory (bounded) and aggregated for the current local day. The `recent` list is capped. This
+is an observation of the time agents wait on the human; Kulis cannot reply or approve.
+
+### Workflows (`/api/runs`)
+
+`{generatedAt, runs: [{key, sessionId, harness, runId, label, title, project, model, sessionStatus, done, current, phases: [{title, status, startedAt}], agents: [{label, phase, active, startedAt, resultAt}], agentsTotal, startedAt, lastTs, endedAt, durationMs, cost, stuck, conflictCount}]}`.
+Built by observing `plan` events with `source: "workflow"` (and `source: "agents"` results) while Kulis runs; phases come
+from the workflow script meta titles, journal `started`/`result` records drive the per-phase status and agent list.
+`phases[].status` is `"completed"|"in_progress"|"pending"`; the view never invents a percentage. Runs are bounded in
+memory and sorted by `lastTs`; a run of a finished session is reported `done`.
+
+### Hot files (`/api/hotspots?key=<key>`)
+
+`{key, files: [{path, edits, sessions, conflicts, firstTs, lastTs, harnesses}], totalFiles, truncated}`. Aggregates the
+edited files (from edit-tool `tool.files`) of all sessions belonging to the project key in the current scan window;
+`path` is shortened like every API path (file name unless `--show-paths`), `conflicts` counts the currently active
+same-file conflict pairs involving those sessions. Sorted by edits descending, capped at 120 rows; missing/too long
+`key` returns 404. Raw paths never leave the server.
+
+### Session archive (`/api/archive?days=<n>`)
+
+`{days, sessions: [{h, ts, end, harness, model, project, tokens, api, billed, basis, partial}]}`. Compact summaries from
+the local history archive (loaded from `history.json.sessions`), newest first, at most 200 rows. `days` is clamped
+1..400 (default 30). `h` is a short hash, not the session id; no prompts, titles, message text or paths are stored.
 
 ### Summary (`/api/summary`)
 
@@ -281,10 +346,14 @@ never written.
 {
   "running": 0, "waiting": 0,
   "attention": [{"id": "session id", "label": "Claude Code · title", "kind": "input|permission|stalled|tool-quiet"}],
+  "active": [{"id": "session id", "harness": "claude", "label": "Claude Code · title", "status": "running", "kind": null}],
   "today": {"apiEquivalentUsd": 0, "billedUsd": 0, "tokens": 0},
   "limits": [{"id": "claude", "label": "Claude · 5-hour", "window": "five_hour", "usedPct": 0, "resetsAt": 0, "estimated": true}]
 }
 ```
+
+`active` is additive and optional (max 12 running sessions, newest activity first); it feeds the HUD page and carries
+only the redacted `label` and the harness id, never paths or message text.
 
 `today.apiEquivalentUsd` is `null` when today's usage is all unpriced (unknown, never $0). `waiting` counts sessions whose attention kind is not `tool-quiet`. `attention` is ordered by
 `since`, oldest first. `limits` has one entry per window that has a `usedPct`; `id` is the provider id

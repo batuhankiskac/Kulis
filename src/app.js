@@ -54,9 +54,17 @@ import { createWatcher } from './core/watcher.js';
 import { createTailer } from './core/tailer.js';
 import { createStore, PSEUDO_SESSION } from './core/store.js';
 import { mergeHints } from './core/liveness.js';
-import { loadPricing, createPricer } from './core/pricing.js';
+import { loadPricing, createPricer, matchModel } from './core/pricing.js';
 import { createNotifier } from './core/notifier.js';
 import { createStats } from './core/stats.js';
+import { createWorkflowRuns, derivePhases } from './core/workflow-runs.js';
+import { createSessionUsage } from './core/session-usage.js';
+import { createWaitTracker } from './core/waiting.js';
+import { loadBudgetConfig, normalizeBudgetConfig, evaluateBudget, createBudgetAlerts } from './core/budget.js';
+import { buildHotspots } from './core/hotspots.js';
+import { createSessionArchive } from './core/session-archive.js';
+import { createLimitHistory } from './core/limit-history.js';
+import { createPriceWatch } from './core/price-watch.js';
 import { loadContext, createContextTable } from './core/context.js';
 import { cacheRatio, cacheSavingsUsd, contextFill } from './core/perf.js';
 import { createRedactor } from './core/redact.js';
@@ -112,6 +120,7 @@ export async function startApp(opts = {}) {
     pricingOverridePath,
     limitsOverridePath,
     contextOverridePath,
+    budgetOverridePath,
     history: historyEnabled = true,
     seed,
     adapters = defaultAdapters, // test seam: replace the adapter list (e.g. to feed events the built-in adapters would clip)
@@ -161,8 +170,21 @@ export async function startApp(opts = {}) {
   // ---- persistent history + limits -------------------------------------------
   // Loaded BEFORE the first scan so the archive and the calibration state are in place when usage arrives.
   const history = !demo && historyEnabled ? createHistory({ home }) : null;
-  const saved = history ? history.load() : { stats: null, limits: null, net: null, alerts: null };
+  const saved = history ? history.load() : { stats: null, limits: null, net: null, alerts: null, budget: null, prices: null, limitSamples: null, sessions: null };
   if (saved.stats) stats.loadArchive(saved.stats);
+  // Optional persisted state: compact session archive, limit-window samples, price snapshot and budget alert tracker.
+  // All additive top-level keys in history.json; absent in older files (saved.* null).
+  const archive = createSessionArchive({ now: clock });
+  if (saved.sessions) archive.loadState(saved.sessions);
+  const limitHistory = createLimitHistory({ state: saved.limitSamples });
+  const priceWatch = createPriceWatch({ state: saved.prices });
+  // Budget config is a read-only user file; demo uses a synthetic one and reads no home file.
+  const budgetCfg = demo
+    ? normalizeBudgetConfig({ dailyUsd: 25, weeklyUsd: 80, monthlyUsd: 200 })
+    : loadBudgetConfig({ overridePath: budgetOverridePath, home });
+  const workflowRuns = createWorkflowRuns({ now: clock });
+  const usageBySession = createSessionUsage();
+  const waitTracker = createWaitTracker({ now: clock });
   const limitsCfg = loadLimitsConfig({
     bundledPath: join(REPO, 'pricing', 'limits.json'),
     overridePath: limitsOverridePath ?? join(home, '.config', 'kulis', 'limits.json'),
@@ -211,7 +233,30 @@ export async function startApp(opts = {}) {
   // search.js clips to 400 itself; the redactor's default 160-char snippet clip would silently drop everything after char 160 from the index.
   const search = createSearch({ redact: (t) => redactor.str(t, SEARCH_TEXT_MAX), now: clock });
   const limitAlerts = createLimitAlerts({ alert: alertNote, now: clock, state: saved.alerts });
+  const budgetAlerts = createBudgetAlerts({ alert: alertNote, now: clock, state: saved.budget });
   const resolver = createProjectResolver({ env: netEnv, now: clock, fsAccess: !demo });
+  /** Distinct model/provider pairs used on this machine with a known list price; feeds the price watcher. */
+  function usedPriceRows() {
+    const seen = new Map();
+    for (const s of store.list()) {
+      if (!s.model) continue;
+      const key = `${s.provider ?? ''}\u0000${s.model}`;
+      if (seen.has(key)) continue;
+      const e = matchModel(table, s.model, s.provider);
+      seen.set(key, e ? { model: s.model, provider: s.provider ?? null, inputPerM: e.inputPerM, outputPerM: e.outputPerM, cacheReadPerM: Number.isFinite(e.cacheReadPerM) ? e.cacheReadPerM : null } : null);
+    }
+    return [...seen.values()].filter(Boolean);
+  }
+  const fmtRate = (v) => (Number.isFinite(v) ? `$${Number(v).toFixed(2)}` : '—');
+  function checkPrices(at = Date.now()) {
+    try {
+      const res = priceWatch.observe(usedPriceRows(), at);
+      for (const ch of res.changes) {
+        const body = `${ch.model}: input ${fmtRate(ch.from.inputPerM)} → ${fmtRate(ch.to.inputPerM)}, output ${fmtRate(ch.from.outputPerM)} → ${fmtRate(ch.to.outputPerM)} per million tokens.`;
+        alertNote(`price:${ch.key}:${ch.to.inputPerM}:${ch.to.outputPerM}`, 'Model price changed', body);
+      }
+    } catch { /* price watch is best effort */ }
+  }
 
   function saveHistory() {
     if (!history || !ready) return false;
@@ -221,7 +266,10 @@ export async function startApp(opts = {}) {
         const c = openrouter.exportCache([...seenUnpriced.values()]);
         if (c && Number.isFinite(c.fetchedAt) && Object.keys(c.prices ?? {}).length) net = { openrouter: c };
       }
-      return history.save({ stats: stats.exportArchive(Date.now()), limits: limits.exportState(), net, alerts: limitAlerts.exportState() });
+      return history.save({
+        stats: stats.exportArchive(Date.now()), limits: limits.exportState(), net, alerts: limitAlerts.exportState(),
+        budget: budgetAlerts.exportState(), prices: priceWatch.exportState(), limitSamples: limitHistory.exportState(), sessions: archive.exportState(),
+      });
     } catch { return false; }
   }
 
@@ -524,7 +572,18 @@ export async function startApp(opts = {}) {
     medianMemo = { at: t, value };
     return value;
   }
-  const limitsNow = () => (demo ? demoRun.limits(Date.now()) : limits.compute(Date.now(), { present, medianSessionUsd: medianSessions() }));
+  /** Limits payload with recorded window samples attached (history feed for the Limits sparklines). */
+  const limitsNow = () => {
+    const raw = demo ? demoRun.limits(Date.now()) : limits.compute(Date.now(), { present, medianSessionUsd: medianSessions() });
+    try { limitHistory.observe(raw, Date.now()); return limitHistory.attach(raw) ?? raw; } catch { return raw; }
+  };
+  /** Budget evaluation for the current spend windows and the 30-day project view (read-only). */
+  const budgetNow = () => {
+    const sv = statsNow();
+    let rows = [];
+    try { rows = stats.projects('30d', Date.now()) ?? []; } catch { rows = []; }
+    return evaluateBudget({ config: budgetCfg.config, windows: sv.windows, projects: rows, now: Date.now() });
+  };
 
   const api = {
     snapshot: () => ({
@@ -544,11 +603,17 @@ export async function startApp(opts = {}) {
         .filter((s) => s.attention && s.attention.kind !== 'tool-quiet') // soft state: never "needs you"
         .sort((a, b) => a.attention.since - b.attention.since)
         .map((s) => ({ id: s.id, label: label(s.id), kind: s.attention.kind }));
+      const active = store.list()
+        .filter((s) => s.status === 'running')
+        .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
+        .slice(0, 12)
+        .map((s) => ({ id: s.id, harness: s.harness, label: label(s.id), status: s.status, kind: s.attention?.kind ?? null }));
       const today = statsNow().windows.today;
       return out({
         running: t.running,
         waiting: t.waiting,
         attention,
+        active,
         today: { apiEquivalentUsd: today.apiEquivalentUsd, billedUsd: today.billedUsd, tokens: today.tokens.total },
         limits: summarizeLimits(limitsNow()),
       });
@@ -559,7 +624,7 @@ export async function startApp(opts = {}) {
       if (!d) return null;
       const p = store.perfOf(id);
       const facts = await drawerFacts(id);
-      return out({ ...d, errors: p ? p.errors : { count: 0, recent: [] }, ...facts });
+      return out({ ...d, usage: usageBySession.list(id), errors: p ? p.errors : { count: 0, recent: [] }, ...facts });
     },
     /** Model comparison + provider health for '?window=today|7d|30d' (anything else: 7d). */
     models: (window) => {
@@ -570,6 +635,61 @@ export async function startApp(opts = {}) {
     },
     /** Hour-of-day activity heat map feed for the last `days` local days (1..90, default 28). */
     activity: (days) => out(stats.activity(days, Date.now())),
+    /** Budget guardrail evaluation: spend vs configured budgets plus today-vs-30d anomaly. Read-only. */
+    budget: () => {
+      const ev = budgetNow();
+      return out({
+        ...ev,
+        configPath: demo ? null : '~/.config/kulis/budget.json',
+        warnings: Array.isArray(budgetCfg.warnings) ? budgetCfg.warnings.slice(0, 20) : [],
+      });
+    },
+    /** Current waiting room queue plus wait-time metrics observed while Kulis runs. */
+    waiting: () => out(waitTracker.snapshot(store.list(), clock())),
+    /** Workflow/team runs observed from plan events, joined with the current session snapshot. */
+    runs: () => {
+      const now = Date.now();
+      const runs = [];
+      for (const r of workflowRuns.list()) {
+        const s = store.get(r.sessionId);
+        if (!s) continue;
+        const done = r.done || s.status === 'finished';
+        const phases = derivePhases({ ...r, done });
+        const f = insightFields(r.sessionId);
+        runs.push({
+          key: r.key, sessionId: r.sessionId, harness: s.harness, runId: r.runId,
+          label: label(r.sessionId), title: s.title ?? null, project: s.project ?? null, model: s.model ?? null,
+          sessionStatus: s.status, done, current: r.current, phases,
+          agents: r.agents.map((a) => ({ label: a.label || a.id || 'agent', phase: a.phase, active: a.active, startedAt: a.startedAt, resultAt: a.resultAt })),
+          agentsTotal: r.agents.length,
+          startedAt: r.startedAt, lastTs: r.lastTs, endedAt: r.endedAt,
+          durationMs: Math.max(0, (r.endedAt ?? (s.status === 'finished' ? s.lastActivityAt : now)) - r.startedAt),
+          cost: costView(r.sessionId),
+          stuck: f.stuck ?? null,
+          conflictCount: Array.isArray(f.conflicts) ? f.conflicts.length : 0,
+        });
+      }
+      return out({ generatedAt: now, runs });
+    },
+    /** Per-file edit hotspots for one project key (current scan window). */
+    hotspots: (rawKey) => {
+      if (typeof rawKey !== 'string' || !rawKey || rawKey.length > 300) return null;
+      const sessions = [];
+      for (const s of store.list()) {
+        const proj = projectOf(s.id, s);
+        if (proj && proj.key === rawKey) sessions.push({ id: s.id, harness: s.harness });
+      }
+      if (!sessions.length) return out({ key: rawKey, files: [], totalFiles: 0, truncated: false });
+      const conflicts = typeof insights.rawConflicts === 'function' ? insights.rawConflicts(clock()) : [];
+      const res = buildHotspots({ sessions, filesOf: (sid) => insights.files(sid), conflicts, shorten: (p) => redactor.path(p), maxFiles: 120 });
+      return out({ key: rawKey, ...res });
+    },
+    /** Persistent compact session summaries kept beyond harness retention (no prompts, titles or paths). */
+    archive: (days) => {
+      const raw = days === null || days === undefined || (typeof days === 'string' && days.trim() === '') ? NaN : Number(days);
+      const n = Number.isFinite(raw) ? Math.min(400, Math.max(1, Math.floor(raw))) : 30;
+      return out({ days: n, sessions: archive.list({ days: n, at: clock(), limit: 200 }) });
+    },
     context: () => out(ctxTable.describe()),
     health: async () => { await setupFresh(2000); return healthView(); },
     rawRoutes,
@@ -694,6 +814,13 @@ export async function startApp(opts = {}) {
     const cacheSavedUsd = cacheSavingsUsd(ev.tokens, pricer.rates(model, provider));
     applyCache(ev.key, ev.sessionId, cacheSavedUsd);
     const proj = projectOf(ev.sessionId, s);
+    try {
+      usageBySession.record({
+        key: ev.key, sid: ev.sessionId, ts: ev.ts, model, provider, tokens: ev.tokens,
+        apiEquivalentUsd: p.apiEquivalentUsd, billedUsd: p.billedUsd, basis: p.basis,
+        durationMs: ev.durationMs, ttftMs: ev.ttftMs,
+      });
+    } catch { /* session usage ring is best effort */ }
     stats.addUsage({
       key: ev.key, ts: ev.ts, harness: ev.harness, provider, model, project: s?.project ?? '',
       tokens: ev.tokens, apiEquivalentUsd: p.apiEquivalentUsd, billedUsd: p.billedUsd,
@@ -716,6 +843,7 @@ export async function startApp(opts = {}) {
       const s = store.get(ev.sessionId);
       insights.observe(ev, s ? { harness: s.harness, parentId: s.parentId ?? null } : undefined);
       search.index(ev, { harness: ev.harness, project: s?.project ?? '' });
+      workflowRuns.observe(ev);
       if (ev.type === 'tool' || ev.type === 'tool_error' || ev.type === 'exit' || ev.type === 'end') {
         touched.add(ev.sessionId);
         if (ev.tool?.files?.length) for (const c of insights.bySession(ev.sessionId)) touched.add(c.peer);
@@ -749,10 +877,24 @@ export async function startApp(opts = {}) {
     flushDirty();
   }
 
+  /** Compact session summary for the persistent archive; numbers and folder names only, never prompts or paths. */
+  function noteArchive(s) {
+    if (!s) return;
+    const t = s.tokens ?? {};
+    const c = costView(s.id);
+    archive.upsert({
+      id: s.id, harness: s.harness, model: s.model ?? null, project: s.project ?? null,
+      startedAt: s.startedAt, lastActivityAt: s.lastActivityAt,
+      tokens: { in: t.in, out: t.out, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite },
+      apiEquivalentUsd: c.basis === 'none' || c.basis === 'unpriced' ? null : c.apiEquivalentUsd,
+      billedUsd: c.billedUsd, basis: c.basis, partial: c.partial,
+    });
+  }
+
   function flushDirty() {
     if (!dirty.size) return;
     const sessions = [];
-    for (const id of dirty) { const s = store.get(id); if (s) sessions.push(sessionView(s)); }
+    for (const id of dirty) { const s = store.get(id); if (s) { sessions.push(sessionView(s)); try { noteArchive(s); } catch { /* archive is best effort */ } } }
     dirty.clear();
     if (sessions.length && ready) bus.emit('patch', { sessions });
   }
@@ -786,6 +928,9 @@ export async function startApp(opts = {}) {
     const seed = transitions.filter((t) => t.to === 'finished' || t.to === 'attention').map((t) => ({ ...t, label: label(t.id) }));
     const notes = notifier.observe(silent ? seed : finished) ?? [];
     for (const n of notes) bus.emit('notify', out(n));
+    // Observe waiting episodes only once the initial scan is complete: pre-ready attention states belong to
+    // history, not to this run's wait metrics.
+    if (ready) { try { waitTracker.observe(store.list(), Date.now()); } catch { /* waiting room is best effort */ } }
     flushDirty();
   }
 
@@ -947,6 +1092,11 @@ export async function startApp(opts = {}) {
   let lastStatsRef = null;
   let lastHealth = '';
   let lastLimits = '';
+  let lastPriceCheck = Date.now();
+  // First price snapshot after the initial scan: records current list prices without alerting, later changes notify.
+  if (!demo) { try { checkPrices(); } catch { /* best effort */ } }
+  // Seed the budget alert tracker separately from the periodic ticker so an already-crossed budget alerts once ready.
+  if (!demo) { try { const l = api.limits(); limitAlerts.observe(l); budgetAlerts.observe(budgetNow(), Date.now()); } catch { /* best effort */ } }
   timers.push(setInterval(() => { if (closed) return; tickOnce(false); if (!ready) bus.emit('health', healthView()); }, 1000));
   timers.push(setInterval(() => {
     if (closed) return;
@@ -964,6 +1114,8 @@ export async function startApp(opts = {}) {
       if (k !== lastLimits) { lastLimits = k; bus.emit('limits', l); }
       limitAlerts.observe(l);
     } catch { /* limits are best-effort */ }
+    try { budgetAlerts.observe(budgetNow(), Date.now()); } catch { /* budget alerts are best effort */ }
+    try { if (Date.now() - lastPriceCheck >= 300_000) { lastPriceCheck = Date.now(); checkPrices(Date.now()); } } catch { /* price watch is best effort */ }
     refreshInsightFlags();
   }, 5000));
   // Network: one unref'd 60 s timer asks live-limits / extras whether a poll is due (they enforce 5 min / 24 h themselves).

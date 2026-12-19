@@ -215,6 +215,11 @@ export async function createServer(opts = {}) {
     ...(api.context ? { '/api/context': () => api.context() } : {}),
     ...(api.limits ? { '/api/limits': () => api.limits() } : {}),
     ...(api.summary ? { '/api/summary': () => api.summary() } : {}),
+    ...(api.budget ? { '/api/budget': () => api.budget() } : {}),
+    ...(api.waiting ? { '/api/waiting': () => api.waiting() } : {}),
+    ...(api.runs ? { '/api/runs': () => api.runs() } : {}),
+    ...(api.archive ? { '/api/archive': (url) => api.archive(url.searchParams.get('days')) } : {}),
+    ...(api.hotspots ? { '/api/hotspots': (url) => api.hotspots(url.searchParams.get('key')) } : {}),
     ...(api.session ? { '/api/session': (url) => api.session(url.searchParams.get('id')) } : {}),
     // Parameters are validated/clamped HERE (the api clamps again defensively): range is one of RANGES (default 7d);
     // q must be 2..200 chars (else 400); limit is an integer 1..50; replay span <= 24 h, step >= 5 s.
