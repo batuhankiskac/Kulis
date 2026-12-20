@@ -305,7 +305,10 @@ function connect() {
         refreshStats(); refreshPricing(); refreshLimits(); refreshModels30(); setLive(true);
         break;
       case 'patch': {
-        const list = d.sessions ?? [];
+        const all = d.sessions ?? [];
+        // Tombstones ({id, removed:true}): a pending start that got its transcript, or a session found to be hidden.
+        for (const s of all) if (s && s.removed === true) state.sessions.delete(s.id);
+        const list = all.filter((s) => s && s.removed !== true);
         const shown = curtain.active() ? list.map((s) => curtain.maskSession(s)) : list;
         for (const s of shown) state.sessions.set(s.id, s);
         score.setSessions(state.sessions); score.noteChanged(shown);

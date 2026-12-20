@@ -477,6 +477,32 @@ export function createRegistry(
     return value;
   }
 
+  let pendingCache = { at: -Infinity, value: [] };
+  /**
+   * Agent processes that run but have not written a transcript yet (adapters with pendingStarts(); omp only).
+   * Cached like liveHints; the caller checks pid liveness. Never throws.
+   * @returns {{harness:string, pid:number, startedAt:number, cwd?:string}[]}
+   */
+  function pendingStarts() {
+    const t = now();
+    if (t - pendingCache.at < HINT_CACHE_MS) return pendingCache.value;
+    const value = [];
+    for (const a of A.values()) {
+      if (typeof a.ad.pendingStarts !== 'function' || a.state === 'absent') continue;
+      try {
+        for (const p of a.ad.pendingStarts(E(), safeReadJson) || []) {
+          if (p && Number.isInteger(p.pid) && p.pid > 0 && Number.isFinite(p.startedAt)) {
+            value.push({ harness: a.ad.id, pid: p.pid, startedAt: p.startedAt, ...(typeof p.cwd === 'string' && p.cwd ? { cwd: p.cwd } : {}) });
+          }
+        }
+      } catch {
+        /* best effort */
+      }
+    }
+    pendingCache = { at: t, value };
+    return value;
+  }
+
   function health() {
     return [...A.values()].map((a) => {
       if (a.lastScanAt == null && a.state !== 'degraded') {
@@ -519,5 +545,5 @@ export function createRegistry(
     return [...out];
   }
 
-  return { scan, liveHints, health, progress: () => progressVal, roots };
+  return { scan, liveHints, pendingStarts, health, progress: () => progressVal, roots };
 }

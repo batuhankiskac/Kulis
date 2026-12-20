@@ -53,7 +53,7 @@ import { createRegistry } from './core/registry.js';
 import { createWatcher } from './core/watcher.js';
 import { createTailer } from './core/tailer.js';
 import { createStore, PSEUDO_SESSION } from './core/store.js';
-import { mergeHints } from './core/liveness.js';
+import { mergeHints, pidAlive } from './core/liveness.js';
 import { loadPricing, createPricer, matchModel } from './core/pricing.js';
 import { createNotifier } from './core/notifier.js';
 import { createStats } from './core/stats.js';
@@ -136,6 +136,7 @@ export async function startApp(opts = {}) {
     // Test seams: network and credential access are injectable so tests never touch the real network or logins.
     fetchImpl,
     execFileImpl,
+    pidAliveImpl = pidAlive, // test seam: liveness probe for pending starts
     spawnImpl, // `security -i` for the Claude token write-back (Keychain)
     claudeCredentialStore, // replaces the Keychain/file store of the Claude login ({read, write, fitsWrite?})
     credentialReaders,
@@ -949,6 +950,14 @@ export async function startApp(opts = {}) {
         }
         try { testHealth.forgetProject?.(s.project); } catch { /* best effort */ }
       }
+      forgetSessionData(id);
+      // A client that already shows the session drops it now, not at its next reconnect.
+      if (ready) bus.emit('patch', { sessions: [], removed: [id] });
+    } catch { /* hiding must never break ingest */ }
+  }
+  /** Drop every in-memory trace of one session (store, stats, search, archive, feeds, caches). Never throws. */
+  function forgetSessionData(id) {
+    try {
       try { store.forget?.(id); } catch { /* best effort */ }
       try { stats.forgetSession?.(id); } catch { /* best effort */ }
       // Drop the 2 s stats/summary caches so no hidden session survives in the next response.
@@ -962,7 +971,7 @@ export async function startApp(opts = {}) {
       projectBySid.delete(id);
       dirty.delete(id);
       costBySession.delete(id);
-    } catch { /* hiding must never break ingest */ }
+    } catch { /* forgetting must never break ingest */ }
   }
   const dirty = new Set();
   store.onChange?.((ids) => { try { for (const id of ids ?? []) dirty.add(id); } catch { /* ignore */ } });
@@ -1126,7 +1135,7 @@ export async function startApp(opts = {}) {
 
   /** Compact session summary for the persistent archive; numbers and folder names only, never prompts or paths. */
   function noteArchive(s) {
-    if (!s || (hiddenActive && hiddenSessions.has(s.id))) return;
+    if (!s || (hiddenActive && hiddenSessions.has(s.id)) || pendingLive.has(s.id)) return;
     const t = s.tokens ?? {};
     const c = costView(s.id);
     const proj = projectOf(s.id, s);
@@ -1157,6 +1166,40 @@ export async function startApp(opts = {}) {
   /** Demo mode shares this Map with createDemo, which maintains {pidAlive, registryStatus} per live session. */
   const demoHints = new Map();
 
+  // ---- pending starts: agent processes that run but have written no transcript yet ----------------------------
+  // omp writes a new session file only after the first model answer, so a run stuck on a slow or dead model was
+  // invisible. registry.pendingStarts() lists such processes (omp: ~/.omp/debug/<pid>.ready with no paired session
+  // file). Each live one is shown as a synthetic running session "<harness>:start:<pid>:<startedAt>" with no tokens; it
+  // is never archived, and it is dropped everywhere (with a removal patch) once its transcript appears or the pid dies.
+  const pendingLive = new Map(); // id -> pid
+  const PENDING_TITLE = 'Started, no transcript yet (waiting for the first model answer)';
+  function syncPendingStarts(hints) {
+    if (!registry || typeof registry.pendingStarts !== 'function') return;
+    let list = [];
+    try { list = registry.pendingStarts() ?? []; } catch { list = []; }
+    const seen = new Set();
+    const events = [];
+    for (const p of list) {
+      if (!p || !pidAliveImpl(p.pid)) continue;
+      const id = `${p.harness}:start:${p.pid}:${p.startedAt}`;
+      seen.add(id);
+      if (hiddenActive && hiddenSessions.has(id)) continue;
+      hints.set(id, { pidAlive: true, registryStatus: 'busy' });
+      if (!pendingLive.has(id)) {
+        pendingLive.set(id, p.pid);
+        events.push({ key: `${id}:session`, harness: p.harness, sessionId: id, ts: p.startedAt, type: 'session', title: PENDING_TITLE, ...(p.cwd ? { cwd: p.cwd } : {}) });
+      }
+    }
+    for (const id of [...pendingLive.keys()]) {
+      if (seen.has(id)) continue;
+      pendingLive.delete(id);
+      const known = !!store.get(id);
+      forgetSessionData(id);
+      if (known && ready) bus.emit('patch', { sessions: [], removed: [id] });
+    }
+    if (events.length) ingest(events);
+  }
+
   function tickOnce(silent = false, offsetMs = 0) {
     let hints = demoHints;
     if (registry) {
@@ -1165,6 +1208,7 @@ export async function startApp(opts = {}) {
       } catch {
         hints = new Map(); /* hints are optional */
       }
+      try { syncPendingStarts(hints); } catch { /* pending starts are best effort */ }
     }
     const transitions = store.tick(Date.now() + offsetMs, hints) ?? [];
     for (const t of transitions) dirty.add(t.id);

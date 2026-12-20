@@ -37,6 +37,7 @@
  *    {sig} (tool name from toolName or a bounded toolCallId->name map in fileState).
  * Side effects: readdir/stat in discover only.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { toolSig, errorSig, filesFromToolInput } from './kit.js';
 import { sanitizeError } from '../core/perf.js';
@@ -51,6 +52,45 @@ const ARG_KEYS = ['command', 'path', 'file_path', 'pattern', 'query', 'url', 'de
 
 const homeOf = (env) => (env && typeof env.home === 'string' ? env.home : null);
 const sessionsDir = (env) => (homeOf(env) ? path.join(homeOf(env), '.omp', 'agent', 'sessions') : null);
+const debugDir = (env) => (homeOf(env) ? path.join(homeOf(env), '.omp', 'debug') : null);
+
+// A session file name starts with its creation time: 2026-12-19T19-22-49-124Z_<id>.jsonl.
+const NAME_TS = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z_/;
+function nameTs(name) {
+  const m = NAME_TS.exec(name);
+  if (!m) return null;
+  const t = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`);
+  return Number.isFinite(t) ? t : null;
+}
+// A new session file is created this soon after the process starts; a resumed (-c) one keeps its old name.
+const START_MATCH_BEFORE_MS = 1_000;
+const START_MATCH_AFTER_MS = 5_000;
+const PENDING_MAX = 64;
+
+/**
+ * cwd of an omp process that has no session file yet: the session folder omp created at start (birth time within the
+ * start window), when exactly one such folder exists. omp names it after the cwd with the home prefix dropped and
+ * '/' turned into '-' ("--private-tmp-x--" for a path outside home). The decoding is lossy (a '-' in a folder name),
+ * so the path is returned only when it exists as a directory.
+ */
+function startCwd(root, startedAt, home) {
+  try {
+    const hits = [];
+    for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      const born = fs.statSync(path.join(root, e.name)).birthtimeMs;
+      if (born >= startedAt - START_MATCH_BEFORE_MS && born <= startedAt + START_MATCH_AFTER_MS) hits.push(e.name);
+      if (hits.length > 1) return null;
+    }
+    if (hits.length !== 1) return null;
+    const slug = hits[0];
+    const outside = slug.length > 4 && slug.startsWith('--') && slug.endsWith('--');
+    const p = outside ? `/${slug.slice(2, -2).replace(/-/g, '/')}` : home && slug.startsWith('-') ? path.join(home, slug.replace(/-/g, '/')) : null;
+    return p && dirExists(p) ? p : null;
+  } catch {
+    return null;
+  }
+}
 const dbPath = (env) => (homeOf(env) ? path.join(homeOf(env), '.omp', 'agent', 'agent.db') : null);
 
 /** "provider/model" -> {provider, model}; plain ids keep provider undefined. */
@@ -160,6 +200,71 @@ const adapter = {
     } catch {
       return [];
     }
+  },
+
+  /**
+   * omp processes that run but have no session file yet. omp keeps a new session in memory and writes the whole
+   * JSONL only after the first model answer (or at exit), so a run stuck on a slow or dead model leaves nothing to
+   * tail. Every omp process does write ~/.omp/debug/<pid>.ready ({pid, startedAt}) at start and removes it at exit.
+   * A ready file is resolved (dropped from the result) when it can be paired with a session file: first by a file
+   * created within [startedAt-1s, startedAt+5s] (measured: ~0.15 s) (new session), then by an older file written since startedAt
+   * (a resumed session). Pairing is greedy in startedAt order and one file pairs one process. The caller checks that
+   * the pid is alive. `cwd` is set only when exactly one session folder was created at that start and its decoded
+   * path exists. `readJson` is the core's guarded, size-capped reader. Never throws.
+   * @returns {{pid:number, startedAt:number, cwd?:string}[]}
+   */
+  pendingStarts(env, readJson) {
+    const out = [];
+    try {
+      const dir = debugDir(env);
+      if (!dir || !dirExists(dir) || typeof readJson !== 'function') return out;
+      const ready = [];
+      for (const name of fs.readdirSync(dir)) {
+        const m = /^(\d{1,10})\.ready$/.exec(name);
+        if (!m) continue;
+        const j = readJson(path.join(dir, name));
+        const pid = Number(m[1]);
+        if (!j || typeof j !== 'object') continue;
+        const startedAt = Number(j.startedAt);
+        if (!Number.isInteger(pid) || pid <= 0 || Number(j.pid) !== pid || !Number.isFinite(startedAt) || startedAt <= 0) continue;
+        ready.push({ pid, startedAt: Math.floor(startedAt) });
+        if (ready.length >= PENDING_MAX) break;
+      }
+      if (!ready.length) return out;
+      ready.sort((a, b) => a.startedAt - b.startedAt || a.pid - b.pid);
+      const root = sessionsDir(env);
+      const files = root && dirExists(root)
+        ? walkFiles(root, {
+          maxDepth: 2, maxFiles: 2000,
+          minMtimeMs: ready[0].startedAt - START_MATCH_BEFORE_MS,
+          accept: (rel, name) => rel.length === 2 && name.endsWith('.jsonl'),
+        }).map((f) => ({ ...f, born: nameTs(f.rel[1]) }))
+        : [];
+      const claimed = new Set();
+      const unresolved = [];
+      for (const r of ready) {
+        let best = null;
+        for (const f of files) {
+          if (claimed.has(f.path) || f.born === null) continue;
+          if (f.born < r.startedAt - START_MATCH_BEFORE_MS || f.born > r.startedAt + START_MATCH_AFTER_MS) continue;
+          if (!best || Math.abs(f.born - r.startedAt) < Math.abs(best.born - r.startedAt)) best = f;
+        }
+        if (best) claimed.add(best.path);
+        else unresolved.push(r);
+      }
+      for (const r of unresolved) {
+        // Resumed session: an older file that was written after this process started.
+        const f = files.find((x) => !claimed.has(x.path) && x.born !== null && x.born < r.startedAt - START_MATCH_BEFORE_MS && x.mtimeMs >= r.startedAt);
+        if (f) { claimed.add(f.path); continue; }
+        const item = { pid: r.pid, startedAt: r.startedAt };
+        const cwd = root ? startCwd(root, r.startedAt, homeOf(env)) : null;
+        if (cwd) item.cwd = cwd;
+        out.push(item);
+      }
+    } catch {
+      /* best effort: no pending starts */
+    }
+    return out;
   },
 
   parse(ref, records, ctx = {}) {

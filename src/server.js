@@ -124,9 +124,12 @@ export async function createServer(opts = {}) {
   }
   const onPatch = (payload) => {
     const list = Array.isArray(payload) ? payload : payload?.sessions ?? [];
-    if (!list.length) return;
+    // A removed session travels as a tombstone {id, removed:true}; last write per id still wins in the coalescer.
+    const removed = !Array.isArray(payload) && Array.isArray(payload?.removed) ? payload.removed.filter((id) => typeof id === 'string' && id) : [];
+    if (!list.length && !removed.length) return;
     pending ??= new Map();
     for (const s of list) pending.set(s?.id ?? `__anon${anon++}`, s);
+    for (const id of removed) pending.set(id, { id, removed: true });
     pendingTimer ??= setTimeout(flushPatch, patchCoalesceMs);
   };
   const lazy = (fn) => async (payload) => {

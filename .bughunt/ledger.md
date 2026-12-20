@@ -16,6 +16,18 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 5 | src/adapters/kit.js, omp.js, agy.js, gemini.js, cline.js, goose.js | parsing external files | ERR, BND |
 | 6 | web/views/*, web/lib/*, web/stage.js (innerHTML sinks) | rendering agent-controlled text | SEC |
 
+## Targets (round 95+, code added after R94: commits c69e51b, 2b32c12; reviewers are omp on NVIDIA NIM)
+| rank | unit | why | categories |
+|---|---|---|---|
+| 1 | src/core/hidden.js + app.js wiring | privacy filter over every output, persisted history | SEC, STATE |
+| 2 | src/core/budget.js, trends.js | money and calendar windows | BND, STATE |
+| 3 | src/core/repo-commits.js | runs git on agent-supplied cwd | SEC, RES |
+| 4 | src/core/test-health.js, tool-health.js | parses agent tool output | BND, ERR |
+| 5 | src/core/workflow-runs.js, session-archive.js | parses workflow files, persisted archive | ERR, STATE |
+| 6 | web/lib/export.js, web/views/palette.js, web/lib/pins.js | renders/exports agent text, localStorage | SEC, BND |
+| 7 | src/core/day-feed.js, waste.js, waiting.js, limit-history.js | day windows, cost math | BND |
+| 8 | new app.js routes, bin/kulis.js, native/KulisWindow.swift | HTTP boundary, CLI | SEC, CONTRACT |
+
 ## Findings
 | id | file:line | cat | defect (one line) | trigger -> wrong result | status | test / fix ref |
 |---|---|---|---|---|---|---|
@@ -564,6 +576,13 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R94-05 | src/core/planning.js R93-02 | CONTRACT | the 15-min staleness check also dropped the live 5h reset notice, which is only seen at the next use | confirmed, fixed: only instances restored from saved state are marked stale |
 | R94-06 | src/core/stats.js treeCount, all-time counts | BND | R93-03 still counted future-stamped subagents and count days | confirmed, fixed |
 | R94-07 | src/core/perf.js sanitizeError tag strip | PERF | `/<[^>]*>/g` was quadratic on a run of `<` (45 ms per call) | confirmed, fixed: `[^<>]*` |
+| R95-01 | src/adapters/omp.js, src/app.js, src/core/registry.js, src/server.js, web/app.js | CONTRACT | a running omp process was invisible until its first model answer: omp keeps a new session in memory and writes the JSONL only after that answer (or at exit), and Kulis only reads files | user report: two omp reviewers on a hung NIM model ran 10 min with nothing in Kulis | confirmed (user-reported), fixed: omp.pendingStarts reads ~/.omp/debug/<pid>.ready, pairs it with its session file (new: born within -1..+5 s of start, measured 0.15 s; resumed: older file written since start); live unpaired pids show as a synthetic running session `omp:start:<pid>:<startedAt>` (never archived), dropped everywhere with an SSE tombstone once the transcript appears or the pid dies. The tombstone also makes a session purged as hidden after it was shown leave open clients at once (before: until reconnect). Limits: cwd only when the start created the session folder; a resumed session is paired with any older file written since the start | test/bughunt-r95.test.js (4 of 7 fail without the fix) |
+| R95-02 | src/core/budget.js:130 | BND | project budget keyed `__proto__` dropped by plain assignment, no warning | `{"projects":{"__proto__":5}}` -> no budget row | open, unconfirmed (omp/glm report .bughunt/omp/r95-budget.md) |
+| R95-03 | src/core/budget.js:295 | CONTRACT | anomaly flags "today vs 30-day baseline" when prior days hold almost no spend | first day of use, today 50, d30 60 -> factor 145 flagged | open, unconfirmed |
+| R95-04 | src/core/budget.js:479 | STATE | weekly/monthly alert instance keyed on calendar week/month while thresholds use rolling d7/d30 | same rolling spend re-alerts every Monday / 1st | open, unconfirmed (may be by design) |
+| R95-05 | src/core/budget.js:484 | STATE | project alert key slices name to 120 chars | two long names sharing 120 chars -> second alert suppressed | open, unconfirmed |
+| R95-06 | src/core/trends.js:56 | BND | tokenTotal prefers zero components over total | row with zero parts and total 100 -> 0 tokens | open, unconfirmed (reviewer: unreachable via current caller) |
+| R95-07 | src/core/hidden.js + app.js | SEC/STATE | omp/glm reviewer hit the 75 min limit twice, no report | - | not reviewed (round stopped by the user) |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -671,3 +690,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 92 | 9 | 9 | 8 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R91 YAML (5: two quadratic parses, a privacy fail-open), stats records (1), cline/kit adapters (2 of 3); NOT low-yield |
 | 93 | 6 | 7 | 6 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R92 (4: privacy regression, still-quadratic parse, partial stats bound, escape over-hide), planning/perf (2), vault-search/watcher NONE; NOT low-yield |
 | 94 | 8 | 8 | 7 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R93 (4: a privacy regression, a suppressed live notice, partial stats bound, a quadratic regex), markdown renderer (2 PERF, SEC clean), tailer/context (1 of 2); NOT low-yield; last of the 3 rounds the user asked for |
+| 95 | 3 | 6 | 1 | 0 | 0 | 2 omp reviewers on NVIDIA NIM (minimax-m3.1-flash returned no tokens at all; glm-5.3-flash ~3 min per turn, both hit 75 min); R95-01 user-reported and fixed; budget report: 5 candidates unconfirmed; hidden review produced no report; stopped by the user mid-round |
