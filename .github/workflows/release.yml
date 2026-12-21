@@ -8,6 +8,7 @@ name: release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch: # dry run on a branch: builds and tests every app, publishes nothing
 permissions:
   contents: read
 jobs:
@@ -19,6 +20,7 @@ jobs:
         with:
           node-version: 24
       - name: Tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/')
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - name: Tests
         run: npm test
@@ -41,6 +43,10 @@ jobs:
           curl -fs http://127.0.0.1:4398/ | grep -q 'id="subtabs"'
           pgrep -f "$app/Contents/Resources/runtime/node" > /dev/null
           kill $pid || true; pkill -f "$app/Contents/Resources/runtime/node" || true
+      - name: The app's own server finds agent sessions (synthetic home)
+        run: |
+          app=$(ls -d try/*/Kulis.app)
+          node setup/smoke.mjs "$app/Contents/Resources/runtime/node" "$app/Contents/Resources/app/bin/kulis.js" 4397
       - uses: actions/upload-artifact@v4
         with:
           name: packages-mac
@@ -93,6 +99,11 @@ jobs:
             curl -fs http://127.0.0.1:4398/ | grep -q 'id="subtabs"'
             kill $pid || true; wait $pid 2>/dev/null || true; sleep 2
           done
+      - name: The AppImage's server finds agent sessions (synthetic home)
+        run: |
+          img=$(realpath dist/*-linux-x64.AppImage)
+          mkdir x && cd x && "$img" --appimage-extract > /dev/null && cd ..
+          node setup/smoke.mjs x/squashfs-root/runtime/node x/squashfs-root/app/bin/kulis.js 4397
       - uses: actions/upload-artifact@v4
         with:
           name: packages-linux
@@ -109,6 +120,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v4
         with:
           name: icons
@@ -153,6 +167,9 @@ jobs:
           # Closing the window must stop Kulis: end the browser that holds the Kulis profile, then the launcher exits.
           Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*Kulis\window*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           if (-not $p.WaitForExit(30000)) { throw "Kulis.exe kept running after its window closed" }
+          # The installed files against agent data (synthetic Claude Code and Codex sessions under a fake profile).
+          node setup/smoke.mjs "$dir\runtime\node.exe" "$dir\app\bin\kulis.js" 4397
+          if ($LASTEXITCODE) { throw "smoke with agent data failed" }
           Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
       - uses: actions/upload-artifact@v4
         with:
@@ -162,6 +179,7 @@ jobs:
 
   publish:
     needs: [mac, linux, windows]
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
