@@ -42,6 +42,10 @@ function fakeFs({ dirs = [], files = {} } = {}) {
   return f;
 }
 
+// Fixture paths are written POSIX-style; R() gives the host spelling the resolver produces (on Windows /work is
+// <drive>:\work), so the resolver cases run on every OS.
+const R = (p) => path.resolve(p);
+
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-reflog-'));
 
 // ---------------------------------------------------------------- parseReflog
@@ -487,8 +491,12 @@ test('project-reflog guard refuses symlink leaf, realpath shape escape, FIFO and
     // FIFO refused without opening it.
     const fifoPath = path.join(root, 'fifo-repo', '.git', 'logs', 'HEAD');
     fs.mkdirSync(path.dirname(fifoPath), { recursive: true });
-    execFileSync('mkfifo', [fifoPath]);
-    assert.throws(() => assertReadable('project-reflog', fifoPath, env), deniedErr);
+    // Windows has no FIFO at a file path (named pipes live under \\.\pipe\); Git for Windows' mkfifo writes an
+    // ordinary file there, which the guard rightly accepts.
+    if (process.platform !== 'win32') {
+      execFileSync('mkfifo', [fifoPath]);
+      assert.throws(() => assertReadable('project-reflog', fifoPath, env), deniedErr);
+    }
 
     // 512 KiB cap (exact cap allowed, one byte over refused).
     fs.writeFileSync(reflog, 'a'.repeat(512 * 1024));
@@ -510,56 +518,56 @@ test('project-reflog guard refuses symlink leaf, realpath shape escape, FIFO and
 test('resolver readReflog uses the remembered gitdir, project-reflog guard, 512 KiB reader cap and 15 s cache', () => {
   let t = 1000;
   const f = fakeFs({
-    dirs: ['/work/repo/.git'],
+    dirs: [R('/work/repo/.git')],
     files: {
-      '/work/repo/.git/HEAD': 'ref: refs/heads/main\n',
-      '/work/repo/.git/logs/HEAD': 'line1\n',
+      [R('/work/repo/.git/HEAD')]: 'ref: refs/heads/main\n',
+      [R('/work/repo/.git/logs/HEAD')]: 'line1\n',
     },
   });
   const res = createProjectResolver({ guard: f.guard, readFile: f.readFile, stat: f.stat, now: () => t });
-  res.resolveProject('/work/repo/src');
+  res.resolveProject(R('/work/repo/src'));
   const before = f.guards.length;
-  assert.equal(res.readReflog('/work/repo'), 'line1\n');
+  assert.equal(res.readReflog(R('/work/repo')), 'line1\n');
   const introduced = f.guards.slice(before);
   assert.ok(introduced.length > 0);
   assert.ok(introduced.every(([id]) => id === 'project-reflog'), JSON.stringify(introduced));
-  assert.ok(introduced.some(([, p]) => p === '/work/repo/.git/logs/HEAD'));
-  assert.deepEqual(f.reads[f.reads.length - 1], ['/work/repo/.git/logs/HEAD', 512 * 1024]);
+  assert.ok(introduced.some(([, p]) => p === R('/work/repo/.git/logs/HEAD')));
+  assert.deepEqual(f.reads[f.reads.length - 1], [R('/work/repo/.git/logs/HEAD'), 512 * 1024]);
 
-  f.files['/work/repo/.git/logs/HEAD'] = 'line2\n';
+  f.files[R('/work/repo/.git/logs/HEAD')] = 'line2\n';
   t += 14999;
-  assert.equal(res.readReflog('/work/repo'), 'line1\n');
+  assert.equal(res.readReflog(R('/work/repo')), 'line1\n');
   t += 2;
-  assert.equal(res.readReflog('/work/repo'), 'line2\n');
+  assert.equal(res.readReflog(R('/work/repo')), 'line2\n');
 });
 
 test('resolver readReflog follows worktree gitdir files (remembered or freshly detected)', () => {
   const f = fakeFs({
-    dirs: ['/work/repo/.git/worktrees/wt', '/work/wt'],
+    dirs: [R('/work/repo/.git/worktrees/wt'), R('/work/wt')],
     files: {
-      '/work/wt/.git': 'gitdir: /work/repo/.git/worktrees/wt\n',
-      '/work/repo/.git/worktrees/wt/HEAD': 'ref: refs/heads/wt\n',
-      '/work/repo/.git/worktrees/wt/logs/HEAD': 'wt-log\n',
+      [R('/work/wt/.git')]: 'gitdir: /work/repo/.git/worktrees/wt\n',
+      [R('/work/repo/.git/worktrees/wt/HEAD')]: 'ref: refs/heads/wt\n',
+      [R('/work/repo/.git/worktrees/wt/logs/HEAD')]: 'wt-log\n',
     },
   });
   const mk = () => createProjectResolver({ guard: f.guard, readFile: f.readFile, stat: f.stat, now: () => 1 });
   const remembered = mk();
-  remembered.resolveProject('/work/wt');
-  assert.equal(remembered.readReflog('/work/wt'), 'wt-log\n');
+  remembered.resolveProject(R('/work/wt'));
+  assert.equal(remembered.readReflog(R('/work/wt')), 'wt-log\n');
   assert.ok(
-    f.guards.some(([id, p]) => id === 'project-reflog' && p === '/work/repo/.git/worktrees/wt/logs/HEAD'),
+    f.guards.some(([id, p]) => id === 'project-reflog' && p === R('/work/repo/.git/worktrees/wt/logs/HEAD')),
     JSON.stringify(f.guards),
   );
 
   // Without a prior resolveProject the gitdir is detected from the .git gitfile.
   const fresh = mk();
-  assert.equal(fresh.readReflog('/work/wt'), 'wt-log\n');
+  assert.equal(fresh.readReflog(R('/work/wt')), 'wt-log\n');
 });
 
 test('resolver readReflog respects fsAccess:false, denies/errors to null, and never throws', () => {
   const f = fakeFs({
-    dirs: ['/work/repo/.git'],
-    files: { '/work/repo/.git/logs/HEAD': 'x\n' },
+    dirs: [R('/work/repo/.git')],
+    files: { [R('/work/repo/.git/logs/HEAD')]: 'x\n' },
   });
   const noFs = createProjectResolver({
     guard: f.guard,
@@ -568,7 +576,7 @@ test('resolver readReflog respects fsAccess:false, denies/errors to null, and ne
     now: () => 1,
     fsAccess: false,
   });
-  assert.equal(noFs.readReflog('/work/repo'), null);
+  assert.equal(noFs.readReflog(R('/work/repo')), null);
   assert.equal(f.guards.length + f.reads.length, 0);
 
   const denied = createProjectResolver({
@@ -579,7 +587,7 @@ test('resolver readReflog respects fsAccess:false, denies/errors to null, and ne
     stat: f.stat,
     now: () => 1,
   });
-  assert.equal(denied.readReflog('/work/repo'), null);
+  assert.equal(denied.readReflog(R('/work/repo')), null);
 
   const throwing = createProjectResolver({
     guard: () => {},
@@ -591,7 +599,7 @@ test('resolver readReflog respects fsAccess:false, denies/errors to null, and ne
     },
     now: () => 1,
   });
-  assert.equal(throwing.readReflog('/work/repo'), null);
+  assert.equal(throwing.readReflog(R('/work/repo')), null);
 
   const empty = createProjectResolver({ guard: f.guard, readFile: f.readFile, stat: f.stat, now: () => 1 });
   for (const bad of [null, undefined, '', 42, {}, 'relative/path', '/has\0nul']) {

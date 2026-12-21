@@ -49,6 +49,18 @@ test('parseApplyPatchFiles reads Update/Add/Delete/Move lines', () => {
   assert.deepEqual(parseApplyPatchFiles(12, '/r'), []);
 });
 
+test('tool paths follow the session path style, not the host: a Windows cwd resolves relative paths', () => {
+  // A Windows cwd used to be refused (it does not start with '/'), so relative edits and apply_patch files of Windows
+  // sessions were dropped.
+  assert.deepEqual(filesFromToolInput('Edit', { file_path: 'src\\a.js' }, 'C:\\proj'), ['C:\\proj\\src\\a.js']);
+  assert.deepEqual(filesFromToolInput('Edit', { file_path: 'src/a.js' }, 'c:\\proj'), ['c:\\proj\\src\\a.js']);
+  assert.deepEqual(filesFromToolInput('Write', { file_path: 'C:/x/../y.js' }, '/w'), ['C:\\y.js']);
+  assert.deepEqual(filesFromToolInput('Edit', { file_path: 'a.js' }, '\\\\srv\\share\\p'), ['\\\\srv\\share\\p\\a.js']);
+  assert.deepEqual(parseApplyPatchFiles('*** Begin Patch\n*** Update File: sub/b.txt\n*** End Patch', 'D:\\r'), ['D:\\r\\sub\\b.txt']);
+  assert.deepEqual(filesFromToolInput('Edit', { file_path: '/abs/../x.txt' }, 'C:\\proj'), ['/x.txt'], 'a POSIX path stays POSIX');
+  assert.deepEqual(filesFromToolInput('Edit', { file_path: 'a.js' }, 'relative\\dir'), []);
+});
+
 test('claude: tool.files, tool.sig, branch and tool_error', () => {
   const sid = 'cs1';
   const out = claude.parse({ sessionHint: sid }, recs([

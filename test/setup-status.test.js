@@ -76,7 +76,8 @@ const v1 = JSON.stringify({
 const byId = (res) => Object.fromEntries(res.rows.map((r) => [r.id, r]));
 const run = (o = {}, fsOpts = {}) => {
   const { fs, log } = mkFs(fsOpts);
-  return readSetup({ home: HOME, pathEnv: '/fx/bin:/fx/local/bin', nodeVersion: 'v24.1.0', vaultStatus: { connected: false, reason: 'no_config' }, fs, ...o }).then((res) => ({ res, log }));
+  // platform pinned to linux: the PATH fixtures are POSIX (':' separator, X_OK); Windows lookup has its own tests (R38-02).
+  return readSetup({ home: HOME, pathEnv: '/fx/bin:/fx/local/bin', platform: 'linux', nodeVersion: 'v24.1.0', vaultStatus: { connected: false, reason: 'no_config' }, fs, ...o }).then((res) => ({ res, log }));
 };
 
 test('AC12 rows have the documented shape and cover all seven ids', async () => {
@@ -173,7 +174,7 @@ test('AC12 hints name install.sh or doctor.sh, say to run in a terminal, and nev
 
 test('AC12 only lstat/stat/realpath/access/readFile are used, and only under home or PATH entries', async () => {
   const { log } = await run({}, { plugins: v2, team: 'ok' });
-  for (const p of log.read) assert.ok(p.startsWith(HOME), `read ${p}`);
+  for (const p of log.read) assert.ok(p.startsWith(join(HOME)), `read ${p}`); // join: host separators, as the reader builds it
 });
 
 test('AC12 setup-status.js has no child_process and no write primitives', () => {

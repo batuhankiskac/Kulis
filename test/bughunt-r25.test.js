@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { createLimits } from '../src/core/limits.js';
 import { createRedactor } from '../src/core/redact.js';
 import { createSearch } from '../src/core/search.js';
@@ -367,7 +368,7 @@ test('R36-01 kulis --port outside 0..65535 or fractional is a flag error (exit 2
   const home = mkdtempSync(join(tmpdir(), 'kulis-r36-'));
   try {
     for (const p of ['99999', '1.5']) {
-      const r = spawnSync(process.execPath, [new URL('../bin/kulis.js', import.meta.url).pathname, 'serve', '--port', p], { env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 10000 });
+      const r = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/kulis.js', import.meta.url)), 'serve', '--port', p], { env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 10000 });
       assert.equal(r.status, 2, `${p}: ${r.stderr}`);
       assert.match(r.stderr, /--port needs a whole number/);
     }
@@ -493,7 +494,7 @@ test('R42-07 codex: a repeated token_count with the same totals does not re-stam
 
 test('R44-04 one-hour cache writes are priced at the one-hour rate (2x input), five-minute ones at the cache-write rate', async () => {
   const { loadPricing, priceUsage } = await import('../src/core/pricing.js');
-  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  const table = loadPricing({ bundledPath: fileURLToPath(new URL('../pricing/pricing.json', import.meta.url)) });
   const p = (tokens) => priceUsage(table, { model: 'claude-opus-5-5', provider: 'anthropic', tokens }).apiEquivalentUsd;
   assert.equal(p({ cacheWrite: 1e6 }), 5);
   assert.equal(p({ cacheWrite: 1e6, cacheWrite1h: 1e6 }), 8);
@@ -549,7 +550,7 @@ test('R47-04 insights evicts the least recently active session, not a live one c
 
 import { loadPricing as loadPricingR48, matchModel as matchModelR48 } from '../src/core/pricing.js';
 test('R48-03: deepseek pro rule does not catch prover or other ids merely containing "pro"', () => {
-  const table = loadPricingR48({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  const table = loadPricingR48({ bundledPath: fileURLToPath(new URL('../pricing/pricing.json', import.meta.url)) });
   for (const id of ['deepseek/deepseek-prover-v2', 'deepseek-coder-v2-processed']) assert.notEqual(matchModelR48(table, id)?.inputPerM, 1.32, id);
   for (const id of ['deepseek-v4-pro', 'deepseek-ai/deepseek-v4-1-pro-1017', 'deepseek/deepseek-v4-pro']) assert.equal(matchModelR48(table, id)?.inputPerM, 1.32, id);
 });
@@ -1850,7 +1851,7 @@ test('R82-02 kulis numeric flags take plain decimal digits only (no hex, exponen
   const home = fsR78.mkdtempSync(pathR78.join(osR78.tmpdir(), 'kulis-r82-'));
   try {
     for (const [flag, v] of [['--port', '0x10'], ['--port', '8e3'], ['--port', '+5'], ['--port', ' 8081'], ['--idle-ms', '0b1'], ['--finish-ms', '1e3']]) {
-      const r = spawnSync(process.execPath, [new URL('../bin/kulis.js', import.meta.url).pathname, 'serve', '--demo', flag, v], { env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 10000 });
+      const r = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/kulis.js', import.meta.url)), 'serve', '--demo', flag, v], { env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 10000 });
       assert.equal(r.status, 2, `${flag} ${v}: ${r.stdout} ${r.stderr}`);
       assert.match(r.stderr, new RegExp(`${flag} needs`));
     }
@@ -2324,7 +2325,7 @@ test('R93-06 unclosed quotes, continued flow lists and quote runs in a flow list
 // ---- R94 ----
 test('R94-01 vendor-prefixed Claude ids get the same context window as the bare id', async () => {
   const { loadContext, createContextTable } = await import('../src/core/context.js');
-  const t = createContextTable(loadContext({ bundledPath: new URL('../pricing/context.json', import.meta.url).pathname }));
+  const t = createContextTable(loadContext({ bundledPath: fileURLToPath(new URL('../pricing/context.json', import.meta.url)) }));
   const bare = t.lookup('claude-opus-4-8');
   assert.ok(bare > 0);
   for (const m of ['anthropic/claude-opus-4-8', 'us.anthropic.claude-opus-4-8-v1:0', 'vertex_ai/claude-opus-4-8@20260101']) assert.equal(t.lookup(m), bare, m);

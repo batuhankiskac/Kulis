@@ -44,7 +44,9 @@ test('R12-05 cli: flags that take no value refuse an inline value', () => {
   assert.match(r.stderr, /takes no value/);
 });
 
-test('R12-06 cli: SIGTERM right after the listening line still closes the app (exit 0)', async () => {
+// Windows has no SIGTERM delivery: child.kill('SIGTERM') there terminates the process outright, so the graceful
+// handler this test is about cannot run.
+test('R12-06 cli: SIGTERM right after the listening line still closes the app (exit 0)', { skip: process.platform === 'win32' && 'no POSIX signals on Windows' }, async () => {
   const { spawn } = await import('node:child_process');
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');

@@ -46,7 +46,7 @@ test('AC8: a burst of changes is debounced to one onRev({rev}) after about 500 m
     assert.deepEqual(got[0], { rev: 1 });
     assert.deepEqual(Object.keys(got[0]), ['rev']);
     const flat = vault.calls.flat();
-    assert.ok(flat.includes('/r/a.md') || flat.includes('rescan'));
+    assert.ok(flat.includes(join('/r', 'a.md')) || flat.includes('rescan'));
     mock.timers.tick(2000);
     assert.equal(got.length, 1, 'once per burst');
     state.cb('change', 'c.md');

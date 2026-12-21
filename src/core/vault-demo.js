@@ -52,7 +52,14 @@ export function demoVaultFs() {
     files.set(abs, { data: buf, mtimeMs: T0 + i++ * 60_000 });
     for (let d = path.posix.dirname(abs); d.length >= DEMO_VAULT_ROOT.length; d = path.posix.dirname(d)) dirs.add(d);
   }
-  const norm = (p) => path.posix.normalize(String(p)).replace(/\/+$/, '') || '/';
+  // Keys are POSIX. vault.js joins with the host's path module, so on Windows it hands back \demo-vault\x.md
+  // (or, after realpath, C:\demo-vault\x.md): map those onto the same key. POSIX hosts are unchanged.
+  const win = path.sep === '\\';
+  const norm = (p) => {
+    let s = String(p);
+    if (win) s = s.replace(/^[A-Za-z]:/, '').replace(/\\/g, '/');
+    return path.posix.normalize(s).replace(/\/+$/, '') || '/';
+  };
   const enoent = (p) => Object.assign(new Error(`ENOENT ${p}`), { code: 'ENOENT' });
   const statOf = (p) => {
     const k = norm(p);
@@ -77,6 +84,7 @@ export function demoVaultFs() {
     },
     async stat(p) { return statOf(p); },
     async lstat(p) { return statOf(p); },
-    async realpath(p) { statOf(p); return norm(p); },
+    // Native spelling, like fs.realpath: vault.js checks containment with path.sep and path.relative.
+    async realpath(p) { statOf(p); return win ? path.resolve(norm(p)) : norm(p); },
   };
 }

@@ -710,3 +710,14 @@ test('vibe unified layout: listing-summary tokens (cached is part of input), jou
     assert.equal(events.find((e) => e.sessionId !== sid && e.type === 'session').parentSessionId, sid);
   } finally { done(); }
 });
+
+test('gemini: a Windows project directory (C:\\x) is the session cwd, like a POSIX one', async () => {
+  const { home, done } = tmpHome();
+  try {
+    const f = path.join(home, '.gemini/tmp/proj/chats/session-2026-12-08T10-00-abcd1234.jsonl');
+    const sid = '11111111-2222-3333-4444-555555555556';
+    put(f, jl([{ sessionId: sid, startTime: iso(), directories: ['relative\\dir', 'C:\\Users\\demo\\proj'] }, { id: 'm1', type: 'user', timestamp: iso(), content: 'hi' }]));
+    const { events } = await run(['gemini'], home);
+    assert.equal(events.find((e) => e.type === 'session' && e.sessionId === sid)?.cwd, 'C:\\Users\\demo\\proj');
+  } finally { done(); }
+});

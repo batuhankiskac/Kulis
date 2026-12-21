@@ -150,12 +150,23 @@ export function errorSig(name, errText) {
   }
 }
 
+/** A Windows absolute path: drive (C:\x, C:/x) or UNC (\\server\share; a POSIX //x stays POSIX). */
+const WIN_ABS = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/;
+
+/**
+ * Absolute path of a tool argument. The path flavour follows the path itself (and, for a relative one, the session
+ * cwd), not the host: a Windows session (C:\proj) resolves with win32 rules, a POSIX one with posix rules, so a
+ * Windows cwd is usable (it used to be refused for not starting with '/') and results are the same on every host.
+ */
 function absolutize(p, cwd) {
   if (typeof p !== 'string' || !p || p.length > 4096 || p.includes('\0')) return null;
-  const abs = p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
-  if (abs) return path.normalize(p);
-  if (typeof cwd !== 'string' || !cwd.startsWith('/')) return null; // relative with no usable base: unknowable
-  return path.resolve(cwd, p);
+  if (WIN_ABS.test(p)) return path.win32.normalize(p);
+  if (p.startsWith('/')) return path.posix.normalize(p);
+  // Relative with no usable base: unknowable.
+  if (typeof cwd !== 'string' || cwd.includes('\0')) return null;
+  if (WIN_ABS.test(cwd)) return path.win32.resolve(cwd, p);
+  if (cwd.startsWith('/')) return path.posix.resolve(cwd, p);
+  return null;
 }
 
 /** `*** Update|Add|Delete File: <path>` / `*** Move to: <path>` lines of an apply_patch body -> absolute paths. */

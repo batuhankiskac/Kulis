@@ -31,7 +31,7 @@
  */
 import path from 'node:path';
 import { clip, toMs, safeCount, adapterRoots } from './safe.js';
-import { detectRoots, discoverRoots, fileStateOf, isObj, str, mtimeEvent } from './kit.js';
+import { detectRoots, discoverRoots, fileStateOf, isObj, str, mtimeEvent, uriToPath } from './kit.js';
 
 const ID = 'gemini';
 const MSG_TYPES = new Set(['user', 'info', 'error', 'warning', 'gemini']);
@@ -85,7 +85,8 @@ export default {
       const sid = sidNow();
       const ts = toMs(o.startTime) ?? toMs(o.lastUpdated) ?? st.lastTs ?? stamp;
       if (!st.firstTs) st.firstTs = ts;
-      const dir = Array.isArray(o.directories) ? o.directories.find((d) => typeof d === 'string' && d.startsWith('/')) : undefined;
+      // A plain absolute directory, POSIX (/x) or Windows (C:\x): uriToPath returns those unchanged.
+      const dir = Array.isArray(o.directories) ? o.directories.find((d) => typeof d === 'string' && uriToPath(d) === d) : undefined;
       events.push({ harness: ID, sessionId: sid, ts: st.firstTs, ...link(), key: `${ID}:${sid}:session`, type: 'session', ...(dir ? { cwd: dir } : {}) });
       if (str(o.summary)) events.push({ harness: ID, sessionId: sid, ts, key: `${ID}:${sid}:title`, type: 'title', title: clip(o.summary, 120) });
       st.recognized++;

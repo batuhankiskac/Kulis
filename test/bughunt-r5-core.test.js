@@ -1,6 +1,7 @@
 // Bug hunt round 5 regression tests (ids from .bughunt/ledger.md).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { createOpenRouterPrices } from '../src/core/extras.js';
 
 test('R5-01 a price cache loaded with a future fetchedAt survives the next export/load round trip', () => {
@@ -176,7 +177,7 @@ test('R7-02 history: a second instance does not move aside the good file the fir
 import { loadPricing, matchModel } from '../src/core/pricing.js';
 
 test('R7-03 pricing: a date suffix is not read as a model version (claude-fable-5-2026... is Fable 5, not 5.2)', () => {
-  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  const table = loadPricing({ bundledPath: fileURLToPath(new URL('../pricing/pricing.json', import.meta.url)) });
   assert.equal(matchModel(table, 'claude-fable-5-20261101', 'anthropic')?.inputPerM, 10);
   assert.equal(matchModel(table, 'claude-mythos-5-20261201', 'anthropic')?.inputPerM, 10);
   assert.equal(matchModel(table, 'claude-fable-5-2', 'anthropic')?.inputPerM, 8);
@@ -257,7 +258,7 @@ test('R8-02 store: a replayed older end_turn does not bring back "your turn" aft
 });
 
 test('R8-04 pricing: dotted 5.x ids get the same rate as dashed ones', () => {
-  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  const table = loadPricing({ bundledPath: fileURLToPath(new URL('../pricing/pricing.json', import.meta.url)) });
   for (const [dotted, dashed] of [['claude-haiku-5.5', 'claude-haiku-5-5'], ['claude-opus-5.5', 'claude-opus-5-5'], ['claude-sonnet-5.5', 'claude-sonnet-5-5'], ['claude-fable-5.2', 'claude-fable-5-2']]) {
     assert.deepEqual(matchModel(table, dotted, 'anthropic'), matchModel(table, dashed, 'anthropic'), dotted);
   }
@@ -437,7 +438,7 @@ test('R11-03 limit alerts: an out-of-range resetsAt still alerts (levels not mar
 });
 
 test('R11-04 pricing: dated o3 ids are priced like o3; distilled R1 is not priced as full R1', () => {
-  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  const table = loadPricing({ bundledPath: fileURLToPath(new URL('../pricing/pricing.json', import.meta.url)) });
   assert.equal(matchModel(table, 'o3-2025-04-16', 'openai')?.inputPerM, 2);
   assert.equal(matchModel(table, 'openai/o3-2025-04-16')?.inputPerM, 2);
   assert.notEqual(matchModel(table, 'o3-mini', 'openai')?.inputPerM, 2);
@@ -512,7 +513,7 @@ test('R12-09 vault links: an angle target containing < and a space is still a li
 });
 
 test('R12-10 pricing: R1 distills are not priced as full R1', () => {
-  const table = loadPricing({ bundledPath: new URL('../pricing/pricing.json', import.meta.url).pathname });
+  const table = loadPricing({ bundledPath: fileURLToPath(new URL('../pricing/pricing.json', import.meta.url)) });
   for (const id of ['deepseek-r1-0528-qwen3-8b', 'deepseek-r1:8b', 'deepseek-r1:70b']) assert.notEqual(matchModel(table, id)?.inputPerM, 0.5, id);
   for (const id of ['deepseek-r1', 'deepseek-r1:671b', 'deepseek/deepseek-r1-0528']) assert.equal(matchModel(table, id)?.inputPerM, 0.5, id);
 });

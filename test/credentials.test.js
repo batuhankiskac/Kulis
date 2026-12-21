@@ -6,7 +6,8 @@ import { readClaudeToken, readCodexToken, jwtExpMs } from '../src/core/credentia
 
 const NOW = 1_800_000_000_000;
 const home = '/home/demo';
-const j = (...p) => path.join(home, ...p);
+// path.resolve: the readers resolve home first (on Windows /home/demo becomes <drive>:\home\demo).
+const j = (...p) => path.join(path.resolve(home), ...p);
 const SEC = ['/usr/bin/security', ['find-generic-password', '-s', 'Claude Code-credentials', '-w'], { timeout: 3000, maxBuffer: 256 * 1024 * 2 + 1024 }];
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const jwt = (payload) => `${b64({ alg: 'none' })}.${typeof payload === 'string' ? payload : b64(payload)}.sig`;

@@ -61,7 +61,8 @@ test('R15-02 openBrowserWindow resolves false when the browser cannot be started
   assert.equal(await openBrowserWindow('http://127.0.0.1:1', { chromium: null }), false);
 });
 
-test('R16-04 openBrowserWindow: a browser that exits at once with an error is not a window; a running one is', async () => {
+// The stub browsers are #!/bin/sh scripts, which Windows cannot execute directly.
+test('R16-04 openBrowserWindow: a browser that exits at once with an error is not a window; a running one is', { skip: process.platform === 'win32' && 'shell-script stub browsers cannot run on Windows' }, async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');

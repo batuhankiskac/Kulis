@@ -209,12 +209,15 @@ test('R13-01 registry: a clock stepped back does not keep a degraded adapter ski
 
 test('R13-02 project: cached branch entries expire after a clock step back', async () => {
   const { createProjectResolver } = await import('../src/core/project.js');
+  const { join, resolve } = await import('node:path');
+  // Host spelling of the fixture paths (on Windows /r is <drive>:\r), the way the resolver builds them.
+  const root = resolve('/r'), git = join(root, '.git'), headPath = join(git, 'HEAD');
   let head = 'ref: refs/heads/main\n', c = 1_800_000_000_000;
-  const files = { '/r/.git/HEAD': () => head };
-  const r = createProjectResolver({ guard: () => {}, readFile: (p) => { if (files[p]) return files[p](); throw new Error('enoent'); }, stat: (p) => { if (p === '/r/.git' || p === '/r/.git/HEAD') return { isDirectory: () => p === '/r/.git', isFile: () => p !== '/r/.git' }; throw new Error('x'); }, now: () => c });
-  assert.equal(r.resolveBranch('/r'), 'main');
+  const files = { [headPath]: () => head };
+  const r = createProjectResolver({ guard: () => {}, readFile: (p) => { if (files[p]) return files[p](); throw new Error('enoent'); }, stat: (p) => { if (p === git || p === headPath) return { isDirectory: () => p === git, isFile: () => p !== git }; throw new Error('x'); }, now: () => c });
+  assert.equal(r.resolveBranch(root), 'main');
   c -= 3600e3; head = 'ref: refs/heads/other\n'; c += 5 * 60e3;
-  assert.equal(r.resolveBranch('/r'), 'other');
+  assert.equal(r.resolveBranch(root), 'other');
 });
 
 test('R13-05/06 claude: a forked transcript does not move the original session spend; a compaction summary is not a user turn', async () => {

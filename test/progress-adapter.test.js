@@ -196,7 +196,7 @@ test('AC15 discovery accepts exactly journal.jsonl under subagents/workflows/<ru
     const refs = claude.discover(mkenv(home), opts);
     const j = refs.filter((r) => r.path.endsWith('journal.jsonl'));
     assert.equal(j.length, 1);
-    assert.match(j[0].path, new RegExp(`/subagents/workflows/${RUN}/journal\\.jsonl$`));
+    assert.match(j[0].path, new RegExp(`[\\\\/]subagents[\\\\/]workflows[\\\\/]${RUN}[\\\\/]journal\\.jsonl$`));
     assert.ok(!refs.some((r) => /other\.jsonl$|\.bak$|notjournal\.jsonl$/.test(r.path)), 'only the exact name');
   });
 });
