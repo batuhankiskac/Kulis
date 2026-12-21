@@ -141,7 +141,7 @@ func StrToNumber(s string) float64 {
 				if d < 0 || d >= base {
 					return math.NaN()
 				}
-				v = v*float64(base) + float64(d)
+				v = float64(v*float64(base)) + float64(d)
 			}
 			return v
 		}

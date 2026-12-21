@@ -225,7 +225,7 @@ func FetchJSON(rawURL string, o Options) (res Result) {
 		method = http.MethodPost
 		body = bytes.NewReader(b)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(math.Max(1, timeout)*float64(time.Millisecond)))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(float64(math.Max(1, timeout)*float64(time.Millisecond))))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {

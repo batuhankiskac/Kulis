@@ -34,7 +34,7 @@ func NodeMtimeMs(p string) float64 {
 		return 0
 	}
 	t := fi.ModTime()
-	return float64(t.Unix())*1e3 + float64(t.Nanosecond())/1e6
+	return float64(float64(t.Unix())*1e3) + float64(t.Nanosecond())/1e6
 }
 
 // Scan runs one registry-like pass and returns the events. JSONL files are read incrementally from the last

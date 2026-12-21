@@ -172,7 +172,7 @@ func (a *App) perfFields(s *store.Session, f map[string]any) {
 		last := p.Ring[n-1]
 		spark := make([]any, n)
 		for i, e := range p.Ring {
-			spark[i] = jsRound(e.Tps*10) / 10
+			spark[i] = jsRound(float64(e.Tps*10)) / 10
 		}
 		f["speed"] = map[string]any{
 			"tps": last.Tps, "basis": last.Basis, "ttftMs": ptrAny(last.TtftMs), "prefillTps": ptrAny(last.PrefillTps),
@@ -183,7 +183,7 @@ func (a *App) perfFields(s *store.Session, f map[string]any) {
 	if ratio := perf.CacheRatio(float64(t.In), float64(t.CacheRead), float64(t.CacheWrite)); ratio != nil {
 		var saved any
 		if c := a.cacheBySession[s.ID]; c != nil && c.priced > 0 {
-			saved = math.Max(0, jsRound(c.saved*1e9)/1e9)
+			saved = math.Max(0, jsRound(float64(c.saved*1e9))/1e9)
 		}
 		f["cache"] = map[string]any{"ratio": *ratio, "savedUsd": saved, "basis": "notional"}
 	}

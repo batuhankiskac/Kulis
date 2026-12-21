@@ -236,7 +236,7 @@ func rlWindow(w jv.Raw, atMs float64) *event.LimitWindow {
 	if t, ok := safe.ToMs(o.Get("resets_at")); ok {
 		out.ResetsAt = event.F(t)
 	} else if rel, ok := o.Get("resets_in_seconds").Finite(); ok && rel >= 0 && !math.IsNaN(atMs) && !math.IsInf(atMs, 0) {
-		out.ResetsAt = event.F(safe.JSRound(atMs + rel*1000))
+		out.ResetsAt = event.F(safe.JSRound(atMs + float64(rel*1000)))
 	}
 	return out
 }

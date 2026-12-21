@@ -4,6 +4,7 @@ package vibe
 // open-findings (F1) and bughunt-r25 (R39-02, R40-03, R41-01, R67-04).
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -110,6 +111,14 @@ func TestUnifiedLayout(t *testing.T) {
 		must(t, vibetest.Put(filepath.Join(dir, filepath.FromSlash(f)), m{}))
 	}
 	must(t, vibetest.Put(filepath.Join(root, "plugins", "packages", "d3", "abc", "plugin.json"), m{}))
+	// Discovery is newest-first by mtime: give the files distinct mtimes in write order, since a coarse clock
+	// (Windows) can stamp files written back to back alike.
+	stamp := time.Now().Add(-time.Hour)
+	for _, f := range []string{filepath.Join(dir, "listing-summary.json"), filepath.Join(dir, "meta.json"),
+		filepath.Join(dir, "journal", "0000000000000001.jsonl"), filepath.Join(child, "listing-summary.json")} {
+		stamp = stamp.Add(time.Second)
+		must(t, os.Chtimes(f, stamp, stamp))
+	}
 	env := adapters.Env{Home: home, Platform: "linux", Now: now}
 	if d := New().Detect(env); !strings.Contains(d.Reason, "unified") {
 		t.Fatalf("detect %+v", d)

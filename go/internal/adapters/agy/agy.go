@@ -62,7 +62,7 @@ func mtimeOf(p string) (float64, bool) {
 // nodeMtimeMs is Node's stat.mtimeMs (sec * 1e3 + nsec / 1e6, which can differ from UnixNano / 1e6 in the last bit).
 func nodeMtimeMs(fi os.FileInfo) float64 {
 	t := fi.ModTime()
-	return float64(t.Unix())*1e3 + float64(t.Nanosecond())/1e6
+	return float64(float64(t.Unix())*1e3) + float64(t.Nanosecond())/1e6
 }
 
 type adapter struct{}
@@ -181,14 +181,8 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 	return out
 }
 
-// baseName is path.basename for a POSIX path.
-func baseName(p string) string {
-	p = strings.TrimRight(p, "/")
-	if i := strings.LastIndex(p, "/"); i >= 0 {
-		p = p[i+1:]
-	}
-	return p
-}
+// baseName is Node's path.basename on the host (kit.Basename).
+func baseName(p string) string { return kit.Basename(p) }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) []event.Event {
 	if ctx == nil {

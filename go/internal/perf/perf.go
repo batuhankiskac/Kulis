@@ -159,7 +159,7 @@ func CacheSavingsUsd(cacheRead float64, r *Rates) *float64 {
 	if finite(cacheRead) && cacheRead > 0 {
 		cr = cacheRead
 	}
-	v := cr * (*r.InputPerM - *r.CacheReadPerM) / 1e6
+	v := float64(cr*(*r.InputPerM-*r.CacheReadPerM)) / 1e6
 	return &v
 }
 
@@ -172,8 +172,8 @@ func ContextFill(tokens float64, window *float64) map[string]any {
 	if window == nil || !finite(*window) || *window <= 0 {
 		return map[string]any{"tokens": tk, "window": nil, "pct": nil, "level": "unknown"}
 	}
-	raw := 100 * tk / *window
-	pct := math.Round(raw*10) / 10
+	raw := float64(100*tk) / *window
+	pct := math.Round(float64(raw*10)) / 10
 	level := "ok"
 	if raw >= CritPct {
 		level = "crit"
@@ -217,7 +217,7 @@ func BinOf(kind string, v float64) int {
 	if v >= r.hi {
 		return r.n - 1
 	}
-	b := int(math.Floor(math.Log(v/r.lo) / math.Log(r.hi/r.lo) * float64(r.n)))
+	b := int(math.Floor(float64(math.Log(v/r.lo) / math.Log(r.hi/r.lo) * float64(r.n))))
 	if b > r.n-1 {
 		b = r.n - 1
 	}
@@ -257,14 +257,14 @@ func HistQuantile(h Hist, kind string, p float64) *float64 {
 	if total == 0 {
 		return nil
 	}
-	target := math.Min(math.Max(p, 0), 1) * float64(total)
+	target := float64(math.Min(math.Max(p, 0), 1) * float64(total))
 	ratio := r.hi / r.lo
 	acc := 0.0
 	for _, b := range bins {
 		c := float64(h[b])
 		if acc+c >= target {
 			frac := math.Min(math.Max((target-acc)/c, 0), 1)
-			v := r.lo * math.Pow(ratio, (float64(b)+frac)/float64(r.n))
+			v := float64(r.lo * math.Pow(ratio, (float64(b)+frac)/float64(r.n)))
 			return &v
 		}
 		acc += c

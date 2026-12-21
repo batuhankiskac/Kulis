@@ -13,7 +13,6 @@ package pi
 import (
 	"encoding/json"
 	"math"
-	"runtime"
 	"strings"
 
 	"kulis/internal/adapters"
@@ -38,19 +37,8 @@ func idOf(name string) string {
 	return b
 }
 
-// baseName is Node's path.basename (backslashes separate too on Windows).
-func baseName(p string) string {
-	sep := func(c byte) bool { return c == '/' || (runtime.GOOS == "windows" && c == '\\') }
-	end := len(p)
-	for end > 0 && sep(p[end-1]) {
-		end--
-	}
-	start := end
-	for start > 0 && !sep(p[start-1]) {
-		start--
-	}
-	return p[start:end]
-}
+// baseName is Node's path.basename on the host (kit.Basename).
+func baseName(p string) string { return kit.Basename(p) }
 
 // withField is {...o, key: value} for an object record: JSON's last duplicate wins, so the member is appended.
 func withField(o jv.Raw, key string, value []byte) []byte {

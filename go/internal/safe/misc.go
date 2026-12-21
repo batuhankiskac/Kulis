@@ -129,7 +129,7 @@ func ParseDate(s string) float64 {
 		}
 	}
 	t := time.Date(y, time.Month(mo), d, h, mi, sec, ms*1e6, loc)
-	return float64(t.UnixMilli()) - float64(off)*1000
+	return float64(t.UnixMilli()) - float64(float64(off)*1000)
 }
 
 // ToMs is the JS toMs(v): epoch ms from an ISO string / epoch seconds / epoch ms (number or digit string);
@@ -169,7 +169,7 @@ func ToMs(v any, maxAhead ...float64) (float64, bool) {
 	t := math.NaN()
 	if isNum && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		if n < 1e11 {
-			t = jsRound(n * 1000)
+			t = jsRound(float64(n * 1000))
 		} else {
 			t = n
 		}
@@ -225,7 +225,7 @@ type WalkedFile struct {
 func MtimeMs(fi os.FileInfo) float64 {
 	// Node's formula (sec*1e3 + nsec/1e6), which can differ from UnixNano()/1e6 in the last bit.
 	t := fi.ModTime()
-	return float64(t.Unix())*1e3 + float64(t.Nanosecond())/1e6
+	return float64(float64(t.Unix())*1e3) + float64(t.Nanosecond())/1e6
 }
 
 var sqlNaive = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d(\.\d+)?)?$`)

@@ -131,14 +131,14 @@ func jsRound(x float64) float64 {
 
 // r9 rounds USD to 1e-9 like the reference.
 func r9(x float64) float64 {
-	v := jsRound(x*1e9) / 1e9
+	v := jsRound(float64(x*1e9)) / 1e9
 	if v == 0 {
 		return 0
 	}
 	return v
 }
 
-func r2(x float64) float64 { return jsRound(x*100) / 100 }
+func r2(x float64) float64 { return jsRound(float64(x*100)) / 100 }
 
 // pos is the reference's `num`/`fin`: a finite positive number, else 0.
 func pos(v float64) float64 {
@@ -185,7 +185,7 @@ func jsNumber(s string) float64 {
 		f := 0.0
 		for _, c := range t[2:] {
 			d, _ := strconv.ParseInt(string(c), base, 64)
-			f = f*float64(base) + float64(d)
+			f = float64(f*float64(base)) + float64(d)
 		}
 		return f
 	}

@@ -149,7 +149,7 @@ func (r *Registry) env() adapters.Env {
 // waiting: a backoff deadline never lies more than 8 x backoffMs ahead; one further ahead was set before the clock
 // stepped back and is due now.
 func (r *Registry) waiting(until, t float64) bool {
-	return until > t && until-t <= r.o.BackoffMs*8
+	return until > t && until-t <= float64(r.o.BackoffMs*8)
 }
 
 func errMsg(v any) string {
@@ -177,7 +177,7 @@ func (r *Registry) degrade(a *adapterState, reason string) {
 	a.state = "degraded"
 	a.reason = reason
 	a.reasonSet = true
-	a.degradedUntil = t + r.o.BackoffMs*math.Min(8, math.Pow(2, float64(a.failures-1)))
+	a.degradedUntil = t + float64(r.o.BackoffMs*math.Min(8, math.Pow(2, float64(a.failures-1))))
 }
 
 // call runs fn and converts a panic into an error.
@@ -523,7 +523,7 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 	}
 	if r.o.IsBusy != nil && r.o.IsBusy(err) {
 		ss.busy++
-		ss.retryAt = r.o.Now() + r.o.BackoffMs*math.Min(8, math.Pow(2, float64(ss.busy-1)))
+		ss.retryAt = r.o.Now() + float64(r.o.BackoffMs*math.Min(8, math.Pow(2, float64(ss.busy-1))))
 	} else {
 		ss.off = true
 	}

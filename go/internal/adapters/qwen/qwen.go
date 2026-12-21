@@ -123,17 +123,8 @@ func stampOf(ctx *adapters.ParseCtx) float64 {
 	return jsx.NowMs()
 }
 
-// baseName is path.basename(p, ext) for a POSIX path ("" for "").
-func baseName(p, ext string) string {
-	p = strings.TrimRight(p, "/")
-	if i := strings.LastIndex(p, "/"); i >= 0 {
-		p = p[i+1:]
-	}
-	if ext != "" && p != ext && strings.HasSuffix(p, ext) {
-		p = p[:len(p)-len(ext)]
-	}
-	return p
-}
+// baseName is Node's path.basename on the host (kit.Basename).
+func baseName(p, ext string) string { return kit.BasenameExt(p, ext) }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
 	if ctx == nil {

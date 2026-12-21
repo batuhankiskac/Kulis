@@ -15,5 +15,5 @@ func BirthtimeMs(p string) float64 {
 	if st.Mask&unix.STATX_BTIME == 0 {
 		return 0
 	}
-	return float64(st.Btime.Sec)*1e3 + float64(st.Btime.Nsec)/1e6
+	return float64(float64(st.Btime.Sec)*1e3) + float64(st.Btime.Nsec)/1e6
 }

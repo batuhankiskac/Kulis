@@ -88,7 +88,7 @@ func quantile(sorted []float64, p float64) any {
 	if len(sorted) == 0 {
 		return nil
 	}
-	idx := int(math.Min(float64(len(sorted)-1), math.Max(0, math.Ceil(p*float64(len(sorted)))-1)))
+	idx := int(math.Min(float64(len(sorted)-1), math.Max(0, math.Ceil(float64(p*float64(len(sorted))))-1)))
 	return sorted[idx]
 }
 

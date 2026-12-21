@@ -97,7 +97,7 @@ func resetMs(v any) *float64 {
 	}
 	if n, ok := numOf(v); ok && n > 0 {
 		if n < 1e11 {
-			return ptr(math.Floor(n*1000 + 0.5))
+			return ptr(math.Floor(float64(n*1000) + 0.5))
 		}
 		return ptr(math.Floor(n + 0.5))
 	}
@@ -227,7 +227,7 @@ func codexWindow(v any, atMs *float64) *event.LimitWindow {
 	}
 	// An unparseable reset_at (0, a numeric string) falls back to reset_after_seconds: a null reset never rolls over.
 	if after, ok := numOf(w["reset_after_seconds"]); resetsAt == nil && atMs != nil && ok && after >= 0 {
-		resetsAt = ptr(math.Floor(*atMs + after*1000 + 0.5))
+		resetsAt = ptr(math.Floor(*atMs + float64(after*1000) + 0.5))
 	}
 	return &event.LimitWindow{UsedPct: used, WindowMinutes: math.Max(1, math.Floor(secs/60+0.5)), ResetsAt: resetsAt}
 }
@@ -365,7 +365,7 @@ func (l *LiveLimits) now() (t float64) {
 }
 
 func backoffMs(failures int) float64 {
-	return math.Min(MinIntervalMs*math.Pow(2, float64(min(failures, 10))), MaxBackoffMs)
+	return math.Min(float64(MinIntervalMs*math.Pow(2, float64(min(failures, 10)))), MaxBackoffMs)
 }
 
 func (l *LiveLimits) readCred(provider string) (c *credentials.Token) {
@@ -489,7 +489,7 @@ func (l *LiveLimits) run(provider string) {
 	}
 	l.set(s, func() {
 		s.failures++
-		s.nextAt = t1 + math.Max(backoffMs(s.failures), retryAfterS*1000)
+		s.nextAt = t1 + math.Max(backoffMs(s.failures), float64(retryAfterS*1000))
 		s.state = "backoff"
 		s.kind = kind
 	})

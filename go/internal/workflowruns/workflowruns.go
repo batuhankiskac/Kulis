@@ -65,7 +65,7 @@ func clampTokens(n float64) float64 {
 }
 
 // r9 is Math.round(n * 1e9) / 1e9.
-func r9(n float64) float64 { return math.Floor(n*1e9+0.5) / 1e9 }
+func r9(n float64) float64 { return math.Floor(float64(n*1e9)+0.5) / 1e9 }
 
 func jsTrim(s string) string {
 	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })

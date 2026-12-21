@@ -121,7 +121,7 @@ func New(o Options) *Demo {
 	if o.Location == nil {
 		o.Location = time.Local
 	}
-	return &Demo{seed: o.Seed, now: o.Now, emit: o.Emit, hints: o.LiveHints, ivl: time.Duration(o.IntervalMs * float64(time.Millisecond)),
+	return &Demo{seed: o.Seed, now: o.Now, emit: o.Emit, hints: o.LiveHints, ivl: time.Duration(float64(o.IntervalMs * float64(time.Millisecond))),
 		loc: o.Location, t0: o.Now(), rng: makeRng(o.Seed + 1), live: map[string]*liveSess{}, lingering: map[string]*linger{}}
 }
 
@@ -426,7 +426,7 @@ func (d *Demo) insightScene(evs *[]event.Event) {
 	*evs = append(*evs, b.session(ts-6*minMs), b.titleEv(ts-6*minMs+1000), b.usage(ts-5*minMs, tok), b.call(ts-40_000, "edit", "src/routes/orders.ts", []string{conflictFile}))
 	*evs = append(*evs, c.session(ts-6*minMs), c.titleEv(ts-6*minMs+1000), c.usage(ts-5*minMs, tok))
 	for i := 6; i >= 1; i-- {
-		*evs = append(*evs, c.call(ts-float64(i)*30_000, "shell", "npm test", nil))
+		*evs = append(*evs, c.call(ts-float64(float64(i)*30_000), "shell", "npm test", nil))
 	}
 	for _, x := range []*emitter{a, b, c} {
 		d.setHint(x.s.id, "busy")
@@ -545,13 +545,15 @@ func (d *Demo) Stop() {
 func (d *Demo) Limits(at float64) map[string]any {
 	t0 := d.t0
 	mins := math.Max(0, (at-t0)/minMs)
-	wave := func(period, amp float64) float64 { return amp * math.Sin(((mins/period)*2)*math.Pi) }
+	wave := func(period, amp float64) float64 {
+		return float64(amp * math.Sin(float64((float64((mins/period)*2))*math.Pi)))
+	}
 	fiveStart := float64(math.Floor(t0/hourMs)*hourMs) - 2*hourMs
 	fiveReset := fiveStart + 5*hourMs
 	for fiveReset <= at {
 		fiveReset += 5 * hourMs
 	}
-	fivePct := jsRound(math.Min(96, 31+float64(mins*0.15))*10) / 10
+	fivePct := jsRound(float64(math.Min(96, 31+float64(mins*0.15))*10)) / 10
 	roll := func(r, period float64) float64 {
 		for r <= at {
 			r += period
@@ -561,7 +563,7 @@ func (d *Demo) Limits(at float64) map[string]any {
 	weekReset := roll(float64(math.Floor(t0/dayMs)*dayMs)+3*dayMs+8*hourMs, 7*dayMs)
 	codexFive := roll(t0+3*hourMs, 5*hourMs)
 	codexWeek := roll(t0+4*dayMs, 7*dayMs)
-	weekPct := jsRound(math.Min(99, 57.5+float64(mins*0.02))*10) / 10
+	weekPct := jsRound(float64(math.Min(99, 57.5+float64(mins*0.02))*10)) / 10
 	proj := func(pct, perHour, reset float64) map[string]any {
 		fullAt := jsRound(at + float64(((100-pct)/perHour)*hourMs))
 		var fa any
@@ -592,8 +594,8 @@ func (d *Demo) Limits(at float64) map[string]any {
 				"id": "claude", "label": "Claude", "plan": map[string]any{"name": "Max 5x", "monthlyUsd": 100.0}, "source": "estimate", "asOf": at - 2*minMs,
 				"note": "Estimated from local Claude Code usage; last official reading 2 min ago",
 				"windows": []any{
-					win(map[string]any{"id": "five_hour", "label": "5-hour", "usedPct": fivePct, "estimated": false, "resetsAt": fiveReset, "windowMs": 5 * hourMs, "projection": proj(fivePct, 9, fiveReset), "localUsd": jsRound((fivePct*0.42)*100) / 100}, "live", 2*minMs, 9, 0.42, 1.8),
-					win(map[string]any{"id": "seven_day", "label": "Weekly", "usedPct": weekPct, "estimated": true, "resetsAt": weekReset, "windowMs": 7 * dayMs, "projection": proj(weekPct, 1.2, weekReset), "localUsd": jsRound((weekPct*3.9)*100) / 100}, "estimated", 2*dayMs+3*hourMs, 1.2, 3.9, 1.8),
+					win(map[string]any{"id": "five_hour", "label": "5-hour", "usedPct": fivePct, "estimated": false, "resetsAt": fiveReset, "windowMs": 5 * hourMs, "projection": proj(fivePct, 9, fiveReset), "localUsd": jsRound(float64((float64(fivePct*0.42))*100)) / 100}, "live", 2*minMs, 9, 0.42, 1.8),
+					win(map[string]any{"id": "seven_day", "label": "Weekly", "usedPct": weekPct, "estimated": true, "resetsAt": weekReset, "windowMs": 7 * dayMs, "projection": proj(weekPct, 1.2, weekReset), "localUsd": jsRound(float64((float64(weekPct*3.9))*100)) / 100}, "estimated", 2*dayMs+3*hourMs, 1.2, 3.9, 1.8),
 				},
 				"rates": []any{}, "value": map[string]any{"apiEquivalentUsd30d": 1184.37, "planUsd": 100.0},
 			},

@@ -175,7 +175,7 @@ func (a *LimitAlerts) prune() {
 	}
 }
 
-func secs(ms float64) float64 { return JSRound(ms/1000) * 1000 }
+func secs(ms float64) float64 { return float64(JSRound(ms/1000) * 1000) }
 
 // Observe is observe(payload): payload is the limits view ({providers:[{id,label,windows:[...]}]}) as
 // map[string]any (or any value that JSON-encodes to that shape).

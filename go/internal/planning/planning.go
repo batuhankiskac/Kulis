@@ -22,8 +22,8 @@ const (
 	paceFloorPctPerH = 0.05
 )
 
-func r1(x float64) float64 { return JSRound(x*10) / 10 }
-func r2(x float64) float64 { return JSRound(x*100) / 100 }
+func r1(x float64) float64 { return JSRound(float64(x*10)) / 10 }
+func r2(x float64) float64 { return JSRound(float64(x*100)) / 100 }
 
 // Fin reports whether v is a finite number (JS fin() !== null).
 func Fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
@@ -146,7 +146,7 @@ func PlanWindow(w Window, o PlanOptions) Plan {
 			out.ProjectedFullAt, fullAt = ptr(now), ptr(now)
 		} else if enough {
 			a, b := pts[0], pts[len(pts)-1]
-			pacePerH := float64((b.UsedPct-a.UsedPct)/(b.Ts-a.Ts)) * hour
+			pacePerH := float64(float64((b.UsedPct-a.UsedPct)/(b.Ts-a.Ts)) * hour)
 			if pacePerH > 0 {
 				fullAt = ptr(JSRound(now + float64(((100-used)/pacePerH)*hour)))
 			}
@@ -168,7 +168,7 @@ func PlanWindow(w Window, o PlanOptions) Plan {
 		out.ResetsAt = ptr(resetsAt)
 	}
 	if out.RemainingPct != nil && Fin(o.UsdPerPct) && o.UsdPerPct > 0 {
-		out.RemainingUsd = ptr(r2(*out.RemainingPct * o.UsdPerPct))
+		out.RemainingUsd = ptr(r2(float64(*out.RemainingPct * o.UsdPerPct)))
 	}
 	med := o.MedianSessionUsd
 	if out.RemainingUsd != nil && Fin(med) && med > 0 {

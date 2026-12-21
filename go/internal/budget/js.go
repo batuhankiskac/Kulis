@@ -60,8 +60,8 @@ func jsRound(x float64) float64 {
 	return f
 }
 
-func r2(x float64) float64 { return jsRound(x*100) / 100 }
-func r6(x float64) float64 { return jsRound(x*1e6) / 1e6 }
+func r2(x float64) float64 { return jsRound(float64(x*100)) / 100 }
+func r6(x float64) float64 { return jsRound(float64(x*1e6)) / 1e6 }
 
 // isJSSpace is the set String.prototype.trim removes (WhiteSpace + LineTerminator).
 func isJSSpace(r rune) bool {

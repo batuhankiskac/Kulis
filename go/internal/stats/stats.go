@@ -311,10 +311,12 @@ func clampDay(f float64) int64 {
 	return int64(f)
 }
 
-func (s *Stats) dayOf(ts float64) int64 { return clampDay(math.Floor((ts + s.tz*minMs) / dayMs)) }
+func (s *Stats) dayOf(ts float64) int64 {
+	return clampDay(math.Floor((ts + float64(s.tz*minMs)) / dayMs))
+}
 
 func (s *Stats) hourOf(ts float64) int8 {
-	return int8(math.Floor(math.Mod(math.Mod(ts+s.tz*minMs, dayMs)+dayMs, dayMs) / hourMs))
+	return int8(math.Floor(math.Mod(math.Mod(ts+float64(s.tz*minMs), dayMs)+dayMs, dayMs) / hourMs))
 }
 
 func weekdayOf(day int64) int { return int((((day + 4) % 7) + 7) % 7) }
@@ -335,12 +337,12 @@ func (s *Stats) bucketAdd(r *callRec, sign float64) {
 		b = &bucket{day: r.day, hour: r.hour, harness: r.harness, provider: r.provider, model: r.model, project: r.project, hasPriced: true}
 		s.buckets.set(k, b)
 	}
-	b.in += sign * r.in
-	b.out += sign * r.out
-	b.cacheRead += sign * r.cacheRead
-	b.cacheWrite += sign * r.cacheWrite
-	b.api += sign * r.api
-	b.billed += sign * r.billed
+	b.in += float64(sign * r.in)
+	b.out += float64(sign * r.out)
+	b.cacheRead += float64(sign * r.cacheRead)
+	b.cacheWrite += float64(sign * r.cacheWrite)
+	b.api += float64(sign * r.api)
+	b.billed += float64(sign * r.billed)
 	b.calls += sign
 	if r.hasAPIEq {
 		b.priced += sign
@@ -379,17 +381,17 @@ func (s *Stats) cellAdd(r *callRec, sign float64) {
 		s.mcells.set(ck, c)
 	}
 	c.calls += sign
-	c.in += sign * r.in
-	c.out += sign * r.out
-	c.cacheRead += sign * r.cacheRead
-	c.cacheWrite += sign * r.cacheWrite
-	c.api += sign * r.api
-	c.billed += sign * r.billed
+	c.in += float64(sign * r.in)
+	c.out += float64(sign * r.out)
+	c.cacheRead += float64(sign * r.cacheRead)
+	c.cacheWrite += float64(sign * r.cacheWrite)
+	c.api += float64(sign * r.api)
+	c.billed += float64(sign * r.billed)
 	if r.hasAPIEq {
 		c.apiPricedCalls += sign
 	}
 	if r.hasCacheSaved {
-		c.cacheSaved += sign * r.cacheSaved
+		c.cacheSaved += float64(sign * r.cacheSaved)
 		c.pricedCalls += sign
 	}
 	if r.err != nil {
@@ -496,8 +498,8 @@ func (s *Stats) projectAdd(r *callRec, sign float64, by *callRec) {
 		s.pcells.set(ck, c)
 	}
 	c.calls += sign
-	c.tokens += sign * (r.in + r.out + r.cacheRead + r.cacheWrite)
-	c.api += sign * r.api
+	c.tokens += float64(sign * (r.in + r.out + r.cacheRead + r.cacheWrite))
+	c.api += float64(sign * r.api)
 	if r.hasAPIEq {
 		c.priced += sign
 	} else {

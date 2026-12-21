@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"kulis/internal/adapters"
@@ -87,7 +88,7 @@ func base(p string) string { return filepath.Base(p) }
 func dir(p string) string  { return filepath.Dir(p) }
 
 func isProjectGitPath(p string) bool {
-	if !filepath.IsAbs(p) {
+	if !IsAbs(p) {
 		return false
 	}
 	b := base(p)
@@ -128,7 +129,7 @@ func isAllowedProjectGit(abs string) bool {
 }
 
 func isProjectReflogPath(p string) bool {
-	if !filepath.IsAbs(p) || strings.ContainsRune(p, 0) {
+	if !IsAbs(p) || strings.ContainsRune(p, 0) {
 		return false
 	}
 	if base(p) != "HEAD" {
@@ -200,7 +201,7 @@ func relative(from, to string) string {
 // IsInside is the JS isInside(root, p): p is strictly below root.
 func IsInside(root, p string) bool {
 	rel := relative(root, p)
-	return rel != "" && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
+	return rel != "" && !strings.HasPrefix(rel, "..") && !IsAbs(rel)
 }
 
 func ext(p string) string { return strings.ToLower(filepath.Ext(p)) }
@@ -301,7 +302,7 @@ var vscodeApps = []string{"Code", "Code - Insiders", "VSCodium", "Cursor", "Wind
 // envPath is env.vars[name] when it is an absolute path, else "".
 func envPath(env adapters.Env, name string) string {
 	v := env.Var(name)
-	if v != "" && filepath.IsAbs(v) {
+	if v != "" && IsAbs(v) {
 		return v
 	}
 	return ""
@@ -526,10 +527,10 @@ func IsAllowedPath(id, p string, env adapters.Env) (ok bool) {
 		}
 	}()
 	if id == "project-git" {
-		return filepath.IsAbs(p) && !strings.ContainsRune(p, 0) && isAllowedProjectGit(resolve(p))
+		return IsAbs(p) && !strings.ContainsRune(p, 0) && isAllowedProjectGit(resolve(p))
 	}
 	if id == "project-reflog" {
-		return filepath.IsAbs(p) && !strings.ContainsRune(p, 0) && isAllowedProjectReflog(resolve(p))
+		return IsAbs(p) && !strings.ContainsRune(p, 0) && isAllowedProjectReflog(resolve(p))
 	}
 	exact := exactIDAllowed[id]
 	if (!exact && IsDeniedPath(p)) || (exact && (strings.ContainsRune(p, 0) || p == "")) {
@@ -676,4 +677,13 @@ func AssertClaudeCredentialsWritable(p, home string) error {
 		return writeDenied("symlink", p)
 	}
 	return nil
+}
+
+// IsAbs is Node's path.isAbsolute for the host: on Windows a rooted path without a drive ("/x", "\x") counts as
+// absolute too, which filepath.IsAbs does not accept.
+func IsAbs(p string) bool {
+	if filepath.IsAbs(p) {
+		return true
+	}
+	return runtime.GOOS == "windows" && p != "" && (p[0] == '/' || p[0] == '\\')
 }

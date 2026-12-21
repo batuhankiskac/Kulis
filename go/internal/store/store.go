@@ -945,7 +945,7 @@ func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, change
 	if ev.ErrorText != "" {
 		rec.ErrorText = perf.SanitizeError(ev.ErrorText, ev.ErrorStatus)
 	}
-	mic := jsRound(rec.ReportedCost * micro)
+	mic := jsRound(float64(rec.ReportedCost * micro))
 	if rec.Copied && ev.CopiedFrom != s.ID {
 		sm0 := st.meta[s.ID]
 		if sm0.derivedFrom == nil {
@@ -981,7 +981,7 @@ func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, change
 			os.Tokens.CacheRead -= old.Tokens.CacheRead
 			os.Tokens.CacheWrite -= old.Tokens.CacheWrite
 			om := st.meta[os.ID]
-			om.costMicro -= jsRound(old.ReportedCost * micro)
+			om.costMicro -= jsRound(float64(old.ReportedCost * micro))
 			os.ReportedCost = float64(om.costMicro) / micro
 			delete(om.recs, key)
 			om.pv++

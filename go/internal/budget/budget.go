@@ -344,7 +344,7 @@ func evalWindow(w map[string]any, budget opt, warnPct, critPct float64) windowEv
 	if !spent.ok {
 		return windowEval{partial: partial, budget: budget, level: "none"}
 	}
-	usedPct := r2((spent.v / budget.v) * 100)
+	usedPct := r2(float64((spent.v / budget.v) * 100))
 	remaining := r6(budget.v - spent.v)
 	// Compare the rounded percentage so the displayed level matches the displayed number.
 	return windowEval{spent: spent, partial: partial, budget: budget, remaining: some(remaining), usedPct: some(usedPct), level: levelFor(usedPct, warnPct, critPct)}
@@ -466,7 +466,7 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 		spent := fin(field(row, "usd"))
 		pe := projectEval{name: pb.name, spent: spent, partial: field(row, "partial") == true, budget: pb.budget, level: "none"}
 		if spent.ok {
-			pe.usedPct = some(r2((spent.v / pb.budget) * 100))
+			pe.usedPct = some(r2(float64((spent.v / pb.budget) * 100)))
 			pe.remaining = some(r6(pb.budget - spent.v))
 			pe.level = levelFor(pe.usedPct.v, warnPct.v, critPct.v)
 		}
@@ -509,7 +509,7 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 		if baseline.v > 0 {
 			factor = some(todayUsd.v / baseline.v)
 		}
-		if anomalyFactor.ok && baseline.v > 0 && todayUsd.v > 0 && todayUsd.v >= anomalyFactor.v*baseline.v {
+		if anomalyFactor.ok && baseline.v > 0 && todayUsd.v > 0 && todayUsd.v >= float64(anomalyFactor.v*baseline.v) {
 			flagged = true
 		}
 	}
@@ -540,7 +540,7 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 	}
 	pace, p7, p30 := opt{}, opt{}, opt{}
 	if paceRaw.ok {
-		pace, p7, p30 = some(r6(paceRaw.v)), some(r6(paceRaw.v*7)), some(r6(paceRaw.v*30))
+		pace, p7, p30 = some(r6(paceRaw.v)), some(r6(float64(paceRaw.v*7))), some(r6(float64(paceRaw.v*30)))
 	}
 	next7d := map[string]any{
 		"paceUsd": pace.json(), "projectedUsd": p7.json(), "budgetUsd": weekly.json(),
@@ -560,7 +560,7 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 	}
 	hits := opt{}
 	if daysToBudget.ok {
-		hits = some(nowMs + daysToBudget.v*dayMs)
+		hits = some(nowMs + float64(daysToBudget.v*dayMs))
 	}
 	next30d := map[string]any{
 		"paceUsd": pace.json(), "projectedUsd": p30.json(), "budgetUsd": monthly.json(),

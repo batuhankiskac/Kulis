@@ -151,14 +151,8 @@ func stampOf(ctx *adapters.ParseCtx) float64 {
 	return jsx.NowMs()
 }
 
-// baseName is path.basename for a POSIX path.
-func baseName(p string) string {
-	p = strings.TrimRight(p, "/")
-	if i := strings.LastIndex(p, "/"); i >= 0 {
-		p = p[i+1:]
-	}
-	return p
-}
+// baseName is Node's path.basename on the host (kit.Basename).
+func baseName(p string) string { return kit.Basename(p) }
 
 type parser struct {
 	ref    adapters.SourceRef

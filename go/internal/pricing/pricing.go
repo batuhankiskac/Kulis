@@ -437,13 +437,9 @@ func priceWith(entry *Entry, billing string, u Usage) Price {
 		cw1h := math.Min(cw, n(float64(t.CacheWrite1h)))
 		w1h := inP
 		if rate(entry.CacheWritePerM) != nil {
-			w1h = 2 * inP
+			w1h = float64(2 * inP)
 		}
-		v := (n(float64(t.In))*inP +
-			n(float64(t.Out))*entry.OutputPerM +
-			n(float64(t.CacheRead))*or(rate(entry.CacheReadPerM), inP) +
-			(cw-cw1h)*or(rate(entry.CacheWritePerM), inP) +
-			cw1h*or(rate(entry.CacheWrite1hPerM), w1h)) / 1e6
+		v := (float64(n(float64(t.In))*inP) + float64(n(float64(t.Out))*entry.OutputPerM) + float64(n(float64(t.CacheRead))*or(rate(entry.CacheReadPerM), inP)) + float64((cw-cw1h)*or(rate(entry.CacheWritePerM), inP)) + float64(cw1h*or(rate(entry.CacheWrite1hPerM), w1h))) / 1e6
 		api = &v
 	}
 	if billing == "free" {

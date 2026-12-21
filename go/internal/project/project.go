@@ -167,7 +167,7 @@ var gitdirRe = regexp.MustCompile(`(?m)^gitdir:\s*(.+)\s*$`)
 
 // resolvePath is path.resolve(dir, p).
 func resolvePath(dir, p string) string {
-	if filepath.IsAbs(p) {
+	if safe.IsAbs(p) {
 		return filepath.Clean(p)
 	}
 	return filepath.Join(dir, p)
@@ -345,7 +345,7 @@ func (r *Resolver) ResolveProject(cwd string) (p *Project) {
 			p = nil
 		}
 	}()
-	if cwd == "" || strings.ContainsRune(cwd, 0) || !filepath.IsAbs(cwd) {
+	if cwd == "" || strings.ContainsRune(cwd, 0) || !safe.IsAbs(cwd) {
 		return nil
 	}
 	cwdN := filepath.Clean(cwd)
@@ -417,7 +417,7 @@ func (r *Resolver) ReadReflog(root string) (t string, ok bool) {
 			t, ok = "", false
 		}
 	}()
-	if !r.fs || root == "" || strings.ContainsRune(root, 0) || !filepath.IsAbs(root) {
+	if !r.fs || root == "" || strings.ContainsRune(root, 0) || !safe.IsAbs(root) {
 		return "", false
 	}
 	if c, hit := r.reflogs.get(root); hit {

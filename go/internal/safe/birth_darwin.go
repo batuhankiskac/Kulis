@@ -17,5 +17,5 @@ func BirthtimeMs(p string) float64 {
 	if !ok {
 		return 0
 	}
-	return float64(st.Birthtimespec.Sec)*1e3 + float64(st.Birthtimespec.Nsec)/1e6
+	return float64(float64(st.Birthtimespec.Sec)*1e3) + float64(st.Birthtimespec.Nsec)/1e6
 }

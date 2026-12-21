@@ -84,7 +84,7 @@ func rate(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
-	if !fin(x) || x < 0 || !fin(x*1e6) {
+	if !fin(x) || x < 0 || !fin(float64(x*1e6)) {
 		return 0, false
 	}
 	return x, true
@@ -250,9 +250,9 @@ func parseCatalog(j any) map[string]entry {
 		if pp == 0 && cc == 0 {
 			continue // a 0/0 price is a promo or free tier, not an API price: stays unpriced (R47-02)
 		}
-		e := entry{id: id, in: pp * 1e6, out: cc * 1e6}
+		e := entry{id: id, in: float64(pp * 1e6), out: float64(cc * 1e6)}
 		if cr, ok := rate(pr["input_cache_read"]); ok {
-			v := cr * 1e6
+			v := float64(cr * 1e6)
 			e.cacheRead = &v
 		}
 		out[normID(id)] = e
@@ -328,7 +328,7 @@ func (p *OpenRouterPrices) Refresh() {
 	}
 	p.failures++
 	p.nextSetAt = p.safeNow()
-	p.nextAt = p.nextSetAt + math.Min(15*minute*math.Pow(2, float64(p.failures-1)), day)
+	p.nextAt = p.nextSetAt + math.Min(float64(15*minute*math.Pow(2, float64(p.failures-1))), day)
 	p.state = "backoff"
 }
 

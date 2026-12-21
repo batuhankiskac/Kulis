@@ -53,14 +53,8 @@ func isUnifiedFile(rel []string) bool {
 	return len(rel) == 4 && rel[2] == "journal" && strings.HasSuffix(rel[3], ".jsonl")
 }
 
-// baseName is path.basename for a POSIX path.
-func baseName(p string) string {
-	p = strings.TrimRight(p, "/")
-	if i := strings.LastIndex(p, "/"); i >= 0 {
-		p = p[i+1:]
-	}
-	return p
-}
+// baseName is Node's path.basename on the host (kit.Basename).
+func baseName(p string) string { return kit.Basename(p) }
 
 // toolName: Vibe tool ids are namespaced ('file_system.bash'): the last part is the tool.
 func toolName(t string) string {

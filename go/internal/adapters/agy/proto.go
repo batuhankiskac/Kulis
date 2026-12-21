@@ -35,7 +35,7 @@ func pbFields(buf []byte) fields {
 			if s == 0 {
 				low = c
 			}
-			v += float64(c&127) * mul
+			v += float64(float64(c&127) * mul)
 			mul *= 128
 			if c&128 == 0 {
 				return v, low, true
@@ -124,7 +124,7 @@ func tsAt(fs fields, n float64) (float64, bool) {
 	if s == 0 || s <= 1e9 || s >= 4e9 {
 		return 0, false
 	}
-	return s*1000 + math.Floor(float64(t.int(2))/1e6), true
+	return float64(s*1000) + math.Floor(float64(t.int(2))/1e6), true
 }
 
 // decodeUTF8 is the WHATWG UTF-8 decoder (one U+FFFD per maximal invalid subpart), as Node's Buffer uses.

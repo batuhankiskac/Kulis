@@ -20,6 +20,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode"
+
+	"kulis/internal/safe"
 )
 
 // MaxBytes is CONFIG_MAX_BYTES.
@@ -78,7 +80,7 @@ func resolveRoot(raw any, home string) (root, reason string) {
 		return "", ReasonNone
 	}
 	p := expandHome(jsTrim(s), home)
-	if !filepath.IsAbs(p) {
+	if !safe.IsAbs(p) {
 		return "", ReasonNotAbsolute
 	}
 	real, err := filepath.EvalSymlinks(p)

@@ -132,9 +132,9 @@ func ParseTokenResponse(j any, usedRefreshToken string, atMs float64) (out *Cred
 	if !okTok(rt) {
 		return nil
 	}
-	out = &Credentials{AccessToken: at, RefreshToken: rt, ExpiresAt: ptr(round(atMs + exp*1000))}
+	out = &Credentials{AccessToken: at, RefreshToken: rt, ExpiresAt: ptr(round(atMs + float64(exp*1000)))}
 	if rte, ok := m["refresh_token_expires_in"].(float64); ok && fin(rte) && rte > 0 {
-		out.RefreshTokenExpiresAt = ptr(round(atMs + rte*1000))
+		out.RefreshTokenExpiresAt = ptr(round(atMs + float64(rte*1000)))
 	}
 	if sc, ok := m["scope"].(string); ok && strings.TrimSpace(sc) != "" {
 		out.Scopes = strings.FieldsFunc(strings.TrimSpace(sc), isJSSpace)
@@ -357,7 +357,7 @@ func (a *Auth) writeBack(cur *storeRead, nc *fields) bool {
 
 func (a *Auth) keepInMemory(nc fields, storeFp string, t float64, failures int, src string) {
 	a.mem = &memLogin{fields: nc, storeFp: storeFp, src: src, failures: failures, writeSetAt: t,
-		nextWriteAt: t + math.Min(WriteRetryStartMs*math.Pow(2, float64(max(0, failures-1))), BackoffMaxMs)}
+		nextWriteAt: t + math.Min(float64(WriteRetryStartMs*math.Pow(2, float64(max(0, failures-1)))), BackoffMaxMs)}
 	a.st.tokenState = "write_failed"
 	a.st.warning = true
 	a.st.reason = "write_retry"
@@ -580,10 +580,10 @@ func (a *Auth) resolve() *credentials.Token {
 		a.back.failures++
 		ra := 0.0
 		if res.RetryAfterS != nil && fin(*res.RetryAfterS) && *res.RetryAfterS > 0 {
-			ra = *res.RetryAfterS * 1000
+			ra = float64(*res.RetryAfterS * 1000)
 		}
 		a.back.setAt = t1
-		a.back.nextAt = t1 + math.Max(math.Min(BackoffStartMs*math.Pow(2, float64(a.back.failures-1)), BackoffMaxMs), ra)
+		a.back.nextAt = t1 + math.Max(math.Min(float64(BackoffStartMs*math.Pow(2, float64(a.back.failures-1))), BackoffMaxMs), ra)
 		if a.mem == nil {
 			a.st.tokenState = "refresh_failed"
 		}

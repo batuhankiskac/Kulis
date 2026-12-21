@@ -170,8 +170,8 @@ func (a *Alerts) touch(key string) *instance {
 	return in
 }
 
-func money(x float64) string   { return "$" + toFixed2(jsRound(x*100)/100) }
-func pctText(x float64) string { return jsNumber(jsRound(x*10)/10) + "%" }
+func money(x float64) string   { return "$" + toFixed2(jsRound(float64(x*100))/100) }
+func pctText(x float64) string { return jsNumber(jsRound(float64(x*10))/10) + "%" }
 
 func (a *Alerts) consider(baseKey, label, periodPhrase string, spent, budget, pct any, warnPct, critPct float64, subject string) {
 	s, ok1 := num(spent)

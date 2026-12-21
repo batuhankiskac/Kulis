@@ -257,7 +257,7 @@ func newestFirst(list []*record) {
 // prune applies the days/day/session caps. ageNow NaN skips the age prune (used for loaded state).
 func (a *Archive) prune(ageNow float64) {
 	if finite(ageNow) {
-		cutoff := ageNow - float64(a.capDays)*day
+		cutoff := ageNow - float64(float64(a.capDays)*day)
 		for h, r := range a.m {
 			if r.ts < cutoff {
 				delete(a.m, h)
@@ -348,7 +348,7 @@ func (a *Archive) Upsert(in Input) (ok bool) {
 	r.dayKey = localDay(r.ts)
 	a.m[r.h] = r
 	now := a.clock()
-	cutoff := now - float64(a.capDays)*day
+	cutoff := now - float64(float64(a.capDays)*day)
 	for h, x := range a.m {
 		if x.ts < cutoff {
 			delete(a.m, h)
@@ -390,7 +390,7 @@ func (a *Archive) List(o ListOptions) (out []any) {
 		t = a.clock()
 	}
 	lim := clampF(o.Limit, 200, 1, 500)
-	cutoff := t - float64(d)*day
+	cutoff := t - float64(float64(d)*day)
 	var list []*record
 	for _, r := range a.m {
 		if r.ts >= cutoff {

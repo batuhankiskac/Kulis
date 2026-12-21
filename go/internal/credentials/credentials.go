@@ -224,7 +224,7 @@ func JwtExpMs(token string) (out *float64) {
 	if !ok || math.IsNaN(exp) || math.IsInf(exp, 0) || exp <= 0 {
 		return nil
 	}
-	v := math.Floor(exp*1000 + 0.5)
+	v := math.Floor(float64(exp*1000) + 0.5)
 	return &v
 }
 
@@ -266,7 +266,7 @@ func msOf(v any, present bool) (ms float64, has, valid bool) {
 		return 0, true, false
 	}
 	if f < 1e11 {
-		return math.Floor(f*1000 + 0.5), true, true
+		return math.Floor(float64(f*1000) + 0.5), true, true
 	}
 	return f, true, true
 }

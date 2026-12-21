@@ -20,15 +20,15 @@ func (r *rng) f() float64 {
 	return float64(t^(t>>14)) / 4294967296
 }
 
-func (r *rng) intn(lo, hi int) int { return lo + int(math.Floor(r.f()*float64(hi-lo+1))) }
+func (r *rng) intn(lo, hi int) int { return lo + int(math.Floor(float64(r.f()*float64(hi-lo+1)))) }
 
 func (r *rng) chance(p float64) bool { return r.f() < p }
 
-func pick[T any](r *rng, arr []T) T { return arr[int(math.Floor(r.f()*float64(len(arr))))] }
+func pick[T any](r *rng, arr []T) T { return arr[int(math.Floor(float64(r.f()*float64(len(arr)))))] }
 
 // id is Math.floor(f() * 36 ** 6).toString(36).padStart(6, '0').
 func (r *rng) id() string {
-	n := int64(math.Floor(r.f() * 2176782336))
+	n := int64(math.Floor(float64(r.f() * 2176782336)))
 	return padStart(strconv.FormatInt(n, 36), 6)
 }
 

@@ -123,7 +123,7 @@ var (
 )
 
 func sigOf(name, summary string) string {
-	return hexPad(math.Floor(h01(name+"\x00"+summary, 99)*0xffffffff), 8)
+	return hexPad(math.Floor(float64(h01(name+"\x00"+summary, 99)*0xffffffff)), 8)
 }
 
 type spec struct {
@@ -147,7 +147,7 @@ func branchFor(s *spec) string {
 	if h01(k, 3) < 0.35 {
 		return "main"
 	}
-	return featureBranches[int(math.Floor(h01(s.project, 5)*float64(len(featureBranches))))]
+	return featureBranches[int(math.Floor(float64(h01(s.project, 5)*float64(len(featureBranches)))))]
 }
 
 func patchTarget(summary string) string {
@@ -175,7 +175,7 @@ func toolFields(s *spec, name, summary string, fs []string) *event.Tool {
 }
 
 func projectKeyOf(cwd string) string {
-	return lastSegment(cwd) + "#" + hexPad(math.Floor(h01(cwd, 7)*0xffffff), 6)
+	return lastSegment(cwd) + "#" + hexPad(math.Floor(float64(h01(cwd, 7)*0xffffff)), 6)
 }
 
 func lastSegment(p string) string {
@@ -210,7 +210,7 @@ func perfFor(s *spec, key string, tok event.Tokens) perfFields {
 	}
 	u := func(i uint32) float64 { return h01(key, i) }
 	if prof.errRate != 0 && s.fill == 0 && u(1) < prof.errRate {
-		e := flakyErrors[int(math.Floor(u(2)*float64(len(flakyErrors))))]
+		e := flakyErrors[int(math.Floor(float64(u(2)*float64(len(flakyErrors)))))]
 		st := e.status
 		return perfFields{failed: true, stopReason: "error", errorStatus: event.I(st), errorText: perf.SanitizeError(e.body, &st),
 			durationMs: event.F(jsRound(lerp([2]float64{300, 4000}, u(3))))}
@@ -218,9 +218,9 @@ func perfFor(s *spec, key string, tok event.Tokens) perfFields {
 	tps := lerp(prof.tps, u(4))
 	if prof.basis == "measured" {
 		ttft := jsRound(lerp(prof.ttft, u(5)))
-		p := perfFields{durationMs: event.F(ttft + jsRound((float64(tok.Out)/tps)*1000)), ttftMs: event.F(ttft), speedBasis: "measured"}
+		p := perfFields{durationMs: event.F(ttft + jsRound(float64((float64(tok.Out)/tps)*1000))), ttftMs: event.F(ttft), speedBasis: "measured"}
 		if s.harness == "omp" {
-			rt := int64(jsRound(float64(float64(tok.Out)*0.2) * u(6)))
+			rt := int64(jsRound(float64(float64(float64(tok.Out)*0.2) * u(6))))
 			p.reasoningTokens = &rt
 		}
 		return p
@@ -292,9 +292,9 @@ func makeTokens(r *rng, s *spec) event.Tokens {
 	p := profiles[pk]
 	k := s.scale
 	if r.chance(0.02) {
-		k = s.scale * 6
+		k = float64(s.scale * 6)
 	}
-	rr := func(lh [2]int) int64 { return int64(jsRound(float64(r.intn(lh[0], lh[1])) * k)) }
+	rr := func(lh [2]int) int64 { return int64(jsRound(float64(float64(r.intn(lh[0], lh[1])) * k))) }
 	t := event.Tokens{}
 	t.In = rr(p.in)
 	t.Out = rr(p.out)
@@ -487,8 +487,8 @@ func genHistory(seed int, t0 float64, loc *time.Location) []event.Event {
 			} else {
 				hour = pick(r, hours)
 			}
-			start := dayMs0 + float64(hour)*hourMs
-			start += float64(r.intn(0, 59)) * minMs
+			start := dayMs0 + float64(float64(hour)*hourMs)
+			start += float64(float64(r.intn(0, 59)) * minMs)
 			roll := r.f()
 			var kind string
 			switch {
@@ -510,9 +510,9 @@ func genHistory(seed int, t0 float64, loc *time.Location) []event.Event {
 			marathon := r.chance(0.07)
 			var dur float64
 			if marathon {
-				dur = float64(r.intn(120, 300)) * minMs
+				dur = float64(float64(r.intn(120, 300)) * minMs)
 			} else {
-				dur = float64(r.intn(6, 70)) * minMs
+				dur = float64(float64(r.intn(6, 70)) * minMs)
 			}
 			s := makeSpec(r, kind, "", nil)
 			var calls int
@@ -531,9 +531,9 @@ func genHistory(seed int, t0 float64, loc *time.Location) []event.Event {
 				var pl []planned
 				for i := 0; i < subs; i++ {
 					ss := makeSpec(r, "claude-sub", "", s)
-					sStart := start + float64(r.intn(30, 180))*1000
-					sStart += float64(i) * float64(r.intn(10, 90)) * 1000
-					sEnd := sStart + float64(r.intn(2, 15))*minMs
+					sStart := start + float64(float64(r.intn(30, 180))*1000)
+					sStart += float64(float64(float64(i)*float64(r.intn(10, 90))) * 1000)
+					sEnd := sStart + float64(float64(r.intn(2, 15))*minMs)
 					pl = append(pl, planned{ss, sStart, sEnd})
 					lastEnd = math.Max(lastEnd, sEnd+20000)
 				}

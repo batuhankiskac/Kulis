@@ -70,7 +70,7 @@ func DemoVaultFS() FS {
 		if strings.HasSuffix(n.rel, ".png") {
 			data = demoPNG
 		}
-		d.files[abs] = demoFile{data: data, mtimeMs: demoT0 + float64(i)*60_000}
+		d.files[abs] = demoFile{data: data, mtimeMs: demoT0 + float64(float64(i)*60_000)}
 		for dir := path.Dir(abs); len(dir) >= len(DemoVaultRoot); dir = path.Dir(dir) {
 			d.dirs[dir] = true
 		}

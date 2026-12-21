@@ -255,9 +255,9 @@ func (s *Stats) shiftArchive(m *omap[akey, *archCell], from float64) {
 	} else if d < 0 {
 		sign = -1
 	}
-	shift := sign*math.Ceil(math.Abs(d)-0.5)*hourMs - s.tz*minMs
+	shift := float64(float64(sign*math.Ceil(math.Abs(d)-0.5))*hourMs) - float64(s.tz*minMs)
 	for _, e := range m.all() {
-		mid := cellAt(s.dayOf(float64(e.day)*dayMs+12*hourMs+shift), e.harness) // day-level facts follow the midday
+		mid := cellAt(s.dayOf(float64(float64(e.day)*dayMs)+12*hourMs+shift), e.harness) // day-level facts follow the midday
 		mid.roots += e.roots
 		mid.agents += e.agents
 		for _, mc := range e.models {
@@ -276,7 +276,7 @@ func (s *Stats) shiftArchive(m *omap[akey, *archCell], from float64) {
 			continue
 		}
 		for _, b := range e.buckets {
-			at := float64(e.day)*dayMs + float64(b.hour)*hourMs + shift
+			at := float64(float64(e.day)*dayMs) + float64(float64(b.hour)*hourMs) + shift
 			c := cellAt(s.dayOf(at), e.harness)
 			cp := *b
 			cp.day, cp.hour = c.day, s.hourOf(at)

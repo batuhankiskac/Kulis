@@ -1029,7 +1029,7 @@ func (in *Insights) Replay(from, to, stepMs float64) []any {
 	// Counted frames: at a huge |t| `t += step` is lost to float spacing and a t-driven loop never ends.
 	frames := int(math.Min(maxSnapshots, math.Floor((hi-lo)/step)))
 	for n := 0; n <= frames; n++ {
-		t := lo + float64(n)*step
+		t := lo + float64(float64(n)*step)
 		for j < len(flat) && flat[j].ts <= t {
 			j++
 		}

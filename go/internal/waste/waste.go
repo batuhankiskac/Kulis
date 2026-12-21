@@ -51,7 +51,7 @@ func finNonNeg(p *float64) float64 {
 	return math.NaN()
 }
 
-func r9(x float64) float64 { return math.Floor(x*1e9+0.5) / 1e9 }
+func r9(x float64) float64 { return math.Floor(float64(x*1e9)+0.5) / 1e9 }
 
 func label(v string) string {
 	if v == "" {

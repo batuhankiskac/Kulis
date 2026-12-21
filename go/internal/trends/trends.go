@@ -67,8 +67,8 @@ func jsRound(x float64) float64 {
 	return f
 }
 
-func r2(x float64) float64 { return jsRound(x*100) / 100 }
-func r9(x float64) float64 { return jsRound(x*1e9) / 1e9 }
+func r2(x float64) float64 { return jsRound(float64(x*100)) / 100 }
+func r9(x float64) float64 { return jsRound(float64(x*1e9)) / 1e9 }
 
 type opt struct {
 	v  float64
@@ -166,7 +166,7 @@ func rowView(raw any) *row {
 	if e := nonNeg(m["errors"]); e.ok {
 		r.errors = e.v
 	} else if r.errorRate.ok {
-		r.errors = r.calls * r.errorRate.v
+		r.errors = float64(r.calls * r.errorRate.v)
 	}
 	r.api = nonNeg(m["apiEquivalentUsd"])
 	r.cache = ratio(m["cacheHit"])
@@ -205,7 +205,7 @@ func weightedMetric(rows []*row, pick func(*row) opt) opt {
 	if all(func(x val) bool { return x.tokens > 0 }) {
 		sum, w := 0.0, 0.0
 		for _, x := range vals {
-			sum += x.v * x.tokens
+			sum += float64(x.v * x.tokens)
 			w += x.tokens
 		}
 		if w > 0 {
@@ -215,7 +215,7 @@ func weightedMetric(rows []*row, pick func(*row) opt) opt {
 	if all(func(x val) bool { return x.calls > 0 }) {
 		sum, w := 0.0, 0.0
 		for _, x := range vals {
-			sum += x.v * x.calls
+			sum += float64(x.v * x.calls)
 			w += x.calls
 		}
 		if w > 0 {
@@ -269,7 +269,7 @@ func pctDelta(cur, prev opt) any {
 	if !cur.ok || !prev.ok || prev.v == 0 {
 		return nil
 	}
-	v := ((cur.v - prev.v) / prev.v) * 100
+	v := float64(((cur.v - prev.v) / prev.v) * 100)
 	if !finite(v) {
 		return nil
 	}
@@ -280,7 +280,7 @@ func pointDelta(cur, prev opt) any {
 	if !cur.ok || !prev.ok {
 		return nil
 	}
-	v := (cur.v - prev.v) * 100
+	v := float64((cur.v - prev.v) * 100)
 	if !finite(v) {
 		return nil
 	}
@@ -379,7 +379,7 @@ func modelMovers(rows []*row) []any {
 	}
 	share := func(part, whole float64) float64 {
 		if whole > 0 {
-			return (part / whole) * 100
+			return float64((part / whole) * 100)
 		}
 		return 0
 	}

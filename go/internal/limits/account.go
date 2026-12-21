@@ -59,9 +59,9 @@ func numOf(v any) float64 {
 // truthy reports JS truthiness of num(v) (finite and not 0).
 func truthy(f float64) bool { return fin(f) && f != 0 }
 
-func r1(x float64) float64 { return planning.JSRound(x*10) / 10 }
-func r2(x float64) float64 { return planning.JSRound(x*100) / 100 }
-func r4(x float64) float64 { return planning.JSRound(x*1e4) / 1e4 }
+func r1(x float64) float64 { return planning.JSRound(float64(x*10)) / 10 }
+func r2(x float64) float64 { return planning.JSRound(float64(x*100)) / 100 }
+func r4(x float64) float64 { return planning.JSRound(float64(x*1e4)) / 1e4 }
 
 func norm(v any) string {
 	s, ok := v.(string)

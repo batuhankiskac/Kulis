@@ -124,7 +124,7 @@ func parseLine(line string, nowMs float64) (Entry, bool) {
 	if err != nil || sec < minTsSec {
 		return Entry{}, false
 	}
-	ts := float64(sec) * 1000
+	ts := float64(float64(sec) * 1000)
 	if ts > nowMs {
 		return Entry{}, false // future timestamps are corrupt, not activity
 	}

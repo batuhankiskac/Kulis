@@ -77,7 +77,7 @@ func (l *Limits) calibrate(reading *ClaudeReading, tier string) {
 		if !fin(share) {
 			share = 1
 		}
-		pctLocal := off.Pct * share
+		pctLocal := float64(off.Pct * share)
 		if pctLocal < minCalPct {
 			continue
 		}
@@ -145,7 +145,7 @@ func (l *Limits) fiveHourWindow(at float64, off *ClaudeWindow, W float64) *span 
 		if !fin(t) || t > at {
 			return nil
 		}
-		start := math.Floor(t/hour) * hour
+		start := float64(math.Floor(t/hour) * hour)
 		reset := start + W
 		if reset > at {
 			return &span{start, reset}
@@ -205,7 +205,7 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 			if off != nil && truthy(off.ResetsAt) {
 				reset := off.ResetsAt
 				if reset <= at {
-					reset += math.Ceil((at-reset+1)/W) * W
+					reset += float64(math.Ceil((at-reset+1)/W) * W)
 				}
 				win = &span{reset - W, reset}
 			} else {
@@ -272,7 +272,7 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 			if usedPct >= 100 {
 				fullAt = at
 			} else if pctPerHour > 0 {
-				fullAt = planning.JSRound(at + ((100-usedPct)/pctPerHour)*hour)
+				fullAt = planning.JSRound(at + float64(((100-usedPct)/pctPerHour)*hour))
 				if fin(win.reset) && fullAt >= win.reset {
 					fullAt = nan
 				}
@@ -408,7 +408,7 @@ func paceProjection(aTs, aPct, bTs, bPct, reset, at float64) map[string]any {
 	pctPerHour := math.Max(0, (bPct-aPct)/hours)
 	fullAt := nan
 	if pctPerHour > 0 {
-		fullAt = planning.JSRound(bTs + ((100-bPct)/pctPerHour)*hour)
+		fullAt = planning.JSRound(bTs + float64(((100-bPct)/pctPerHour)*hour))
 	}
 	if fin(fullAt) && fin(reset) && fullAt >= reset {
 		fullAt = nan
@@ -447,13 +447,13 @@ func (l *Limits) codexProvider(at float64, present func(string) bool, medianUsd 
 			if w == nil {
 				continue
 			}
-			W := w.windowMinutes * minMs
+			W := float64(w.windowMinutes * minMs)
 			reset := w.resetsAt
 			usedPct := w.usedPct
 			estimated := false
 			if fin(reset) && reset <= at {
 				// Rolled over since the last Codex call: nothing was used here since (other machines are invisible).
-				reset += math.Ceil((at-reset+1)/W) * W
+				reset += float64(math.Ceil((at-reset+1)/W) * W)
 				usedPct = 0
 				estimated = true
 			}
@@ -538,7 +538,7 @@ func (l *Limits) goProvider(at float64, present func(string) bool) map[string]an
 				case "rolling":
 					reset = nan // the next 5-hour window starts at first use
 				case "weekly":
-					reset += math.Ceil((at-reset+1)/g.fixed) * g.fixed
+					reset += float64(math.Ceil((at-reset+1)/g.fixed) * g.fixed)
 				default:
 					for i := 0; i < 240 && reset <= at; i++ {
 						reset = addMonthsUtc(reset, 1)
