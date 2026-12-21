@@ -100,14 +100,14 @@ You just watch, which is half the fun.
   session. Recent dots are exact; older stretches are filled from the replay ring (kind of work per time step).
   More agents than fit are reached with the mouse wheel. Save image / Record 8 s save the view with agent names,
   projects and file names hidden, as a local PNG or WebM. The Brain graph has the same Save image button (no note names).
-* **Activity heat map.** Insights > Activity lays the last 7 to 90 days out as local days by hour of day, coloured by
+* **Activity heat map.** History > Activity lays the last 7 to 90 days out as local days by hour of day, coloured by
   tokens or API-equivalent cost, with hover numbers, a project and a model filter and per-project / per-model
   breakdowns, to answer when and on what you burn the most (`GET /api/activity`).
-* **Workflows.** Insights > Workflows lists the saved workflow / team runs Kulis observed from plan events: one card per
+* **Workflows.** Sessions > Workflows lists the saved workflow / team runs Kulis observed from plan events: one card per
   run with its phase strip (completed, current, pending), agent list and active count, project, model, run time,
   full session cost and stuck/conflict badges. A run that belongs to a finished session is shown completed. The view
   is built only from the plan events adapters already emit; it never starts or edits a workflow.
-* **Budget guardrails.** Insights > Budget compares today, the last 7 days and the last 30 days of API-equivalent
+* **Budget guardrails.** Usage > Budget compares today, the last 7 days and the last 30 days of API-equivalent
   spend against your own budgets, with a per-project budget table and a "today vs 30-day average" anomaly flag.
   Crossing your warning or over-budget threshold sends one notification per period. It is notification only: Kulis
   never blocks, pauses or modifies an agent. The optional config is `~/.config/kulis/budget.json` (read-only,
@@ -160,10 +160,11 @@ You just watch, which is half the fun.
 * **Share and export, pins and command palette.** Session drawer and Today offer an anonymous PNG card plus
   Markdown/JSON summary downloads; Sessions can pin sessions and keep a private local note (`localStorage`
   `kulis.pins`); `⌘K`/`Ctrl+K` opens a command palette for views, actions, sessions, pins and vault notes.
-* **Insights menu.** The top bar keeps Live, Today, Sessions, Waiting, Projects and Brain as tabs and tucks Limits,
-  Budget, Workflows, Tools, Tests, Waste, Trends, Commits, Stats, Models, Activity, Records and Health into one square
-  "Insights" menu (keyboard: Enter, Space or Down opens it, arrows move, Esc closes). Deep links such as `#stats`
-  keep working.
+* **Sections.** The top bar has seven sections: Live, Sessions (All sessions, Waiting, Workflows), Projects
+  (Projects, Commits), Usage (Limits, Budget, Waste, Models), History (Today, Trends, Stats, Activity, Records),
+  Health (Adapters, Tools, Tests) and Brain. A strip under the bar switches views inside a section, and each section
+  link remembers the view last opened in it. The totals strip shows on Live only; a badge on Sessions counts the
+  sessions waiting on you. Deep links such as `#stats` keep working.
 
 ## Quickstart
 

@@ -85,7 +85,7 @@ const views = {
   health: createHealthView($('view-health')),
   brain: createBrainView($('view-brain'), { fetchJson: getJson, navigate: (h) => { location.hash = h; }, onSession: select }),
 };
-const nav = initNav($('tabs'));
+const nav = initNav($('tabs'), $('subtabs'));
 
 // ---- burn rate (client-side: per-session deltas, summed over the last 30 s) -----------------------
 // Invariant: only growth of a session that was already known one second ago counts. A session seen for the
@@ -138,6 +138,7 @@ function renderKpis() {
   const decode = liveDecodeTps(state.sessions); // measured decode speed beats the token-delta estimate when any running session reports it
   const today = state.stats?.windows?.today;
   kpiEls.run.b.textContent = String(running); kpiEls.run.s.textContent = `${total} sessions known`; kpiEls.run.d.classList.toggle('live-k', running > 0);
+  const badge = $('wait-badge'); badge.hidden = waiting === 0; badge.textContent = waiting ? String(waiting) : ''; badge.title = waiting ? `${waiting} waiting on you` : '';
   kpiEls.wait.b.textContent = String(waiting); kpiEls.wait.s.textContent = waiting ? 'need a reply or approval' : 'nothing is waiting'; kpiEls.wait.d.classList.toggle('needs-k', waiting > 0);
   renderLimitKpi(); renderTopLimit();
   kpiEls.burn.b.textContent = fmtUsd(b.api); kpiEls.burn.s.textContent = `API-equiv. · billed ${fmtUsd(b.billed)}/min`;
@@ -211,6 +212,7 @@ function route() {
   view = parsed.view;
   nav.setActive(view);
   for (const s of document.querySelectorAll('.view')) s.hidden = s.id !== `view-${view}`;
+  $('kpis').hidden = view !== 'live'; // the totals strip belongs to the live view; other views carry their own figures
   applyLive();
   if (view === 'health') refreshProviders();
   if (view === 'stats') refreshModels30();

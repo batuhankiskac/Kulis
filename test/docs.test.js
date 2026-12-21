@@ -86,9 +86,9 @@ test('AC18 package.json wires start, demo and test', { skip: !existsSync(join(re
   assert.ok(existsSync(join(repo, 'bin/kulis.js')));
 });
 
-test('docs cover Brain, Setup status, Pipeline progress and the Insights menu', () => {
+test('docs cover Brain, Setup status, Pipeline progress and the sections', () => {
   const t = read('README.md');
-  for (const w of ['**Brain.**', '**Setup status.**', '**Pipeline progress.**', '**Insights menu.**']) assert.ok(t.includes(w), `README feature ${w}`);
+  for (const w of ['**Brain.**', '**Setup status.**', '**Pipeline progress.**', '**Sections.**']) assert.ok(t.includes(w), `README feature ${w}`);
   // Configuration: the --vault flag and the vault.json keys.
   const cfg = t.slice(t.search(/^##\s+Configuration/m), t.search(/^##\s+Pricing/m));
   for (const w of ['--vault <path>', 'vault.json', '"path"', 'hidePrivate']) assert.ok(cfg.includes(w), `config mentions ${w}`);
@@ -109,9 +109,9 @@ test('ADAPTERS.md documents the plan sources', () => {
 });
 
 // ---- AC21 (spec-derived checks, phrasing-tolerant) -------------------------------------------------------
-test('AC21 README features cover Brain, Setup status, Pipeline progress and the Insights menu', () => {
+test('AC21 README features cover Brain, Setup status, Pipeline progress and the sections', () => {
   const t = read('README.md');
-  for (const w of [/\bBrain\b/, /setup status/i, /pipeline progress/i, /\bInsights\b/]) assert.match(t, w, String(w));
+  for (const w of [/\bBrain\b/, /setup status/i, /pipeline progress/i, /\bsections\b/i]) assert.match(t, w, String(w));
 });
 
 test('AC21 README configuration table covers vault.json (path, hidePrivate) and --vault', () => {

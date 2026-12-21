@@ -1,4 +1,4 @@
-// AC18 / AC19: Insights menu, hash parsing, static markup and CSS guards for the top bar.
+// AC18 / AC19: sections and sub-tabs, hash parsing, static markup and CSS guards for the top bar.
 // Spec-only: the DOM is a tiny fake, the markup and CSS are checked as text. The 800/1024/1280/1920 px overflow
 // check needs a real browser; here the CSS contract that makes it hold (nowrap, min-width:0, collapsing search) is checked.
 import { test } from 'node:test';
@@ -7,13 +7,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const WEB = join(import.meta.dirname, '..', 'web');
-const { VIEWS, GROUPED, parseHash, initNav } = await import('../web/lib/nav.js');
+const { VIEWS, SECTIONS, sectionOf, parseHash, initNav } = await import('../web/lib/nav.js');
 
 // ---- parseHash -------------------------------------------------------------------------------------------
-test('AC18 VIEWS and GROUPED are the documented lists', () => {
-  assert.deepEqual(VIEWS, ['live', 'today', 'sessions', 'waiting', 'projects', 'brain', 'limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'stats', 'models', 'heatmap', 'records', 'health']);
-  assert.deepEqual(GROUPED, ['limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'stats', 'models', 'heatmap', 'records', 'health']);
-  for (const g of GROUPED) assert.ok(VIEWS.includes(g));
+test('AC18 every view belongs to exactly one section', () => {
+  assert.deepEqual(SECTIONS.map((x) => x.id), ['live', 'sessions', 'projects', 'usage', 'history', 'health', 'brain']);
+  assert.equal(new Set(VIEWS).size, VIEWS.length, 'no view twice');
+  for (const v of ['live', 'today', 'sessions', 'waiting', 'projects', 'brain', 'limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'stats', 'models', 'heatmap', 'records', 'health']) assert.ok(VIEWS.includes(v), v);
+  assert.equal(sectionOf('waste'), 'usage');
+  assert.equal(sectionOf('heatmap'), 'history');
+  assert.equal(sectionOf('nope'), 'live');
 });
 
 test('AC18 parseHash maps every existing deep link', () => {
@@ -135,134 +138,70 @@ function fire(target, type, init = {}) {
 function build() {
   const doc = { tag: '#document', listeners: {}, activeElement: null, addEventListener(t, f) { (this.listeners[t] ??= []).push(f); }, removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] ?? []).filter((x) => x !== f); } };
   doc.createElement = (t) => new El(doc, t);
-  doc.createTextNode = (t) => Object.assign(new El(doc, '#text'), { _text: String(t) });
   doc.body = new El(doc, 'body');
-  doc.activeElement = doc.body;
   const nav = new El(doc, 'nav', { id: 'tabs' });
-  doc.body.append(nav);
-  const mainLinks = ['live', 'sessions', 'projects', 'brain'].map((v) => new El(doc, 'a', { 'data-view': v, href: `#${v}` }));
-  mainLinks.forEach((a) => { a.textContent = a.attrs['data-view']; });
-  const wrap = new El(doc, 'div', { class: 'tab-group-wrap' });
-  const trigger = new El(doc, 'button', { class: 'tab-group', 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
-  trigger.textContent = 'Insights';
-  const menu = new El(doc, 'div', { role: 'menu', class: 'tab-menu' });
-  const labels = { limits: 'Limits', stats: 'Stats', models: 'Models', records: 'Records', health: 'Health' };
-  const items = GROUPED.map((v) => { const a = new El(doc, 'a', { 'data-view': v, href: `#${v}`, role: 'menuitem' }); a.textContent = labels[v]; return a; });
-  menu.append(...items);
-  wrap.append(trigger, menu);
-  nav.append(...mainLinks, wrap);
-  return { doc, nav, trigger, menu, items, mainLinks };
+  const sub = new El(doc, 'nav', { id: 'subtabs' });
+  doc.body.append(nav, sub);
+  const sectionLinks = SECTIONS.map((x) => { const a = new El(doc, 'a', { 'data-section': x.id, href: `#${x.views[0]}` }); a.textContent = x.label; return a; });
+  nav.append(...sectionLinks);
+  const groups = SECTIONS.map((x) => {
+    const g = new El(doc, 'div', { 'data-section': x.id });
+    g.append(...x.views.map((v) => new El(doc, 'a', { 'data-view': v, href: `#${v}` })));
+    return g;
+  });
+  sub.append(...groups);
+  return { doc, nav, sub, sectionLinks, groups };
 }
+const onSections = (d) => d.sectionLinks.filter((a) => a.classList.contains('on')).map((a) => a.attrs['data-section']);
+const onViews = (d) => d.sub.querySelectorAll('a[data-view]').filter((a) => a.classList.contains('on')).map((a) => a.attrs['data-view']);
 
-const isOpen = (t) => t.getAttribute('aria-expanded') === 'true';
-const key = (el, k) => fire(el, 'keydown', { key: k });
-
-test('AC18 initNav returns {setActive, close}; the trigger starts closed', () => {
-  const d = build();
-  const nav = initNav(d.nav, d.doc);
+test('AC18 initNav returns {setActive}; a view lights its section and its sub-tab', () => {
+  const d = build(); const nav = initNav(d.nav, d.sub, d.doc);
   assert.equal(typeof nav.setActive, 'function');
-  assert.equal(typeof nav.close, 'function');
-  assert.equal(d.trigger.getAttribute('aria-haspopup'), 'menu');
-  assert.equal(isOpen(d.trigger), false);
+  nav.setActive('waste');
+  assert.deepEqual(onSections(d), ['usage']);
+  assert.deepEqual(onViews(d), ['waste']);
+  assert.equal(d.sub.hidden, false);
+  assert.deepEqual(d.groups.filter((g) => !g.hidden).map((g) => g.attrs['data-section']), ['usage']);
 });
 
-test('AC18 clicking the trigger toggles the menu', () => {
-  const d = build(); initNav(d.nav, d.doc);
-  d.trigger.click();
-  assert.equal(isOpen(d.trigger), true);
-  d.trigger.click();
-  assert.equal(isOpen(d.trigger), false);
+test('AC18 single-view sections hide the strip', () => {
+  const d = build(); const nav = initNav(d.nav, d.sub, d.doc);
+  for (const v of ['live', 'brain']) { nav.setActive(v); assert.equal(d.sub.hidden, true, v); assert.deepEqual(onSections(d), [v]); }
 });
 
-test('AC18 Enter, Space and ArrowDown on the trigger open the menu', () => {
-  for (const k of ['Enter', ' ', 'ArrowDown']) {
-    const d = build(); initNav(d.nav, d.doc);
-    d.trigger.focus();
-    key(d.trigger, k);
-    assert.equal(isOpen(d.trigger), true, `key ${JSON.stringify(k)}`);
-  }
-});
-
-test('AC18 arrow keys move focus between menu items', () => {
-  const d = build(); initNav(d.nav, d.doc);
-  d.trigger.focus();
-  key(d.trigger, 'ArrowDown');
-  if (!d.items.includes(d.doc.activeElement)) key(d.trigger, 'ArrowDown');
-  assert.ok(d.items.includes(d.doc.activeElement), 'focus lands on a menu item');
-  const i = d.items.indexOf(d.doc.activeElement);
-  key(d.doc.activeElement, 'ArrowDown');
-  assert.equal(d.items.indexOf(d.doc.activeElement), i + 1, 'ArrowDown moves to the next item');
-  key(d.doc.activeElement, 'ArrowUp');
-  assert.equal(d.items.indexOf(d.doc.activeElement), i, 'ArrowUp moves back');
-});
-
-test('AC18 Esc closes the menu and refocuses the trigger', () => {
-  const d = build(); initNav(d.nav, d.doc);
-  d.trigger.click();
-  d.items[1].focus();
-  key(d.items[1], 'Escape');
-  assert.equal(isOpen(d.trigger), false);
-  assert.equal(d.doc.activeElement, d.trigger);
-});
-
-test('AC18 an outside click closes the menu; a route change closes it too', () => {
-  const d = build(); const nav = initNav(d.nav, d.doc);
-  d.trigger.click();
-  fire(d.doc.body, 'click');
-  assert.equal(isOpen(d.trigger), false, 'outside click');
-  d.trigger.click();
-  assert.equal(isOpen(d.trigger), true);
-  nav.setActive('limits');
-  assert.equal(isOpen(d.trigger), false, 'route change');
-  d.trigger.click();
-  nav.close();
-  assert.equal(isOpen(d.trigger), false, 'close()');
-  assert.doesNotThrow(() => nav.close(), 'closing twice is safe');
-});
-
-test('AC18 a grouped view lights the trigger with its name and the menu item', () => {
-  const d = build(); const nav = initNav(d.nav, d.doc);
+test('AC18 a section link remembers the last view opened in it', () => {
+  const d = build(); const nav = initNav(d.nav, d.sub, d.doc);
   nav.setActive('stats');
-  assert.ok(d.trigger.classList.contains('on'));
-  assert.match(d.trigger.textContent.trim(), /^Insights\s*·\s*Stats$/);
-  assert.deepEqual(d.items.filter((a) => a.classList.contains('on')).map((a) => a.attrs['data-view']), ['stats']);
-  nav.setActive('health');
-  assert.match(d.trigger.textContent.trim(), /^Insights\s*·\s*Health$/);
-  assert.deepEqual(d.items.filter((a) => a.classList.contains('on')).map((a) => a.attrs['data-view']), ['health']);
+  nav.setActive('live');
+  assert.equal(d.sectionLinks.find((a) => a.attrs['data-section'] === 'history').attrs.href, '#stats');
 });
 
-test('AC18 a top-level view lights its own tab and resets the trigger', () => {
-  const d = build(); const nav = initNav(d.nav, d.doc);
-  nav.setActive('limits');
-  nav.setActive('sessions');
-  assert.equal(d.trigger.classList.contains('on'), false);
-  assert.equal(d.trigger.textContent.trim(), 'Insights');
-  assert.equal(d.items.some((a) => a.classList.contains('on')), false);
-  assert.deepEqual(d.mainLinks.filter((a) => a.classList.contains('on')).map((a) => a.attrs['data-view']), ['sessions']);
-  nav.setActive('brain');
-  assert.deepEqual(d.mainLinks.filter((a) => a.classList.contains('on')).map((a) => a.attrs['data-view']), ['brain']);
+test('AC18 initNav is idempotent and tolerates a missing strip', () => {
+  const d = build();
+  const a = initNav(d.nav, d.sub, d.doc);
+  assert.equal(initNav(d.nav, d.sub, d.doc), a);
+  const e = build();
+  assert.doesNotThrow(() => initNav(e.nav, null, e.doc).setActive('tools'));
+  assert.deepEqual(onSections(e), ['health']);
 });
 
 // ---- static markup ---------------------------------------------------------------------------------------
 const html = readFileSync(join(WEB, 'index.html'), 'utf8');
 const tagsOf = (name) => html.match(new RegExp(`<${name}\\b[^>]*>`, 'gi')) ?? [];
 
-test('AC18 index.html: tabs, Insights trigger and menu links', () => {
+test('AC18 index.html: section links and a sub-tab for every view', () => {
   assert.match(html, /<nav\b[^>]*\bid="tabs"/);
-  for (const v of VIEWS) {
-    const a = tagsOf('a').find((t) => t.includes(`data-view="${v}"`));
-    assert.ok(a, `<a data-view="${v}">`);
-    assert.match(a, new RegExp(`href="#${v}"`), `href for ${v}`);
+  assert.match(html, /<nav\b[^>]*\bid="subtabs"/);
+  for (const x of SECTIONS) assert.ok(tagsOf('a').some((t) => t.includes(`data-section="${x.id}"`)), `section link ${x.id}`);
+  for (const x of SECTIONS.filter((y) => y.views.length > 1)) {
+    for (const v of x.views) {
+      const a = tagsOf('a').find((t) => t.includes(`data-view="${v}"`));
+      assert.ok(a, `<a data-view="${v}">`);
+      assert.match(a, new RegExp(`href="#${v}"`), `href for ${v}`);
+    }
   }
-  const btn = tagsOf('button').find((t) => /\btab-group\b/.test(t));
-  assert.ok(btn, 'button.tab-group');
-  assert.match(btn, /aria-haspopup="menu"/);
-  assert.match(btn, /aria-expanded="false"/);
-  assert.match(html, /<button\b[^>]*tab-group[^>]*>\s*Insights/i);
-  const at = html.search(/role="menu"/);
-  assert.ok(at > 0, 'role=menu container');
-  const region = html.slice(at, at + 1500);
-  for (const v of GROUPED) assert.ok(region.includes(`data-view="${v}"`), `menu holds ${v}`);
+  assert.doesNotMatch(html, /tab-group|role="menu"/, 'the old Insights menu is gone');
 });
 
 test('AC18 index.html keeps the ids, adds the Brain section and the new stylesheets', () => {
@@ -300,10 +239,10 @@ function flatRules(text) { // rules at any depth; at-rule preludes are not rules
   return out;
 }
 const rules = flatRules(css);
-const navRules = rules.filter((r) => /#tabs|\.tab-group|\.tab-menu|\[role=["']?menu/.test(r.sel));
+const navRules = rules.filter((r) => /#tabs|\.tabs|\.subtabs/.test(r.sel));
 
 test('AC19 CSS: top bar is nowrap flex with min-width:0', () => {
-  const bar = rules.filter((r) => /#tabs|\.tab-group|header|\.topbar|\.top\b/.test(r.sel));
+  const bar = rules.filter((r) => /#tabs|\.tabs|header|\.topbar|\.top\b/.test(r.sel));
   assert.ok(bar.some((r) => /flex-wrap:\s*nowrap|white-space:\s*nowrap/.test(r.body)), 'a nowrap rule on the bar');
   assert.ok(bar.some((r) => /min-width:\s*0/.test(r.body)), 'min-width:0 on a bar item');
 });
@@ -319,8 +258,8 @@ test('AC19 CSS: search collapses to an icon below about 900 px', () => {
   assert.ok(found, 'a max-width media query between 800 and 1000 px restyles the search');
 });
 
-test('AC18 CSS: nothing in the nav is pill-shaped and nothing clips the menu', () => {
-  assert.ok(navRules.length > 0, 'there are rules for the Insights trigger or menu');
+test('AC18 CSS: nothing in the nav is pill-shaped', () => {
+  assert.ok(navRules.length > 0, 'there are rules for the section bar and strip');
   for (const r of navRules) {
     for (const m of r.body.matchAll(/border-radius:\s*([^;]+)/g)) {
       for (const v of m[1].match(/[\d.]+(px|%|em|rem)?/g) ?? []) {
@@ -329,6 +268,5 @@ test('AC18 CSS: nothing in the nav is pill-shaped and nothing clips the menu', (
         else assert.ok(n <= 6, `${r.sel}: ${m[0]}`);
       }
     }
-    assert.doesNotMatch(r.body, /overflow(-x|-y)?:\s*(hidden|auto|scroll)/, `${r.sel} must not clip the menu`);
   }
 });

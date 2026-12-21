@@ -26,31 +26,14 @@
       <svg viewBox="0 0 40 28" width="34" height="24" aria-hidden="true"><path d="M0 0h40v6c-5 0-5 8-10 8S25 6 20 6s-5 8-10 8S5 6 0 6z" fill="#c8344a"/><circle cx="20" cy="21" r="5" fill="#f08a5d"/></svg>
       <span class="brand-name">Kulis</span><span class="brand-sub">backstage</span>
     </a>
-    <nav class="tabs" id="tabs" aria-label="Views">
-      <a href="#live" data-view="live">Live</a>
-      <a href="#today" data-view="today">Today</a>
-      <a href="#sessions" data-view="sessions">Sessions</a>
-      <a href="#waiting" data-view="waiting">Waiting</a>
-      <a href="#projects" data-view="projects">Projects</a>
-      <a href="#brain" data-view="brain">Brain</a>
-      <div class="tab-menu">
-        <button class="tab-group" id="tab-group" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tab-menu">Insights</button>
-        <div class="tab-menu-list" id="tab-menu" role="menu" aria-label="Insights" hidden>
-          <a href="#limits" data-view="limits" role="menuitem">Limits</a>
-          <a href="#budget" data-view="budget" role="menuitem">Budget</a>
-          <a href="#runs" data-view="runs" role="menuitem">Workflows</a>
-          <a href="#tools" data-view="tools" role="menuitem">Tools</a>
-          <a href="#tests" data-view="tests" role="menuitem">Tests</a>
-          <a href="#waste" data-view="waste" role="menuitem">Waste</a>
-          <a href="#trends" data-view="trends" role="menuitem">Trends</a>
-          <a href="#commits" data-view="commits" role="menuitem">Commits</a>
-          <a href="#stats" data-view="stats" role="menuitem">Stats</a>
-          <a href="#models" data-view="models" role="menuitem">Models</a>
-          <a href="#heatmap" data-view="heatmap" role="menuitem">Activity</a>
-          <a href="#records" data-view="records" role="menuitem">Records</a>
-          <a href="#health" data-view="health" role="menuitem">Health</a>
-        </div>
-      </div>
+    <nav class="tabs" id="tabs" aria-label="Sections">
+      <a href="#live" data-section="live">Live</a>
+      <a href="#sessions" data-section="sessions">Sessions<b class="tab-badge" id="wait-badge" hidden></b></a>
+      <a href="#projects" data-section="projects">Projects</a>
+      <a href="#limits" data-section="usage">Usage</a>
+      <a href="#today" data-section="history">History</a>
+      <a href="#health" data-section="health">Health</a>
+      <a href="#brain" data-section="brain">Brain</a>
     </nav>
     <div class="top-right">
       <a class="top-limit" id="top-limit" href="#limits" hidden title="Closest usage limit"><i></i><b id="top-limit-pct">-</b><span id="top-limit-text"></span></a>
@@ -63,6 +46,14 @@
       <span class="live" id="live"><i></i><b id="live-text">connecting</b></span>
     </div>
   </header>
+
+  <nav class="subtabs" id="subtabs" aria-label="Views in this section" hidden>
+    <div data-section="sessions" hidden><a href="#sessions" data-view="sessions">All sessions</a><a href="#waiting" data-view="waiting">Waiting</a><a href="#runs" data-view="runs">Workflows</a></div>
+    <div data-section="projects" hidden><a href="#projects" data-view="projects">Projects</a><a href="#commits" data-view="commits">Commits</a></div>
+    <div data-section="usage" hidden><a href="#limits" data-view="limits">Limits</a><a href="#budget" data-view="budget">Budget</a><a href="#waste" data-view="waste">Waste</a><a href="#models" data-view="models">Models</a></div>
+    <div data-section="history" hidden><a href="#today" data-view="today">Today</a><a href="#trends" data-view="trends">Trends</a><a href="#stats" data-view="stats">Stats</a><a href="#heatmap" data-view="heatmap">Activity</a><a href="#records" data-view="records">Records</a></div>
+    <div data-section="health" hidden><a href="#health" data-view="health">Adapters</a><a href="#tools" data-view="tools">Tools</a><a href="#tests" data-view="tests">Tests</a></div>
+  </nav>
 
   <section class="kpis" id="kpis" aria-label="Live totals"></section>
 

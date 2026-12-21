@@ -386,29 +386,21 @@ td.lv-hot { color: var(--bad); } td.lv-warn { color: var(--warn); }
 .proj-tbl td.proj-unpriced { color: var(--faint); font-style: italic; }
 
 
-/* ---- nav: four top-level views plus one "Insights" menu --------------------------------------------------
-   The earlier narrow-width rules above wrapped the tabs onto their own scrolling row; with five items the bar
-   fits on one line from 800 px up, so this block (later, same specificity) puts it back on one nowrap row and
-   keeps overflow visible, because the menu below hangs out of the header and must not be clipped. */
+/* ---- nav: seven section links on the bar, the section's views on a quiet strip under it ----------------
+   The earlier narrow-width rules above wrapped the tabs onto their own scrolling row; seven short words fit on
+   one line from 800 px up, so this block (later, same specificity) puts the bar back on one nowrap row. */
 .top { flex-wrap: nowrap; gap: 0 22px; min-width: 0; }
 .brand { flex: 0 0 auto; padding: 0; }
 .tabs { order: 0; flex: 1 1 auto; flex-basis: auto; flex-wrap: nowrap; min-width: 0; gap: 22px; overflow: visible; white-space: nowrap; align-items: stretch; }
-.tabs > a { flex: 0 0 auto; padding: 15px 1px 14px; }
+.tabs > a { flex: 0 0 auto; padding: 15px 1px 14px; gap: 6px; }
 .top-right { flex: 0 1 auto; margin-left: 0; }
-.tab-menu { position: relative; display: flex; align-items: center; flex: 0 0 auto; }
-.tab-group { display: inline-flex; align-items: center; gap: 8px; background: var(--well); color: var(--dim); border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 5px 10px 5px 9px; cursor: pointer; font: 600 14.5px/1.2 var(--display); white-space: nowrap; transition: color .12s, border-color .12s; }
-.tab-group:hover { color: var(--text); border-color: var(--line3); }
-.tab-group::before { content: ""; width: 6px; height: 6px; border-radius: 1px; background: #3a3350; flex: none; transition: background .15s, box-shadow .15s; }
-.tab-group.on { color: #fff; border-color: var(--accent); }
-.tab-group.on::before { background: var(--accent); box-shadow: 0 0 8px 1px #f08a5d88; }
-.tab-group::after { content: ""; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); flex: none; }
-.tab-group[aria-expanded="true"]::after { transform: translateY(1px) rotate(225deg); }
-.tab-menu-list { position: absolute; left: 0; top: calc(100% + 8px); min-width: 168px; max-width: calc(100vw - 24px); display: grid; padding: 4px; background: #120f1bf8; border: 1px solid var(--line2); border-radius: var(--r-ctl); box-shadow: 0 18px 50px #000c; z-index: 30; }
-.tabs .tab-menu-list a { position: relative; display: flex; align-items: center; padding: 8px 12px 8px 14px; border-left: 2px solid transparent; border-radius: var(--r-ctl); color: var(--dim); font: 600 14px var(--display); }
-.tabs .tab-menu-list a::after { display: none; }
-.tabs .tab-menu-list a:hover, .tabs .tab-menu-list a:focus-visible { background: #ffffff0a; color: var(--text); outline: none; }
-.tabs .tab-menu-list a:focus-visible { border-left-color: var(--curtain); }
-.tabs .tab-menu-list a.on { color: #fff; border-left-color: var(--accent); }
+.tab-badge { min-width: 16px; padding: 1px 4px; border-radius: 3px; background: var(--accent); color: #14121c; font: 700 10.5px/14px var(--mono); text-align: center; }
+.tab-badge[hidden], .kpis[hidden], .subtabs[hidden], .subtabs > div[hidden] { display: none; }
+.subtabs { display: flex; margin: 0 20px; border-bottom: 1px solid var(--line); }
+.subtabs > div { display: flex; gap: 4px; padding: 8px 0; flex-wrap: wrap; }
+.subtabs a { padding: 5px 11px; border: 1px solid transparent; border-radius: var(--r-ctl); color: var(--dim); font: 600 12.5px var(--sans); transition: color .12s, border-color .12s; }
+.subtabs a:hover { color: var(--text); border-color: var(--line2); }
+.subtabs a.on { color: #fff; border-color: var(--line3); background: var(--well); box-shadow: inset 0 -2px 0 var(--accent); }
 @media (max-width: 1100px) { .tabs { gap: 18px; } .top { gap: 0 16px; } }
 /* Below ~900 px the search field is one square key (magnifier); focusing it opens the field over the bar. */
 @media (max-width: 900px) {
@@ -434,3 +426,4 @@ td.lv-hot { color: var(--bad); } td.lv-warn { color: var(--warn); }
 .setup-row .lamp-ok { background: var(--ok); } .setup-row .lamp-missing { background: var(--bad); } .setup-row .lamp-optional-missing { background: transparent; border: 1px solid var(--faint); }
 
 .score-share { margin-left: 6px; }
+@media (max-width: 1300px) { .brand-sub { display: none; } }

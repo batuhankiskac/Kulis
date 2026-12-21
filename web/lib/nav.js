@@ -1,9 +1,24 @@
-// lib/nav.js - top-bar navigation: hash routing table and the "Insights" menu.
-// Invariants: read-only UI; labels via textContent; no HTML strings are ever built; deep links such as #stats stay
-// plain <a href> anchors, so the menu is only a presentation layer over the same hash routes.
+// lib/nav.js - top-bar navigation: hash routing table, seven sections and the sub-tab strip under the bar.
+// Invariants: read-only UI; labels via textContent; no HTML strings are ever built. Every view keeps its own
+// deep link (#stats, #waste, ...); a section is only a presentation layer that groups those hash routes.
+// The top bar shows one link per section; the strip shows the views of the current section (hidden when the
+// section has a single view). A section link remembers the last view opened in it.
 
-export const VIEWS = ['live', 'today', 'sessions', 'waiting', 'projects', 'brain', 'limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'stats', 'models', 'heatmap', 'records', 'health'];
-export const GROUPED = ['limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'stats', 'models', 'heatmap', 'records', 'health'];
+export const SECTIONS = [
+  { id: 'live', label: 'Live', views: ['live'] },
+  { id: 'sessions', label: 'Sessions', views: ['sessions', 'waiting', 'runs'] },
+  { id: 'projects', label: 'Projects', views: ['projects', 'commits'] },
+  { id: 'usage', label: 'Usage', views: ['limits', 'budget', 'waste', 'models'] },
+  { id: 'history', label: 'History', views: ['today', 'trends', 'stats', 'heatmap', 'records'] },
+  { id: 'health', label: 'Health', views: ['health', 'tools', 'tests'] },
+  { id: 'brain', label: 'Brain', views: ['brain'] },
+];
+export const VIEWS = SECTIONS.flatMap((s) => s.views);
+
+/** View id -> section id; unknown views belong to live. */
+export function sectionOf(view) {
+  return (SECTIONS.find((s) => s.views.includes(view)) ?? SECTIONS[0]).id;
+}
 
 /** '#brain/<encoded rel path>' -> {view:'brain', arg:'<decoded>'}; unknown hashes map to the live view. Bad encoding gives arg null. */
 export function parseHash(hash) {
@@ -18,74 +33,39 @@ export function parseHash(hash) {
   return { view, arg };
 }
 
-const GROUP_LABEL = 'Insights';
-
-/** Wires the Insights trigger and its menu. Idempotent per nav element. */
-export function initNav(navEl, doc = (typeof document !== 'undefined' ? document : null)) {
-  if (!navEl) return { setActive() {}, close() {} };
+/** Wires the section links (navEl) and the sub-tab strip (subEl). Idempotent per nav element. */
+export function initNav(navEl, subEl = null, doc = (typeof document !== 'undefined' ? document : null)) {
+  if (!navEl) return { setActive() {} };
   if (navEl.__kulisNav) return navEl.__kulisNav;
-  const trigger = navEl.querySelector('.tab-group');
-  const menu = navEl.querySelector('[role="menu"]');
-  const links = [...navEl.querySelectorAll('a[data-view]')];
-  const items = menu ? [...menu.querySelectorAll('a[data-view]')] : [];
-  const label = trigger?.querySelector?.('.tab-group-label') ?? trigger;
+  const sectionLinks = [...navEl.querySelectorAll('a[data-section]')];
+  const groups = subEl ? [...subEl.querySelectorAll('[data-section]')] : [];
+  const subLinks = subEl ? [...subEl.querySelectorAll('a[data-view]')] : [];
 
-  const isOpen = () => !!trigger && trigger.getAttribute('aria-expanded') === 'true';
-  function close({ focus = false } = {}) {
-    if (!menu || !trigger) return;
-    menu.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-    if (focus) trigger.focus();
-  }
-  function open(focusIndex = null) {
-    if (!menu || !trigger) return;
-    menu.hidden = false;
-    trigger.setAttribute('aria-expanded', 'true');
-    if (focusIndex !== null && items.length) items[(focusIndex + items.length) % items.length].focus();
-  }
   function setActive(view) {
-    for (const a of links) {
+    const section = sectionOf(view);
+    for (const a of sectionLinks) {
+      const on = a.dataset.section === section;
+      a.classList.toggle('on', on);
+      if (on) { a.setAttribute('aria-current', 'page'); if (section !== 'brain') a.setAttribute('href', `#${view}`); } // remember the last view
+      else a.removeAttribute('aria-current');
+    }
+    let shown = false;
+    for (const g of groups) {
+      const on = g.dataset.section === section && g.querySelectorAll('a[data-view]').length > 1;
+      g.hidden = !on;
+      if (on) shown = true;
+    }
+    if (subEl) subEl.hidden = !shown;
+    for (const a of subLinks) {
       const on = a.dataset.view === view;
       a.classList.toggle('on', on);
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
-    if (trigger) {
-      const grouped = GROUPED.includes(view);
-      trigger.classList.toggle('on', grouped);
-      const item = items.find((a) => a.dataset.view === view);
-      label.textContent = grouped && item ? `${GROUP_LABEL} · ${item.textContent}` : GROUP_LABEL;
-    }
-    close();
   }
 
-  close(); // normalise: closed, aria-expanded=false
-  if (trigger && menu) {
-    trigger.addEventListener('click', (e) => {
-      if (isOpen()) close(); else open();
-    });
-    trigger.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar' || e.key === 'ArrowDown') { e.preventDefault(); open(0); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); open(-1); }
-      else if (e.key === 'Escape' && isOpen()) { e.preventDefault(); close({ focus: true }); }
-    });
-    // Space activates a button on keyup in some engines; the keydown already opened the menu.
-    trigger.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Spacebar') e.preventDefault(); });
-    menu.addEventListener('keydown', (e) => {
-      const at = items.indexOf(doc?.activeElement);
-      if (e.key === 'ArrowDown') { e.preventDefault(); items[(at + 1) % items.length]?.focus(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(at - 1 + items.length) % items.length]?.focus(); }
-      else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
-      else if (e.key === 'End') { e.preventDefault(); items[items.length - 1]?.focus(); }
-      else if (e.key === 'Escape') { e.preventDefault(); close({ focus: true }); }
-      else if (e.key === 'Tab') close();
-    });
-    for (const a of items) a.addEventListener('click', () => close());
-  }
-  doc?.addEventListener?.('click', (e) => { if (isOpen() && !navEl.contains(e.target)) close(); });
-
-  const api = { setActive, close };
+  const api = { setActive };
   navEl.__kulisNav = api;
-  // Follow the URL on its own, so the menu state stays right even if the router is slow or absent.
+  // Follow the URL on its own, so the bar stays right even if the router is slow or absent.
   const win = doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
   const sync = () => setActive(parseHash(win?.location?.hash).view);
   win?.addEventListener?.('hashchange', sync);
@@ -94,4 +74,4 @@ export function initNav(navEl, doc = (typeof document !== 'undefined' ? document
 }
 
 // Self-start in the browser; initNav is idempotent, so an explicit call from the app is harmless.
-if (typeof document !== 'undefined' && document.getElementById) initNav(document.getElementById('tabs'), document);
+if (typeof document !== 'undefined' && document.getElementById) initNav(document.getElementById('tabs'), document.getElementById('subtabs'), document);
