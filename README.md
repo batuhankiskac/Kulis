@@ -166,6 +166,19 @@ You just watch, which is half the fun.
   link remembers the view last opened in it. The totals strip shows on Live only; a badge on Sessions counts the
   sessions waiting on you. Deep links such as `#stats` keep working.
 
+## Download
+
+Windows and Linux builds are on the [Releases](../../releases) page. Each one
+carries its own Node runtime, so nothing needs to be installed:
+
+* **Windows (x64):** unzip, double-click `Kulis.cmd`. Kulis opens in an Edge or Chrome app window; closing the
+  minimised "Kulis" console window stops it.
+* **Linux (x64, arm64):** unpack, run `./kulis`. Kulis opens in Chrome, Chromium, Edge or Brave app mode.
+* **macOS:** use the Quickstart below; `npm start` builds and installs `Kulis.app`.
+
+Releases are built by `.github/workflows/release.yml` when a `v*` tag matching `package.json` is pushed
+(`setup/package.sh <target>` builds one locally into `dist/`).
+
 ## Quickstart
 
 Requirements: Node 24 or newer (developed on Node 26). No dependencies, no build step.

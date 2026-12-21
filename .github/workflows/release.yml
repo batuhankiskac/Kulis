@@ -1,0 +1,98 @@
+name: release
+# Pushing a tag such as v0.2.0 builds self-contained Windows and Linux downloads (app source + pinned Node runtime),
+# starts each one on its own OS, and only then publishes them on the GitHub Releases page.
+# The tag must match package.json "version" (v + version).
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Tag matches package.json
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: Tests
+        run: npm test
+      - name: Build packages
+        run: for t in win-x64 linux-x64 linux-arm64; do bash setup/package.sh "$t" dist; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/*
+          if-no-files-found: error
+
+  smoke:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            file: win-x64.zip
+          - os: ubuntu-latest
+            file: linux-x64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Unpack and start the bundled server (real scan, then demo)
+        shell: bash
+        run: |
+          cd dist
+          f=$(ls *-${{ matrix.file }})
+          case "$f" in *.zip) unzip -q "$f" ;; *) tar -xzf "$f" ;; esac
+          dir="${f%.zip}"; dir="${dir%.tar.gz}"
+          node="$dir/runtime/node"; [ -f "$node.exe" ] && node="$node.exe"
+          for mode in "" "--demo"; do
+            "$node" "$dir/app/bin/kulis.js" serve --port 4398 --no-notify $mode > server.log 2>&1 &
+            pid=$!
+            ok=0
+            for i in $(seq 1 40); do
+              if curl -fs http://127.0.0.1:4398/api/health > health.json; then ok=1; break; fi
+              sleep 1
+            done
+            cat server.log
+            [ "$ok" = 1 ] || { echo "server did not answer ($mode)"; exit 1; }
+            head -c 300 health.json; echo
+            curl -fs http://127.0.0.1:4398/ | grep -q 'id="subtabs"'
+            kill $pid || true
+            wait $pid 2>/dev/null || true
+            sleep 2
+          done
+      - name: Windows launcher is present
+        if: runner.os == 'Windows'
+        shell: bash
+        run: test -f dist/Kulis-*-win-x64/Kulis.cmd
+
+  publish:
+    needs: smoke
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'MD'
+          Self-contained downloads: unpack and run, nothing to install (each carries its own Node runtime).
+
+          - **Windows (x64):** unzip, double-click `Kulis.cmd`. Opens in an Edge or Chrome app window.
+          - **Linux (x64 / arm64):** unpack, run `./kulis`. Opens in Chrome, Chromium, Edge or Brave app mode.
+          - **macOS:** clone the repo and run `npm start` (installs `Kulis.app`).
+
+          The files are not code-signed, so Windows SmartScreen may warn on first start.
+          MD
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Kulis $GITHUB_REF_NAME" --notes-file notes.md

@@ -17,6 +17,6 @@ jobs:
         with:
           node-version: 24
       - name: Shell syntax
-        run: bash -n setup/install.sh && bash -n setup/doctor.sh && bash -n setup/test.sh
+        run: bash -n setup/install.sh && bash -n setup/doctor.sh && bash -n setup/test.sh && bash -n setup/package.sh
       - name: Tests (dashboard and setup scenarios)
         run: npm test
