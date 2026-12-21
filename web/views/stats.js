@@ -1,8 +1,8 @@
-// views/stats.js - totals by window, breakdowns, heatmap, streak.
+// views/stats.js - totals by window, breakdowns (rendered under Trends; the heatmap and streak live in Activity).
 // Invariant: the StatsPayload shape comes from src/core/stats.js; this view normalises it
 // defensively (numbers or {in,out,..} token objects, arrays or keyed maps) so a small shape
 // change degrades to empty cards instead of a blank page. Read-only; text via textContent.
-import { el, barList, heatmap, donut, costChip } from '../lib/charts.js';
+import { el, barList, donut, costChip } from '../lib/charts.js';
 import { fmtTokens, fmtUsd, fmtPct, hColor, hLabel, fmtLocalDate } from '../lib/format.js';
 import { drawCard, cardBlob } from './weekly.js';
 
@@ -129,13 +129,6 @@ export function createStatsView(root, { fetchJson } = {}) {
     body.append(g1);
 
     const g2 = el('div', 'grid g2'); g2.style.marginTop = '14px';
-    const hm = el('div', 'card');
-    const bh = s.busiestHour;
-    const bhNum = typeof bh === 'object' ? first(bh, 'hour', 'value') : bh;
-    const st = s.streak ?? {};
-    hm.append(el('h3', '', 'When agents work'));
-    hm.append(heatmap(s.heatmap));
-    hm.append(el('div', 'sub', `Busiest hour: ${Number.isFinite(bhNum) ? String(bhNum).padStart(2, '0') + ':00' : '—'} (local time) · Streak: ${n(st.current)} day${n(st.current) === 1 ? '' : 's'} (best ${n(st.best)})`));
     // Every harness with usage stays listed: an unpriced one (cost null, not $0) shows 'unpriced' in cost mode (R7-04).
     const hs = entries(s.by?.harness).filter((e) => e.tokens > 0 || e.api > 0);
     const dn = el('div', 'card');
@@ -146,7 +139,7 @@ export function createStatsView(root, { fetchJson } = {}) {
     for (const e of hs) { const r = el('div', 'row'); const i = el('i'); i.style.cssText = `width:8px;height:8px;border-radius:1px;background:${hColor(e.label)};display:inline-block`; r.append(i, el('span', '', hLabel(e.label)), el('span', 'sub', metric === 'cost' ? (e.unpriced && !(e.api > 0) ? 'unpriced' : fmtUsd(e.api)) : fmtTokens(e.tokens))); leg.append(r); }
     if (!hs.length) leg.append(el('div', 'empty', 'No usage yet'));
     wrap.append(leg); dn.append(wrap);
-    g2.append(hm, dn);
+    g2.append(dn);
     body.append(g2);
 
     const g3 = el('div', 'grid g2'); g3.style.marginTop = '14px';

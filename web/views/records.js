@@ -30,7 +30,8 @@ function detail(rec) {
 
 export function createRecordsView(root) {
   const grid = el('div', 'trophies');
-  root.append(el('div', 'note', 'Fun records computed from everything Kulis has seen on this machine. Nothing leaves it.'), grid);
+  const rhythm = el('div', 'sub');
+  root.append(el('h3', '', 'Records and streak'), el('div', 'note', 'Fun records computed from everything Kulis has seen on this machine. Nothing leaves it.'), rhythm, grid);
   return {
     update(stats) {
       grid.replaceChildren();
@@ -44,6 +45,9 @@ export function createRecordsView(root) {
         grid.append(card);
       }
       const s = stats?.streak;
+      const bh = stats?.busiestHour;
+      const bhNum = bh && typeof bh === 'object' ? first(bh, 'hour', 'value') : bh;
+      rhythm.textContent = `Busiest hour: ${Number.isFinite(bhNum) ? pad(bhNum) : '—'} (local time)${s ? ` · Streak: ${s.current ?? 0} day${s.current === 1 ? '' : 's'} (best ${s.best ?? 0})` : ''}`;
       if (s) {
         const c = el('div', 'card trophy');
         c.append(el('div', 'ico', '📅'), el('div', 'val', `${s.best ?? 0} d`), el('div', 'ttl', 'Longest streak'), el('div', 'why', `Consecutive active days. Current: ${s.current ?? 0}.`));

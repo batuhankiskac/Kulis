@@ -336,6 +336,8 @@ td.lv-hot { color: var(--bad); } td.lv-warn { color: var(--warn); }
 
 /* ---- top-bar limit gauge, session search, insight badges, planning, projects, ---------------------------------
    Square-ish controls only (--r-ctl), existing colour tokens, no remote origins. */
+.top-update { padding: 4px 9px; border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--well); font-size: 12px; color: var(--ok); white-space: nowrap; text-decoration: none; }
+.top-update:hover { border-color: var(--ok); }
 .top-limit { display: inline-flex; align-items: baseline; gap: 7px; padding: 4px 9px; border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--well); font-size: 12px; color: var(--dim); white-space: nowrap; }
 .top-limit i { width: 6px; height: 6px; border-radius: 1px; background: var(--ok); align-self: center; }
 .top-limit b { font: 700 13px var(--mono); color: var(--ok); }
@@ -427,3 +429,6 @@ td.lv-hot { color: var(--bad); } td.lv-warn { color: var(--warn); }
 
 .score-share { margin-left: 6px; }
 @media (max-width: 1300px) { .brand-sub { display: none; } }
+
+/* composed sections: second part sits below the first */
+#stats-part, #records-part { margin-top: 18px; }

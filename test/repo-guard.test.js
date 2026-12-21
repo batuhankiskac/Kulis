@@ -96,7 +96,8 @@ test('A25 net.js is the only fetch caller and every host literal in it is in HOS
   const { HOSTS } = await import('../src/core/net.js');
   // platform.claude.com: Claude OAuth token refresh (core/claude-auth.js), added deliberately with user approval.
   // opencode.ai: OpenCode Go plan usage with the key omp stores (core/live-limits.js), added with user approval.
-  assert.deepEqual([...HOSTS].sort(), ['api.anthropic.com', 'chatgpt.com', 'opencode.ai', 'openrouter.ai', 'platform.claude.com', 'status.anthropic.com', 'status.openai.com']);
+  // api.github.com: the optional "new version available" check (core/update-check.js), only when KULIS_RELEASES_URL is set.
+  assert.deepEqual([...HOSTS].sort(), ['api.anthropic.com', 'api.github.com', 'chatgpt.com', 'opencode.ai', 'openrouter.ai', 'platform.claude.com', 'status.anthropic.com', 'status.openai.com']);
   const c = code(f);
   const literals = new Set();
   for (const m of c.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) literals.add(m[1].toLowerCase());
@@ -144,7 +145,7 @@ test('A25 the Authorization and Bearer literals appear only in live-limits.js', 
   assert.match(code(ll), /Authorization/);
 });
 
-test('AC16 child_process is used only as execFile: osascript in the notifier, the window toolchain in desktop.js; security (read + `security -i` write) in credentials.js', () => {
+test('AC16 child_process is used only as execFile: osascript / notify-send / powershell.exe in the notifier, the window toolchain in desktop.js; security (read + `security -i` write) in credentials.js', () => {
   const bad = [];
   for (const f of src) {
     const c = code(f);
@@ -183,7 +184,8 @@ test('AC16 child_process is used only as execFile: osascript in the notifier, th
     if (basename(f) !== 'notifier.js') { bad.push(`${relative(repo, f)}: child_process outside notifier`); continue; }
     if (/\b(spawn|spawnSync|fork|execSync|execFileSync|exec)\s*\(/.test(c.replace(/\bexecFile(?:Impl)?\s*\(/g, ''))) bad.push(`${relative(repo, f)}: non-execFile process API`);
     const calls = [...c.matchAll(/\bexecFile(?:Impl)?\s*\(\s*([^,)]+)/g)].map((m) => m[1].trim());
-    for (const a of calls) if (!/^['"]osascript['"]$/.test(a) && !/osascript/i.test(a)) bad.push(`${relative(repo, f)}: execFile(${a})`);
+    if (/\bshell\s*:/.test(c)) bad.push(`${relative(repo, f)}: shell option`);
+    for (const a of calls) if (!/^['"](osascript|notify-send|powershell\.exe)['"]$/.test(a) && !/osascript/i.test(a)) bad.push(`${relative(repo, f)}: execFile(${a})`);
   }
   assert.deepEqual(bad, []);
 });

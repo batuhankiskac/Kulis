@@ -1,5 +1,5 @@
 /**
- * notifier.js - turns "session finished" transitions into toast events and native macOS notifications.
+ * notifier.js - turns "session finished" transitions into toast events and native OS notifications (macOS, Linux, Windows).
  *
  * Maintainer notes (invariants):
  *  - Nothing is returned before markReady() (first full scan seeds state silently). Finish keys seen
@@ -16,17 +16,22 @@
  *    most one per `subWindowMs` (later ones are folded into the next toast). Subagent attention is dropped.
  *  - Attention transitions ({to:'attention', kind: input|permission|stalled}) notify like finishes. 'input'
  *    shares the finish key (sessionId, lastActivityAt), so a session never pings for both.
- *  - Rate-limit decisions are made even when native delivery is disabled (notify:false / non-darwin),
+ *  - Rate-limit decisions are made even when native delivery is disabled (notify:false / unsupported platform),
  *    so dashboard toasts are batched the same way; item.native then stays false.
  *  - alert(key, title, body) is the generic channel for non-session alerts (limits, conflicts, stuck loops):
  *    null before markReady() and for a key already in the `seen` LRU (keys are remembered only once ready, so
  *    an initial scan never consumes them), otherwise the note {key,title,body,kind:'alert'}. It shares the
  *    native rate cap with observe(); over the cap (or with native delivery off) the note is still returned for
- *    the toast, only osascript is skipped. Never throws.
- *  - The only child process in the whole project is execFile('osascript') here, fire-and-forget, errors
- *    swallowed. All text is sanitised via escapeAppleScript before being placed in the script.
+ *    the toast, only the native send is skipped. Never throws.
+ *  - Native senders (one per platform, picked in createNotifier; `send` can be injected): execFile of exactly
+ *    'osascript' (macOS), 'notify-send' (Linux) or 'powershell.exe' (Windows), never a shell, fire-and-forget,
+ *    errors swallowed (a missing notify-send is just "no native notification"). Title/body are clipped and
+ *    control chars stripped. They are escaped into the AppleScript literal on macOS, passed as plain argv on
+ *    Linux, and reach the FIXED PowerShell script only through environment variables (never interpolated).
  */
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** Make a string safe inside a double-quoted AppleScript literal (single line, no control chars). */
 export function escapeAppleScript(s) {
@@ -57,6 +62,73 @@ export function osascriptSend(title, body, execFileImpl = execFile) {
   }
 }
 
+/** Native senders are killed after this long, so hung children never pile up. */
+export const NATIVE_TIMEOUT_MS = 10000;
+
+/** Windows PowerShell's own AppUserModelID: the fallback toast source when the Kulis shortcut is not installed. */
+export const POWERSHELL_AUMID = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';
+export const KULIS_AUMID = 'Kulis.Kulis';
+
+/**
+ * Pick the toast AppUserModelID: 'Kulis.Kulis' when the installer's Start menu shortcut (which carries that ID)
+ * exists, else the Windows PowerShell one. `exists` and `env` are injectable for tests.
+ */
+export function windowsAppId({ exists = existsSync, env = process.env } = {}) {
+  try {
+    if (env.APPDATA && exists(join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Kulis.lnk'))) return KULIS_AUMID;
+  } catch {
+    /* fall through */
+  }
+  return POWERSHELL_AUMID;
+}
+
+/**
+ * Fixed PowerShell script: title, body and app id arrive ONLY through environment variables, never by
+ * string interpolation, so no notification text can become code.
+ */
+export const TOAST_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null',
+  '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null',
+  '$title = [Security.SecurityElement]::Escape($env:KULIS_NOTE_TITLE)',
+  '$body = [Security.SecurityElement]::Escape($env:KULIS_NOTE_BODY)',
+  '$xml = New-Object Windows.Data.Xml.Dom.XmlDocument',
+  "$xml.LoadXml('<toast><visual><binding template=\"ToastText02\"><text id=\"1\">' + $title + '</text><text id=\"2\">' + $body + '</text></binding></visual></toast>')",
+  '$toast = New-Object Windows.UI.Notifications.ToastNotification $xml',
+  '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:KULIS_NOTE_APPID).Show($toast)',
+].join('; ');
+
+export function notifySendSend(title, body, execFileImpl = execFile) {
+  try {
+    const child = execFileImpl('notify-send', ['--app-name=Kulis', clip(title, 80), clip(body, 200)], { timeout: NATIVE_TIMEOUT_MS, killSignal: 'SIGKILL' }, () => {});
+    child?.on?.('error', () => {}); // ENOENT (no notify-send installed) just means no native notification
+  } catch {
+    /* notifications are best-effort */
+  }
+}
+
+export function powershellSend(title, body, execFileImpl = execFile, { exists, env = process.env } = {}) {
+  try {
+    const appId = windowsAppId({ exists, env });
+    const child = execFileImpl(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', TOAST_SCRIPT],
+      {
+        timeout: NATIVE_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        windowsHide: true,
+        env: { ...env, KULIS_NOTE_TITLE: clip(title, 80), KULIS_NOTE_BODY: clip(body, 200), KULIS_NOTE_APPID: appId },
+      },
+      () => {},
+    );
+    child?.on?.('error', () => {});
+  } catch {
+    /* notifications are best-effort */
+  }
+}
+
+const SENDERS = { darwin: osascriptSend, linux: notifySendSend, win32: powershellSend };
+
 /** Attention kinds that notify (store.tick never sends 'tool-quiet'). */
 const ATTENTION = {
   input: { title: 'Your turn', level: 'success' },
@@ -74,8 +146,8 @@ export function createNotifier({
   maxSeen = 5000,
   subWindowMs = 5000,
 } = {}) {
-  const nativeEnabled = !!notify && platform === 'darwin';
-  const sender = send || osascriptSend;
+  const nativeEnabled = !!notify && Object.hasOwn(SENDERS, platform);
+  const sender = send || SENDERS[platform] || osascriptSend;
   const seen = new Map(); // key -> true, insertion order = recency (LRU)
   let ready = false;
   let nativeTimes = []; // timestamps of root slots granted in the window

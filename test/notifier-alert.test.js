@@ -38,7 +38,7 @@ test('A10 the seen set is a bounded LRU: many keys keep working and recent keys 
 });
 
 test('A10 with native notification off the note is still returned and osascript is skipped', () => {
-  for (const opts of [{ notify: false }, { platform: 'linux' }, { platform: 'win32' }]) {
+  for (const opts of [{ notify: false }, { platform: 'freebsd' }]) {
     const { n, sends } = setup(opts);
     n.markReady();
     assert.deepEqual(n.alert('k', 'T', 'B'), { key: 'k', title: 'T', body: 'B', kind: 'alert' }, JSON.stringify(opts));

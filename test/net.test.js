@@ -6,8 +6,8 @@ import { fetchJson, HOSTS } from '../src/core/net.js';
 const URL_OK = 'https://api.anthropic.com/api/oauth/usage';
 const okImpl = (body, init = {}) => async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200, ...init });
 
-test('A1 HOSTS is the exact seven-host allowlist', () => {
-  assert.deepEqual([...HOSTS], ['api.anthropic.com', 'chatgpt.com', 'opencode.ai', 'openrouter.ai', 'platform.claude.com', 'status.anthropic.com', 'status.openai.com']);
+test('A1 HOSTS is the exact eight-host allowlist', () => {
+  assert.deepEqual([...HOSTS], ['api.anthropic.com', 'api.github.com', 'chatgpt.com', 'opencode.ai', 'openrouter.ai', 'platform.claude.com', 'status.anthropic.com', 'status.openai.com']);
 });
 
 test('A1 success returns ok, status and parsed json', async () => {

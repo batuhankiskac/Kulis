@@ -22,7 +22,7 @@
  */
 
 /** Exact-match allowlist of outbound hosts (guarded by test/repo-guard.test.js). */
-export const HOSTS = ['api.anthropic.com', 'chatgpt.com', 'opencode.ai', 'openrouter.ai', 'platform.claude.com', 'status.anthropic.com', 'status.openai.com'];
+export const HOSTS = ['api.anthropic.com', 'api.github.com', 'chatgpt.com', 'opencode.ai', 'openrouter.ai', 'platform.claude.com', 'status.anthropic.com', 'status.openai.com'];
 
 const MAX_RETRY_AFTER_S = 24 * 3600;
 

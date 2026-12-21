@@ -63,6 +63,11 @@ for f in package.json $(node -p "require('$ROOT/package.json').files.join(' ')")
   [ -e "$ROOT/$f" ] && cp -R "$ROOT/$f" "$DEST/app/"
 done
 rm -rf "$DEST/app/docs/screenshots"
+# In CI the repository is known: the app reads release.json to check for newer releases (src/app.js). It is written
+# only into the package, never into the repo, which must not name the owner.
+if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+  printf '{ "releasesApi": "https://api.github.com/repos/%s/releases/latest" }\n' "$GITHUB_REPOSITORY" > "$DEST/app/release.json"
+fi
 case "$TARGET" in darwin-*) ;; *) rm -rf "$DEST/app/native" ;; esac
 
 if [ "${TARGET%%-*}" = darwin ]; then

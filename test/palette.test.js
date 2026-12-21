@@ -71,7 +71,7 @@ test('palette catalog: all views, labels, hashes and command filtering', () => {
   const cmds = viewCommands();
   assert.equal(cmds.length, PALETTE_VIEWS.length);
   const labels = cmds.map((c) => c.label);
-  for (const expected of ['Go to Live', 'Go to Sessions', 'Go to Waiting', 'Go to Projects', 'Go to Brain', 'Go to Today', 'Go to Limits', 'Go to Budget', 'Go to Workflows', 'Go to Stats', 'Go to Models', 'Go to Activity', 'Go to Records', 'Go to Health', 'Go to Tools', 'Go to Tests', 'Go to Waste', 'Go to Trends', 'Go to Commits']) {
+  for (const expected of ['Go to Live', 'Go to Sessions', 'Go to Waiting', 'Go to Projects', 'Go to Brain', 'Go to Today', 'Go to Limits', 'Go to Budget', 'Go to Workflows', 'Go to Models', 'Go to Activity', 'Go to Health', 'Go to Tools', 'Go to Tests', 'Go to Waste', 'Go to Trends', 'Go to Commits']) {
     assert.ok(labels.includes(expected), `missing ${expected}`);
   }
   const byView = Object.fromEntries(cmds.map((c) => [c.view, c.hash]));

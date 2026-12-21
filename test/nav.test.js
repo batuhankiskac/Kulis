@@ -13,7 +13,7 @@ const { VIEWS, SECTIONS, sectionOf, parseHash, initNav } = await import('../web/
 test('AC18 every view belongs to exactly one section', () => {
   assert.deepEqual(SECTIONS.map((x) => x.id), ['live', 'sessions', 'projects', 'usage', 'history', 'health', 'brain']);
   assert.equal(new Set(VIEWS).size, VIEWS.length, 'no view twice');
-  for (const v of ['live', 'today', 'sessions', 'waiting', 'projects', 'brain', 'limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'stats', 'models', 'heatmap', 'records', 'health']) assert.ok(VIEWS.includes(v), v);
+  for (const v of ['live', 'today', 'sessions', 'waiting', 'projects', 'brain', 'limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'models', 'heatmap', 'health']) assert.ok(VIEWS.includes(v), v);
   assert.equal(sectionOf('waste'), 'usage');
   assert.equal(sectionOf('heatmap'), 'history');
   assert.equal(sectionOf('nope'), 'live');
@@ -172,9 +172,9 @@ test('AC18 single-view sections hide the strip', () => {
 
 test('AC18 a section link remembers the last view opened in it', () => {
   const d = build(); const nav = initNav(d.nav, d.sub, d.doc);
-  nav.setActive('stats');
+  nav.setActive('trends');
   nav.setActive('live');
-  assert.equal(d.sectionLinks.find((a) => a.attrs['data-section'] === 'history').attrs.href, '#stats');
+  assert.equal(d.sectionLinks.find((a) => a.attrs['data-section'] === 'history').attrs.href, '#trends');
 });
 
 test('AC18 initNav is idempotent and tolerates a missing strip', () => {
@@ -269,4 +269,10 @@ test('AC18 CSS: nothing in the nav is pill-shaped', () => {
       }
     }
   }
+});
+
+test('retired hashes #stats and #records resolve to Trends and Activity', () => {
+  assert.equal(parseHash('#stats').view, 'trends');
+  assert.equal(parseHash('#records').view, 'heatmap');
+  assert.deepEqual(SECTIONS.find((s) => s.id === 'history').views, ['today', 'trends', 'heatmap']);
 });

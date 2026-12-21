@@ -34,7 +34,7 @@ Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion; Ex
 Type: filesandordirs; Name: "{app}\app"
 
 [Icons]
-Name: "{autoprograms}\Kulis"; Filename: "{app}\Kulis.exe"
+Name: "{autoprograms}\Kulis"; Filename: "{app}\Kulis.exe"; AppUserModelID: "Kulis.Kulis"
 Name: "{autodesktop}\Kulis"; Filename: "{app}\Kulis.exe"; Tasks: desktopicon
 
 [Run]

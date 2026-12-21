@@ -55,8 +55,8 @@ You just watch, which is half the fun.
 * **Search and replay.** The search box in the header does full-text search over the prompts, replies, tool names and
   file paths of the sessions Kulis has read (redacted, in memory only). The Score can be dragged back through the last
   24 hours of agent activity; the Live button returns to real time.
-* **Stats and records.** Today, 7 and 30 day totals, breakdowns by model, provider, project and
-  harness, a weekday-by-hour heatmap, streaks and a trophy cabinet of fun records. Kept beyond the
+* **Stats and records.** History > Trends carries the Today, 7 and 30 day totals, breakdowns by model, provider, project and
+  harness; History > Activity has the weekday-by-hour heatmap, streaks and a trophy cabinet of fun records. Kept beyond the
   harnesses' own retention in a small local history file.
 * **Token speed.** Decode tokens per second, time to first token and approximate prefill speed per
   call, live per running session (with a small sparkline) and per model. Harnesses that record
@@ -133,9 +133,9 @@ You just watch, which is half the fun.
 * **Mini HUD.** `GET /hud.html` is a compact always-visible panel (running/waiting counts, today's cost, closest limit,
   sessions that need you, active agents). The macOS app can show it in a floating panel from the menu bar ("Mini HUD");
   in a browser the same page is available at `http://127.0.0.1:4317/hud.html`.
-* **Session archive.** After harness transcripts age out, Stats keeps a compact archive table of session summaries
+* **Session archive.** After harness transcripts age out, Trends keeps a compact archive table of session summaries
   (day, harness, model, project folder, tokens, cost) from the local history file — numbers and folder names only, no
-  prompts, titles or paths. The Stats card now offers both a weekly and a monthly share card.
+  prompts, titles or paths. The Trends card now offers both a weekly and a monthly share card.
 * **Price and limit history.** Kulis watches list prices for the models you use and notifies once when input/output
   rates change between runs. Each limit window keeps a bounded sample history so Limits can draw a sparkline next to
   the gauge. Both are stored in the local history file (numbers, model names and timestamps only).
@@ -161,10 +161,10 @@ You just watch, which is half the fun.
   Markdown/JSON summary downloads; Sessions can pin sessions and keep a private local note (`localStorage`
   `kulis.pins`); `⌘K`/`Ctrl+K` opens a command palette for views, actions, sessions, pins and vault notes.
 * **Sections.** The top bar has seven sections: Live, Sessions (All sessions, Waiting, Workflows), Projects
-  (Projects, Commits), Usage (Limits, Budget, Waste, Models), History (Today, Trends, Stats, Activity, Records),
+  (Projects, Commits), Usage (Limits, Budget, Waste, Models), History (Today, Trends, Activity),
   Health (Adapters, Tools, Tests) and Brain. A strip under the bar switches views inside a section, and each section
   link remembers the view last opened in it. The totals strip shows on Live only; a badge on Sessions counts the
-  sessions waiting on you. Deep links such as `#stats` keep working.
+  sessions waiting on you. Retired deep links keep working: `#stats` opens Trends and `#records` opens Activity.
 
 ## Download
 
@@ -407,6 +407,7 @@ no home file.
   | `opencode.ai` | the OpenCode Go API key omp stores in `~/.omp/agent/agent.db` (sent only to `opencode.ai`) | at most every 5 minutes, with exponential backoff; never without a stored key | live OpenCode Go 5-hour, weekly and monthly usage (percent only) |
   | `openrouter.ai` | none | at most once a day, and only when a model has no bundled price | public model prices, used only as a fallback and marked `openrouter` |
   | `status.anthropic.com`, `status.openai.com` | none | only while that provider shows a spike of errors, at most every 5 minutes | public status page summary shown next to the errors |
+  | `api.github.com` | none | only when `KULIS_RELEASES_URL` is set (the releases API URL of the Kulis repository); once at start, then at most once every 24 hours | latest release tag, shown as a small "Update vX.Y.Z" link in the top bar when it is newer. Nothing is downloaded or installed |
 
   The tokens are put only into the request header (or, for the renewal, the request body) of the calls above. They
   are never stored by Kulis, never logged and never part of any API payload, notification, error message or

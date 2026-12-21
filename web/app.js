@@ -37,6 +37,7 @@ import { initToasts, toast } from './lib/toast.js';
 import { soundEnabled, setSound, chime } from './lib/sound.js';
 import { fmtUsd, fmtTokens, fmtAgo, hLabel, learnHarnesses, liveDecodeTps } from './lib/format.js';
 import { el } from './lib/charts.js';
+import { updateNotice } from './lib/update.js';
 
 const RENDER_MS = 700;
 const $ = (id) => document.getElementById(id);
@@ -76,12 +77,12 @@ const views = {
   tools: createToolsView($('view-tools'), { fetchJson: getJson }),
   tests: createTestsView($('view-tests'), { fetchJson: getJson }),
   waste: createWasteView($('view-waste'), { fetchJson: getJson }),
-  trends: createTrendsView($('view-trends'), { fetchJson: getJson }),
+  trends: createTrendsView($('trends-part'), { fetchJson: getJson }),
   commits: createCommitsView($('view-commits'), { fetchJson: getJson, select }),
-  stats: createStatsView($('view-stats'), { fetchJson: getJson }),
-  heatmap: createHeatmapView($('view-heatmap'), { fetchJson: getJson }),
+  stats: createStatsView($('stats-part'), { fetchJson: getJson }),
+  heatmap: createHeatmapView($('heatmap-part'), { fetchJson: getJson }),
   models: createModelsView($('view-models'), { fetchJson: getJson, fetchStatus: () => getJson('/api/provider-status') }),
-  records: createRecordsView($('view-records')),
+  records: createRecordsView($('records-part')),
   health: createHealthView($('view-health')),
   brain: createBrainView($('view-brain'), { fetchJson: getJson, navigate: (h) => { location.hash = h; }, onSession: select }),
 };
@@ -140,7 +141,7 @@ function renderKpis() {
   kpiEls.run.b.textContent = String(running); kpiEls.run.s.textContent = `${total} sessions known`; kpiEls.run.d.classList.toggle('live-k', running > 0);
   const badge = $('wait-badge'); badge.hidden = waiting === 0; badge.textContent = waiting ? String(waiting) : ''; badge.title = waiting ? `${waiting} waiting on you` : '';
   kpiEls.wait.b.textContent = String(waiting); kpiEls.wait.s.textContent = waiting ? 'need a reply or approval' : 'nothing is waiting'; kpiEls.wait.d.classList.toggle('needs-k', waiting > 0);
-  renderLimitKpi(); renderTopLimit();
+  renderLimitKpi(); renderTopLimit(); renderUpdate();
   kpiEls.burn.b.textContent = fmtUsd(b.api); kpiEls.burn.s.textContent = `API-equiv. · billed ${fmtUsd(b.billed)}/min`;
   kpiEls.tps.b.textContent = fmtTokens(Math.round(decode ?? b.tps)); kpiEls.tps.s.textContent = decode !== null ? 'decode tok/s, measured' : 'in + out, last 30 s';
   kpiEls.tok.b.textContent = today ? fmtTokens(tokensOf(today)) : '-'; kpiEls.tok.s.textContent = 'all harnesses';
@@ -157,6 +158,16 @@ function renderLimitKpi() {
   k.b.textContent = `${u.window.estimated ? '~' : ''}${roundPct(u.pct)}%`;
   k.s.textContent = `${u.provider.label ?? u.provider.id} ${u.window.label ?? ''} · ${fmtReset(u.window.resetsAt, now)}`;
   k.d.className = `kpi lim-k lv-${u.level}`;
+}
+
+// "Update vX.Y.Z" link: shown only when the server reports a newer release (state.health.update, set via SSE health).
+function renderUpdate() {
+  const a = $('top-update');
+  const n = updateNotice(state.health);
+  a.hidden = !n.show;
+  if (!n.show) { a.removeAttribute('href'); return; }
+  a.textContent = n.text;
+  a.href = n.href;
 }
 
 // Compact limit gauge in the top bar, on every view: the fullest window, amber from 80%, red from 95%.
@@ -197,11 +208,10 @@ function renderNow() {
   else if (view === 'tools') views.tools.update();
   else if (view === 'tests') views.tests.update();
   else if (view === 'waste') views.waste.update();
-  else if (view === 'trends') views.trends.update();
+  else if (view === 'trends') { views.trends.update(); views.stats.update(state.stats, state.models30); }
   else if (view === 'commits') views.commits.update();
-  else if (view === 'stats') views.stats.update(state.stats, state.models30);
   else if (view === 'models') views.models.update();
-  else if (view === 'records') views.records.update(state.stats);
+  else if (view === 'heatmap') { views.heatmap.update(); views.records.update(state.stats); }
   else if (view === 'health') views.health.update({ health: state.health, pricing: state.pricing, providers: state.providers, status: state.providerStatus });
   if (pendingOpen && state.sessions.has(pendingOpen)) { const id = pendingOpen; pendingOpen = null; select(id); }
   drawer.update();
@@ -215,10 +225,12 @@ function route() {
   $('kpis').hidden = view !== 'live'; // the totals strip belongs to the live view; other views carry their own figures
   applyLive();
   if (view === 'health') refreshProviders();
-  if (view === 'stats') refreshModels30();
-  for (const name of ['models', 'heatmap', 'projects', 'stats', 'runs', 'budget', 'waiting', 'today', 'tools', 'tests', 'waste', 'trends', 'commits']) {
+  if (view === 'trends') refreshModels30();
+  for (const name of ['models', 'heatmap', 'projects', 'runs', 'budget', 'waiting', 'today', 'tools', 'tests', 'waste', 'trends', 'commits']) {
     if (view === name) views[name].show?.(); else views[name].hide?.();
   }
+  // Composed sections: the second part shows and hides with its host view (each part keeps its own lifecycle).
+  if (view === 'trends') views.stats.show?.(); else views.stats.hide?.();
   if (view === 'brain') views.brain.show(parsed.arg); else views.brain.hide();
   dirtyViews = true; renderNow();
 }

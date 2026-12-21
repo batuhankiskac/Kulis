@@ -28,7 +28,7 @@
  *    (anonymous: OpenRouter public prices once a day, status pages on provider error spikes). All of them go through
  *    core/net.js (https + host allowlist). Nothing is constructed in demo mode and each part has an off switch
  *    (limits.json live/network/network.claudeTokenRefresh, KULIS_LIVE_LIMITS=0, KULIS_CLAUDE_TOKEN_REFRESH=0,
- *    KULIS_NET=0). No telemetry. Child processes: osascript (core/notifier) and fixed /usr/bin/security calls
+ *    KULIS_NET=0). No telemetry. Child processes: native notification senders osascript / notify-send / powershell.exe (core/notifier, execFile only) and fixed /usr/bin/security calls
  *    (core/credentials: Keychain read of the Claude login, and `security -i` for the refresh write-back).
  *  - Insights (core/insights.js: same-file conflicts, stuck loops, 24 h replay ring) and the search index
  *    (core/search.js) are fed from ingest() for EVERY event right after store.apply, in memory only. Project/branch
@@ -82,6 +82,9 @@ import { readCodexToken, readOpencodeGoKey, createClaudeCredentialStore } from '
 import { createClaudeAuth } from './core/claude-auth.js';
 import { createLiveLimits } from './core/live-limits.js';
 import { createOpenRouterPrices, createProviderStatus } from './core/extras.js';
+import { createUpdateCheck } from './core/update-check.js';
+import pkg from '../package.json' with { type: 'json' };
+import { readFileSync } from 'node:fs';
 import { createProjectResolver } from './core/project.js';
 import { createInsights } from './core/insights.js';
 import { vaultRel, descendants, mergeFiles } from './core/session-facts.js';
@@ -102,6 +105,15 @@ const DRAWER_FILES_MAX = 40; // edited files / vault notes listed per /api/sessi
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO = join(here, '..');
 export const VERSION = '0.1.0';
+
+/** releasesApi from the release build's release.json, or '' (source checkouts have none). */
+function bundledReleasesApi() {
+  try {
+    const v = JSON.parse(readFileSync(join(REPO, 'release.json'), 'utf8'))?.releasesApi;
+    return typeof v === 'string' ? v.trim() : '';
+  } catch { return ''; }
+}
+const PKG_VERSION = typeof pkg?.version === 'string' ? pkg.version : VERSION;
 
 const HARNESS_META = {
   claude: { label: 'Claude Code', color: '#f08a5d' },
@@ -258,6 +270,16 @@ export async function startApp(opts = {}) {
     && (!underTest || !!claudeCredentialStore || (!!execFileImpl && !!spawnImpl));
   const netEnv = { home, platform };
   const fetchJson = (url, o = {}) => netFetchJson(url, { ...o, fetchImpl, now: clock });
+  // Optional "new version available" notice: needs KULIS_RELEASES_URL (the owner is deliberately not in tracked files),
+  // is off in demo / KULIS_NET=0 (sw.status), and under test needs an injected fetchImpl (sw already encodes that).
+  // The release builds carry release.json {releasesApi} next to package.json, written by setup/package.sh from the CI's
+  // repository name (never tracked: see .gitignore). The env var wins so a source checkout can opt in too.
+  const releasesUrl = typeof envVars.KULIS_RELEASES_URL === 'string' && envVars.KULIS_RELEASES_URL.trim()
+    ? envVars.KULIS_RELEASES_URL.trim()
+    : (underTest ? '' : bundledReleasesApi());
+  const updateCheck = !demo && sw.status && releasesUrl
+    ? createUpdateCheck({ fetchJson, now: clock, url: releasesUrl, current: PKG_VERSION })
+    : null;
   const limits = demo ? null : createLimits({
     config: limitsCfg,
     state: saved.limits,
@@ -593,6 +615,7 @@ export async function startApp(opts = {}) {
       history: history ? history.status() : { state: 'off' },
       live: liveLimits ? liveLimits.status() : { claude: { ...OFF_LIVE }, codex: { ...OFF_LIVE }, 'opencode-go': { ...OFF_LIVE } },
       network: { live: sw.live, prices: sw.prices, status: sw.status },
+      update: updateCheck ? updateCheck.get() : { current: VERSION, latest: null, url: null, newer: false },
       // Claude login state (enums, timestamps, one fixed warning sentence; never a token).
       claudeAuth: claudeAuth ? claudeAuth.status() : { enabled: false, source: null, tokenState: null, lastRefreshAt: null },
       providerHealth: stats.providerHealth('d7', Date.now()),
@@ -1370,6 +1393,7 @@ export async function startApp(opts = {}) {
         for (const prov of ['anthropic', 'openai']) await providerStatus.maybeFetch(prov, errorCount(prov));
       }
     } catch { /* extras are best effort */ }
+    if (updateCheck && !closed) await updateCheck.maybeFetch(); // once per 24 h, silent
   }
   const networkTick = () => (closed ? Promise.resolve() : Promise.all([liveLimits ? liveLimits.pollAll() : null, extrasTick()]).then(() => {}, () => {}));
   const firstNetworkPoll = !demo ? networkTick() : Promise.resolve();

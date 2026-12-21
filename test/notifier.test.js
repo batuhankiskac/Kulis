@@ -104,8 +104,8 @@ test('AC11 subagent finishes are toast-only (native false, no send)', () => {
   assert.equal(sends.length, 0);
 });
 
-test('AC11 native sender is skipped on non-darwin and with notify:false; toasts still returned', () => {
-  for (const opts of [{ platform: 'linux' }, { platform: 'win32' }, { notify: false }]) {
+test('AC11 native sender is skipped on unsupported platforms and with notify:false; toasts still returned', () => {
+  for (const opts of [{ platform: 'freebsd' }, { notify: false }]) {
     const { n, sends } = setup(opts);
     n.markReady();
     const out = n.observe([fin('a')]);

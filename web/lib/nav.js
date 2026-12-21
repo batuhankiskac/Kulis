@@ -1,6 +1,6 @@
 // lib/nav.js - top-bar navigation: hash routing table, seven sections and the sub-tab strip under the bar.
 // Invariants: read-only UI; labels via textContent; no HTML strings are ever built. Every view keeps its own
-// deep link (#stats, #waste, ...); a section is only a presentation layer that groups those hash routes.
+// deep link (#trends, #waste, ...); a section is only a presentation layer that groups those hash routes.
 // The top bar shows one link per section; the strip shows the views of the current section (hidden when the
 // section has a single view). A section link remembers the last view opened in it.
 
@@ -9,11 +9,14 @@ export const SECTIONS = [
   { id: 'sessions', label: 'Sessions', views: ['sessions', 'waiting', 'runs'] },
   { id: 'projects', label: 'Projects', views: ['projects', 'commits'] },
   { id: 'usage', label: 'Usage', views: ['limits', 'budget', 'waste', 'models'] },
-  { id: 'history', label: 'History', views: ['today', 'trends', 'stats', 'heatmap', 'records'] },
+  { id: 'history', label: 'History', views: ['today', 'trends', 'heatmap'] },
   { id: 'health', label: 'Health', views: ['health', 'tools', 'tests'] },
   { id: 'brain', label: 'Brain', views: ['brain'] },
 ];
 export const VIEWS = SECTIONS.flatMap((s) => s.views);
+
+/** Retired hashes that still resolve (bookmarks, README links): Stats lives under Trends, Records under Activity. */
+export const ALIASES = { stats: 'trends', records: 'heatmap' };
 
 /** View id -> section id; unknown views belong to live. */
 export function sectionOf(view) {
@@ -25,7 +28,8 @@ export function parseHash(hash) {
   const h = String(hash ?? '').replace(/^#/, '');
   const cut = h.indexOf('/');
   const head = cut < 0 ? h : h.slice(0, cut);
-  const view = VIEWS.includes(head) ? head : 'live';
+  const target = ALIASES[head] ?? head;
+  const view = VIEWS.includes(target) ? target : 'live';
   let arg = null;
   if (view === 'brain' && cut >= 0 && cut < h.length - 1) {
     try { arg = decodeURIComponent(h.slice(cut + 1)); } catch { arg = null; }
