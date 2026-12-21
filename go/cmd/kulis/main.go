@@ -317,8 +317,8 @@ func serve(o *opts, announce bool) (*app.App, int) {
 	if o.port != nil {
 		ao.Port = *o.port
 	}
-	// Signals are handled from the start: Start returns only after the initial scan, and a quit during indexing
-	// must still close the app. A second signal while waiting quits at once.
+	// Start returns only after the initial scan. A quit during indexing exits at once (quitting Kulis.app must not
+	// leave a server working in the background); afterwards it closes the app, which saves the history.
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	var a *app.App
@@ -337,14 +337,7 @@ func serve(o *opts, announce bool) (*app.App, int) {
 				}
 				os.Exit(0)
 			default:
-				fmt.Fprintln(os.Stderr, "kulis: finishing the initial scan before quitting (press Ctrl+C again to quit now)")
-				go func() {
-					<-ready
-					if a != nil {
-						a.Close()
-					}
-					os.Exit(0)
-				}()
+				os.Exit(0) // still indexing: nothing new to save, and the saved state (written atomically) stays as it was
 			}
 		}
 	}()

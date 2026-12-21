@@ -32,6 +32,7 @@ Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion; Ex
 [InstallDelete]
 ; A previous version's app files are replaced whole, so removed source files do not linger.
 Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\runtime"
 
 [Icons]
 Name: "{autoprograms}\Kulis"; Filename: "{app}\Kulis.exe"; AppUserModelID: "Kulis.Kulis"

@@ -51,8 +51,8 @@ import (
 	"kulis/internal/watcher"
 )
 
-// Version is the reported server version (app.js VERSION).
-const Version = "0.1.0"
+// Version is the reported version. Release builds set it with -ldflags "-X kulis/internal/app.Version=<v>".
+var Version = "0.1.0"
 
 const pseudoSession = store.PseudoSession
 

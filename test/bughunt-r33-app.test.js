@@ -19,7 +19,7 @@ test('R33-01 stats keep the newest snapshot of a message when an older one is re
   writeFileSync(f, `${mk(60000, 500)}\n`);
   const app = await startApp({ home, port: 0, notify: false });
   try {
-    const out = async () => JSON.parse(await get(app.port, '/api/stats')).windows.today.tokens.out;
+    const out = async () => JSON.parse(await get(app.port, '/api/stats')).windows.d7.tokens.out;
     for (let i = 0; i < 40 && (await out()) !== 500; i++) await new Promise((r) => setTimeout(r, 100));
     assert.equal(await out(), 500);
     writeFileSync(f, `${mk(60000, 500)}\n${mk(0, 100)}\n`);

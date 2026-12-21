@@ -168,8 +168,8 @@ You just watch, which is half the fun.
 
 ## Download
 
-Ready-made apps are on the [Releases](../../releases) page. Each one carries its own Node runtime, so nothing
-else needs to be installed:
+Ready-made apps are on the [Releases](../../releases) page. Nothing else needs to be
+installed; the server inside is one Go binary (source in `go/`):
 
 * **macOS (Apple Silicon, Intel):** unzip and drag `Kulis.app` to Applications. It is not notarized, so the first
   open needs System Settings > Privacy & Security > "Open Anyway".
@@ -184,7 +184,9 @@ Releases are built by `.github/workflows/release.yml` when a `v*` tag matching `
 
 ## Quickstart
 
-Requirements: Node 24 or newer (developed on Node 26). No dependencies, no build step.
+From source, Kulis runs on Node 24 or newer (developed on Node 26). No dependencies, no build step. The Node server in
+`src/` and the Go server in `go/` answer the same API; CI compares them. The downloads use the Go one, which needs
+about half the memory. To run it from source: `cd go && go build -o kulis-go ./cmd/kulis && ./kulis-go window`.
 
 ```sh
 npm start          # opens Kulis in its own window
