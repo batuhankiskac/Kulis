@@ -125,17 +125,18 @@ type App struct {
 	statsMemoAt float64
 	statsMemo   map[string]any
 
-	scanMu      sync.Mutex
-	scanRunning bool
-	scanPending bool
-	scanWaiters []chan struct{}
-	scanDone    chan struct{}
-	stopTimers  chan struct{}
-	timersDone  sync.WaitGroup
-	lastStats   string
-	lastHealth  string
-	lastLimits  string
-	lw          *limitsWire
+	scanMu       sync.Mutex
+	scanRunning  bool
+	scanPending  bool
+	scanWaiters  []chan struct{}
+	lastFullScan time.Time // only touched by pump (one at a time)
+	scanDone     chan struct{}
+	stopTimers   chan struct{}
+	timersDone   sync.WaitGroup
+	lastStats    string
+	lastHealth   string
+	lastLimits   string
+	lw           *limitsWire
 }
 
 func nowMs() float64 { return float64(time.Now().UnixMilli()) }
@@ -435,6 +436,9 @@ func (a *App) runScan(wait bool) {
 	}
 }
 
+// fullScanEvery bounds how late a change is seen that the quick tick cannot notice (databases, resumed old sessions).
+const fullScanEvery = 6 * time.Second
+
 func (a *App) pump() {
 	for {
 		a.scanMu.Lock()
@@ -451,7 +455,12 @@ func (a *App) pump() {
 		closed := a.closed
 		a.mu.Unlock()
 		if !closed {
-			a.registry.Scan(nil, a.ingestLocked)
+			// A quick tick covers the files agents are writing now; the full walk runs when a folder changed, when a
+			// caller waits for it, and every fullScanEvery (walking every session folder each tick cost 15% CPU idle).
+			if len(ws) > 0 || time.Since(a.lastFullScan) >= fullScanEvery || a.registry.ScanRecent(a.ingestLocked) {
+				a.lastFullScan = time.Now()
+				a.registry.Scan(nil, a.ingestLocked)
+			}
 		}
 		for _, w := range ws {
 			close(w)

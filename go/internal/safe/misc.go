@@ -272,7 +272,7 @@ func WalkFiles(root string, o WalkOpts) []WalkedFile {
 				}
 			} else if t.IsRegular() {
 				parts := append(append(make([]string, 0, len(it.rel)+1), it.rel...), e.Name())
-				if IsDeniedPath(full) || o.Accept == nil || !o.Accept(parts, e.Name()) {
+				if o.Accept == nil || !o.Accept(parts, e.Name()) || IsDeniedPath(full) { // cheap test first
 					continue
 				}
 				st, err := os.Stat(full)

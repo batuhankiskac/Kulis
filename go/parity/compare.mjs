@@ -38,8 +38,8 @@ if (!base) {
 }
 const homeNode = path.join(work, 'node');
 const homeGo = path.join(work, 'go');
-fs.cpSync(base, homeNode, { recursive: true });
-fs.cpSync(base, homeGo, { recursive: true });
+fs.cpSync(base, homeNode, { recursive: true, preserveTimestamps: true });
+fs.cpSync(base, homeGo, { recursive: true, preserveTimestamps: true });
 
 function start(cmd, args, home, port) {
   const env = { ...process.env, HOME: home, USERPROFILE: home, KULIS_NET: '0', TZ: process.env.TZ ?? 'UTC' };
@@ -156,7 +156,7 @@ try {
 } finally {
   node.child.kill();
   gosrv.child.kill();
-  if (!keep) fs.rmSync(work, { recursive: true, force: true });
+  if (!keep) fs.rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }) /* the servers may still be saving history */;
 }
 
 if (asJson) console.log(JSON.stringify(results, null, 2));

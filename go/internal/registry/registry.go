@@ -26,6 +26,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -91,6 +92,7 @@ type adapterState struct {
 	lastScanSet   bool
 	files         map[string]*fileEntry
 	sqlite        map[string]*sqliteState
+	recent        []adapters.SourceRef // files written shortly before the last full scan (see ScanRecent)
 }
 
 // Registry hosts the adapters.
@@ -102,6 +104,7 @@ type Registry struct {
 	initialDone bool
 	progress    float64
 	failedNow   map[*adapterState]bool
+	dirs        map[string]float64 // directory -> mtime at the last full scan (roots and folders of recent files)
 
 	hintMu     sync.Mutex
 	hintAt     float64
@@ -244,6 +247,15 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 	}
 	var items []workItem
 	seen := map[string]bool{}
+	if hint == nil {
+		a.recent = a.recent[:0]
+		// A file created between Discover and this stamp waits for the next full scan.
+		_ = call(func() {
+			for _, root := range a.ad.Roots(r.env()) {
+				r.stampDir(root)
+			}
+		})
+	}
 	for _, ref := range refs {
 		if ref.Path == "" {
 			continue
@@ -256,6 +268,10 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 		if err != nil {
 			r.forgetFile(a, ref.Path)
 			continue
+		}
+		if hint == nil && mtimeMs(st) >= r.o.Now()-recentMs {
+			a.recent = append(a.recent, ref)
+			r.stampDir(filepath.Dir(ref.Path))
 		}
 		known := a.files[ref.Path]
 		if known != nil && known.mtimeMs == mtimeMs(st) && known.size == st.Size() {
@@ -554,6 +570,9 @@ func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 		r.progress = 0
 	}
 	var plans []workItem
+	if hint == nil {
+		r.dirs = map[string]float64{}
+	}
 	for _, a := range r.list {
 		if a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now()) {
 			continue
@@ -601,6 +620,59 @@ func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 		r.progress = 1
 	}
 	r.mu.Unlock()
+}
+
+// recentMs: a file written within this window is checked on every quick tick.
+const recentMs = 15 * 60_000
+
+func dirMtime(p string) float64 {
+	st, err := os.Stat(p)
+	if err != nil {
+		return -1
+	}
+	return mtimeMs(st)
+}
+
+func (r *Registry) stampDir(p string) {
+	if _, ok := r.dirs[p]; !ok {
+		r.dirs[p] = dirMtime(p)
+	}
+}
+
+// ScanRecent is the cheap tick between full scans: it stats only the files written in the last recentMs and reads
+// what was appended. It walks no directory. It returns true when a watched directory (an adapter root or the folder
+// of a recent file) changed, i.e. a file was added or removed and a full Scan is due now. Files that were quiet for
+// longer, databases and deeper new folders wait for the caller's periodic full Scan, which stays the source of truth.
+func (r *Registry) ScanRecent(deliver func([]event.Event)) bool {
+	r.scanMu.Lock()
+	defer r.scanMu.Unlock()
+	for d, m := range r.dirs {
+		if dirMtime(d) != m {
+			return true
+		}
+	}
+	safeDeliver := func(evs []event.Event) {
+		_ = call(func() { deliver(evs) })
+	}
+	for _, a := range r.list {
+		r.mu.Lock()
+		skip := a.state == "absent" || a.state == "degraded"
+		r.mu.Unlock()
+		if skip {
+			continue
+		}
+		for _, ref := range a.recent {
+			st, err := os.Stat(ref.Path)
+			if err != nil {
+				return true
+			}
+			if known := a.files[ref.Path]; known != nil && known.mtimeMs == mtimeMs(st) && known.size == st.Size() {
+				continue
+			}
+			r.processItem(workItem{a, ref, st}, safeDeliver)
+		}
+	}
+	return false
 }
 
 // Progress of the initial scan in [0,1]; 1 afterwards.
