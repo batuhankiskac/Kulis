@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -315,6 +316,9 @@ func TestWindowsPathExt(t *testing.T) {
 }
 
 func TestRealFS(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("exercises POSIX execute bits on the real file system")
+	}
 	h := t.TempDir()
 	r := byID(ReadSetup(Options{Home: h, Platform: "linux"}))
 	eq(t, r["skills"]["detail"], "not installed")

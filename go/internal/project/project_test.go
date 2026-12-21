@@ -93,7 +93,7 @@ func TestSameRootSameKey(t *testing.T) {
 }
 
 func TestGitFileWorktree(t *testing.T) {
-	fs := newFake([]string{R("/work/wt/src")}, map[string]string{R("/work/wt/.git"): "gitdir: /work/repo/.git/worktrees/wt\n"})
+	fs := newFake([]string{R("/work/wt/src")}, map[string]string{R("/work/wt/.git"): "gitdir: " + filepath.ToSlash(R("/work/repo/.git/worktrees/wt")) + "\n"})
 	r := New(fs.opts(nil)).ResolveProject(R("/work/wt/src"))
 	if r.Root != R("/work/wt") || r.Name != "wt" {
 		t.Fatal(r)
@@ -129,7 +129,7 @@ func TestBranchHead(t *testing.T) {
 
 func TestBranchWorktree(t *testing.T) {
 	fs := newFake([]string{R("/work/repo/.git/worktrees/wt")}, map[string]string{
-		R("/work/wt/.git"): "gitdir: /work/repo/.git/worktrees/wt\n", R("/work/repo/.git/worktrees/wt/HEAD"): "ref: refs/heads/wt-branch\n"})
+		R("/work/wt/.git"): "gitdir: " + filepath.ToSlash(R("/work/repo/.git/worktrees/wt")) + "\n", R("/work/repo/.git/worktrees/wt/HEAD"): "ref: refs/heads/wt-branch\n"})
 	if b, _ := New(fs.opts(nil)).ResolveBranch(R("/work/wt"), ""); b != "wt-branch" {
 		t.Fatal(b)
 	}
@@ -319,7 +319,7 @@ func TestReadReflogCache(t *testing.T) {
 
 func TestReadReflogWorktree(t *testing.T) {
 	fs := newFake([]string{R("/work/repo/.git/worktrees/wt"), R("/work/wt")}, map[string]string{
-		R("/work/wt/.git"):                          "gitdir: /work/repo/.git/worktrees/wt\n",
+		R("/work/wt/.git"):                          "gitdir: " + filepath.ToSlash(R("/work/repo/.git/worktrees/wt")) + "\n",
 		R("/work/repo/.git/worktrees/wt/HEAD"):      "ref: refs/heads/wt\n",
 		R("/work/repo/.git/worktrees/wt/logs/HEAD"): "wt-log\n",
 	})

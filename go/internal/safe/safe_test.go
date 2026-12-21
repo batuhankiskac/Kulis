@@ -204,7 +204,12 @@ func TestAssertKulisWritable(t *testing.T) {
 }
 
 func TestAssertClaudeCredentialsWritable(t *testing.T) {
-	root := t.TempDir()
+	// Resolved first, as the JS test does: the temp dir may itself sit behind a symlink (macOS /var) or an 8.3
+	// short name (Windows), which the check rightly treats as a symlink on the path.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	c := filepath.Join(root, ".claude")
 	if err := AssertClaudeCredentialsWritable(filepath.Join(c, ".credentials.json"), root); !errors.Is(err, ErrDenied) {
 		t.Error("missing ~/.claude accepted")
