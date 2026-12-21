@@ -1,15 +1,18 @@
 name: release
-# Pushing a tag such as v0.2.0 builds self-contained Windows and Linux downloads (app source + pinned Node runtime),
-# starts each one on its own OS, and only then publishes them on the GitHub Releases page.
-# The tag must match package.json "version" (v + version).
+# Pushing a tag such as v0.2.0 builds the downloadable apps, starts each one on its own OS and only then publishes
+# them on the GitHub Releases page. The tag must match package.json "version" (v + version).
+#   macOS:   Kulis.app in a zip (arm64, x64), built with swiftc and ad-hoc signed.
+#   Windows: Kulis-<v>-win-x64-setup.exe (Inno Setup) around Kulis.exe (native/KulisLauncher.cs, built with csc).
+#   Linux:   Kulis-<v>-linux-<arch>.AppImage (appimagetool).
+# The icons come from the macOS job (drawn by native/KulisWindow.swift), so the repo holds no binary icon files.
 on:
   push:
     tags: ['v*']
 permissions:
   contents: read
 jobs:
-  package:
-    runs-on: ubuntu-latest
+  mac:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,80 +22,166 @@ jobs:
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - name: Tests
         run: npm test
-      - name: Build packages
-        run: for t in win-x64 linux-x64 linux-arm64; do bash setup/package.sh "$t" dist; done
+      - name: Build Kulis.app (arm64, x64)
+        run: |
+          KULIS_ICONS=icons bash setup/package.sh darwin-arm64 dist
+          bash setup/package.sh darwin-x64 dist
+      - name: Start the arm64 app (demo)
+        run: |
+          mkdir try && ditto -x -k dist/*-darwin-arm64.zip try
+          app=$(ls -d try/*/Kulis.app)
+          codesign --verify --strict "$app"
+          "$app/Contents/MacOS/Kulis" --demo --port 4398 > app.log 2>&1 &
+          pid=$!
+          ok=0
+          for i in $(seq 1 40); do curl -fs http://127.0.0.1:4398/api/health > health.json && { ok=1; break; }; sleep 1; done
+          cat app.log
+          [ "$ok" = 1 ] || { echo "the app did not start its server"; exit 1; }
+          head -c 300 health.json; echo
+          curl -fs http://127.0.0.1:4398/ | grep -q 'id="subtabs"'
+          pgrep -f "$app/Contents/Resources/runtime/node" > /dev/null
+          kill $pid || true; pkill -f "$app/Contents/Resources/runtime/node" || true
       - uses: actions/upload-artifact@v4
         with:
-          name: packages
+          name: packages-mac
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: icons
+          path: icons/*
+          if-no-files-found: error
+
+  linux:
+    needs: mac
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: icons
+          path: icons
+      - name: Fetch appimagetool and the arm64 AppImage runtime
+        run: |
+          mkdir -p tools
+          curl -fsSL -o tools/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl -fsSL -o tools/runtime-aarch64 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-aarch64
+          chmod +x tools/appimagetool
+      - name: Build AppImages and the Windows file set
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          KULIS_ICON_PNG: icons/kulis.png
+        run: |
+          APPIMAGETOOL="$PWD/tools/appimagetool" bash setup/package.sh linux-x64 dist
+          APPIMAGETOOL="$PWD/tools/appimagetool" APPIMAGE_RUNTIME="$PWD/tools/runtime-aarch64" bash setup/package.sh linux-arm64 dist
+          bash setup/package.sh win-x64 winfiles
+      - name: Start the x64 AppImage (real scan, then demo)
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          img=$(ls dist/*-linux-x64.AppImage); chmod +x "$img"
+          for mode in "" "--demo"; do
+            "$img" serve --port 4398 --no-notify $mode > server.log 2>&1 &
+            pid=$!
+            ok=0
+            for i in $(seq 1 40); do curl -fs http://127.0.0.1:4398/api/health > health.json && { ok=1; break; }; sleep 1; done
+            cat server.log
+            [ "$ok" = 1 ] || { echo "server did not answer ($mode)"; exit 1; }
+            curl -fs http://127.0.0.1:4398/ | grep -q 'id="subtabs"'
+            kill $pid || true; wait $pid 2>/dev/null || true; sleep 2
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-linux
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winfiles
+          path: winfiles/*
+          if-no-files-found: error
+
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: icons
+          path: icons
+      - uses: actions/download-artifact@v4
+        with:
+          name: winfiles
+          path: winfiles
+      - name: Build Kulis.exe and the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          7z x -y (Get-ChildItem winfiles/*-files.zip).FullName -owork | Out-Null
+          $src = (Get-ChildItem work -Directory | Select-Object -First 1).FullName
+          Copy-Item icons/Kulis.ico "$src/Kulis.ico"
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /optimize+ "/out:$src\Kulis.exe" "/win32icon:$src\Kulis.ico" /r:System.Windows.Forms.dll native/KulisLauncher.cs
+          if ($LASTEXITCODE) { throw "csc failed" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp "/DAppVersion=$version" "/DSrcDir=$src" "/DOutDir=$PWD\dist" setup/kulis.iss
+          if ($LASTEXITCODE) { throw "iscc failed" }
+          Get-ChildItem dist
+      - name: Install silently and start Kulis.exe (demo)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem dist/*-setup.exe).FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\Kulis"
+          if (-not (Test-Path "$dir\Kulis.exe")) { throw "Kulis.exe was not installed" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Kulis.lnk")) { throw "no Start menu entry" }
+          $p = Start-Process "$dir\Kulis.exe" -ArgumentList '--demo','--port','4398' -PassThru
+          $ok = $false
+          foreach ($i in 1..40) {
+            try { $h = Invoke-WebRequest http://127.0.0.1:4398/api/health -UseBasicParsing -TimeoutSec 2; $ok = $true; break } catch { Start-Sleep 1 }
+          }
+          if (-not $ok) { throw "Kulis.exe did not start its server" }
+          $h.Content.Substring(0, [Math]::Min(300, $h.Content.Length))
+          if ((Invoke-WebRequest http://127.0.0.1:4398/ -UseBasicParsing).Content -notmatch 'id="subtabs"') { throw "index without subtabs" }
+          # Closing the window must stop Kulis: end the browser that holds the Kulis profile, then the launcher exits.
+          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*Kulis\window*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          if (-not $p.WaitForExit(30000)) { throw "Kulis.exe kept running after its window closed" }
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows
           path: dist/*
           if-no-files-found: error
 
-  smoke:
-    needs: package
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            file: win-x64.zip
-          - os: ubuntu-latest
-            file: linux-x64.tar.gz
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: packages
-          path: dist
-      - name: Unpack and start the bundled server (real scan, then demo)
-        shell: bash
-        run: |
-          cd dist
-          f=$(ls *-${{ matrix.file }})
-          case "$f" in *.zip) 7z x -y "$f" > /dev/null ;; *) tar -xzf "$f" ;; esac
-          dir="${f%.zip}"; dir="${dir%.tar.gz}"
-          node="$dir/runtime/node"; [ -f "$node.exe" ] && node="$node.exe"
-          for mode in "" "--demo"; do
-            "$node" "$dir/app/bin/kulis.js" serve --port 4398 --no-notify $mode > server.log 2>&1 &
-            pid=$!
-            ok=0
-            for i in $(seq 1 40); do
-              if curl -fs http://127.0.0.1:4398/api/health > health.json; then ok=1; break; fi
-              sleep 1
-            done
-            cat server.log
-            [ "$ok" = 1 ] || { echo "server did not answer ($mode)"; exit 1; }
-            head -c 300 health.json; echo
-            curl -fs http://127.0.0.1:4398/ | grep -q 'id="subtabs"'
-            kill $pid || true
-            wait $pid 2>/dev/null || true
-            sleep 2
-          done
-      - name: Windows launcher is present
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        run: test -f dist/Kulis-*-win-x64/Kulis.cmd
-
   publish:
-    needs: smoke
+    needs: [mac, linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: packages
+          pattern: packages-*
+          merge-multiple: true
           path: dist
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'MD'
-          Self-contained downloads: unpack and run, nothing to install (each carries its own Node runtime).
+          Ready-made apps, nothing else to install (each carries its own Node runtime).
 
-          - **Windows (x64):** unzip, double-click `Kulis.cmd`. Opens in an Edge or Chrome app window.
-          - **Linux (x64 / arm64):** unpack, run `./kulis`. Opens in Chrome, Chromium, Edge or Brave app mode.
-          - **macOS:** clone the repo and run `npm start` (installs `Kulis.app`).
+          - **macOS:** download the `darwin-arm64` (Apple Silicon) or `darwin-x64` (Intel) zip, drag `Kulis.app` to Applications. Not notarized: the first open needs System Settings > Privacy & Security > "Open Anyway".
+          - **Windows (x64):** run the `win-x64-setup.exe`. Installs for your user, adds Kulis to the Start menu, opens in its own Edge window.
+          - **Linux (x64 / arm64):** download the `.AppImage`, `chmod +x` it and run it. Opens in a Chrome, Chromium, Edge or Brave app window.
 
-          The files are not code-signed, so Windows SmartScreen may warn on first start.
+          The files are not code-signed, so Windows SmartScreen may ask once ("More info" > "Run anyway").
           MD
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Kulis $GITHUB_REF_NAME" --notes-file notes.md

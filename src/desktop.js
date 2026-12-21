@@ -175,3 +175,37 @@ export async function openBrowserWindow(url, { chromium = findChromium(), settle
     child.unref?.();
   });
 }
+
+/** Where the standalone window keeps its own browser profile (separate from the user's browser). */
+export function windowProfileDir(platform = process.platform, env = process.env, home = homedir()) {
+  if (platform === 'win32') return join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'Kulis', 'window');
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'Kulis', 'window');
+  return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'kulis', 'window');
+}
+
+/** Browser flags for the standalone window: app mode in a profile of its own, no first-run pages. */
+export function appWindowArgs(url, profileDir) {
+  return [`--app=${url}`, `--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', '--new-window'];
+}
+
+/**
+ * Standalone window for the downloadable Windows and Linux builds (`kulis window`): a Chromium-family app window in
+ * a profile of its own, so the browser process lives exactly as long as the Kulis window and the caller can stop
+ * the server when it closes. Resolves { opened, code } once that browser process exits; opened is false when no
+ * browser could be started. A second launch hands off to the open window and exits at once, which is harmless
+ * because the caller that started the server is the one waiting on the first window.
+ */
+export function runAppWindow(url, { chromium = findChromium(), profileDir = windowProfileDir() } = {}) {
+  if (!chromium) return Promise.resolve({ opened: false, code: null });
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawnCb(chromium, appWindowArgs(url, profileDir), { stdio: 'ignore' });
+    } catch {
+      resolve({ opened: false, code: null });
+      return;
+    }
+    child.once('error', () => resolve({ opened: false, code: null }));
+    child.once('exit', (code) => resolve({ opened: true, code }));
+  });
+}

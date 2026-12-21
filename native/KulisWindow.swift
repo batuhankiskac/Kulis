@@ -1,9 +1,11 @@
 // KulisWindow.swift - the macOS window for Kulis: one native window (WKWebView) around the local dashboard.
 //
-// Built by `kulis install-app` (src/desktop.js) into ~/Applications/Kulis.app. Not used on other platforms.
+// Built by `kulis install-app` (src/desktop.js) into ~/Applications/Kulis.app, or by setup/package.sh into the
+// self-contained macOS release download. Not used on other platforms.
 //
 // What it does:
-//   1. Reads Contents/Resources/launch.json: { node, script, port } written by the installer.
+//   1. Reads Contents/Resources/launch.json: { node, script, port } written by the installer (absolute paths) or by
+//      setup/package.sh for the release download (paths relative to Contents/Resources).
 //   2. If a Kulis server already answers on that port, shows it. Otherwise starts `node <script> serve`
 //      as a child, reads the "listening on http://127.0.0.1:<port>" line from its stdout and shows that.
 //   3. Menu bar item (NSStatusItem) that lives as long as the app: running agents, whether something needs
@@ -142,9 +144,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard let url = Bundle.main.url(forResource: "launch", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let cfg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let node = cfg["node"] as? String, let script = cfg["script"] as? String else {
+              let nodeRaw = cfg["node"] as? String, let scriptRaw = cfg["script"] as? String else {
             note_("Kulis is not installed correctly.", detail: "Run `kulis install-app` again from the Kulis folder."); return
         }
+        // Relative paths (the downloadable release bundle carries its own Node and app under Contents/Resources)
+        // resolve against Resources, so the bundle keeps working wherever the user moves it.
+        let resources = Bundle.main.resourcePath ?? ""
+        let resolve = { (p: String) in p.hasPrefix("/") ? p : (resources as NSString).appendingPathComponent(p) }
+        let node = resolve(nodeRaw), script = resolve(scriptRaw)
         let port = (cfg["port"] as? Int) ?? 4317
         let extra = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn") && !$0.hasPrefix("-NS") && !$0.hasPrefix("-Apple") }
         // `kulis` accepts both --flag value and --flag=value: match either spelling.

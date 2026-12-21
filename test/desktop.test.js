@@ -80,3 +80,20 @@ test('R17-01 openBrowserWindow keeps the browser in the terminal process group (
   const fn = src.slice(src.indexOf('export async function openBrowserWindow'));
   assert.doesNotMatch(fn.slice(0, fn.indexOf('\n}\n')), /detached:\s*(true|process)/);
 });
+
+test('standalone window: own profile per platform and app-mode flags', async () => {
+  const { windowProfileDir, appWindowArgs } = await import('../src/desktop.js');
+  assert.equal(windowProfileDir('win32', { LOCALAPPDATA: 'C:\\L' }, 'C:\\H').replace(/\\/g, '/'), 'C:/L/Kulis/window');
+  assert.equal(windowProfileDir('linux', {}, '/h'), '/h/.config/kulis/window');
+  assert.equal(windowProfileDir('linux', { XDG_CONFIG_HOME: '/x' }, '/h'), '/x/kulis/window');
+  const a = appWindowArgs('http://127.0.0.1:4317', '/p');
+  assert.ok(a.includes('--app=http://127.0.0.1:4317') && a.includes('--user-data-dir=/p'));
+});
+
+test('runAppWindow resolves when the browser process exits, and reports a missing browser', async () => {
+  const { runAppWindow } = await import('../src/desktop.js');
+  assert.deepEqual(await runAppWindow('http://127.0.0.1:1', { chromium: null }), { opened: false, code: null });
+  const r = await runAppWindow('http://127.0.0.1:1', { chromium: process.execPath, profileDir: '/nonexistent' });
+  assert.equal(r.opened, true); // node rejects the flags and exits: that counts as the window closing
+  assert.deepEqual(await runAppWindow('http://127.0.0.1:1', { chromium: '/no/such/browser', profileDir: '/p' }), { opened: false, code: null });
+});

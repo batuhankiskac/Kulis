@@ -168,13 +168,16 @@ You just watch, which is half the fun.
 
 ## Download
 
-Windows and Linux builds are on the [Releases](../../releases) page. Each one
-carries its own Node runtime, so nothing needs to be installed:
+Ready-made apps are on the [Releases](../../releases) page. Each one carries its own Node runtime, so nothing
+else needs to be installed:
 
-* **Windows (x64):** unzip, double-click `Kulis.cmd`. Kulis opens in an Edge or Chrome app window; closing the
-  minimised "Kulis" console window stops it.
-* **Linux (x64, arm64):** unpack, run `./kulis`. Kulis opens in Chrome, Chromium, Edge or Brave app mode.
-* **macOS:** use the Quickstart below; `npm start` builds and installs `Kulis.app`.
+* **macOS (Apple Silicon, Intel):** unzip and drag `Kulis.app` to Applications. It is not notarized, so the first
+  open needs System Settings > Privacy & Security > "Open Anyway".
+* **Windows (x64):** run `Kulis-<version>-win-x64-setup.exe`. Kulis is installed for your user (no admin prompt) and
+  appears in the Start menu; it opens in its own Edge or Chrome app window and stops when that window closes.
+  The installer is not code-signed, so SmartScreen may ask for "More info" > "Run anyway".
+* **Linux (x64, arm64):** download the `.AppImage`, mark it executable (`chmod +x`) and run it. Kulis opens in
+  Chrome, Chromium, Edge or Brave app mode and stops when that window closes.
 
 Releases are built by `.github/workflows/release.yml` when a `v*` tag matching `package.json` is pushed
 (`setup/package.sh <target>` builds one locally into `dist/`).

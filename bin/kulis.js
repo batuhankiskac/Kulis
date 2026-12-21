@@ -20,6 +20,8 @@ Usage: kulis [command] [options]
 Commands:
   (none), app       open Kulis in its own window (macOS app; a chromeless browser window elsewhere)
   serve             run only the local server and print its address
+  window            standalone window for the Windows and Linux downloads: start the server, open an app window
+                    in its own browser profile, stop when that window closes
   status            ask the running Kulis server what it reports (never starts one)
   install-app       build or refresh ~/Applications/Kulis.app (macOS)
   uninstall-app     remove ~/Applications/Kulis.app
@@ -36,7 +38,7 @@ Options:
   -h, --help        show this help
 `;
 
-const COMMANDS = ['app', 'serve', 'status', 'install-app', 'uninstall-app'];
+const COMMANDS = ['app', 'serve', 'window', 'status', 'install-app', 'uninstall-app'];
 
 function parse(argv) {
   const o = {};
@@ -180,6 +182,16 @@ function printStatus(port, summary) {
   }
 }
 
+/** True when something already listens on 127.0.0.1:<port>. */
+async function portTaken(port) {
+  const net = await import('node:net');
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(true));
+    srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(false)));
+  });
+}
+
 async function serve({ announce = true } = {}) {
   // Loaded lazily so read-only commands (status, --help) never pull in the server modules.
   const { startApp } = await import('../src/app.js');
@@ -227,6 +239,32 @@ if (command === 'status') {
   }
 } else if (command === 'serve') {
   await serve();
+} else if (command === 'window') {
+  // Used by the packaged launchers (Kulis.exe, the AppImage). A Kulis that already answers on the usual port is
+  // reused (a second launch just raises a window); otherwise this process owns the server and stops it with the window.
+  const desktop = await import('../src/desktop.js');
+  const own = opts.demo || opts.port !== undefined || opts.vaultPath !== undefined;
+  const running = own ? null : await probeStatus(4317);
+  let app = null;
+  let url = 'http://127.0.0.1:4317';
+  if (!running) {
+    // The usual port held by something that is not Kulis: let the OS pick one rather than fail.
+    if (opts.port === undefined && await portTaken(4317)) opts.port = 0;
+    app = await serve({ announce: true });
+    url = `http://127.0.0.1:${serve.port}`;
+  }
+  const r = await desktop.runAppWindow(url);
+  if (!r.opened) {
+    if (app) {
+      console.error(`kulis: no Microsoft Edge, Google Chrome, Chromium or Brave found to open the window. Kulis is running at ${url} - open it in a browser. Ctrl+C to quit`);
+    } else {
+      console.error(`kulis: no Microsoft Edge, Google Chrome, Chromium or Brave found. Kulis is already running at ${url}`);
+      process.exit(3);
+    }
+  } else if (app) {
+    await app.close();
+    process.exit(0);
+  }
 } else if (command === 'install-app') {
   const { installApp } = await import('../src/desktop.js');
   try {
