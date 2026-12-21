@@ -126,7 +126,7 @@ jobs:
           $src = (Get-ChildItem work -Directory | Select-Object -First 1).FullName
           Copy-Item icons/Kulis.ico "$src/Kulis.ico"
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /optimize+ "/out:$src\Kulis.exe" "/win32icon:$src\Kulis.ico" /r:System.Windows.Forms.dll native/KulisLauncher.cs
+          & $csc /nologo /target:winexe /optimize+ "/out:$src\Kulis.exe" "/win32icon:$src\Kulis.ico" /r:System.Windows.Forms.dll "$PWD\native\KulisLauncher.cs"
           if ($LASTEXITCODE) { throw "csc failed" }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
