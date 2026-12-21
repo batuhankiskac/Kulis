@@ -48,7 +48,7 @@ jobs:
         run: |
           cd dist
           f=$(ls *-${{ matrix.file }})
-          case "$f" in *.zip) unzip -q "$f" ;; *) tar -xzf "$f" ;; esac
+          case "$f" in *.zip) 7z x -y "$f" > /dev/null ;; *) tar -xzf "$f" ;; esac
           dir="${f%.zip}"; dir="${dir%.tar.gz}"
           node="$dir/runtime/node"; [ -f "$node.exe" ] && node="$node.exe"
           for mode in "" "--demo"; do
