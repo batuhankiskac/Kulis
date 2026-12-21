@@ -68,7 +68,7 @@ jobs:
             sleep 2
           done
       - name: Windows launcher is present
-        if: runner.os == 'Windows'
+        if: matrix.os == 'windows-latest'
         shell: bash
         run: test -f dist/Kulis-*-win-x64/Kulis.cmd
 
