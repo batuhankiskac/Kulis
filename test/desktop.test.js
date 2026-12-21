@@ -83,7 +83,7 @@ test('R17-01 openBrowserWindow keeps the browser in the terminal process group (
 
 test('standalone window: own profile per platform and app-mode flags', async () => {
   const { windowProfileDir, appWindowArgs } = await import('../src/desktop.js');
-  assert.equal(windowProfileDir('win32', { LOCALAPPDATA: 'C:\\L' }, 'C:\\H').replace(/\\/g, '/'), 'C:/L/Kulis/window');
+  assert.equal(windowProfileDir('win32', { LOCALAPPDATA: 'C:\\L' }, 'C:\\H'), 'C:\\L\\Kulis\\window');
   assert.equal(windowProfileDir('linux', {}, '/h'), '/h/.config/kulis/window');
   assert.equal(windowProfileDir('linux', { XDG_CONFIG_HOME: '/x' }, '/h'), '/x/kulis/window');
   const a = appWindowArgs('http://127.0.0.1:4317', '/p');

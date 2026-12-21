@@ -1,0 +1,4 @@
+# LF everywhere, also in Windows checkouts: tests and the pricing tables read files byte for byte.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.iss text eol=crlf

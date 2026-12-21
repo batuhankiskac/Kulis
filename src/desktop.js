@@ -19,7 +19,7 @@ import { execFile as execFileCb, spawn as spawnCb } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -178,9 +178,11 @@ export async function openBrowserWindow(url, { chromium = findChromium(), settle
 
 /** Where the standalone window keeps its own browser profile (separate from the user's browser). */
 export function windowProfileDir(platform = process.platform, env = process.env, home = homedir()) {
-  if (platform === 'win32') return join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'Kulis', 'window');
-  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'Kulis', 'window');
-  return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'kulis', 'window');
+  // path.win32 / path.posix by the target platform, not the host, so the result is the same in tests on any OS.
+  const p = platform === 'win32' ? win32 : posix;
+  if (platform === 'win32') return p.join(env.LOCALAPPDATA || p.join(home, 'AppData', 'Local'), 'Kulis', 'window');
+  if (platform === 'darwin') return p.join(home, 'Library', 'Application Support', 'Kulis', 'window');
+  return p.join(env.XDG_CONFIG_HOME || p.join(home, '.config'), 'kulis', 'window');
 }
 
 /** Browser flags for the standalone window: app mode in a profile of its own, no first-run pages. */
