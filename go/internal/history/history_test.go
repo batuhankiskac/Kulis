@@ -1,0 +1,73 @@
+package history
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestRoundTripModeAndSkip(t *testing.T) {
+	home := t.TempDir()
+	h := New(home, func() float64 { return 1000 })
+	if s := h.Load(); s.Stats != nil || h.Status()["state"] != "ok" {
+		t.Fatal("absent file should load empty and be ok")
+	}
+	d := Data{Stats: map[string]any{"days": map[string]any{"2026-01-01": map[string]any{"x": 1.0}}}, Limits: map[string]any{"a": 1.0},
+		Alerts: map[string]any{"k": "v"}}
+	if !h.Save(d) {
+		t.Fatal("first save")
+	}
+	if h.Save(d) {
+		t.Fatal("unchanged save must be skipped")
+	}
+	st, err := os.Stat(Path(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode().Perm())
+	}
+	b, _ := os.ReadFile(Path(home))
+	if !strings.HasPrefix(string(b), `{"v":1,"savedAt":1000,"stats":`) || strings.Contains(string(b), `"net"`) {
+		t.Fatalf("content: %s", b)
+	}
+	s := New(home, nil).Load()
+	if s.Alerts["k"] != "v" || s.Limits["a"] != 1.0 || *s.SavedAt != 1000 {
+		t.Fatalf("load: %+v", s)
+	}
+}
+
+func TestUnusableFileMovedAside(t *testing.T) {
+	home := t.TempDir()
+	p := Path(home)
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	os.WriteFile(p, []byte("{not json"), 0o600)
+	h := New(home, func() float64 { return 5 })
+	h.Load()
+	if h.Status()["reason"] != "parse error" {
+		t.Fatalf("status %v", h.Status())
+	}
+	if !h.Save(Data{Stats: map[string]any{}, Limits: nil}) {
+		t.Fatal("save")
+	}
+	if _, err := os.Stat(p + ".bad-5"); err != nil {
+		t.Fatal("bad file not kept")
+	}
+	if h.Status()["movedTo"] != "history.json.bad-5" {
+		t.Fatalf("status %v", h.Status())
+	}
+}
+
+func TestWrongVersion(t *testing.T) {
+	home := t.TempDir()
+	p := Path(home)
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	os.WriteFile(p, []byte(`{"v":2}`), 0o600)
+	h := New(home, nil)
+	h.Load()
+	if h.Status()["reason"] != "unknown version" {
+		t.Fatal(h.Status())
+	}
+}

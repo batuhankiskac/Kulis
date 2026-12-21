@@ -22,3 +22,31 @@ jobs:
       - name: Tests (dashboard and setup scenarios)
         shell: bash
         run: npm test
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build
+        shell: bash
+        run: go vet ./... && go build -o kulis-go ./cmd/kulis
+      - name: Tests
+        shell: bash
+        run: go test ./...
+      - name: API parity against the Node server
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: node parity/compare.mjs ./kulis-go --core --adapters claude,codex,omp

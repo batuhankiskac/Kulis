@@ -1,0 +1,738 @@
+// Package registry is the sandboxed host for adapters (port of src/core/registry.js): it turns files on disk into
+// NormalizedEvents. Adapters are pure parsers; this package owns all I/O around them (stat, tailer reads,
+// read-only sqlite).
+//
+// Maintainer notes:
+//   - Never panics to callers: every adapter call is wrapped with recover(). A failing adapter becomes
+//     degraded {reason, since} and is skipped until its backoff expires (backoffMs doubling up to 8x).
+//   - If an adapter's Parse panics, the file's tailer state is forgotten and it is re-read after the backoff;
+//     replays are harmless because event keys are deterministic.
+//   - Discovery is stat-based; a ref is re-processed only when (mtimeMs, size) changed. Files older than sinceMs
+//     are ignored (the 30-day window).
+//   - Scans are serialised. The first full scan drives Progress() from 0 to 1.
+//   - Scan(paths, deliver) streams events per file batch through deliver (keeps memory flat on huge histories).
+//   - Kind "json" refs are read whole (capped at 32 MiB) and handed to Parse as one record.
+//   - SQLite sources: opened read-only through the injected opener, closed right after; a missing/corrupt db is
+//     disabled (sticky), busy/locked errors are retried with exponential backoff.
+//   - No network, never writes to agent directories.
+package registry
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math"
+	"os"
+	"sort"
+	"sync"
+	"time"
+
+	"kulis/internal/adapters"
+	"kulis/internal/event"
+	"kulis/internal/tailer"
+)
+
+const (
+	day          = 86_400_000.0
+	hintCacheMs  = 1000.0
+	maxJSONBytes = 32 << 20
+)
+
+// Options configure the registry.
+type Options struct {
+	Env        adapters.Env
+	Tailer     *tailer.Tailer
+	OpenSQLite func(path string) (*sql.DB, error)
+	Guard      func(path string) error
+	SinceMs    float64 // default 30 days
+	MaxDepth   int     // default 8
+	MaxFiles   int     // default 20000
+	BackoffMs  float64 // default 30000
+	Now        func() float64
+	IsBusy     func(error) bool
+	IsDenied   func(error) bool
+}
+
+type fileEntry struct {
+	mtimeMs      float64
+	size         int64
+	fileState    *adapters.FileState
+	resetPending bool
+}
+
+type sqliteState struct {
+	sig     string
+	sigSet  bool
+	cursor  any
+	off     bool
+	busy    int
+	retryAt float64
+	ino     string
+	inoSet  bool
+	birth   float64
+	gen     int
+}
+
+type adapterState struct {
+	ad            adapters.Adapter
+	state         string
+	reason        string
+	reasonSet     bool
+	since         float64
+	sinceSet      bool
+	degradedUntil float64
+	failures      int
+	sessions      map[string]struct{}
+	badLines      int
+	lastScanAt    float64
+	lastScanSet   bool
+	files         map[string]*fileEntry
+	sqlite        map[string]*sqliteState
+}
+
+// Registry hosts the adapters.
+type Registry struct {
+	o           Options
+	list        []*adapterState
+	scanMu      sync.Mutex // one scan at a time
+	mu          sync.Mutex // guards adapter state read by Health/Progress
+	initialDone bool
+	progress    float64
+	failedNow   map[*adapterState]bool
+
+	hintMu       sync.Mutex
+	hintAt       float64
+	hintVal      []adapters.LiveHint
+	pendingAt    float64
+	pendingVal   []adapters.PendingStart
+}
+
+// New creates a registry over the given adapters.
+func New(list []adapters.Adapter, o Options) *Registry {
+	if o.SinceMs == 0 {
+		o.SinceMs = 30 * day
+	}
+	if o.MaxDepth == 0 {
+		o.MaxDepth = 8
+	}
+	if o.MaxFiles == 0 {
+		o.MaxFiles = 20000
+	}
+	if o.BackoffMs == 0 {
+		o.BackoffMs = 30000
+	}
+	if o.Now == nil {
+		o.Now = func() float64 { return float64(time.Now().UnixMilli()) }
+	}
+	r := &Registry{o: o, hintAt: math.Inf(-1), pendingAt: math.Inf(-1)}
+	for _, ad := range list {
+		if ad == nil {
+			continue
+		}
+		r.list = append(r.list, &adapterState{
+			ad: ad, state: "absent", reason: "not scanned yet", reasonSet: true,
+			sessions: map[string]struct{}{}, files: map[string]*fileEntry{}, sqlite: map[string]*sqliteState{},
+		})
+	}
+	return r
+}
+
+func (r *Registry) env() adapters.Env {
+	e := r.o.Env
+	e.Now = r.o.Now()
+	return e
+}
+
+// waiting: a backoff deadline never lies more than 8 x backoffMs ahead; one further ahead was set before the clock
+// stepped back and is due now.
+func (r *Registry) waiting(until, t float64) bool {
+	return until > t && until-t <= r.o.BackoffMs*8
+}
+
+func errMsg(v any) string {
+	s := fmt.Sprint(v)
+	if e, ok := v.(error); ok {
+		s = e.Error()
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	if s == "" {
+		s = "unknown error"
+	}
+	return s
+}
+
+func (r *Registry) degrade(a *adapterState, reason string) {
+	r.failedNow[a] = true
+	t := r.o.Now()
+	if a.state != "degraded" {
+		a.since = t
+		a.sinceSet = true
+	}
+	a.failures++
+	a.state = "degraded"
+	a.reason = reason
+	a.reasonSet = true
+	a.degradedUntil = t + r.o.BackoffMs*math.Min(8, math.Pow(2, float64(a.failures-1)))
+}
+
+// call runs fn and converts a panic into an error.
+func call(fn func()) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = errors.New(errMsg(v))
+		}
+	}()
+	fn()
+	return nil
+}
+
+func mtimeMs(fi fs.FileInfo) float64 { return float64(fi.ModTime().UnixNano()) / 1e6 }
+
+type workItem struct {
+	a   *adapterState
+	ref adapters.SourceRef
+	st  fs.FileInfo
+}
+
+func (r *Registry) forgetFile(a *adapterState, p string) {
+	delete(a.files, p)
+	if r.o.Tailer != nil {
+		r.o.Tailer.Forget(p)
+	}
+}
+
+func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) []workItem {
+	var det adapters.Detect
+	if err := call(func() { det = a.ad.Detect(r.env()) }); err != nil {
+		r.degrade(a, "detect failed: "+err.Error())
+		return nil
+	}
+	if det.State == "" {
+		det = adapters.Detect{State: "unknown-format", Reason: "detect returned nothing"}
+	}
+	wasDegraded := a.state == "degraded"
+	if !wasDegraded {
+		a.state, a.reason, a.reasonSet = det.State, det.Reason, true
+	}
+	if det.State == "absent" {
+		a.state, a.reason, a.reasonSet = "absent", det.Reason, true
+		a.sinceSet = false
+		a.failures = 0
+		for p := range a.files {
+			r.forgetFile(a, p)
+		}
+		return nil
+	}
+	var refs []adapters.SourceRef
+	if err := call(func() {
+		refs = a.ad.Discover(r.env(), adapters.DiscoverOpts{SinceMs: r.o.SinceMs, MaxDepth: r.o.MaxDepth, MaxFiles: r.o.MaxFiles})
+	}); err != nil {
+		r.degrade(a, "discover failed: "+err.Error())
+		return nil
+	}
+	if wasDegraded {
+		a.state, a.reason, a.reasonSet = det.State, det.Reason, true
+		a.sinceSet = false
+	}
+	if len(refs) > r.o.MaxFiles {
+		refs = refs[:r.o.MaxFiles]
+	}
+	var items []workItem
+	seen := map[string]bool{}
+	for _, ref := range refs {
+		if ref.Path == "" {
+			continue
+		}
+		seen[ref.Path] = true
+		if hint != nil && !hint[ref.Path] {
+			continue
+		}
+		st, err := os.Stat(ref.Path)
+		if err != nil {
+			r.forgetFile(a, ref.Path)
+			continue
+		}
+		known := a.files[ref.Path]
+		if known != nil && known.mtimeMs == mtimeMs(st) && known.size == st.Size() {
+			continue
+		}
+		if known == nil && mtimeMs(st) < cutoff {
+			continue
+		}
+		items = append(items, workItem{a, ref, st})
+	}
+	if hint == nil {
+		for p := range a.files {
+			if !seen[p] {
+				r.forgetFile(a, p)
+			}
+		}
+	} else {
+		for p := range hint {
+			if _, ok := a.files[p]; ok && !seen[p] {
+				r.forgetFile(a, p)
+			}
+		}
+	}
+	return items
+}
+
+func readJSONCapped(p string) ([]byte, error) {
+	f, err := openRO(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("not a file")
+	}
+	if st.Size() > maxJSONBytes {
+		return nil, errors.New("too large")
+	}
+	return io.ReadAll(io.LimitReader(f, maxJSONBytes))
+}
+
+// processItem reads and parses one work item, delivering events per tailer batch.
+func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
+	a := it.a
+	ad := a.ad
+	entry := a.files[it.ref.Path]
+	if entry == nil {
+		entry = &fileEntry{fileState: &adapters.FileState{}}
+		a.files[it.ref.Path] = entry
+	}
+	failed := false
+	parse := func(recs []adapters.Record) {
+		if failed {
+			return
+		}
+		unknownBefore := entry.fileState.Unknown
+		var evs []event.Event
+		err := call(func() {
+			evs = ad.Parse(it.ref, recs, &adapters.ParseCtx{Now: r.o.Now(), MtimeMs: mtimeMs(it.st), Size: it.st.Size(), FileState: entry.fileState})
+		})
+		if err != nil {
+			failed = true
+			r.forgetFile(a, it.ref.Path)
+			r.degrade(a, "parse failed: "+err.Error())
+			return
+		}
+		if d := entry.fileState.Unknown - unknownBefore; d > 0 {
+			a.badLines += d
+		}
+		for i := range evs {
+			if evs[i].SessionID != "" {
+				a.sessions[evs[i].SessionID] = struct{}{}
+			}
+		}
+		if len(evs) > 0 {
+			deliver(evs)
+		}
+	}
+	switch it.ref.Kind {
+	case "jsonl":
+		for n := 0; ; n++ {
+			gotRecords := false
+			res, err := r.o.Tailer.Read(it.ref.Path, func(recs []adapters.Record, reset bool) {
+				if reset {
+					entry.resetPending = true
+				}
+				if entry.resetPending && len(recs) > 0 {
+					entry.fileState = &adapters.FileState{}
+					entry.resetPending = false
+				}
+				gotRecords = gotRecords || len(recs) > 0
+				parse(recs)
+			})
+			if err != nil {
+				// Denied path or I/O error: skip this file for now (retry on the next change).
+				r.forgetFile(a, it.ref.Path)
+				return
+			}
+			if failed {
+				return
+			}
+			if res.Reset {
+				entry.resetPending = entry.resetPending || !gotRecords
+			}
+			a.badLines += res.BadLines
+			if !gotRecords && entry.resetPending {
+				return // empty reset: keep the old state until the re-read brings lines
+			}
+			if !gotRecords && n == 0 && !res.More {
+				// Nothing new: still give stateful adapters an empty parse (JS calls parse with []).
+				parse(nil)
+			}
+			if !res.More || (n > 0 && res.Reset) {
+				break
+			}
+		}
+	case "json":
+		var recs []adapters.Record
+		err := func() error {
+			if r.o.Guard != nil {
+				if err := r.o.Guard(it.ref.Path); err != nil {
+					return err
+				}
+			}
+			if it.st.Size() > maxJSONBytes {
+				return errors.New("too large")
+			}
+			b, err := readJSONCapped(it.ref.Path)
+			if err != nil {
+				return err
+			}
+			if !json.Valid(b) {
+				return errors.New("bad json")
+			}
+			recs = []adapters.Record{{Raw: b}}
+			return nil
+		}()
+		if err != nil {
+			if r.o.IsDenied != nil && r.o.IsDenied(err) {
+				delete(a.files, it.ref.Path)
+				return
+			}
+			a.badLines++
+		}
+		if entry.resetPending {
+			if len(recs) == 0 {
+				return
+			}
+			entry.fileState = &adapters.FileState{}
+			entry.resetPending = false
+		}
+		parse(recs)
+	default:
+		parse(nil)
+	}
+	if failed {
+		return
+	}
+	entry.mtimeMs = mtimeMs(it.st)
+	entry.size = it.st.Size()
+}
+
+func (r *Registry) scanSQLite(a *adapterState, deliver func([]event.Event)) {
+	src, ok := a.ad.(adapters.SQLite)
+	if !ok || a.state == "absent" || r.o.OpenSQLite == nil {
+		return
+	}
+	var paths []string
+	if err := call(func() { paths = src.SQLitePaths(r.env(), r.o.Now()-r.o.SinceMs) }); err != nil {
+		return
+	}
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		ss := a.sqlite[p]
+		if ss == nil {
+			ss = &sqliteState{}
+			a.sqlite[p] = ss
+		}
+		if ss.off || r.waiting(ss.retryAt, r.o.Now()) {
+			continue
+		}
+		r.readOneDB(a, src, p, ss, deliver)
+	}
+}
+
+func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss *sqliteState, deliver func([]event.Event)) {
+	var db *sql.DB
+	defer func() {
+		if db != nil {
+			db.Close()
+		}
+	}()
+	err := func() (err error) {
+		defer func() {
+			if v := recover(); v != nil {
+				err = errors.New(errMsg(v))
+			}
+		}()
+		if r.o.Guard != nil {
+			if err := r.o.Guard(p); err != nil {
+				return err
+			}
+		}
+		main, err := os.Stat(p)
+		if err != nil {
+			return errSkip
+		}
+		walSig := ""
+		if wal, err := os.Stat(p + "-wal"); err == nil {
+			walSig = fmt.Sprintf("%v:%d", mtimeMs(wal), wal.Size())
+		}
+		sig := fmt.Sprintf("%v:%d:%s", mtimeMs(main), main.Size(), walSig)
+		if ss.sigSet && sig == ss.sig {
+			return errSkip
+		}
+		// A database deleted and created again (new inode) starts its rowids over: reset the cursor.
+		id, birth := fileIdentity(main)
+		if ss.inoSet && (id != ss.ino || (birth != 0 && ss.birth != 0 && birth != ss.birth)) {
+			ss.cursor = nil
+			ss.gen++
+		}
+		ss.ino, ss.inoSet = id, true
+		if birth != 0 {
+			ss.birth = birth
+		}
+		db, err = r.o.OpenSQLite(p)
+		if err != nil {
+			return err
+		}
+		evs, next, err := src.SQLiteRead(db, ss.cursor, p, ss.gen)
+		if err != nil {
+			return err
+		}
+		if next == nil {
+			next = ss.cursor
+		}
+		a1, _ := json.Marshal(next)
+		a0, _ := json.Marshal(ss.cursor)
+		moved := string(a1) != string(a0)
+		ss.cursor = next
+		if moved {
+			ss.sigSet = false
+		} else {
+			ss.sig, ss.sigSet = sig, true
+		}
+		ss.busy = 0
+		for i := range evs {
+			if evs[i].SessionID != "" {
+				a.sessions[evs[i].SessionID] = struct{}{}
+			}
+		}
+		if len(evs) > 0 {
+			deliver(evs)
+		}
+		return nil
+	}()
+	if err == nil || err == errSkip {
+		return
+	}
+	if r.o.IsBusy != nil && r.o.IsBusy(err) {
+		ss.busy++
+		ss.retryAt = r.o.Now() + r.o.BackoffMs*math.Min(8, math.Pow(2, float64(ss.busy-1)))
+	} else {
+		ss.off = true
+	}
+}
+
+var errSkip = errors.New("skip")
+
+// Scan runs one scan (full when paths is nil) and streams events through deliver. Serialised.
+func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
+	r.scanMu.Lock()
+	defer r.scanMu.Unlock()
+	var hint map[string]bool
+	if paths != nil && len(paths) > 0 {
+		hint = map[string]bool{}
+		for _, p := range paths {
+			hint[p] = true
+		}
+	}
+	safeDeliver := func(evs []event.Event) {
+		_ = call(func() { deliver(evs) })
+	}
+	cutoff := r.o.Now() - r.o.SinceMs
+	r.mu.Lock()
+	r.failedNow = map[*adapterState]bool{}
+	ran := map[*adapterState]bool{}
+	isInitial := !r.initialDone && hint == nil
+	if isInitial {
+		r.progress = 0
+	}
+	var plans []workItem
+	for _, a := range r.list {
+		if a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now()) {
+			continue
+		}
+		ran[a] = true
+		plans = append(plans, r.plan(a, hint, cutoff)...)
+	}
+	r.mu.Unlock()
+
+	for i, it := range plans {
+		r.mu.Lock()
+		a := it.a
+		if !(a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now())) {
+			r.mu.Unlock()
+			r.processItem(it, safeDeliver)
+			r.mu.Lock()
+		}
+		if isInitial {
+			r.progress = float64(i+1) / float64(len(plans))
+		}
+		r.mu.Unlock()
+	}
+	for _, a := range r.list {
+		r.mu.Lock()
+		skip := a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now())
+		r.mu.Unlock()
+		if !skip {
+			r.scanSQLite(a, safeDeliver)
+		}
+	}
+	r.mu.Lock()
+	for a := range ran {
+		if !r.failedNow[a] {
+			a.failures = 0
+		}
+	}
+	t := r.o.Now()
+	for _, a := range r.list {
+		if !(a.state == "degraded" && r.waiting(a.degradedUntil, t)) {
+			a.lastScanAt, a.lastScanSet = t, true
+		}
+	}
+	if isInitial {
+		r.initialDone = true
+		r.progress = 1
+	}
+	r.mu.Unlock()
+}
+
+// Progress of the initial scan in [0,1]; 1 afterwards.
+func (r *Registry) Progress() float64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.progress
+}
+
+func (r *Registry) safeReadJSON(p string) []byte {
+	if r.o.Guard != nil {
+		if err := r.o.Guard(p); err != nil {
+			return nil
+		}
+	}
+	st, err := os.Stat(p)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 65536 {
+		return nil
+	}
+	b, err := os.ReadFile(p)
+	if err != nil || !json.Valid(b) {
+		return nil
+	}
+	return b
+}
+
+// LiveHints returns the liveness registry entries of every adapter (cached for 1 s).
+func (r *Registry) LiveHints() []adapters.LiveHint {
+	r.hintMu.Lock()
+	defer r.hintMu.Unlock()
+	t := r.o.Now()
+	if t-r.hintAt < hintCacheMs {
+		return r.hintVal
+	}
+	var out []adapters.LiveHint
+	for _, a := range r.list {
+		lh, ok := a.ad.(adapters.LiveHinter)
+		r.mu.Lock()
+		absent := a.state == "absent"
+		r.mu.Unlock()
+		if !ok || absent {
+			continue
+		}
+		_ = call(func() {
+			for _, h := range lh.LiveHints(r.env(), r.safeReadJSON) {
+				if h.SessionID != "" {
+					out = append(out, h)
+				}
+			}
+		})
+	}
+	r.hintAt, r.hintVal = t, out
+	return out
+}
+
+// PendingStarts lists agent processes that run but have written no transcript yet (cached for 1 s).
+func (r *Registry) PendingStarts() []adapters.PendingStart {
+	r.hintMu.Lock()
+	defer r.hintMu.Unlock()
+	t := r.o.Now()
+	if t-r.pendingAt < hintCacheMs {
+		return r.pendingVal
+	}
+	var out []adapters.PendingStart
+	for _, a := range r.list {
+		ps, ok := a.ad.(adapters.PendingStarter)
+		r.mu.Lock()
+		absent := a.state == "absent"
+		r.mu.Unlock()
+		if !ok || absent {
+			continue
+		}
+		_ = call(func() {
+			for _, p := range ps.PendingStarts(r.env(), r.safeReadJSON) {
+				if p.Pid > 0 && !math.IsNaN(p.StartedAt) && !math.IsInf(p.StartedAt, 0) {
+					p.Harness = a.ad.ID()
+					out = append(out, p)
+				}
+			}
+		})
+	}
+	r.pendingAt, r.pendingVal = t, out
+	return out
+}
+
+// Health returns one JSON view per adapter.
+func (r *Registry) Health() []map[string]any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]map[string]any, 0, len(r.list))
+	for _, a := range r.list {
+		if !a.lastScanSet && a.state != "degraded" {
+			var d adapters.Detect
+			if call(func() { d = a.ad.Detect(r.env()) }) == nil && d.State != "" {
+				a.state, a.reason, a.reasonSet = d.State, d.Reason, true
+			}
+		}
+		h := map[string]any{
+			"id": a.ad.ID(), "label": a.ad.Label(), "color": a.ad.Color(), "state": a.state,
+			"sessions": len(a.sessions), "badLines": a.badLines, "lastScanAt": nil,
+		}
+		if c := a.ad.Confidence(); c != "" {
+			h["confidence"] = c
+		}
+		if a.lastScanSet {
+			h["lastScanAt"] = a.lastScanAt
+		}
+		if a.reasonSet {
+			h["reason"] = a.reason
+		}
+		if a.sinceSet {
+			h["since"] = a.since
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+// Roots lists the directories to watch.
+func (r *Registry) Roots() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range r.list {
+		_ = call(func() {
+			for _, p := range a.ad.Roots(r.env()) {
+				if !seen[p] {
+					seen[p] = true
+					out = append(out, p)
+				}
+			}
+		})
+	}
+	sort.Strings(out)
+	return out
+}
