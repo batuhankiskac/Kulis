@@ -16,6 +16,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"syscall"
@@ -359,7 +361,23 @@ func serve(o *opts, announce bool) (*app.App, int) {
 		}
 	}
 	var err error
+	// KULIS_CPUPROFILE=<file>: profile the start-up (initial scan) for performance work.
+	if pf := os.Getenv("KULIS_CPUPROFILE"); pf != "" {
+		if f, ferr := os.Create(pf); ferr == nil {
+			_ = pprof.StartCPUProfile(f)
+			defer func() { pprof.StopCPUProfile(); f.Close() }()
+		}
+	}
 	a, err = app.Start(ao)
+	pprof.StopCPUProfile()
+	// KULIS_HEAPPROFILE=<file>: write a heap profile once the initial scan is done.
+	if hf := os.Getenv("KULIS_HEAPPROFILE"); hf != "" && err == nil {
+		if f, ferr := os.Create(hf); ferr == nil {
+			runtime.GC()
+			_ = pprof.WriteHeapProfile(f)
+			f.Close()
+		}
+	}
 	close(ready)
 	if err != nil {
 		var oe *net.OpError

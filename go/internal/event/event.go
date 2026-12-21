@@ -53,18 +53,18 @@ type Journal struct {
 
 // Plan is the optional pipeline-progress payload (adapters/kit.js normalizePlan and the claude workflow journal).
 type Plan struct {
-	Source  string     `json:"source"` // tasks|workflow|agents
-	Op      string     `json:"op"`     // replace|upsert|advance|finish|phase
-	Steps   []PlanStep `json:"steps,omitempty"`
-	Done    []int      `json:"done,omitempty"`
-	Start   int        `json:"start,omitempty"` // 0 = absent (valid starts are >= 1)
-	RunID   string     `json:"runId,omitempty"`
-	CallID  string     `json:"callId,omitempty"`
-	Bg      bool       `json:"bg,omitempty"`
-	Phases  []string   `json:"phases,omitempty"`
-	HasPhases bool     `json:"-"` // Phases was given (an empty list still replaces)
-	Journal *Journal   `json:"journal,omitempty"`
-	HasSteps bool      `json:"-"` // Steps was given (replace with an empty list clears)
+	Source    string     `json:"source"` // tasks|workflow|agents
+	Op        string     `json:"op"`     // replace|upsert|advance|finish|phase
+	Steps     []PlanStep `json:"steps,omitempty"`
+	Done      []int      `json:"done,omitempty"`
+	Start     int        `json:"start,omitempty"` // 0 = absent (valid starts are >= 1)
+	RunID     string     `json:"runId,omitempty"`
+	CallID    string     `json:"callId,omitempty"`
+	Bg        bool       `json:"bg,omitempty"`
+	Phases    []string   `json:"phases,omitempty"`
+	HasPhases bool       `json:"-"` // Phases was given (an empty list still replaces)
+	Journal   *Journal   `json:"journal,omitempty"`
+	HasSteps  bool       `json:"-"` // Steps was given (replace with an empty list clears)
 }
 
 // LimitWindow is one plan-usage window of an official reading.

@@ -57,12 +57,12 @@ var BadQuery = errors.New("bad_query")
 
 // API is the set of data providers. A route returning (nil, nil) is a 404. Optional members are routed only when set.
 type API struct {
-	Snapshot       func() any
-	Stats          func() any
-	Health         func() any
-	Limits         func() any // optional; also sent to new SSE clients
-	Routes         map[string]func(q url.Values) (any, error)
-	RawRoutes      map[string]func(q url.Values) (*RawResponse, error)
+	Snapshot  func() any
+	Stats     func() any
+	Health    func() any
+	Limits    func() any // optional; also sent to new SSE clients
+	Routes    map[string]func(q url.Values) (any, error)
+	RawRoutes map[string]func(q url.Values) (*RawResponse, error)
 }
 
 // Options configure the server.

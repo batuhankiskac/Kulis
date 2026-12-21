@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"kulis/internal/server"
+	"kulis/internal/vault"
 )
 
 func (a *App) locked(fn func() any) func(url.Values) (any, error) {
@@ -25,7 +26,7 @@ func (a *App) snapshot() any {
 	}
 	return map[string]any{
 		"generatedAt": nowMs(), "demo": a.o.Demo, "ready": a.ready, "sessions": sessions,
-		"conflicts": []any{}, "totals": a.out(a.totals()), "health": a.healthView(),
+		"conflicts": a.out(a.x.insights.Conflicts(nowMs())), "totals": a.out(a.totals()), "health": a.healthView(),
 	}
 }
 
@@ -62,7 +63,7 @@ func (a *App) summary() any {
 		}
 	}
 	return a.out(map[string]any{"running": t["running"], "waiting": t["waiting"], "attention": attention, "active": active,
-		"today": today, "limits": nil})
+		"today": today, "limits": a.limitsSummary(a.limitsView())})
 }
 
 func (a *App) sessionDetail(id string) any {
@@ -85,17 +86,15 @@ func (a *App) sessionDetail(id string) any {
 	if p := a.store.PerfOf(id); p != nil {
 		errs = p.Errors
 	}
-	return a.out(map[string]any{"id": d.ID, "timeline": tl, "pendingTool": pt, "exited": d.Exited,
-		"usage": a.usage.List(id), "errors": errs, "files": []any{}, "filesMore": 0, "vaultNotes": []any{}, "stuckLast": nil})
+	m := map[string]any{"id": d.ID, "timeline": tl, "pendingTool": pt, "exited": d.Exited, "usage": a.usage.List(id), "errors": errs}
+	a.drawerFacts(id, m)
+	return a.out(m)
 }
 
 func (a *App) api() *server.API {
 	routes := map[string]func(url.Values) (any, error){
 		"/api/pricing": a.locked(func() any {
-			var fb any
-			if a.o.Demo {
-				fb = map[string]any{"source": "openrouter", "state": "demo", "fetchedAt": nil}
-			}
+			fb := a.pricingFallback()
 			od := any("~/.config/kulis/pricing.json")
 			if a.o.Demo {
 				od = nil
@@ -154,11 +153,11 @@ func (a *App) api() *server.API {
 		Health:   func() any { a.mu.Lock(); defer a.mu.Unlock(); return a.healthView() },
 		Routes:   routes,
 	}
-	if a.o.Demo {
-		api.Limits = func() any { a.mu.Lock(); defer a.mu.Unlock(); return a.limitsView() }
-		routes["/api/limits"] = a.locked(a.limitsView)
-		routes["/api/provider-status"] = a.locked(func() any { return a.out(a.demoRun.ProviderStatus(nowMs())) })
-	}
+	a.stage2Routes(routes)
+	api.RawRoutes = vault.Routes(a.vault, vault.RouteOptions{Reason: a.vaultReason, Writers: a.vaultWriters})
+	api.Limits = func() any { a.mu.Lock(); defer a.mu.Unlock(); return a.limitsView() }
+	routes["/api/limits"] = a.locked(a.limitsView)
+	routes["/api/provider-status"] = a.locked(a.providerStatusView)
 	return api
 }
 

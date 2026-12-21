@@ -32,6 +32,7 @@ import (
 	"kulis/internal/ctxwin"
 	"kulis/internal/demo"
 	"kulis/internal/event"
+	"kulis/internal/hidden"
 	"kulis/internal/history"
 	"kulis/internal/jsx"
 	"kulis/internal/notifier"
@@ -45,6 +46,8 @@ import (
 	"kulis/internal/stats"
 	"kulis/internal/store"
 	"kulis/internal/tailer"
+	"kulis/internal/vault"
+	"kulis/internal/waste"
 	"kulis/internal/watcher"
 )
 
@@ -55,22 +58,25 @@ const pseudoSession = store.PseudoSession
 
 // Options of Start (the subset of startApp options the CLI uses, plus test seams).
 type Options struct {
-	Home        string
-	Demo        bool
-	Notify      bool
-	ShowPaths   bool
-	IdleMs      *float64
-	FinishMs    *float64
-	VaultPath   *string
-	Port        int
-	History     bool
-	Seed        *int
-	OnListening func(port int)
+	// LimitsOverridePath replaces ~/.config/kulis/limits.json; NoNetwork keeps every network feature off (tests).
+	LimitsOverridePath string
+	NoNetwork          bool
+	Home               string
+	Demo               bool
+	Notify             bool
+	ShowPaths          bool
+	IdleMs             *float64
+	FinishMs           *float64
+	VaultPath          *string
+	Port               int
+	History            bool
+	Seed               *int
+	OnListening        func(port int)
 	// Adapters replaces the adapter list (tests). Nil = the built-in list.
 	Adapters []adapters.Adapter
 	// RepoRoot is where web/ and pricing/ live. "" = found next to the executable or the working directory.
 	RepoRoot string
-	// OpenSQLite opens a database read-only (nil: no sqlite sources are read).
+	// OpenSQLite opens a database read-only (nil: defaultOpenSQLite).
 	OpenSQLite func(path string) (*sql.DB, error)
 }
 
@@ -83,21 +89,29 @@ type App struct {
 	started float64
 	repo    string
 
-	red      *redact.Redactor
-	store    *store.Store
-	stats    *stats.Stats
-	bus      *server.Bus
-	pricer   *pricing.Pricer
-	table    *pricing.Table
-	ctx      *ctxwin.Table
-	notifier *notifier.Notifier
-	history  *history.History
-	usage    *sessusage.Usage
-	registry *registry.Registry
-	watcher  *watcher.Watcher
-	demoRun  *demo.Demo
-	demoHint *hintMap
-	srv      *server.Server
+	red         *redact.Redactor
+	store       *store.Store
+	stats       *stats.Stats
+	bus         *server.Bus
+	pricer      *pricing.Pricer
+	table       *pricing.Table
+	ctx         *ctxwin.Table
+	notifier    *notifier.Notifier
+	history     *history.History
+	usage       *sessusage.Usage
+	registry    *registry.Registry
+	watcher     *watcher.Watcher
+	demoRun     *demo.Demo
+	demoHint    *hintMap
+	srv         *server.Server
+	x           *extras
+	vault       *vault.Vault
+	vaultRoot   string
+	vaultReason string
+	vaultWatch  *vault.Watcher
+	setupMu     sync.Mutex
+	setupCache  map[string]any
+	setupAt     time.Time
 
 	costByKey      map[string]costRec
 	costBySession  map[string]*sessCost
@@ -105,23 +119,23 @@ type App struct {
 	cacheBySession map[string]*cacheSess
 	orphanUsage    map[string]event.Event
 	orphanOrder    []string
-	seenUnpriced   map[string]bool
 	dirty          map[string]struct{}
 	pendingLive    map[string]int
 
 	statsMemoAt float64
 	statsMemo   map[string]any
 
-	scanMu       sync.Mutex
-	scanRunning  bool
-	scanPending  bool
-	scanWaiters  []chan struct{}
-	scanDone     chan struct{}
-	stopTimers   chan struct{}
-	timersDone   sync.WaitGroup
-	lastStats    string
-	lastHealth   string
-	lastLimits   string
+	scanMu      sync.Mutex
+	scanRunning bool
+	scanPending bool
+	scanWaiters []chan struct{}
+	scanDone    chan struct{}
+	stopTimers  chan struct{}
+	timersDone  sync.WaitGroup
+	lastStats   string
+	lastHealth  string
+	lastLimits  string
+	lw          *limitsWire
 }
 
 func nowMs() float64 { return float64(time.Now().UnixMilli()) }
@@ -199,7 +213,7 @@ func Start(o Options) (*App, error) {
 	}
 	a := &App{o: o, started: nowMs(), repo: findRepo(o.RepoRoot),
 		costByKey: map[string]costRec{}, costBySession: map[string]*sessCost{}, cacheByKey: map[string]cacheRec{},
-		cacheBySession: map[string]*cacheSess{}, orphanUsage: map[string]event.Event{}, seenUnpriced: map[string]bool{},
+		cacheBySession: map[string]*cacheSess{}, orphanUsage: map[string]event.Event{},
 		dirty: map[string]struct{}{}, pendingLive: map[string]int{}, statsMemoAt: math.Inf(-1),
 		stopTimers: make(chan struct{}), demoHint: &hintMap{m: map[string]store.Hint{}}}
 	username := ""
@@ -233,16 +247,26 @@ func Start(o Options) (*App, error) {
 		if p, ok := demoPrices[model]; ok {
 			return &pricing.FallbackPrice{In: p.In, Out: p.Out, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite}
 		}
-		return nil
+		return a.openrouterFallback(model, provider)
 	})
 	a.notifier = notifier.New(notifier.Options{Notify: o.Notify && !o.Demo})
 	a.usage = sessusage.New(240)
+	var saved *historyState
 	if !o.Demo && o.History {
 		a.history = history.New(o.Home, nowMs)
-		saved := a.history.Load()
-		if saved.StatsRaw != nil {
+		st := a.history.Load()
+		saved = &st
+	}
+	a.initExtras(saved)
+	a.initLimits(saved)
+	a.initVault()
+	if saved != nil {
+		switch {
+		case a.x.hiddenOn && saved.Stats != nil:
+			a.stats.LoadArchive(hidden.FilterArchivedStats(saved.Stats, a.x.hidden))
+		case saved.StatsRaw != nil:
 			a.stats.LoadArchive(saved.StatsRaw)
-		} else if saved.Stats != nil {
+		case saved.Stats != nil:
 			a.stats.LoadArchive(saved.Stats)
 		}
 	}
@@ -261,6 +285,7 @@ func Start(o Options) (*App, error) {
 		demoPrices = a.demoRun.OpenrouterPrices()
 		a.mu.Lock()
 		a.ingest(a.demoRun.History())
+		a.seedDemoDiagnostics(nowMs())
 		a.mu.Unlock()
 	} else {
 		a.setupRegistry()
@@ -301,8 +326,28 @@ func Start(o Options) (*App, error) {
 	a.tickOnce(true, store.DefaultCfg.GraceMs+1)
 	a.ready = true
 	a.notifier.MarkReady()
+	if a.lw.lim != nil {
+		a.lw.lim.MarkReady() // calibration needs the full initial scan in the ledger
+	}
 	a.saveHistory()
+	a.startNetwork()
+	if !a.o.Demo {
+		a.checkPrices(nowMs())
+		func() {
+			defer func() { _ = recover() }()
+			if l := a.limitsView(); l != nil {
+				a.observeLimitAlerts(l)
+			}
+			a.x.budgetAl.Observe(a.budgetNow(), nowMs())
+		}()
+	}
 	a.mu.Unlock()
+	if a.vault != nil && !a.o.Demo {
+		func() {
+			defer func() { _ = recover() }()
+			a.vaultWatch = vault.NewWatcher(vault.WatchOptions{Root: a.vaultRoot, Vault: a.vault, OnRev: func(p map[string]any) { a.bus.Emit("vault", p) }})
+		}()
+	}
 	if a.demoRun != nil {
 		a.demoRun.Start()
 		a.mu.Lock()
@@ -425,8 +470,10 @@ func (a *App) ingestLocked(evs []event.Event) {
 
 func (a *App) out(v any) any { return a.red.Deep(v) }
 
-// insightFields adds conflicts/stuck flags (core/insights.js); nothing until insights are ported.
-func (a *App) insightFields(id string, f map[string]any) {}
+// insightFields adds the optional conflicts/stuck flags.
+func (a *App) insightFields(id string, f map[string]any) { a.insightFieldsX(id, f) }
+
+type historyState = history.State
 
 func headUnits(s string, n int) string { return jsx.Head(s, n) }
 
@@ -435,6 +482,10 @@ func headUnits(s string, n int) string { return jsx.Head(s, n) }
 func (a *App) ingest(events []event.Event) {
 	if len(events) == 0 {
 		return
+	}
+	events, newly := a.filterHidden(events)
+	for _, id := range newly {
+		a.purgeHidden(id)
 	}
 	kept := events[:0:0]
 	for _, ev := range events {
@@ -449,8 +500,21 @@ func (a *App) ingest(events []event.Event) {
 	for id := range changed {
 		a.dirty[id] = struct{}{}
 	}
+	touched := map[string]bool{}
+	for i := range kept {
+		if kept[i].Type != "limits" {
+			a.observeEvent(&kept[i], touched)
+		}
+	}
+	for id := range touched {
+		a.dirty[id] = struct{}{}
+	}
 	for i := range kept {
 		ev := &kept[i]
+		if ev.Type == "limits" {
+			a.observeLimitsEvent(*ev)
+			continue
+		}
 		if ev.Type != "usage" || ev.Tokens == nil {
 			continue
 		}
@@ -549,9 +613,7 @@ func (a *App) applyUsageEvent(ev event.Event) {
 	} else {
 		delete(a.orphanUsage, ev.Key)
 	}
-	if model != "" && (p.Basis == "unpriced" || p.Source == "openrouter") && len(a.seenUnpriced) < 200 {
-		a.seenUnpriced[model+"\x00"+provider] = true
-	}
+	a.notePriced(ev, model, provider, p)
 	a.applyCost(ev.Key, ev.SessionID, p)
 	var saved *float64
 	if ev.Tokens != nil {
@@ -564,34 +626,37 @@ func (a *App) applyUsageEvent(ev event.Event) {
 	if s != nil {
 		project = s.Project
 	}
-	proj := a.projectOf(ev.SessionID, s)
+	proj := a.projectOfX(ev.SessionID, s)
 	u := stats.Usage{Key: ev.Key, Ts: ev.Ts, Harness: ev.Harness, Provider: provider, Model: model, Project: project,
 		SessionID: ev.SessionID, Tokens: *ev.Tokens, ApiEquivalentUsd: p.Api, BilledUsd: p.Billed, DurationMs: ev.DurationMs,
 		TtftMs: ev.TtftMs, SpeedBasis: ev.SpeedBasis, StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus,
 		ErrorText: ev.ErrorText, CacheSavedUsd: saved}
 	if proj != nil {
-		u.Project = proj.name
-		u.ProjectKey, u.ProjectName, u.Branch = proj.key, proj.name, proj.branch
+		u.Project = proj.Name
+		u.ProjectKey, u.ProjectName = proj.Key, proj.Name
+		if b, ok := a.branchOf(ev.SessionID, proj); ok {
+			u.Branch = b
+		}
 	}
 	a.stats.AddUsage(u)
+	a.noteUsageLimits(ev, provider, p)
+	func() {
+		defer func() { _ = recover() }()
+		var st *waste.Stuck
+		if x := a.x.insights.Stuck(ev.SessionID, nowMs()); x != nil {
+			since := x.Since
+			st = &waste.Stuck{Reason: x.Reason, Since: &since}
+		}
+		a.x.waste.Observe(waste.Obs{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Harness: ev.Harness, Model: model, Provider: provider,
+			Project: u.Project, Tokens: ev.Tokens, ApiEquivalentUsd: p.Api, BilledUsd: p.Billed, Basis: p.Basis,
+			StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus, ErrorText: ev.ErrorText, Stuck: st})
+	}()
 	a.dirty[ev.SessionID] = struct{}{}
 }
 
 type priceResult struct {
 	Api, Billed   *float64
 	Basis, Source string
-}
-
-// projectRef is a resolved project (core/project.js); nil until project resolution is ported.
-type projectRef struct{ key, name, branch string }
-
-func (a *App) projectOf(sid string, s *store.Session) *projectRef {
-	if a.demoRun != nil && s != nil && s.Cwd != "" {
-		if p := a.demoRun.ProjectOf(s.Cwd); p != nil {
-			return &projectRef{key: p.Key, name: p.Name}
-		}
-	}
-	return nil
 }
 
 func (a *App) flushDirty() {
@@ -607,6 +672,7 @@ func (a *App) flushDirty() {
 	for _, id := range ids {
 		if s := a.store.Get(id); s != nil {
 			sessions = append(sessions, a.sessionView(s))
+			a.noteArchive(s)
 		}
 	}
 	a.dirty = map[string]struct{}{}
@@ -662,6 +728,12 @@ func (a *App) forgetSession(id string) {
 	delete(a.cacheBySession, id)
 	delete(a.dirty, id)
 	a.statsMemo = nil
+	a.x.search.ForgetSession(id)
+	a.x.archive.Forget(id)
+	a.x.feed.ForgetSession(id)
+	a.x.waste.ForgetSession(id)
+	delete(a.x.branchHints, id)
+	delete(a.x.projectBySid, id)
 }
 
 func (a *App) tickOnce(silent bool, offsetMs float64) {
@@ -697,6 +769,12 @@ func (a *App) tickOnce(silent bool, offsetMs float64) {
 	}
 	for _, n := range a.notifier.Observe(in) {
 		a.bus.Emit("notify", a.out(n))
+	}
+	if a.ready {
+		func() {
+			defer func() { _ = recover() }()
+			a.x.wait.Observe(a.store.List(), nowMs())
+		}()
 	}
 	a.flushDirty()
 }
@@ -750,14 +828,15 @@ func (a *App) healthView() map[string]any {
 	t := nowMs()
 	return a.out(map[string]any{
 		"adapters": ads, "progress": progress, "ready": a.ready, "demo": a.o.Demo, "version": Version,
-		"hidden":   map[string]any{"configured": 0, "warnings": []any{}},
-		"history":  hist,
-		"live":     map[string]any{"claude": offLive(), "codex": offLive(), "opencode-go": offLive()},
-		"network":  map[string]any{"live": false, "prices": false, "status": false},
-		"update":   map[string]any{"current": Version, "latest": nil, "url": nil, "newer": false},
-		"claudeAuth": map[string]any{"enabled": false, "source": nil, "tokenState": nil, "lastRefreshAt": nil},
+		"history":        hist,
+		"live":           a.liveHealth(),
+		"network":        a.networkHealth(),
+		"update":         a.updateHealth(),
+		"claudeAuth":     a.claudeAuthHealth(),
 		"providerHealth": a.stats.ProviderHealth("d7", t),
 		"uptimeMs":       t - a.started, "showPaths": a.o.ShowPaths, "serverTime": t,
+		"setup":  a.setupFresh(15 * time.Second),
+		"hidden": map[string]any{"configured": a.x.hidden.HiddenCount, "warnings": hiddenWarnings(a.x.hiddenCfg.Warnings)},
 	}).(map[string]any)
 }
 
@@ -767,18 +846,22 @@ func (a *App) lockedHealth() any {
 	return a.healthView()
 }
 
-func (a *App) limitsView() any {
-	if a.demoRun != nil {
-		return a.out(a.demoRun.Limits(nowMs()))
-	}
-	return nil
-}
-
 func (a *App) saveHistory() {
 	if a.history == nil || !a.ready {
 		return
 	}
-	a.history.Save(history.Data{Stats: a.stats.ExportArchive(nowMs())})
+	defer func() { _ = recover() }()
+	var st any = a.stats.ExportArchive(nowMs())
+	if a.x.hiddenOn {
+		st = hidden.FilterArchivedStats(st, a.x.hidden)
+	}
+	sessions := a.x.archive.ExportState()
+	if a.x.hiddenOn && sessions != nil {
+		sessions = hidden.FilterSessionArchive(sessions, a.x.hidden)
+	}
+	a.history.Save(history.Data{Stats: st, Limits: a.limitsState(), Net: a.netState(), Alerts: a.limitAlertsState(),
+		Budget: a.x.budgetAl.ExportState(), Prices: a.x.priceWatch.ExportState(), LimitSamples: a.limitSamplesState(),
+		Sessions: sessions, HasSessions: sessions != nil})
 }
 
 // ---- timers ------------------------------------------------------------------------------------------------
@@ -831,12 +914,29 @@ func (a *App) startTimers() {
 			a.lastHealth = s
 			a.bus.Emit("health", h)
 		}
+		func() {
+			defer func() { _ = recover() }()
+			at := nowMs()
+			a.x.feed.Observe(a.store.List(), at)
+			if r, ok := a.statsNow()["records"].(map[string]any); ok {
+				a.x.feed.ObserveRecords(r, at)
+			}
+		}()
 		if l := a.limitsView(); l != nil {
-			if s := jsonStr(l); s != a.lastLimits {
-				a.lastLimits = s
+			if a.limitsChanged(l) {
 				a.bus.Emit("limits", l)
 			}
+			a.observeLimitAlerts(l)
 		}
+		func() {
+			defer func() { _ = recover() }()
+			a.x.budgetAl.Observe(a.budgetNow(), nowMs())
+		}()
+		if !a.o.Demo && nowMs()-a.x.lastPriceAt >= 300_000 {
+			a.x.lastPriceAt = nowMs()
+			a.checkPrices(nowMs())
+		}
+		a.refreshInsightFlags()
 	})
 	if a.history != nil {
 		every(10*time.Minute, func() {
@@ -855,7 +955,7 @@ func (a *App) statsPayload() any {
 	for k, v := range sv {
 		m[k] = v
 	}
-	m["fallbackPriced"] = []any{}
+	m["fallbackPriced"] = a.fallbackPricedView()
 	m["generatedAt"] = nowMs()
 	return a.out(m)
 }
@@ -877,6 +977,9 @@ func (a *App) Close() {
 	if a.watcher != nil {
 		a.watcher.Stop()
 	}
+	if a.vaultWatch != nil {
+		a.vaultWatch.Stop()
+	}
 	a.mu.Lock()
 	a.saveHistory()
 	a.mu.Unlock()
@@ -893,4 +996,15 @@ var _ = url.Values{}
 func jsonStr(v any) string {
 	b, _ := server.JSON(v)
 	return string(b)
+}
+
+func hiddenWarnings(w []string) []any {
+	out := []any{}
+	for i, s := range w {
+		if i >= 10 {
+			break
+		}
+		out = append(out, s)
+	}
+	return out
 }

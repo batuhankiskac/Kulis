@@ -18,7 +18,9 @@ func wf(sid string, ts float64, p *event.Plan) *event.Event {
 	return &event.Event{SessionID: sid, Harness: "claude", Ts: ts, Plan: p}
 }
 
-func phase(runID string) *event.Plan { return &event.Plan{Source: "workflow", Op: "phase", RunID: runID} }
+func phase(runID string) *event.Plan {
+	return &event.Plan{Source: "workflow", Op: "phase", RunID: runID}
+}
 
 func jr(runID, typ, ph, agentID, label string) *event.Plan {
 	return &event.Plan{Source: "workflow", Op: "phase", RunID: runID, Journal: &event.Journal{Type: typ, Phase: ph, AgentID: agentID, Label: label}}
@@ -28,7 +30,9 @@ func withPhases(runID string, phases ...string) *event.Plan {
 	return &event.Plan{Source: "workflow", Op: "phase", RunID: runID, Phases: phases, HasPhases: true}
 }
 
-func finish(runID string) *event.Plan { return &event.Plan{Source: "workflow", Op: "finish", RunID: runID} }
+func finish(runID string) *event.Plan {
+	return &event.Plan{Source: "workflow", Op: "finish", RunID: runID}
+}
 
 func f(v float64) *float64 { return &v }
 func s(v string) *string   { return &v }
@@ -354,7 +358,9 @@ func TestPhaseEconomicsAllocation(t *testing.T) {
 	wr.Observe(wf("s1", T0+700, jr("r1", "started", "Verify", "v1", "")))
 	wr.Observe(wf("s1", T0+900, finish("r1")))
 	run := wr.List()[0]
-	tk := func(in, out, cr, cw float64) sessusage.Tokens { return sessusage.Tokens{In: in, Out: out, CacheRead: cr, CacheWrite: cw} }
+	tk := func(in, out, cr, cw float64) sessusage.Tokens {
+		return sessusage.Tokens{In: in, Out: out, CacheRead: cr, CacheWrite: cw}
+	}
 	usage := []sessusage.Row{
 		urow(T0-50, f(9), f(9), "billed", tk(1, 0, 0, 0)),
 		urow(T0+50, f(8), f(8), "billed", tk(1, 0, 0, 0)),

@@ -61,7 +61,9 @@ func TestAggregates(t *testing.T) {
 	if strings.Join(paths, ",") != "/proj/a.js,/proj/b.js,/proj/c.js" {
 		t.Fatal(paths)
 	}
-	skipped := Build(Options{Sessions: sessions, FilesOf: func(string) []insights.FileEdit { return []insights.FileEdit{{Path: ""}, {Edits: 5}, {Path: "/proj/z.js"}} }})
+	skipped := Build(Options{Sessions: sessions, FilesOf: func(string) []insights.FileEdit {
+		return []insights.FileEdit{{Path: ""}, {Edits: 5}, {Path: "/proj/z.js"}}
+	}})
 	if skipped["totalFiles"] != 1 {
 		t.Fatal(js(skipped))
 	}
@@ -89,7 +91,9 @@ func TestThrowingMissingDuplicates(t *testing.T) {
 
 func TestConflictCounts(t *testing.T) {
 	sessions := []Session{{"s1", "claude"}, {"s2", "claude"}}
-	filesOf := func(string) []insights.FileEdit { return []insights.FileEdit{{Path: "/proj/a.js", Edits: 1, LastTs: T0}} }
+	filesOf := func(string) []insights.FileEdit {
+		return []insights.FileEdit{{Path: "/proj/a.js", Edits: 1, LastTs: T0}}
+	}
 	conflicts := []insights.Conflict{
 		{A: "s1", B: "s2", Path: "/proj/a.js", LastTs: T0},
 		{A: "s2", B: "s1", Path: "/proj/a.js", LastTs: T0 + 1},

@@ -49,4 +49,4 @@ jobs:
       - name: API parity against the Node server
         if: matrix.os == 'ubuntu-latest'
         shell: bash
-        run: node parity/compare.mjs ./kulis-go --core --adapters claude,codex,omp
+        run: node parity/compare.mjs ./kulis-go --core

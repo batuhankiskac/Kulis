@@ -174,6 +174,9 @@ func ToMs(v any, maxAhead ...float64) (float64, bool) {
 			t = n
 		}
 	} else if isStr && s != "" {
+		if sqlNaive.MatchString(s) { // SQLite datetime('now') text has no zone and is UTC (JS SQL_NAIVE)
+			s = strings.Replace(s, " ", "T", 1) + "Z"
+		}
 		t = ParseDate(s)
 	}
 	if math.IsNaN(t) || t <= 0 {
@@ -219,7 +222,13 @@ type WalkedFile struct {
 }
 
 // MtimeMs is a file's mtime in epoch ms (fractional, like Node's stat.mtimeMs).
-func MtimeMs(fi os.FileInfo) float64 { return float64(fi.ModTime().UnixNano()) / 1e6 }
+func MtimeMs(fi os.FileInfo) float64 {
+	// Node's formula (sec*1e3 + nsec/1e6), which can differ from UnixNano()/1e6 in the last bit.
+	t := fi.ModTime()
+	return float64(t.Unix())*1e3 + float64(t.Nanosecond())/1e6
+}
+
+var sqlNaive = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d(\.\d+)?)?$`)
 
 // WalkFiles is the bounded, symlink-free directory walk: lists and stats only, newest first, <= MaxFiles.
 func WalkFiles(root string, o WalkOpts) []WalkedFile {

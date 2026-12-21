@@ -20,7 +20,6 @@ package tailer
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -29,6 +28,7 @@ import (
 	"syscall"
 
 	"kulis/internal/adapters"
+	"kulis/internal/adapters/jv"
 )
 
 const tailLen = 32
@@ -65,6 +65,11 @@ type Tailer struct {
 	mu     sync.Mutex
 	states map[string]*state
 	buf    []byte
+
+	// Scratch reused across reads (dropped after an unusually large read so a single huge line is not kept).
+	batch     []adapters.Record
+	batchData []byte
+	join      []byte
 }
 
 // New creates a Tailer.
@@ -157,8 +162,18 @@ func (t *Tailer) read(path string, onBatch func([]adapters.Record, bool), again 
 	buf := t.buf[:t.o.MaxChunk]
 
 	// Records of the current sub-batch. Raw slices point into batchData (copied lines), flushed at BatchBytes.
-	var batch []adapters.Record
-	var batchData []byte
+	// Both buffers are reused across reads: onBatch consumes records synchronously and must not keep them.
+	batch := t.batch[:0]
+	batchData := t.batchData[:0]
+	defer func() {
+		t.batch, t.batchData = batch[:0], batchData[:0]
+		if cap(t.batchData) > 2*t.o.BatchBytes {
+			t.batch, t.batchData = nil, nil
+		}
+		if cap(t.join) > 2*t.o.MaxChunk {
+			t.join = nil
+		}
+	}()
 	flush := func() {
 		if len(batch) == 0 {
 			return
@@ -191,7 +206,7 @@ func (t *Tailer) read(path string, onBatch func([]adapters.Record, bool), again 
 		if len(bytes.TrimSpace(line)) == 0 {
 			return
 		}
-		if !json.Valid(line) {
+		if !jv.Valid(line) {
 			bad++
 			return
 		}
@@ -229,13 +244,18 @@ func (t *Tailer) read(path string, onBatch func([]adapters.Record, bool), again 
 		chunk := buf[:n]
 		var data []byte
 		if len(pending) > 0 {
-			data = append(pending, chunk...)
+			t.join = append(append(t.join[:0], pending...), chunk...)
+			data = t.join
 		} else {
 			data = chunk
 		}
-		tail = append(tail, chunk...)
-		if len(tail) > tailLen {
-			tail = append([]byte(nil), tail[len(tail)-tailLen:]...)
+		if len(chunk) >= tailLen {
+			tail = append(tail[:0], chunk[len(chunk)-tailLen:]...)
+		} else {
+			tail = append(tail, chunk...)
+			if len(tail) > tailLen {
+				tail = append(tail[:0], tail[len(tail)-tailLen:]...)
+			}
 		}
 		base := pos - int64(len(data))
 		startIdx := 0

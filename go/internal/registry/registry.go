@@ -103,11 +103,11 @@ type Registry struct {
 	progress    float64
 	failedNow   map[*adapterState]bool
 
-	hintMu       sync.Mutex
-	hintAt       float64
-	hintVal      []adapters.LiveHint
-	pendingAt    float64
-	pendingVal   []adapters.PendingStart
+	hintMu     sync.Mutex
+	hintAt     float64
+	hintVal    []adapters.LiveHint
+	pendingAt  float64
+	pendingVal []adapters.PendingStart
 }
 
 // New creates a registry over the given adapters.

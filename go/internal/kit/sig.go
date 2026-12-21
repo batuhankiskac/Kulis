@@ -259,17 +259,85 @@ func ToolSigString(name, s string) string {
 	return ToolSig(name, jv.Raw(b))
 }
 
-var (
-	hexRun   = regexp.MustCompile(`(?i)\b[0-9a-f]{8,}\b`)
-	digitRun = regexp.MustCompile(`\d{3,}`)
-)
+func isWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func isHexByte(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// maskIDs is replace(/\b[0-9a-f]{8,}\b/gi, '#') then replace(/\d{3,}/g, '#') in one pass. Hex digits are word
+// characters, so the first pattern matches exactly the whole ASCII words that are all hex and at least 8 long;
+// digit runs never cross a word edge, so the second applies inside the remaining words.
+func maskIDs(t string) string {
+	var out []byte
+	changed := false
+	for i := 0; i < len(t); {
+		if !isWordByte(t[i]) {
+			if changed {
+				out = append(out, t[i])
+			}
+			i++
+			continue
+		}
+		j, hex := i, true
+		for j < len(t) && isWordByte(t[j]) {
+			hex = hex && isHexByte(t[j])
+			j++
+		}
+		word := t[i:j]
+		var repl string
+		if hex && j-i >= 8 {
+			repl = "#"
+		} else {
+			repl = maskDigits(word)
+		}
+		if repl != word && !changed {
+			changed = true
+			out = append(make([]byte, 0, len(t)), t[:i]...)
+		}
+		if changed {
+			out = append(out, repl...)
+		}
+		i = j
+	}
+	if !changed {
+		return t
+	}
+	return string(out)
+}
+
+func maskDigits(w string) string {
+	var out []byte
+	for i := 0; i < len(w); {
+		if w[i] < '0' || w[i] > '9' {
+			out = append(out, w[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(w) && w[j] >= '0' && w[j] <= '9' {
+			j++
+		}
+		if j-i >= 3 {
+			out = append(out, '#')
+		} else {
+			out = append(out, w[i:j]...)
+		}
+		i = j
+	}
+	if len(out) == len(w) {
+		return w
+	}
+	return string(out)
+}
 
 // ErrorSig fingerprints an error: tool name + the first 200 chars of the normalized text (long digit runs and
 // hex ids masked).
 func ErrorSig(name, errText string) string {
 	t := jv.Trim(jv.CollapseWS(errText))
-	t = hexRun.ReplaceAllLiteralString(t, "#")
-	t = digitRun.ReplaceAllLiteralString(t, "#")
+	t = maskIDs(t)
 	u := u16(t)
 	if len(u) > errClip {
 		u = u[:errClip]

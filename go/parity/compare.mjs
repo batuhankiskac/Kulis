@@ -96,8 +96,11 @@ function canon(v, key = '') {
   if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v)) o[k] = canon(v[k], k); return o; }
   return v;
 }
-function close(a, b) {
+// Durations measured against "now" (waiting room) differ by the moment each server was asked.
+const CLOCK_RELATIVE = /(waited|longest|age|elapsed|idle)Ms\b/;
+function close(a, b, p = '') {
   if (a === b) return true;
+  if (typeof a === 'number' && typeof b === 'number' && CLOCK_RELATIVE.test(p)) return Math.abs(a - b) <= 5000;
   if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
   return false;
 }
@@ -116,7 +119,7 @@ function diff(a, b, p, out) {
     }
     return;
   }
-  if (!close(a, b)) out.push(`${p}: ${JSON.stringify(a)?.slice(0, 80)} vs ${JSON.stringify(b)?.slice(0, 80)}`);
+  if (!close(a, b, p)) out.push(`${p}: ${JSON.stringify(a)?.slice(0, 80)} vs ${JSON.stringify(b)?.slice(0, 80)}`);
 }
 
 const node = start(process.execPath, [path.join(repo, 'bin', 'kulis.js'), 'serve', '--port', '4501', '--no-notify'], homeNode, 4501);

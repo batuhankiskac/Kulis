@@ -7,6 +7,7 @@
 package jv
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"strconv"
@@ -219,12 +220,21 @@ func skipValue(b []byte, i int) int {
 
 // skipString returns the index just past the closing quote of the string at b[i].
 func skipString(b []byte, i int) int {
-	for j := i + 1; j < len(b); j++ {
-		if b[j] == '\\' {
-			j++
-		} else if b[j] == '"' {
-			return j + 1
+	j := i + 1
+	q := -1 // absolute index of the next unexamined '"' at or after j
+	for j < len(b) {
+		if q < j {
+			k := bytes.IndexByte(b[j:], '"')
+			if k < 0 {
+				return len(b)
+			}
+			q = j + k
 		}
+		bs := bytes.IndexByte(b[j:q], '\\')
+		if bs < 0 {
+			return q + 1
+		}
+		j += bs + 2 // skip the escape and the escaped byte (which may be the quote at q)
 	}
 	return len(b)
 }

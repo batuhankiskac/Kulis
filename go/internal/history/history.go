@@ -44,10 +44,10 @@ type State struct {
 
 // Data is what Save writes. Nil optional sections are left out of the file.
 type Data struct {
-	Stats, Limits                              any
-	Net, Alerts, Budget, Prices, LimitSamples  map[string]any
-	Sessions                                   []any
-	HasSessions                                bool
+	Stats, Limits                             any
+	Net, Alerts, Budget, Prices, LimitSamples map[string]any
+	Sessions                                  []any
+	HasSessions                               bool
 }
 
 // History is one history file.
