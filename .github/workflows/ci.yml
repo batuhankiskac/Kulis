@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -17,6 +17,8 @@ jobs:
         with:
           node-version: 24
       - name: Shell syntax
+        shell: bash
         run: bash -n setup/install.sh && bash -n setup/doctor.sh && bash -n setup/test.sh && bash -n setup/package.sh
       - name: Tests (dashboard and setup scenarios)
+        shell: bash
         run: npm test
