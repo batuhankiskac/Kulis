@@ -336,6 +336,18 @@ func handleSignals(sig <-chan os.Signal, ready <-chan struct{}, closeApp func(),
 	}
 }
 
+// lifelineEnv=stdin (set by native/KulisWindow.swift): the process that started us holds the other end of our stdin and
+// never writes to it, so its end means that process is gone, also after a crash or a force quit.
+const lifelineEnv = "KULIS_LIFELINE"
+
+// followLifeline asks for a normal quit (sig) once in ends, and again after grace in case closing hangs.
+func followLifeline(in io.Reader, sig chan<- os.Signal, grace time.Duration) {
+	_, _ = io.Copy(io.Discard, in)
+	sig <- syscall.SIGTERM
+	time.Sleep(grace)
+	sig <- syscall.SIGTERM
+}
+
 func serve(o *opts, announce bool) (*app.App, int) {
 	ao := app.Options{
 		Home:      homeDir(),
@@ -355,6 +367,10 @@ func serve(o *opts, announce bool) (*app.App, int) {
 	// leave a server working in the background); afterwards it closes the app, which saves the history.
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	if os.Getenv(lifelineEnv) == "stdin" {
+		_ = os.Unsetenv(lifelineEnv) // not for the programs we start
+		go followLifeline(os.Stdin, sig, 15*time.Second)
+	}
 	// A reader of our output that goes away must not end the server: with SIGPIPE taken, such a write just fails. (Not
 	// ignored: the browser we start would inherit that.)
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
