@@ -14,7 +14,7 @@ func openRO(path string) (*os.File, error) {
 }
 
 // fileIdentity is dev:ino and, where the platform reports one, the birth time (0 when unknown).
-func fileIdentity(fi fs.FileInfo) (string, float64) {
+func fileIdentity(_ string, fi fs.FileInfo) (string, float64) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		return "", 0

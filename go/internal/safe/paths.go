@@ -115,10 +115,10 @@ func isAllowedProjectGit(abs string) bool {
 		return true
 	}
 	m := lst.Mode()
-	if m&os.ModeSymlink != 0 || !(m.IsRegular() || m.IsDir()) {
+	if m&os.ModeSymlink != 0 || !(IsRegular(lst) || m.IsDir()) {
 		return false
 	}
-	if m.IsRegular() && lst.Size() > gitFileMax {
+	if !m.IsDir() && lst.Size() > gitFileMax {
 		return false
 	}
 	real, err := realpath(abs)
@@ -155,7 +155,7 @@ func isAllowedProjectReflog(abs string) bool {
 	if err != nil {
 		return true
 	}
-	if lst.Mode()&os.ModeSymlink != 0 || !lst.Mode().IsRegular() {
+	if lst.Mode()&os.ModeSymlink != 0 || !IsRegular(lst) {
 		return false
 	}
 	if lst.Size() > reflogFileMax {
@@ -166,15 +166,6 @@ func isAllowedProjectReflog(abs string) bool {
 		return false
 	}
 	return isProjectReflogPath(real)
-}
-
-// realpath is fs.realpathSync: absolute, symlinks resolved; error when missing.
-func realpath(p string) (string, error) {
-	r, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Abs(r)
 }
 
 // resolve is path.resolve(p).
@@ -559,6 +550,12 @@ func IsAllowedPath(id, p string, env adapters.Env) (ok bool) {
 	real, err := realpath(abs)
 	if err != nil {
 		return true // nonexistent: nothing to follow
+	}
+	if !exact && runtime.GOOS == "windows" && strings.ContainsRune(real, '~') {
+		// A short (8.3) name says nothing about the name it stands for.
+		if long, err := CanonicalPath(real); err == nil && IsDeniedPath(long) {
+			return false
+		}
 	}
 	if real == abs {
 		return true

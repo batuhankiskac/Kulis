@@ -26,6 +26,8 @@ import (
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 	"kulis/internal/perf"
+
+	"kulis/internal/safe"
 )
 
 func isJSSpace(r rune) bool {
@@ -153,7 +155,7 @@ func readJSON(p string) (any, *readErr) {
 		}
 		return nil, &readErr{msg: err.Error()}
 	}
-	if !st.Mode().IsRegular() {
+	if !safe.IsRegular(st) {
 		return nil, &readErr{msg: "not a regular file"}
 	}
 	if st.Size() > 4*1024*1024 {

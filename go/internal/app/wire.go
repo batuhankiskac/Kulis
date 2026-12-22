@@ -53,6 +53,7 @@ type extras struct {
 	hiddenCfg  hidden.LoadResult
 	hidden     *hidden.Filter
 	hiddenOn   bool
+	realHome   string // the home folder with its symbolic links resolved
 
 	branchHints   map[string]string
 	branchOrder   []string
@@ -78,7 +79,6 @@ func (a *App) initExtras(saved *historyState) {
 	x.search = search.New(search.Options{Now: clock, Redact: func(t string) string { return a.red.StrN(t, searchTextMax) }})
 	x.resolver = project.New(project.Options{Env: adapters.Env{Home: a.o.Home, Platform: platform(), Now: nowMs()}, Now: clock, NoFsAccess: a.o.Demo})
 	x.runs = workflowruns.New(workflowruns.Options{Now: clock})
-	x.tools = toolhealth.New(toolhealth.Options{Now: clock})
 	x.tests = testhealth.New(testhealth.Options{Now: clock})
 	x.waste = waste.New(waste.Options{Now: clock})
 	x.wait = waiting.New(waiting.Options{Now: clock})
@@ -92,11 +92,23 @@ func (a *App) initExtras(saved *historyState) {
 		x.budgetCfg = budget.LoadResult{Config: cfg}
 		x.hidden = hidden.NewFilter(map[string]any{"projects": []any{}, "paths": []any{}})
 	} else {
-		x.budgetCfg = budget.LoadConfig(budget.LoadOptions{Home: a.o.Home})
 		x.hiddenCfg = hidden.LoadConfig(hidden.LoadOptions{Home: a.o.Home})
 		x.hidden = hidden.NewFilter(x.hiddenCfg.Config)
 	}
 	x.hiddenOn = x.hidden != nil && x.hidden.HiddenCount > 0
+	for _, p := range x.hiddenCfg.Config.Paths {
+		// An agent often records the folder behind a symbolic link, not the link that hidden.json names (R100-B2).
+		if real, _ := x.resolver.RealPath(filepath.FromSlash(p)); real != "" {
+			x.hidden.AlsoPath(real)
+		}
+	}
+	if !a.o.Demo {
+		x.budgetCfg = budget.LoadConfig(budget.LoadOptions{Home: a.o.Home, Hidden: x.hidden.IsHiddenArchiveName})
+	}
+	x.tools = toolhealth.New(toolhealth.Options{Now: clock, TrackSessions: x.hiddenOn})
+	if x.hiddenOn {
+		x.realHome, _ = x.resolver.RealPath(a.o.Home)
+	}
 	var st historyState
 	if saved != nil {
 		st = *saved
@@ -116,7 +128,7 @@ func (a *App) initExtras(saved *historyState) {
 		ba = st.Budget
 	}
 	x.priceWatch = pricewatch.New(pricewatch.Options{State: pw})
-	x.budgetAl = budget.NewAlerts(budget.AlertsOptions{Alert: a.alertNote, Now: clock, State: ba})
+	x.budgetAl = budget.NewAlerts(budget.AlertsOptions{Alert: a.alertNote, Now: clock, State: ba, Hidden: x.hidden.IsHiddenArchiveName})
 }
 
 // alertNote: conflict / stuck / limit / budget / price notices through the notifier (never before MarkReady).
@@ -179,6 +191,11 @@ func (a *App) projectOfX(sid string, s *store.Session) *project.Project {
 
 func (a *App) branchOf(sid string, proj *project.Project) (string, bool) {
 	hint, has := a.x.branchHints[sid]
+	return a.branchFor(proj, hint, has)
+}
+
+// branchFor is the hint, else the branch the repository is on now.
+func (a *App) branchFor(proj *project.Project, hint string, has bool) (string, bool) {
 	if a.o.Demo || proj == nil || proj.Root == "" {
 		return hint, has
 	}
@@ -186,6 +203,21 @@ func (a *App) branchOf(sid string, proj *project.Project) (string, bool) {
 		return b, true
 	}
 	return hint, has
+}
+
+// projectOfUsage is the project of the folder the session was in when it made the call (see placesBefore).
+func (a *App) projectOfUsage(ev *event.Event, s *store.Session) *project.Project {
+	if ev.Cwd == "" || s == nil || ev.Cwd == s.Cwd {
+		return a.projectOfX(ev.SessionID, s)
+	}
+	return a.resolveProject(ev.Cwd)
+}
+
+func (a *App) branchOfUsage(ev *event.Event, proj *project.Project) (string, bool) {
+	if ev.Branch != "" {
+		return a.branchFor(proj, ev.Branch, true)
+	}
+	return a.branchOf(ev.SessionID, proj)
 }
 
 // ---- hidden projects (fail closed) ----------------------------------------------------------------------------
@@ -197,21 +229,32 @@ func (a *App) cwdIsHidden(cwd string) bool {
 	if v, ok := a.x.hiddenCwdMemo[cwd]; ok {
 		return v
 	}
+	sure := true
 	hit := func() (hit bool) {
 		defer func() {
 			if recover() != nil {
 				hit = false
 			}
 		}()
-		if a.x.hidden.IsHiddenCwd(cwd) {
+		if a.folderIsHidden(cwd, &sure) {
 			return true
 		}
-		p := a.resolveProject(cwd)
-		if p != nil && a.x.hidden.IsHiddenProject(p.Name) {
+		if a.o.Demo {
+			return false
+		}
+		// The same folder under the name behind a symbolic link (R100-B2).
+		real, answered := a.x.resolver.RealPath(cwd)
+		sure = sure && answered
+		if real != "" && real != filepath.Clean(cwd) && a.folderIsHidden(real, &sure) {
 			return true
 		}
-		return !a.o.Demo && !a.x.resolver.Reachable(cwd) && a.underHiddenName(cwd)
+		// Not reachable, or the repository could not be looked up: it is one of the folders above, so any of their names
+		// decides (R98-A2, R100-A2).
+		return (!sure || !a.x.resolver.Reachable(cwd)) && (a.underHiddenName(cwd) || real != "" && a.underHiddenName(real))
 	}()
+	if !sure {
+		return hit // the disk did not answer: asked again with the next event
+	}
 	if len(a.x.hiddenCwdMemo) >= 2000 {
 		for k := range a.x.hiddenCwdMemo {
 			delete(a.x.hiddenCwdMemo, k)
@@ -222,6 +265,27 @@ func (a *App) cwdIsHidden(cwd string) bool {
 	return hit
 }
 
+// folderIsHidden matches a folder, its project and, for a git worktree or submodule, the repository it belongs to
+// (R100-B1). It clears sure when the project could not be looked up.
+func (a *App) folderIsHidden(cwd string, sure *bool) bool {
+	h := a.x.hidden
+	if h.IsHiddenCwd(cwd) {
+		return true
+	}
+	p := a.resolveProject(cwd)
+	if p == nil {
+		return false
+	}
+	if h.IsHiddenProject(p.Name) {
+		return true
+	}
+	if p.Unsure {
+		*sure = false
+		return false
+	}
+	return !a.o.Demo && h.IsHiddenCwd(a.x.resolver.MainRepo(p.Root))
+}
+
 // underHiddenName reports whether a folder on the way to cwd has the name of a hidden project. It decides for a cwd that
 // is gone or does not answer: the repository above it cannot be found then, so its name alone must be enough (R98-A2).
 // The home folder and what is above it do not count.
@@ -229,9 +293,13 @@ func (a *App) underHiddenName(cwd string) bool {
 	parts := func(p string) []string {
 		return strings.FieldsFunc(filepath.Clean(p), func(r rune) bool { return r == '/' || r == '\\' })
 	}
-	segs, home := parts(cwd), parts(a.o.Home)
-	if len(home) > 0 && len(segs) >= len(home) && slices.Equal(segs[:len(home)], home) {
-		segs = segs[len(home):]
+	segs := parts(cwd)
+	for _, h := range []string{a.o.Home, a.x.realHome} {
+		home := parts(h)
+		if h != "" && len(home) > 0 && len(segs) >= len(home) && slices.Equal(segs[:len(home)], home) {
+			segs = segs[len(home):]
+			break
+		}
 	}
 	return slices.ContainsFunc(segs, a.x.hidden.IsHiddenProject)
 }
@@ -302,6 +370,7 @@ func (a *App) purgeHidden(id string) {
 		a.x.insights.Forget(id)
 	}
 	a.x.wait.Forget(id)
+	a.x.tools.ForgetSession(id)
 	a.forgetSession(id)
 	// During the first scan too when it was listed: a client that connected meanwhile shows it already, and the full
 	// list sent at the end only adds sessions.
@@ -310,13 +379,17 @@ func (a *App) purgeHidden(id string) {
 	}
 }
 
+// maxBranchHints is more than the sessions of any scan: the first scan reads the newest sessions first, so a cap within
+// reach would drop the branches of the sessions in use (R100-A4).
+const maxBranchHints = 100_000
+
 // ---- per-event observers --------------------------------------------------------------------------------------
 
 func (a *App) observeEvent(ev *event.Event, touched map[string]bool) {
 	defer func() { _ = recover() }()
 	if ev.Branch != "" {
 		if _, ok := a.x.branchHints[ev.SessionID]; !ok {
-			if len(a.x.branchHints) > 5000 && len(a.x.branchOrder) > 0 {
+			if len(a.x.branchHints) >= maxBranchHints && len(a.x.branchOrder) > 0 {
 				delete(a.x.branchHints, a.x.branchOrder[0])
 				a.x.branchOrder = a.x.branchOrder[1:]
 			}

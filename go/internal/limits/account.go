@@ -304,7 +304,7 @@ func NewClaudeAccountReader(o AccountReaderOptions) func() *Account {
 			return nil
 		}
 		st, err := os.Stat(file)
-		if err != nil || !st.Mode().IsRegular() || st.Size() > maxAccountBytes {
+		if err != nil || !safe.IsRegular(st) || st.Size() > maxAccountBytes {
 			value = nil
 			return nil
 		}
@@ -330,7 +330,7 @@ func (*skipValue) UnmarshalJSON([]byte) error { return nil }
 // readAccountKeys decodes only oauthAccount and cachedUsageUtilization of the top-level object (the rest of the
 // file, which holds prompts and project data, is skipped without being kept).
 func readAccountKeys(file string) (map[string]any, error) {
-	b, err := os.ReadFile(file)
+	b, err := safe.ReadShared(file)
 	if err != nil {
 		return nil, err
 	}

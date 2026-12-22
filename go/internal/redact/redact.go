@@ -58,6 +58,16 @@ var secretPatterns = []secretPattern{
 	{mre(nw + `hf_[A-Za-z]{30,}`), "hf_", false},
 	{mre(nw + `xox[abprs]-[A-Za-z0-9-]{10,}`), "xox", false},
 	{mre(nw + `eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`), "eyJ", false},
+	// R100-B7: formats that neither the hex rule nor the base64 heuristic recognises (one letter case, or parts split by
+	// '.', '-' or '/').
+	{mre(nw + `dapi[0-9a-f]{32}(?:-[0-9]{1,2})?(?![A-Za-z0-9_])`), "dapi", false},
+	{mre(nw + `AGE-SECRET-KEY-1[0-9A-Z]{40,}`), "AGE-SECRET-KEY-1", false},
+	{mre(nw + `NRAK-[A-Z0-9]{20,}`), "NRAK-", false},
+	{mre(nw + `gl(?:rt|dt|ptt|agent|soat|cbt|ft|imt|ffct)-[A-Za-z0-9_-]{16,}`), "gl", false},
+	{mre(nw + `(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}`), "k_", false},
+	{mre(nw + `pat-[a-z]{2}[0-9]-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`), "pat-", false},
+	{mre(nw + `(?=[A-Za-z_-]{0,27}[0-9])[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}`), ".", false},
+	{mre(nw + `(AccountKey=)[A-Za-z0-9+/]{40,}={0,2}`), "AccountKey=", true},
 }
 
 // scrubHex is /(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])/g: a match is exactly a maximal alphanumeric run

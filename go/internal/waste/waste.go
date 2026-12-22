@@ -179,7 +179,7 @@ type Tracker struct {
 	retryMs                   float64
 	records                   []record
 	seen                      map[string]struct{}
-	held                      map[string]struct{} // keys of records: never counted again, also when gone from seen
+	held                      map[string]int // key -> index in records (-1 = forgotten): never counted again, also when gone from seen
 	seenRing                  []string
 	seenHead                  int
 	sessions                  map[string]*sessState
@@ -205,7 +205,7 @@ func New(o Options) *Tracker {
 	}
 	rows := capInt(o.MaxRows, defaultMaxRows)
 	return &Tracker{now: now, rowsCap: rows, sessCap: capInt(o.MaxSessions, defaultMaxSess), keysCap: max(1000, rows*4),
-		retryMs: retry, seen: map[string]struct{}{}, held: map[string]struct{}{}, sessions: map[string]*sessState{}}
+		retryMs: retry, seen: map[string]struct{}{}, held: map[string]int{}, sessions: map[string]*sessState{}}
 }
 
 func (w *Tracker) unlink(s *sessState) {
@@ -259,22 +259,10 @@ func (w *Tracker) Observe(info Obs) {
 		if _, ok := w.held[key]; ok || !w.rememberKey(key) {
 			return
 		}
-		w.held[key] = struct{}{}
+		w.held[key] = len(w.records)
 	}
 	sid := jsx.Head(info.Sid, maxSid)
-	tokens := 0.0
-	if t := info.Tokens; t != nil {
-		for _, v := range []int64{t.In, t.Out, t.CacheRead, t.CacheWrite} {
-			if v > 0 {
-				tokens += float64(v)
-			}
-		}
-	}
-	api := math.NaN()
-	if info.Basis != "unpriced" {
-		api = finNonNeg(info.ApiEquivalentUsd)
-	}
-	billed := finNonNeg(info.BilledUsd)
+	tokens, api, billed := amounts(&info)
 	failed := (info.ErrorStatus != nil && *info.ErrorStatus != 0) || info.StopReason == "error"
 	kind := ""
 	if failed {
@@ -345,6 +333,36 @@ func (w *Tracker) Observe(info Obs) {
 	}
 }
 
+func amounts(info *Obs) (tokens, api, billed float64) {
+	if t := info.Tokens; t != nil {
+		for _, v := range []int64{t.In, t.Out, t.CacheRead, t.CacheWrite} {
+			if v > 0 {
+				tokens += float64(v)
+			}
+		}
+	}
+	api = math.NaN()
+	if info.Basis != "unpriced" {
+		api = finNonNeg(info.ApiEquivalentUsd)
+	}
+	return tokens, api, finNonNeg(info.BilledUsd)
+}
+
+// Amend gives an already counted call its newer owner, labels, tokens and cost: a call is written again while its answer
+// grows, and its model or price can arrive later. When it was made and whether it failed, was a retry or was stuck stay as
+// first observed. False when the call is not in the list.
+func (w *Tracker) Amend(info Obs) bool {
+	i, ok := w.held[jsx.Head(info.Key, maxKey)]
+	if !ok || i < 0 {
+		return false
+	}
+	r := &w.records[i]
+	r.sid = jsx.Head(info.Sid, maxSid)
+	r.harness, r.model, r.project = label(info.Harness), label(info.Model), label(info.Project)
+	r.tokens, r.api, r.billed = amounts(&info)
+	return true
+}
+
 // trimRecords keeps the rowsCap newest calls by their time. The first scan reads the newest files first, so dropping
 // the first observed ones would lose the calls of today to the old sessions that are read later. Observe lets the list
 // grow by a quarter between two trims; Snapshot trims first, so the slack never shows.
@@ -365,7 +383,7 @@ func (w *Tracker) trimRecords() {
 	for i, k := range keep {
 		kept[i] = w.records[k]
 		if kept[i].key != "" {
-			w.held[kept[i].key] = struct{}{}
+			w.held[kept[i].key] = i
 		}
 	}
 	w.records = kept
@@ -648,8 +666,13 @@ func (w *Tracker) ForgetSession(sid string) {
 	}
 	kept := w.records[:0]
 	for _, r := range w.records {
+		at := -1
 		if r.sid != id {
+			at = len(kept)
 			kept = append(kept, r)
+		}
+		if r.key != "" {
+			w.held[r.key] = at
 		}
 	}
 	w.records = kept

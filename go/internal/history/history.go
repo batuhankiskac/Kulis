@@ -18,8 +18,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"sync"
+	"syscall"
+	"time"
 
 	"kulis/internal/safe"
 )
@@ -172,10 +175,26 @@ func isV1(j any) (map[string]any, bool) {
 	return m, ok && v == 1
 }
 
-// Load reads the file. Never fails: problems leave an empty state and are reported by Status.
+const (
+	loadTries = 5
+	loadPause = 200 * time.Millisecond
+)
+
+// Load reads the file. Never fails: problems leave an empty state and are reported by Status. One that may pass (another
+// program holds the file, on Windows) is tried again for a moment.
 func (h *History) Load() State {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for try := 1; ; try++ {
+		s := h.load()
+		if h.issue != "unreadable" || try == loadTries {
+			return s
+		}
+		time.Sleep(loadPause)
+	}
+}
+
+func (h *History) load() State {
 	h.issue = ""
 	st, err := os.Lstat(h.file)
 	if err != nil {
@@ -184,7 +203,7 @@ func (h *History) Load() State {
 		}
 		return State{}
 	}
-	if !st.Mode().IsRegular() {
+	if !safe.IsRegular(st) {
 		h.issue = "not a plain file"
 		return State{}
 	}
@@ -236,12 +255,17 @@ func (h *History) Load() State {
 	return out
 }
 
+func (h *History) missing() bool {
+	_, err := os.Lstat(h.file)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 func (h *History) stillUnusable() bool {
 	st, err := os.Lstat(h.file)
 	if err != nil {
 		return !errors.Is(err, fs.ErrNotExist)
 	}
-	if !st.Mode().IsRegular() || st.Size() > readMaxBytes {
+	if !safe.IsRegular(st) || st.Size() > readMaxBytes {
 		return true
 	}
 	b, err := os.ReadFile(h.file)
@@ -320,6 +344,19 @@ func finiteOnly(v any) any {
 		return l
 	}
 	return v
+}
+
+// rename is os.Rename, tried again for a moment on Windows while another program (a virus scanner, a backup) has one of
+// the files open: the last save before the exit has no later one to make up for it.
+func rename(from, to string) error {
+	for wait := 25 * time.Millisecond; ; wait *= 2 {
+		err := os.Rename(from, to)
+		var n syscall.Errno
+		if err == nil || runtime.GOOS != "windows" || wait > 400*time.Millisecond || !errors.As(err, &n) || n != 5 && n != 32 && n != 33 {
+			return err // 5 access denied, 32 sharing violation, 33 lock violation
+		}
+		time.Sleep(wait)
+	}
 }
 
 // Save writes the state; false when nothing was written (unchanged, disabled or failed).
@@ -403,7 +440,8 @@ func (h *History) Save(d Data) (ok bool) {
 		statsMap = dropBefore(statsMap, from)
 		out = pack(statsMap)
 	}
-	if h.issue != "" && h.movedTo == nil && !h.stillUnusable() {
+	// "unreadable" says nothing about the content: a file that can be read by now is the archive this run started without.
+	if h.issue != "" && h.movedTo == nil && (h.issue != "unreadable" || h.missing()) && !h.stillUnusable() {
 		e := ""
 		h.movedTo = &e
 	}
@@ -412,7 +450,7 @@ func (h *History) Save(d Data) (ok bool) {
 		if safe.AssertKulisWritable(bad, h.home) != nil {
 			return fail()
 		}
-		if err := os.Rename(h.file, bad); err != nil {
+		if err := rename(h.file, bad); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				e := ""
 				h.movedTo = &e
@@ -440,7 +478,7 @@ func (h *History) Save(d Data) (ok bool) {
 		return fail()
 	}
 	f.Close()
-	if err := os.Rename(tmp, h.file); err != nil {
+	if err := rename(tmp, h.file); err != nil {
 		return fail()
 	}
 	tmpPath = ""

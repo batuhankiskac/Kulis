@@ -277,7 +277,7 @@ func WalkFiles(root string, o WalkOpts) []WalkedFile {
 					rel := append(append(make([]string, 0, len(it.rel)+1), it.rel...), e.Name())
 					stack = append(stack, item{full, rel, it.depth + 1})
 				}
-			} else if t.IsRegular() {
+			} else if regularEntry(e) {
 				parts := append(append(make([]string, 0, len(it.rel)+1), it.rel...), e.Name())
 				if o.Accept == nil || !o.Accept(parts, e.Name()) || IsDeniedPath(full) { // cheap test first
 					continue
@@ -305,6 +305,15 @@ func WalkFiles(root string, o WalkOpts) []WalkedFile {
 		out = out[:maxFiles]
 	}
 	return out
+}
+
+// regularEntry is IsRegular for a folder entry.
+func regularEntry(e os.DirEntry) bool {
+	if e.Type() != os.ModeIrregular {
+		return e.Type().IsRegular()
+	}
+	fi, err := e.Info()
+	return err == nil && IsRegular(fi)
 }
 
 // DirExists is true when p exists and is a directory (follows links, never fails).

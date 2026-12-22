@@ -10,6 +10,7 @@ import (
 	"kulis/internal/adapters/jv"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/redact"
 )
 
 // Plan limits.
@@ -23,7 +24,24 @@ var stepStatusOK = map[string]bool{"pending": true, "in_progress": true, "comple
 
 // CleanPlanText strips control characters (tabs/newlines become spaces), collapses whitespace and clips to max
 // UTF-16 chars (never ending on half a surrogate pair). max <= 0 means PlanTextMax.
+// Secrets are scrubbed first: the first half of one that was cut matches no pattern any more (R100-B6).
 func CleanPlanText(v string, max int) string {
+	if max <= 0 {
+		max = PlanTextMax
+	}
+	if len(v) > max || strings.ContainsAny(v, "\r\n") { // a text kept whole is scrubbed when it leaves the process
+		v = redact.ScrubSecretText(jsx.Head(v, planScrubMax))
+	}
+	return cleanPlan(v, max)
+}
+
+// CleanPlanID is CleanPlanText for an identifier, which must stay as it is.
+func CleanPlanID(v string, max int) string { return cleanPlan(v, max) }
+
+// planScrubMax bounds the text that is scrubbed, far above what is kept of it.
+const planScrubMax = 16 << 10
+
+func cleanPlan(v string, max int) string {
 	if max <= 0 {
 		max = PlanTextMax
 	}
@@ -83,7 +101,7 @@ func idOf(r jv.Raw) string {
 		if s == "" {
 			return ""
 		}
-		return CleanPlanText(s, 40)
+		return CleanPlanID(s, 40)
 	}
 	if n, ok := r.IsInteger(); ok && n >= 0 {
 		f, _ := r.Num()

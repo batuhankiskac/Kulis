@@ -168,7 +168,7 @@ func defaultReadFile(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !st.Mode().IsRegular() || st.Size() > MaxFileBytes {
+	if !safe.IsRegular(st) || st.Size() > MaxFileBytes {
 		return "", errUnacceptable
 	}
 	b := make([]byte, 0, st.Size())
@@ -474,7 +474,7 @@ func writeCredentialsFile(text, home string) (ok bool) {
 		return false
 	}
 	st, err := os.Lstat(file)
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil || !safe.IsRegular(st) {
 		return false
 	}
 	tmp = filepath.Join(filepath.Dir(file), ".credentials.json.kulis-"+itoa(os.Getpid())+".tmp")
@@ -576,7 +576,7 @@ func writeInPlace(file, text string, st os.FileInfo) (ok bool) {
 	}
 	defer fd.Close()
 	now, err := fd.Stat()
-	if err != nil || !now.Mode().IsRegular() || !os.SameFile(now, st) || now.Size() > MaxFileBytes {
+	if err != nil || !safe.IsRegular(now) || !os.SameFile(now, st) || now.Size() > MaxFileBytes {
 		return false
 	}
 	old := make([]byte, now.Size())
@@ -617,7 +617,7 @@ func writeInPlace(file, text string, st os.FileInfo) (ok bool) {
 func credentialsFileWritable(home string) bool {
 	file := credentialsFile(home)
 	st, err := os.Lstat(file)
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil || !safe.IsRegular(st) {
 		return false
 	}
 	return canWriteCredentials(file)
@@ -758,7 +758,7 @@ func ReadOpencodeGoKey(o Options) (tok *Token) {
 	}
 	// A FIFO or device at the path would block or misbehave inside sqlite: regular files only (lstat: no link).
 	st, err := os.Lstat(file)
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil || !safe.IsRegular(st) {
 		return nil
 	}
 	open := o.OpenDB

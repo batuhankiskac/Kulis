@@ -28,6 +28,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kulis/internal/safe"
 )
 
 // APIVersion is the SSE/JSON protocol version.
@@ -503,7 +505,7 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, pathname st
 		target = filepath.Join(target, "index.html")
 		st, err = os.Stat(target)
 	}
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil || !safe.IsRegular(st) {
 		sendText(w, r, 404, "not found", nil)
 		return
 	}

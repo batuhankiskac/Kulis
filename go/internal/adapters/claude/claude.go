@@ -367,10 +367,10 @@ func readRunPhases(jp, runID, home string) (titles []string) {
 		if err != nil {
 			return nil
 		}
-		if !fi.Mode().IsRegular() || fi.Size() > scriptMax { // reading a FIFO would block forever
+		if !safe.IsRegular(fi) || fi.Size() > scriptMax { // reading a FIFO would block forever
 			continue
 		}
-		b, err := os.ReadFile(p)
+		b, err := safe.ReadShared(p)
 		if err != nil {
 			return nil
 		}
@@ -422,7 +422,7 @@ func parseJournal(ref adapters.SourceRef, records []adapters.Record, ctx *adapte
 			j.Label = kit.CleanPlanText(s, 60)
 		}
 		if s, ok := om.Get("agentId").Str(); ok {
-			j.AgentID = kit.CleanPlanText(s, 60)
+			j.AgentID = kit.CleanPlanID(s, 60)
 		}
 		e := base()
 		e.Key = ID + ":" + sid + ":wf:" + runID + ":" + jv.NumStr(float64(rec.Offset))

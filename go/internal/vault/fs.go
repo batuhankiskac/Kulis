@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"runtime"
 
 	"kulis/internal/safe"
@@ -94,11 +93,7 @@ func (OSFS) Lstat(p string) (FileInfo, error) {
 }
 
 func (OSFS) Realpath(p string) (string, error) {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(abs)
+	return safe.CanonicalPath(p)
 }
 
 func (OSFS) ReadChecked(p string, want FileInfo, maxBytes int64) ([]byte, error) {

@@ -8,10 +8,12 @@ package app
 // without a.mu (they block on HTTP) and take a.mu only to hand a reading back.
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,7 +37,7 @@ import (
 
 const (
 	spikeWindowMs      = 10 * 60_000
-	unpricedEventsMax  = 2000
+	unpricedEventsMax  = 20_000
 	networkPollEvery   = 60 * time.Second
 	medianMemoTTLMs    = 30_000
 	fallbackPricedMax  = 200
@@ -62,8 +64,9 @@ type limitsWire struct {
 	recentErrors      map[string][]float64
 	fallbackOrder     []seenModel // models priced only by the OpenRouter/demo fallback, first-seen order
 	fallbackSet       map[seenModel]bool
-	seenOrder         []seenModel // models seen unpriced or fallback-priced (persisted in history `net`)
-	unpricedEvents    []event.Event
+	seenOrder         []seenModel                       // models seen unpriced or fallback-priced (persisted in history `net`)
+	seenBy            map[seenModel]map[string]struct{} // sessions behind both lists (only with hidden.json)
+	unpricedEvents    map[string]event.Event            // by usage key; at most unpricedEventsMax, the newest are kept
 	medianAt          float64
 	median            map[string]float64
 	netBusy           sync.Mutex // one network tick at a time
@@ -81,7 +84,7 @@ func envMap() map[string]string {
 
 // initLimits builds the limits ledger, limit history/alerts and the network clients (all off in demo).
 func (a *App) initLimits(saved *history.State) {
-	l := &limitsWire{recentErrors: map[string][]float64{}, fallbackSet: map[seenModel]bool{}, medianAt: math.Inf(-1)}
+	l := &limitsWire{recentErrors: map[string][]float64{}, unpricedEvents: map[string]event.Event{}, fallbackSet: map[seenModel]bool{}, medianAt: math.Inf(-1)}
 	a.lw = l
 	var st history.State
 	if saved != nil {
@@ -175,6 +178,15 @@ func (a *App) notePriced(ev event.Event, model, provider string, p priceResult) 
 		return
 	}
 	k := seenModel{model, provider}
+	if a.x.hiddenOn && (p.Basis == "unpriced" || p.Source == "openrouter") {
+		if l.seenBy[k] == nil {
+			if l.seenBy == nil {
+				l.seenBy = map[seenModel]map[string]struct{}{}
+			}
+			l.seenBy[k] = map[string]struct{}{}
+		}
+		l.seenBy[k][ev.SessionID] = struct{}{}
+	}
 	if p.Source == "openrouter" && len(l.fallbackOrder) < fallbackPricedMax && !l.fallbackSet[k] {
 		l.fallbackSet[k] = true
 		l.fallbackOrder = append(l.fallbackOrder, k)
@@ -191,9 +203,51 @@ func (a *App) notePriced(ev event.Event, model, provider string, p priceResult) 
 			l.seenOrder = append(l.seenOrder, k)
 		}
 	}
-	if p.Basis == "unpriced" && l.openrouter != nil && len(l.unpricedEvents) < unpricedEventsMax {
-		l.unpricedEvents = append(l.unpricedEvents, ev)
+	if p.Basis != "unpriced" {
+		delete(l.unpricedEvents, ev.Key) // an older version of this call must not replace the priced one later
+	} else if l.openrouter != nil {
+		l.unpricedEvents[ev.Key] = ev
+		if len(l.unpricedEvents) > unpricedEventsMax {
+			for _, old := range sortedByTime(l.unpricedEvents)[:unpricedEventsMax/10] {
+				delete(l.unpricedEvents, old.Key)
+			}
+		}
 	}
+}
+
+// forgetSeenModels drops the models that only a forgotten session has used from the lists of models without a bundled
+// price (R100-B8).
+func (a *App) forgetSeenModels(sid string) {
+	l := a.lw
+	for k, sids := range l.seenBy {
+		if _, ok := sids[sid]; !ok {
+			continue
+		}
+		delete(sids, sid)
+		if len(sids) > 0 {
+			continue
+		}
+		delete(l.seenBy, k)
+		delete(l.fallbackSet, k)
+		same := func(m seenModel) bool { return m == k }
+		l.fallbackOrder = slices.DeleteFunc(l.fallbackOrder, same)
+		l.seenOrder = slices.DeleteFunc(l.seenOrder, same)
+	}
+}
+
+// sortedByTime returns the events oldest first; one without a valid time counts as the oldest.
+func sortedByTime(m map[string]event.Event) []event.Event {
+	list := make([]event.Event, 0, len(m))
+	for _, ev := range m {
+		list = append(list, ev)
+	}
+	slices.SortFunc(list, func(x, y event.Event) int {
+		if c := cmp.Compare(x.Ts, y.Ts); c != 0 {
+			return c // NaN sorts first
+		}
+		return cmp.Compare(x.Key, y.Key)
+	})
+	return list
 }
 
 func (a *App) fallbackPricedView() []any {
@@ -603,9 +657,7 @@ func (a *App) repriceUnpriced() {
 	if a.closed || l.openrouter == nil || len(l.unpricedEvents) == 0 {
 		return
 	}
-	list := l.unpricedEvents
-	l.unpricedEvents = nil
-	for _, ev := range list {
+	for _, ev := range sortedByTime(l.unpricedEvents) {
 		s := a.store.Get(ev.SessionID)
 		m, pr := ev.Model, ev.Provider
 		if m == "" && s != nil {
@@ -615,9 +667,8 @@ func (a *App) repriceUnpriced() {
 			pr = s.Provider
 		}
 		if m != "" && l.openrouter.Lookup(m, pr) != nil {
-			a.applyUsageEvent(ev)
-		} else {
-			l.unpricedEvents = append(l.unpricedEvents, ev)
+			delete(l.unpricedEvents, ev.Key)
+			a.applyUsageEvent(ev, nil)
 		}
 	}
 	a.statsMemo = nil

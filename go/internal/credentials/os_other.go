@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"syscall"
+
+	"kulis/internal/safe"
 )
 
 const readFlags = 0
@@ -18,6 +20,9 @@ func openNoFollow(p string, flag int) (*os.File, error) {
 	}
 	if st.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("symlink refused")
+	}
+	if flag == os.O_RDONLY {
+		return safe.OpenShared(p) // the claude CLI must be able to replace its login file meanwhile
 	}
 	return os.OpenFile(p, flag, 0)
 }

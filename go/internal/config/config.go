@@ -84,12 +84,9 @@ func resolveRoot(raw any, home string) (root, reason string) {
 	if !safe.IsAbs(p) {
 		return "", ReasonNotAbsolute
 	}
-	real, err := filepath.EvalSymlinks(p)
+	real, err := safe.CanonicalPath(p)
 	if err != nil {
 		return "", ReasonNotFound
-	}
-	if abs, err := filepath.Abs(real); err == nil {
-		real = abs
 	}
 	st, err := os.Stat(real)
 	if err != nil {
@@ -106,7 +103,7 @@ func resolveRoot(raw any, home string) (root, reason string) {
 func danglingOnPath(file string) bool {
 	for p := file; ; p = filepath.Dir(p) {
 		if st, err := os.Lstat(p); err == nil {
-			if st.Mode()&fs.ModeSymlink == 0 {
+			if !safe.IsLink(st) {
 				return false
 			}
 			_, err := os.Stat(p)
@@ -132,7 +129,7 @@ func readFile(file string) (map[string]any, string) {
 		}
 		return nil, ReasonNone
 	}
-	if !st.Mode().IsRegular() {
+	if !safe.IsRegular(st) {
 		return nil, ReasonUnreadable
 	}
 	if st.Size() > MaxBytes {
