@@ -48,7 +48,7 @@ characters and projects are shown by folder name unless the server runs with `--
 | `GET /api/search?q=<text>&limit=<n>` | `{results: SearchResult[], truncated}`: full-text search over indexed transcript text (see Search). `q` must be 2..200 characters, otherwise **400**; `limit` is clamped to 1..50 |
 | `GET /api/replay?from=<ms>&to=<ms>&step=<ms>` | `{from, to, step, frames: ReplayFrame[]}`: reconstructed agent activity (see Replay). The span is clamped to 24 h, `step` to at least 5000 ms (and raised so a request never exceeds 720 frames); garbage parameters fall back to the last 24 h at 60 s |
 | `GET /api/provider-status` | `{anthropic?, openai?}`: public status-page summaries, see Provider status. `{}` until a provider error spike triggered a fetch |
-| `GET /api/setup` | `{rows: [{id: "skills"\|"team"\|"agy"\|"omp"\|"ffmpeg"\|"node"\|"vault", label, state: "ok"\|"missing"\|"optional-missing", detail, hint}]}`: read-only setup status (see Setup status). Computed per request; goes through the redactor |
+| `GET /api/setup` | `{rows: [{id: "skills"\|"team"\|"agy"\|"omp"\|"ffmpeg"\|"vault", label, state: "ok"\|"missing"\|"optional-missing", detail, hint}]}`: read-only setup status (see Setup status). Computed per request; goes through the redactor |
 | `GET /api/vault` | `{connected: true, rootName, counts: {notes, images, folders, edges}, hidden, truncated, rev}`, or `{connected: false, reason}` when no vault is configured (see Vault) |
 | `GET /api/vault/index` | `{tree, nodes: [{id, t, g, d, m, c}], groups, edges: [[i, j]], truncated, rev}`: folder tree and link graph of the vault (`m` last change, `c` first seen, both ms); **404** without a vault |
 | `GET /api/vault/note?path=<rel>` | `{path, title, frontmatter, body, links, backlinks}` for one note; **400** for a bad path, **404** unknown or filtered, **413** over 1 MB |
@@ -382,7 +382,7 @@ would cost at API list prices, and `billedUsd` is `0`. `unpriced` means the mode
 `GET /api/health` also carries the same object as an additive `setup` field. Rows are built by reading files only:
 the skills plugin entry in the plugin list (the newest version is reported, never an install path), whether the
 team workflow link resolves (`detail: "broken link"` when it dangles), whether `agy`, `omp` and `ffmpeg` exist as
-executable files on a `PATH` entry (found by `stat`, never executed), whether Node is at least 24 and whether a
+executable files on a `PATH` entry (found by `stat`, never executed), and whether a
 vault is connected. `hint` names the installer script (`install.sh` or `doctor.sh`) to run in a terminal; the
 server never runs it. Demo mode returns fixed synthetic rows.
 

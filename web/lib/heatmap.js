@@ -1,6 +1,5 @@
 // lib/heatmap.js - pure logic of the activity heat map: filtering, bucketing into a day x hour grid, colour scale, labels.
 // Data: GET /api/activity?days=N -> {days, from:'YYYY-MM-DD', tz, projects[], models[], rows:[[dayIdx,hour,projectIdx,modelIdx,tokens,usd,calls]]}
-// (src/core/stats.js activity()).
 //
 // Invariants (for the AI maintainer):
 //  - Pure: no DOM, no clock, no network. Tested from Node (test/heatmap.test.js).

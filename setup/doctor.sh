@@ -30,10 +30,6 @@ for tool in agy omp ffmpeg; do
   command -v "$tool" >/dev/null 2>&1 && ok "$tool (optional)" || skip "$tool not found (optional)"
 done
 
-if command -v node >/dev/null 2>&1 && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 24 ]; then
-  ok "Node >= 24 for Kulis"
-else bad "Kulis needs Node >= 24"; fi
-
 [ -d "$STACK_HOME/beyin/.git" ] && ok "Beyin installer present" || skip "Beyin memory not installed (optional)"
 
 exit "$fail"

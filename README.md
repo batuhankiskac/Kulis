@@ -88,7 +88,7 @@ You just watch, which is half the fun.
   the writing agent's harness colour and name on the graph flash. Only edits made through file-edit tools are known.
 * **Setup status.** The Health tab has a Setup section: whether the skills plugin is installed (and its version),
   whether the team workflow link resolves, which optional helper CLIs (`agy`, `omp`, `ffmpeg`) are on `PATH`,
-  whether Node meets the `>= 24` requirement and whether a notes vault is connected. Each row is ok, missing or
+  and whether a notes vault is connected. Each row is ok, missing or
   optional-missing, with a hint naming the script to run in a terminal. It only reads files; it never runs anything.
 * **Pipeline progress.** Where a session is in its multi-step work, at a glance: a compact bar of done/total
   steps with the current step name and `sub N done / M running` for subagents, on the session row, in the drawer
@@ -168,8 +168,8 @@ You just watch, which is half the fun.
 
 ## Download
 
-Ready-made apps are on the [Releases](../../releases) page. Each one carries its own Node runtime, so nothing
-else needs to be installed:
+Ready-made apps are on the [Releases](../../releases) page. Nothing else needs to be
+installed; the server inside is one Go binary (source in `go/`):
 
 * **macOS (Apple Silicon, Intel):** unzip and drag `Kulis.app` to Applications. It is not notarized, so the first
   open needs System Settings > Privacy & Security > "Open Anyway".
@@ -184,26 +184,32 @@ Releases are built by `.github/workflows/release.yml` when a `v*` tag matching `
 
 ## Quickstart
 
-Requirements: Node 24 or newer (developed on Node 26). No dependencies, no build step.
+From source, Kulis needs Go (the version in `go/go.mod`) and nothing else: no Node, no other dependencies. Build the
+binary and run it from the repository, so it finds the `web/` and `pricing/` folders next to it (a release build
+carries them beside the program):
 
 ```sh
-npm start          # opens Kulis in its own window
+cd go && go build -o ../kulis ./cmd/kulis && cd ..
+./kulis                       # opens Kulis in its own window
+./kulis serve                 # server only, prints http://127.0.0.1:4317 (for a browser tab or a remote shell)
+./kulis serve --demo          # synthetic data: safe for screenshots and showing people
+./kulis status [--json]       # ask a running Kulis server for a one-screen summary
 ```
 
-On macOS the first run builds `~/Applications/Kulis.app` (about 20 seconds, needs the Xcode command line
-tools) and opens it. After that Kulis is a normal app: open it from Spotlight, Launchpad or the Dock, no
-terminal needed. The app starts the local server when it opens and stops it when you quit.
+On macOS, `bash setup/install-app.sh` builds `~/Applications/Kulis.app` from this checkout (needs Go and the Xcode
+command line tools). After that Kulis is a normal app: open it from Spotlight, Launchpad or the Dock, no terminal
+needed. The app starts the local server when it opens and stops it when you quit. Run the script again to rebuild it.
 
-On Linux and Windows, or on a Mac without `swiftc`, `npm start` runs the server and opens a chromeless
-Chrome, Edge or Brave window on it. Without one of those it prints the address to open.
+On Linux and Windows, or on a Mac without `swiftc`, `./kulis` runs the server and opens a chromeless Chrome, Edge or
+Brave window on it. Without one of those it prints the address to open. `./kulis window` does the same and stops the
+server when that window closes (this is what the Windows and Linux downloads run).
 
-```sh
-npm run serve        # server only, prints http://127.0.0.1:4317 (for a browser tab or a remote shell)
-npm run install-app  # rebuild the macOS app, for example after moving this folder
-npm run demo         # the window with synthetic data: safe for screenshots and showing people
-node bin/kulis.js status [--json]   # ask a running Kulis server for a one-screen summary
-npm test             # node --test
-```
+Commands: `app` (the default), `serve`, `window`, `status` and `uninstall-app`. Options: `--port <n>`,
+`--idle-ms <n>`, `--finish-ms <n>`, `--no-notify`, `--demo`, `--show-paths`, `--vault <path>` and `--json`. Run
+`./kulis --help` for the exact text.
+
+Tests: `cd go && go test ./...` runs the Go server tests. `npm test` runs the web UI, docs and setup-script tests; it
+needs Node 24 and is for development only.
 
 Demo mode loads no adapters and never touches your home directory. All demo projects
 (`acme-api`, `moon-cafe`, ...) are fictional.
@@ -352,7 +358,7 @@ no home file.
   SQLite databases are opened read-only and only the usage tables are queried, through an explicit allowlist.
   From `~/.claude.json` only the cached plan-usage reading and the plan tier are kept; the rest of
   the file is discarded on read.
-* **The dashboard, not the setup scripts.** These guarantees cover Kulis itself (`bin/`, `src/`, `web/`). The
+* **The dashboard, not the setup scripts.** These guarantees cover Kulis itself (the Go server in `go/` and the UI in `web/`). The
   optional scripts under `setup/` do change the machine, by design, and only when you run them: see
   "Setup: the workflow around Kulis" for the exact list. No dashboard code calls them, and a test keeps it so.
 * **One file of its own.** The only file of its own Kulis writes is `~/.config/kulis/history.json` (mode
@@ -395,8 +401,8 @@ no home file.
   The omp adapter itself still cannot read that table.
   The Claude login (Keychain item or that one file) is also the only thing Kulis may write back, see below.
 * **No telemetry, and exactly these outbound requests.** Kulis never sends usage data, identifiers or anything about
-  your sessions anywhere. Every request is a plain HTTPS `GET` (the Claude token renewal is a `POST`) through one module
-  (`src/core/net.js`) that allows only the hosts below, refuses redirects, times out (10 s, 30 s for the renewal) and
+  your sessions anywhere. Every request is a plain HTTPS `GET` (the Claude token renewal is a `POST`) through one package
+  (`go/internal/net`) that allows only the hosts below, refuses redirects, times out (10 s, 30 s for the renewal) and
   caps the response size:
 
   | Host | Credential | When | Why |
@@ -454,51 +460,108 @@ adapters (pure parsers)  ->  core (tailer, watcher, registry, store, pricing, no
                          ->  server (HTTP + SSE)  ->  web (no framework, ES modules, canvas)
 ```
 
-* `src/adapters/`: one file per harness. They list and parse; they own no I/O handles or timers.
-* `src/core/`: the tailer is the only transcript reader (byte-offset tailing, partial-line carry,
-  truncation handling); the watcher uses `fs.watch` as a hint and a stat-only rescan as the correctness path.
-* `src/server.js`, `src/app.js`: wiring, redaction, SSE protocol v1. See [docs/PROTOCOL.md](docs/PROTOCOL.md).
-* `web/`: the UI. `views/score.js` is the live Score canvas; `views/` are the data pages.
+All server code is Go, in `go/` (module `kulis`, one package per concern under `go/internal/`). See
+[go/CONVENTIONS.md](go/CONVENTIONS.md).
+
+* `go/internal/adapters/<harness>/`: one package per harness. They list and parse; they own no I/O handles or timers.
+* `go/internal/tailer`, `registry`, `watcher`, `store`, `stats`, `pricing`, `notifier`: the tailer is the only
+  transcript reader (byte-offset tailing, partial-line carry, truncation handling); the watcher is a periodic
+  stat-only rescan, and the registry turns files into events through the adapters.
+* `go/internal/server`, `go/internal/app`, `go/internal/redact`: wiring, redaction, SSE protocol v1. See
+  [docs/PROTOCOL.md](docs/PROTOCOL.md).
+* `go/cmd/kulis`: the command line.
+* `web/`: the UI the server serves. `views/score.js` is the live Score canvas; `views/` are the data pages.
 
 ## Writing an adapter
 
-Adding a harness means writing one small pure module and listing it in `src/adapters/index.js`.
-The full contract, event shape and safety rules are in [docs/ADAPTERS.md](docs/ADAPTERS.md). A minimal adapter:
+Adding a harness means writing one small package that implements the `adapters.Adapter` interface
+(`go/internal/adapters/adapter.go`) and listing it in two places. The full contract, event shape and safety rules are
+in [docs/ADAPTERS.md](docs/ADAPTERS.md). A minimal adapter, `go/internal/adapters/myagent/myagent.go`:
 
-```js
-import fs from 'node:fs';
-import path from 'node:path';
+```go
+// Package myagent: the My Agent adapter (pure parser).
+package myagent
 
-const root = (env) => path.join(env.home, '.myagent', 'sessions');
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strings"
 
-export default {
-  id: 'myagent', label: 'My Agent', color: '#ff8800', apiVersion: 1,
-  roots: (env) => [root(env)],
-  detect(env) {
-    return fs.existsSync(root(env))
-      ? { state: 'ok', reason: 'found sessions dir' }
-      : { state: 'absent', reason: 'no ~/.myagent' };
-  },
-  discover(env, { sinceMs, maxFiles }) {
-    try {
-      return fs.readdirSync(root(env)).filter((f) => f.endsWith('.jsonl')).slice(0, maxFiles)
-        .map((f) => ({ adapterId: 'myagent', path: path.join(root(env), f), kind: 'jsonl', sessionHint: f.replace('.jsonl', '') }))
-        .filter((r) => fs.statSync(r.path).mtimeMs >= Date.now() - sinceMs);
-    } catch { return []; }
-  },
-  parse(ref, records, ctx) {
-    const events = [];
-    for (const { obj, offset } of records) {
-      if (obj?.type !== 'usage') { ctx.fileState.unknown = (ctx.fileState.unknown ?? 0) + 1; continue; }
-      events.push({ key: `myagent:${ref.sessionHint}:usage:${offset}`, harness: 'myagent', sessionId: ref.sessionHint,
-        ts: Date.parse(obj.at) || ctx.now, type: 'usage', model: obj.model, tokens: { in: obj.in, out: obj.out, cacheRead: 0, cacheWrite: 0 } });
-    }
-    return events;
-  },
-};
+	"kulis/internal/adapters"
+	"kulis/internal/event"
+	"kulis/internal/kit"
+	"kulis/internal/safe"
+)
+
+// ID is the adapter id.
+const ID = "myagent"
+
+type adapter struct{}
+
+// New returns the adapter.
+func New() adapters.Adapter { return adapter{} }
+
+func (adapter) ID() string         { return ID }
+func (adapter) Label() string      { return "My Agent" }
+func (adapter) Color() string      { return "#ff8800" }
+func (adapter) Confidence() string { return "from docs" }
+
+// Roots come from the allowlist in safe.AdapterSpecs, so the two never disagree.
+func (adapter) Roots(env adapters.Env) []string {
+	if r := safe.AdapterRoots(ID, env); r != nil {
+		return r
+	}
+	return []string{}
+}
+
+func (adapter) Detect(env adapters.Env) adapters.Detect {
+	return kit.DetectRoots(ID, env, kit.DetectOpts{
+		Present:    "found sessions dir",
+		Absent:     "no ~/.myagent",
+		Confidence: "from docs",
+	})
+}
+
+func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile, _ string) *adapters.SourceRef {
+		name := f.Rel[len(f.Rel)-1]
+		return &adapters.SourceRef{Kind: "jsonl", SessionHint: strings.TrimSuffix(name, ".jsonl")}
+	}, 0)
+}
+
+func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (out []event.Event) {
+	defer func() { // an adapter never panics out
+		if recover() != nil {
+			out = nil
+		}
+	}()
+	for _, rec := range records {
+		var o struct {
+			Type, Model, At string
+			In, Out         int64
+		}
+		if json.Unmarshal(rec.Raw, &o) != nil || o.Type != "usage" {
+			ctx.FileState.Unknown++ // counted, never an error
+			continue
+		}
+		ts := safe.ParseDate(o.At)
+		if math.IsNaN(ts) {
+			ts = ctx.Now
+		}
+		out = append(out, event.Event{
+			Key: fmt.Sprintf("myagent:%s:usage:%d", ref.SessionHint, rec.Offset), Harness: ID,
+			SessionID: ref.SessionHint, Ts: ts, Type: "usage", Model: o.Model,
+			Tokens: &event.Tokens{In: o.In, Out: o.Out},
+		})
+	}
+	return out
+}
 ```
 
-Then add it to `src/adapters/index.js`, add its roots and file filter to `ADAPTER_SPECS` in `src/adapters/safe.js`, and write a test with a synthetic fixture.
+Then add `myagent.New()` to `builtinAdapters` in `go/internal/app/sources.go`, add its roots and file filter to
+`AdapterSpecs` in `go/internal/safe/paths.go` (the read allowlist; without it nothing can be read), and write a test
+with a synthetic fixture.
 
 ## Supported harnesses
 

@@ -1,12 +1,12 @@
-// KulisLauncher.cs - Kulis.exe for the Windows download: starts `kulis window` with the bundled Node runtime and
+// KulisLauncher.cs - Kulis.exe for the Windows download: starts `kulis window` with the bundled server and
 // no console window, so Kulis opens like any other Windows app (Start menu, taskbar, its own icon).
 //
 // Built by the release workflow with the C# compiler that ships with Windows (.NET Framework csc, /target:winexe).
-// Layout it expects next to itself: runtime\node.exe and app\bin\kulis.js (setup/package.sh win-x64).
+// Layout it expects next to itself: app\kulis-server.exe (setup/package.sh win-x64).
 //
 // Invariants:
-//   - Starts exactly one process, node.exe with `kulis.js window` plus the user's own arguments; no shell.
-//   - All behaviour (server, window, stop on close) lives in bin/kulis.js; this file only hides the console and
+//   - Starts exactly one process, `kulis-server.exe window` plus the user's own arguments; no shell.
+//   - All behaviour (server, window, stop on close) lives in the server (go/cmd/kulis); this file only hides the console and
 //     shows a message box when Kulis exits with an error.
 using System;
 using System.Diagnostics;
@@ -18,16 +18,15 @@ static class KulisLauncher {
     [STAThread]
     static int Main(string[] args) {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
-        string node = Path.Combine(dir, "runtime", "node.exe");
-        string script = Path.Combine(dir, "app", "bin", "kulis.js");
-        if (!File.Exists(node) || !File.Exists(script)) {
-            MessageBox.Show("Kulis cannot find its files (runtime\\node.exe, app\\bin\\kulis.js). Reinstall Kulis.", "Kulis", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        string server = Path.Combine(dir, "app", "kulis-server.exe");
+        if (!File.Exists(server)) {
+            MessageBox.Show("Kulis cannot find its files (app\\kulis-server.exe). Reinstall Kulis.", "Kulis", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         var sb = new StringBuilder();
-        sb.Append(Quote(script)).Append(" window");
+        sb.Append("window");
         foreach (string a in args) sb.Append(' ').Append(Quote(a));
-        var psi = new ProcessStartInfo(node, sb.ToString()) {
+        var psi = new ProcessStartInfo(server, sb.ToString()) {
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardError = true,

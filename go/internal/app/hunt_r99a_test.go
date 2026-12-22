@@ -1,0 +1,49 @@
+package app
+
+import (
+	"fmt"
+	"testing"
+
+	"kulis/internal/event"
+)
+
+// R99-A3: with more sessions than the day feed remembered, every later look took old sessions for new ones and filled the
+// day with starts that never happened.
+func TestDayFeedWithManySessions(t *testing.T) {
+	a := startHidden(t, `{}`)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := nowMs()
+	var evs []event.Event
+	for i := 0; i < 8100; i++ {
+		id := fmt.Sprint("old-", i)
+		evs = append(evs, event.Event{Key: id, Harness: "claude", SessionID: id, Ts: now - 5*dayMs - float64(i)*1000, Type: "message", Role: "user"})
+	}
+	a.ingest(evs)
+	for i := 0; i < 2; i++ {
+		a.x.feed.Observe(a.store.List(), now)
+	}
+	a.ingest([]event.Event{{Key: "new", Harness: "claude", SessionID: "new", Ts: now, Type: "message", Role: "user"}})
+	a.x.feed.Observe(a.store.List(), now)
+	got := a.x.feed.Snapshot(now)["events"].([]any)
+	if len(got) != 1 || got[0].(map[string]any)["sessionId"] != "new" {
+		t.Fatalf("%d events, want only the start of the new session: %.300v", len(got), got)
+	}
+}
+
+// R99-A6: provider errors of old sessions, read after the recent ones, must not push those out of the short error window.
+func TestOldErrorsKeepTheErrorWindow(t *testing.T) {
+	a := startHidden(t, `{}`)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := nowMs()
+	for i := 0; i < 3; i++ {
+		a.noteError("anthropic", now-float64(i)*1000)
+	}
+	for i := 0; i < 300; i++ {
+		a.noteError("anthropic", now-dayMs-float64(i)*1000)
+	}
+	if n := a.errorCount("anthropic"); n != 3 {
+		t.Fatalf("%v recent errors, want 3", n)
+	}
+}

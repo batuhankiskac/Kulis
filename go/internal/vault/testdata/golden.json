@@ -1,0 +1,5047 @@
+{
+ "norm": [
+  {
+   "s": "plain",
+   "nfc": "plain",
+   "nfd": "plain",
+   "nfkc": "plain",
+   "fold": "plain",
+   "lower": "plain"
+  },
+  {
+   "s": "Çalışma Notları",
+   "nfc": "Çalışma Notları",
+   "nfd": "Çalışma Notları",
+   "nfkc": "Çalışma Notları",
+   "fold": "çalışma notları",
+   "lower": "çalışma notları"
+  },
+  {
+   "s": "Güncel Ünite",
+   "nfc": "Güncel Ünite",
+   "nfd": "Güncel Ünite",
+   "nfkc": "Güncel Ünite",
+   "fold": "güncel ünite",
+   "lower": "güncel ünite"
+  },
+  {
+   "s": "é",
+   "nfc": "é",
+   "nfd": "é",
+   "nfkc": "é",
+   "fold": "é",
+   "lower": "é"
+  },
+  {
+   "s": "Ǻ",
+   "nfc": "Ǻ",
+   "nfd": "Ǻ",
+   "nfkc": "Ǻ",
+   "fold": "ǻ",
+   "lower": "ǻ"
+  },
+  {
+   "s": "ḍ̇",
+   "nfc": "ḍ̇",
+   "nfd": "ḍ̇",
+   "nfkc": "ḍ̇",
+   "fold": "ḍ̇",
+   "lower": "ḍ̇"
+  },
+  {
+   "s": "q̣̇",
+   "nfc": "q̣̇",
+   "nfd": "q̣̇",
+   "nfkc": "q̣̇",
+   "fold": "q̣̇",
+   "lower": "q̣̇"
+  },
+  {
+   "s": "Å",
+   "nfc": "Å",
+   "nfd": "Å",
+   "nfkc": "Å",
+   "fold": "å",
+   "lower": "å"
+  },
+  {
+   "s": "각",
+   "nfc": "각",
+   "nfd": "각",
+   "nfkc": "각",
+   "fold": "각",
+   "lower": "각"
+  },
+  {
+   "s": "각",
+   "nfc": "각",
+   "nfd": "각",
+   "nfkc": "각",
+   "fold": "각",
+   "lower": "각"
+  },
+  {
+   "s": "ｐｒｉｖａｔｅ",
+   "nfc": "ｐｒｉｖａｔｅ",
+   "nfd": "ｐｒｉｖａｔｅ",
+   "nfkc": "private",
+   "fold": "ｐｒｉｖａｔｅ",
+   "lower": "ｐｒｉｖａｔｅ"
+  },
+  {
+   "s": "ﬁle",
+   "nfc": "ﬁle",
+   "nfd": "ﬁle",
+   "nfkc": "file",
+   "fold": "ﬁle",
+   "lower": "ﬁle"
+  },
+  {
+   "s": "①②",
+   "nfc": "①②",
+   "nfd": "①②",
+   "nfkc": "12",
+   "fold": "①②",
+   "lower": "①②"
+  },
+  {
+   "s": "𝅘𝅥𝅮",
+   "nfc": "𝅘𝅥𝅮",
+   "nfd": "𝅘𝅥𝅮",
+   "nfkc": "𝅘𝅥𝅮",
+   "fold": "𝅘𝅥𝅮",
+   "lower": "𝅘𝅥𝅮"
+  },
+  {
+   "s": "İstanbul",
+   "nfc": "İstanbul",
+   "nfd": "İstanbul",
+   "nfkc": "İstanbul",
+   "fold": "istanbul",
+   "lower": "i̇stanbul"
+  },
+  {
+   "s": "ΟΔΟΣ ΣΑΣ",
+   "nfc": "ΟΔΟΣ ΣΑΣ",
+   "nfd": "ΟΔΟΣ ΣΑΣ",
+   "nfkc": "ΟΔΟΣ ΣΑΣ",
+   "fold": "οδος σας",
+   "lower": "οδος σας"
+  },
+  {
+   "s": "ß",
+   "nfc": "ß",
+   "nfd": "ß",
+   "nfkc": "ß",
+   "fold": "ß",
+   "lower": "ß"
+  },
+  {
+   "s": "Ǆemal",
+   "nfc": "Ǆemal",
+   "nfd": "Ǆemal",
+   "nfkc": "DŽemal",
+   "fold": "ǆemal",
+   "lower": "ǆemal"
+  },
+  {
+   "s": "ą́",
+   "nfc": "ą́",
+   "nfd": "ą́",
+   "nfkc": "ą́",
+   "fold": "ą́",
+   "lower": "ą́"
+  },
+  {
+   "s": "é́",
+   "nfc": "é́",
+   "nfd": "é́",
+   "nfkc": "é́",
+   "fold": "é́",
+   "lower": "é́"
+  },
+  {
+   "s": "ཱི",
+   "nfc": "ཱི",
+   "nfd": "ཱི",
+   "nfkc": "ཱི",
+   "fold": "ཱི",
+   "lower": "ཱི"
+  },
+  {
+   "s": "日本語のノート",
+   "nfc": "日本語のノート",
+   "nfd": "日本語のノート",
+   "nfkc": "日本語のノート",
+   "fold": "日本語のノート",
+   "lower": "日本語のノート"
+  },
+  {
+   "s": "한국어",
+   "nfc": "한국어",
+   "nfd": "한국어",
+   "nfkc": "한국어",
+   "fold": "한국어",
+   "lower": "한국어"
+  },
+  {
+   "s": "Ω and ℃",
+   "nfc": "Ω and ℃",
+   "nfd": "Ω and ℃",
+   "nfkc": "Ω and °C",
+   "fold": "ω and ℃",
+   "lower": "ω and ℃"
+  },
+  {
+   "s": " x",
+   "nfc": " x",
+   "nfd": " x",
+   "nfkc": " x",
+   "fold": " x",
+   "lower": " x"
+  }
+ ],
+ "frontmatter": [
+  {
+   "s": "---\ntitle: My Note\ncount: 3\ndraft: true\ntags: [alpha, beta]\naliases:\n  - First Alias\n  - Second\n---\nbody",
+   "data": [
+    [
+     "title",
+     "My Note"
+    ],
+    [
+     "count",
+     "3"
+    ],
+    [
+     "draft",
+     true
+    ],
+    [
+     "tags",
+     [
+      "alpha",
+      "beta"
+     ]
+    ],
+    [
+     "aliases",
+     [
+      "First Alias",
+      "Second"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: \"Quoted: Title\"\nalias: Solo\ntags: one\n---\n",
+   "data": [
+    [
+     "title",
+     "Quoted: Title"
+    ],
+    [
+     "alias",
+     "Solo"
+    ],
+    [
+     "tags",
+     "one"
+    ]
+   ]
+  },
+  {
+   "s": "---\n{\"title\":\"Json Note\",\"tags\":[\"x\",\"y\"],\"aliases\":[\"JN\"]}\n---\nbody",
+   "data": [
+    [
+     "title",
+     "Json Note"
+    ],
+    [
+     "tags",
+     [
+      "x",
+      "y"
+     ]
+    ],
+    [
+     "aliases",
+     [
+      "JN"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "no frontmatter here",
+   "data": null
+  },
+  {
+   "s": "",
+   "data": null
+  },
+  {
+   "s": "---\n{\"a\": \n---\n",
+   "data": null
+  },
+  {
+   "s": "---\ntitle: [unclosed\n---\n",
+   "data": null
+  },
+  {
+   "s": "---\nnever closed",
+   "data": null
+  },
+  {
+   "s": "---\n\u0000\u0001\n---\n",
+   "data": []
+  },
+  {
+   "s": "---\nvisibility: \"private\" # hide\n---\nx",
+   "data": [
+    [
+     "visibility",
+     "private"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: [work, private] # hide\n---\nx",
+   "data": [
+    [
+     "tags",
+     [
+      "work",
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags:\n  - \"private\" # hide\n---\nx",
+   "data": [
+    [
+     "tags",
+     [
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: work private\n---\nx",
+   "data": [
+    [
+     "tags",
+     "work private"
+    ]
+   ]
+  },
+  {
+   "s": "---\nTags: [private]\n---\nx",
+   "data": [
+    [
+     "Tags",
+     [
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\nvisibility: PRİVATE\n---\nx",
+   "data": [
+    [
+     "visibility",
+     "PRİVATE"
+    ]
+   ]
+  },
+  {
+   "s": "---\nprivate: 'true' # x\n---\nx",
+   "data": [
+    [
+     "private",
+     "true"
+    ]
+   ]
+  },
+  {
+   "s": "---\nvisibility: \"a # b\"\n---\nx",
+   "data": [
+    [
+     "visibility",
+     "a # b"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: Don't #1 fan\n---\n",
+   "data": [
+    [
+     "title",
+     "Don't"
+    ]
+   ]
+  },
+  {
+   "s": "---\naliases: [Don't Panic, Guide]\n---\n",
+   "data": [
+    [
+     "aliases",
+     [
+      "Don't Panic",
+      "Guide"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: [o'brien,private]\n---\n",
+   "data": [
+    [
+     "tags",
+     [
+      "o'brien",
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\nPRİVATE: true\n---\n",
+   "data": [
+    [
+     "PRİVATE",
+     true
+    ]
+   ]
+  },
+  {
+   "s": "---\nVİSİBİLİTY: private\n---\n",
+   "data": [
+    [
+     "VİSİBİLİTY",
+     "private"
+    ]
+   ]
+  },
+  {
+   "s": "---\naliases: ['O''Brien, Pat', Guide]\n---\n",
+   "data": [
+    [
+     "aliases",
+     [
+      "O'Brien, Pat",
+      "Guide"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: [work,\n  private]\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "work",
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: [\n  work,\n  private\n]\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "work",
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\nprivate:\n  true\n---\nb",
+   "data": [
+    [
+     "private",
+     true
+    ]
+   ]
+  },
+  {
+   "s": "---\nvisibility:\n  private\n---\nb",
+   "data": [
+    [
+     "visibility",
+     "private"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags:\n  - a\n  - b\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "a",
+      "b"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags:\n  [a,\n  private]\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "a",
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: [work,\n  private\ntitle: x\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntags: # my tags\n  - private\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\nprivate: # hide\n  true\n---\nb",
+   "data": [
+    [
+     "private",
+     true
+    ]
+   ]
+  },
+  {
+   "s": "---\nprivate: > # note\n  true\n---\nb",
+   "data": [
+    [
+     "private",
+     "true"
+    ]
+   ]
+  },
+  {
+   "s": "---\nprivate: |2\n  true\n---\nb",
+   "data": [
+    [
+     "private",
+     "true"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: &t\n  - private\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\nprivate: !!bool true\n---\nb",
+   "data": [
+    [
+     "private",
+     true
+    ]
+   ]
+  },
+  {
+   "s": "---\n? private\n: true\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntags: [a,\nb]\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "a",
+      "b"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\nsummary:\n  [WIP] long text\nprivate: false\n---\nb",
+   "data": [
+    [
+     "summary",
+     "[WIP] long text"
+    ],
+    [
+     "private",
+     false
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: [work,\n# old]\nprivate]\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "work",
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: [work,\n  # see [notes]\n  private]\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "work",
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\nprivate:\n# hide\n  true\n---\nb",
+   "data": [
+    [
+     "private",
+     true
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags:\n  - work\n# more\n  - private\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "work",
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\n&k private: true\n---\nb",
+   "data": [
+    [
+     "private",
+     true
+    ]
+   ]
+  },
+  {
+   "s": "---\n!!str private: true\n---\nb",
+   "data": [
+    [
+     "private",
+     true
+    ]
+   ]
+  },
+  {
+   "s": "---\n\"priv\\x61te\": true\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\non: &y true\nprivate: *y\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\nbase: &b [private]\ntags: *b\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\nb: &b\n  private: true\n<<: *b\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntitle: x # was private once\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntitle: Notes\ntags: [work]\nprivate: false\n---\nb",
+   "data": [
+    [
+     "title",
+     "Notes"
+    ],
+    [
+     "tags",
+     [
+      "work"
+     ]
+    ],
+    [
+     "private",
+     false
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: Plan\naliases: [plan]\nnotes: |\n  # Private section\n  stuff\n---\nb",
+   "data": [
+    [
+     "title",
+     "Plan"
+    ],
+    [
+     "aliases",
+     [
+      "plan"
+     ]
+    ],
+    [
+     "notes",
+     "# Private section stuff"
+    ]
+   ]
+  },
+  {
+   "s": "---\nsummary: >\n  repos tagged #private\n  more\n---\nb",
+   "data": [
+    [
+     "summary",
+     "repos tagged #private more"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: x\ntags: work\n  PRİVATE\n---\nb",
+   "data": [
+    [
+     "title",
+     "x"
+    ],
+    [
+     "tags",
+     "work PRİVATE"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: work\n  prıvate\n---\nb",
+   "data": [
+    [
+     "tags",
+     "work prıvate"
+    ]
+   ]
+  },
+  {
+   "s": "---\n title: x\n ｐｒｉｖａｔｅ: true\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntitle: \"private\"\nnotes: |\n  [draft\n? private\n: true\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntitle: \"\\u0070rivate\"\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntitle: \"Private notes\"\n---\nb",
+   "data": [
+    [
+     "title",
+     "Private notes"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: Trip\naliases: [trip]\nsummary: notes about my\n  private life\n---\nb",
+   "data": [
+    [
+     "title",
+     "Trip"
+    ],
+    [
+     "aliases",
+     [
+      "trip"
+     ]
+    ],
+    [
+     "summary",
+     "notes about my private life"
+    ]
+   ]
+  },
+  {
+   "s": "---\nsummary: \"This is\n  private stuff\"\ntitle: T\n---\nb",
+   "data": [
+    [
+     "summary",
+     "This is private stuff"
+    ],
+    [
+     "title",
+     "T"
+    ]
+   ]
+  },
+  {
+   "s": "---\nsummary: \"never closed\n  private\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntitle: x\n  private: true\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\na: 1\n\nb: two\n---\nx",
+   "data": [
+    [
+     "a",
+     "1"
+    ],
+    [
+     "b",
+     "two"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: \"Meeting notes\nand more\"\naliases: [mn]\n---\nb",
+   "data": [
+    [
+     "title",
+     "Meeting notes and more"
+    ],
+    [
+     "aliases",
+     [
+      "mn"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: 'It''s long\nwrapped'\n---\nb",
+   "data": [
+    [
+     "title",
+     "It's long wrapped"
+    ]
+   ]
+  },
+  {
+   "s": "---\nvisibility: \"\\x70rivate\"\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntags: [\"\\x70rivate\"]\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\nvisibility: \"private\"#hide\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\ntitle: \"a\\tb\"\n---\nb",
+   "data": [
+    [
+     "title",
+     "a\tb"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: 'Bob''s #1 pick'\nprivate: true\nauthor: the Smiths'\n---\nb",
+   "data": [
+    [
+     "title",
+     "Bob's #1 pick"
+    ],
+    [
+     "private",
+     true
+    ],
+    [
+     "author",
+     "the Smiths'"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntags: ['Bob''s #1', private]\n---\nb",
+   "data": [
+    [
+     "tags",
+     [
+      "Bob's #1",
+      "private"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: \"\\x41bc \\e\\_\\U0001F600\"\n---\nb",
+   "data": [
+    [
+     "title",
+     "Abc \u001b 😀"
+    ]
+   ]
+  },
+  {
+   "s": "---\nvisibility: \"priv\\\n  ate\"\n---\nb",
+   "data": [
+    [
+     "visibility",
+     "private"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: \"\\q\"\n---\nb",
+   "data": null
+  },
+  {
+   "s": "---\na: b # note\nc: \"d # e\"\nd: C#\n---\n",
+   "data": [
+    [
+     "a",
+     "b"
+    ],
+    [
+     "c",
+     "d # e"
+    ],
+    [
+     "d",
+     "C#"
+    ]
+   ]
+  },
+  {
+   "s": "---\ncolor: #ff0000 # brand red\ntitle: Foo # note\n---\nbody",
+   "data": [
+    [
+     "color",
+     "#ff0000"
+    ],
+    [
+     "title",
+     "Foo"
+    ]
+   ]
+  },
+  {
+   "s": "{{title}} is a template\n",
+   "data": null
+  },
+  {
+   "s": "{foo} bar\n",
+   "data": null
+  },
+  {
+   "s": "{\"private\": true}\nsecret\n",
+   "data": [
+    [
+     "private",
+     true
+    ]
+   ]
+  },
+  {
+   "s": "---\n{not json\n---\nbody\n",
+   "data": null
+  },
+  {
+   "s": "{\"private\": true,}\nsecret\n",
+   "data": null
+  },
+  {
+   "s": "﻿---\ntitle: BOM\n---\nx",
+   "data": [
+    [
+     "title",
+     "BOM"
+    ]
+   ]
+  },
+  {
+   "s": "---\r\ntitle: CRLF\r\ntags: [a, b]\r\n---\r\nbody",
+   "data": [
+    [
+     "title",
+     "CRLF"
+    ],
+    [
+     "tags",
+     [
+      "a",
+      "b"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\n2: two\n1: one\nz: last\na: first\n---\n",
+   "data": [
+    [
+     "1",
+     "one"
+    ],
+    [
+     "2",
+     "two"
+    ],
+    [
+     "z",
+     "last"
+    ],
+    [
+     "a",
+     "first"
+    ]
+   ]
+  },
+  {
+   "s": "---\nkey: {a: 1}\nlist: [1, true, \"x\", null, '']\n---\n",
+   "data": [
+    [
+     "key",
+     "{a: 1}"
+    ],
+    [
+     "list",
+     [
+      "1",
+      true,
+      "x"
+     ]
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle:    spaced   \n...\nrest",
+   "data": [
+    [
+     "title",
+     "spaced"
+    ]
+   ]
+  },
+  {
+   "s": "---\n---\nempty",
+   "data": []
+  },
+  {
+   "s": "---\n\"quoted key\": v\n'single': w\n---\n",
+   "data": [
+    [
+     "quoted key",
+     "v"
+    ],
+    [
+     "single",
+     "w"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: *\n---\n",
+   "data": [
+    [
+     "title",
+     "*"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntitle: ~\nother: null\nempty:\n---\n",
+   "data": [
+    [
+     "title",
+     null
+    ],
+    [
+     "other",
+     null
+    ],
+    [
+     "empty",
+     null
+    ]
+   ]
+  },
+  {
+   "s": "---\nfolded: >-\n  line one\n  line two\n---\n",
+   "data": [
+    [
+     "folded",
+     "line one line two"
+    ]
+   ]
+  },
+  {
+   "s": "---\nkulis: Private\n---\n",
+   "data": [
+    [
+     "kulis",
+     "Private"
+    ]
+   ]
+  },
+  {
+   "s": "---\ntag: \"#private\"\n---\n",
+   "data": [
+    [
+     "tag",
+     "#private"
+    ]
+   ]
+  }
+ ],
+ "links": [
+  {
+   "s": "A [[plain]] and [[target#Heading|Alias]] and ![[pic.png]] and [x](rel/y.md) end",
+   "links": [
+    {
+     "target": "plain",
+     "kind": "wiki"
+    },
+    {
+     "target": "target",
+     "kind": "wiki"
+    },
+    {
+     "target": "pic.png",
+     "kind": "embed"
+    },
+    {
+     "target": "rel/y.md",
+     "kind": "md"
+    }
+   ]
+  },
+  {
+   "s": "real [[kept]]\n```\nfenced [[nope1]] [x](nope2.md)\n```\n~~~js\n[[nope3]]\n~~~\ninline `[[nope4]]` and ``[[nope5]]`` here\n[web](https://example.com/page.md) [mail](mailto:a@b.c) [proto](//cdn.example/x.md)\nafter [[also-kept]]",
+   "links": [
+    {
+     "target": "kept",
+     "kind": "wiki"
+    },
+    {
+     "target": "also-kept",
+     "kind": "wiki"
+    }
+   ]
+  },
+  {
+   "s": "see [n](<my note.md>) and [m](other.md)",
+   "links": [
+    {
+     "target": "my note.md",
+     "kind": "md"
+    },
+    {
+     "target": "other.md",
+     "kind": "md"
+    }
+   ]
+  },
+  {
+   "s": "[spec](<my notes/a<b.md>)",
+   "links": [
+    {
+     "target": "my notes/a<b.md",
+     "kind": "md"
+    }
+   ]
+  },
+  {
+   "s": "[t](<a b.md> \"title\") [u](c.md \"x\")",
+   "links": [
+    {
+     "target": "a b.md",
+     "kind": "md"
+    },
+    {
+     "target": "c.md",
+     "kind": "md"
+    }
+   ]
+  },
+  {
+   "s": "[a](<x y.md>) [b](<x y.md> \"t\")",
+   "links": [
+    {
+     "target": "x y.md",
+     "kind": "md"
+    },
+    {
+     "target": "x y.md",
+     "kind": "md"
+    }
+   ]
+  },
+  {
+   "s": "[[[nested]]] [[a\\]] [[x|y]] !![[double]] [[ ]] [[^block]]",
+   "links": [
+    {
+     "target": "nested",
+     "kind": "wiki"
+    },
+    {
+     "target": "a",
+     "kind": "wiki"
+    },
+    {
+     "target": "x",
+     "kind": "wiki"
+    },
+    {
+     "target": "double",
+     "kind": "embed"
+    }
+   ]
+  },
+  {
+   "s": "[%C3%A7 note](%C3%A7.md) [bad](%E0%A4.md)",
+   "links": [
+    {
+     "target": "ç.md",
+     "kind": "md"
+    },
+    {
+     "target": "%E0%A4.md",
+     "kind": "md"
+    }
+   ]
+  },
+  {
+   "s": "[q](a.md?x=1#h) [h](#local) [up](../up.markdown) [none](file.txt) ``` unclosed [[after]]",
+   "links": [
+    {
+     "target": "after",
+     "kind": "wiki"
+    },
+    {
+     "target": "a.md",
+     "kind": "md"
+    },
+    {
+     "target": "../up.markdown",
+     "kind": "md"
+    }
+   ]
+  },
+  {
+   "s": "`code [[in]]` and `` lone [[out]]",
+   "links": [
+    {
+     "target": "out",
+     "kind": "wiki"
+    }
+   ]
+  },
+  {
+   "s": "[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](<[a](< [z](z.md)",
+   "links": [
+    {
+     "target": "z.md",
+     "kind": "md"
+    }
+   ]
+  },
+  {
+   "s": "[x]( spaced.md) [y](y.md \"t\" ) [z](z.md  \"t\")",
+   "links": [
+    {
+     "target": "z.md",
+     "kind": "md"
+    }
+   ]
+  },
+  {
+   "s": "Düşünce [[Düşünceler/Slow notes]] [[é]]",
+   "links": [
+    {
+     "target": "Düşünceler/Slow notes",
+     "kind": "wiki"
+    },
+    {
+     "target": "é",
+     "kind": "wiki"
+    }
+   ]
+  }
+ ],
+ "resolve": [
+  {
+   "t": "docs/Guide",
+   "f": "src.md",
+   "k": "wiki",
+   "r": "docs/Guide.md"
+  },
+  {
+   "t": "guide",
+   "f": "src.md",
+   "k": "wiki",
+   "r": "a/b/Guide.md"
+  },
+  {
+   "t": "Dup",
+   "f": "src.md",
+   "k": "wiki",
+   "r": "a/Dup.md"
+  },
+  {
+   "t": "nick",
+   "f": "src.md",
+   "k": "wiki",
+   "r": "people/Alice.md"
+  },
+  {
+   "t": "ghost",
+   "f": "src.md",
+   "k": "wiki",
+   "r": null
+  },
+  {
+   "t": "Ünï",
+   "f": "src.md",
+   "k": "wiki",
+   "r": "unicode/Ünï.md"
+  },
+  {
+   "t": "Ünï",
+   "f": "src.md",
+   "k": "wiki",
+   "r": "unicode/Ünï.md"
+  },
+  {
+   "t": "folder/note.md",
+   "f": "src.md",
+   "k": "wiki",
+   "r": "folder/note.md"
+  },
+  {
+   "t": "other.md",
+   "f": "dir/src.md",
+   "k": "md",
+   "r": "dir/other.md"
+  },
+  {
+   "t": "../top.md",
+   "f": "dir/src.md",
+   "k": "md",
+   "r": "top.md"
+  },
+  {
+   "t": "pic.png",
+   "f": "dir/src.md",
+   "k": "embed",
+   "r": "assets/pic.png"
+  },
+  {
+   "t": "Topic",
+   "f": "x.md",
+   "k": "wiki",
+   "r": "one/Topic.md"
+  },
+  {
+   "t": "b/guide",
+   "f": "x.md",
+   "k": "wiki",
+   "r": "a/b/Guide.md"
+  },
+  {
+   "t": "./other",
+   "f": "dir/s.md",
+   "k": "wiki",
+   "r": "dir/other.md"
+  },
+  {
+   "t": "/top",
+   "f": "x.md",
+   "k": "wiki",
+   "r": "top.md"
+  },
+  {
+   "t": "project phoenix",
+   "f": "x.md",
+   "k": "wiki",
+   "r": "people/Alice.md"
+  },
+  {
+   "t": "Project",
+   "f": "x.md",
+   "k": "wiki",
+   "r": null
+  },
+  {
+   "t": "x",
+   "f": "q.md",
+   "k": "wiki",
+   "r": "x.markdown"
+  },
+  {
+   "t": "../../etc/x.md",
+   "f": "a.md",
+   "k": "md",
+   "r": null
+  },
+  {
+   "t": "zz/guide",
+   "f": "x.md",
+   "k": "wiki",
+   "r": null
+  }
+ ],
+ "query": [
+  {
+   "q": "",
+   "terms": []
+  },
+  {
+   "q": " a ",
+   "terms": []
+  },
+  {
+   "q": "Beyin  kulis beyin",
+   "terms": [
+    "beyin",
+    "kulis"
+   ]
+  },
+  {
+   "q": "猫",
+   "terms": [
+    "猫"
+   ]
+  },
+  {
+   "q": "a",
+   "terms": []
+  },
+  {
+   "q": "İSTANBUL çalışma",
+   "terms": [
+    "istanbul",
+    "çalışma"
+   ]
+  },
+  {
+   "q": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29",
+   "terms": [
+    "w10",
+    "w11",
+    "w12",
+    "w13",
+    "w14",
+    "w15",
+    "w16",
+    "w17"
+   ]
+  }
+ ],
+ "ranges": [
+  {
+   "t": "Alpha alpha",
+   "terms": [
+    "alpha"
+   ],
+   "r": [
+    [
+     0,
+     5
+    ],
+    [
+     6,
+     11
+    ]
+   ]
+  },
+  {
+   "t": "abcd",
+   "terms": [
+    "abc",
+    "bcd"
+   ],
+   "r": [
+    [
+     0,
+     4
+    ]
+   ]
+  },
+  {
+   "t": "İstanbul",
+   "terms": [
+    "istanbul"
+   ],
+   "r": [
+    [
+     0,
+     8
+    ]
+   ]
+  },
+  {
+   "t": "x 😀 alpha 😀 Alpha",
+   "terms": [
+    "alpha"
+   ],
+   "r": [
+    [
+     5,
+     10
+    ],
+    [
+     14,
+     19
+    ]
+   ]
+  }
+ ],
+ "snippets": [
+  {
+   "t": "lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum lorem ipsum NEEDLE in the haystack dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit ",
+   "at": 480,
+   "terms": [
+    "needle"
+   ],
+   "r": {
+    "snippet": "… lorem ipsum lorem ipsum lorem ipsum lorem ipsum NEEDLE in the haystack dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit dolor sit …",
+    "ranges": [
+     [
+      50,
+      56
+     ]
+    ]
+   }
+  },
+  {
+   "t": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxneedle",
+   "at": 300,
+   "terms": [
+    "needle"
+   ],
+   "r": {
+    "snippet": "… xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxneedle",
+    "ranges": [
+     [
+      55,
+      61
+     ]
+    ]
+   }
+  },
+  {
+   "t": "a\n\n\tb  needle",
+   "at": 6,
+   "terms": [
+    "needle"
+   ],
+   "r": {
+    "snippet": "a b needle",
+    "ranges": [
+     [
+      4,
+      10
+     ]
+    ]
+   }
+  },
+  {
+   "t": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 needle 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+   "at": 201,
+   "terms": [
+    "needle"
+   ],
+   "r": {
+    "snippet": "… needle 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 …",
+    "ranges": [
+     [
+      2,
+      8
+     ]
+    ]
+   }
+  },
+  {
+   "t": "short",
+   "at": 0,
+   "terms": [
+    "zz"
+   ],
+   "r": {
+    "snippet": "short",
+    "ranges": []
+   }
+  },
+  {
+   "t": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé ğ needle ü şşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşş",
+   "at": 83,
+   "terms": [
+    "needle",
+    "ğ"
+   ],
+   "r": {
+    "snippet": "… ğ needle ü şşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşş …",
+    "ranges": [
+     [
+      2,
+      3
+     ],
+     [
+      4,
+      10
+     ]
+    ]
+   }
+  }
+ ],
+ "search": [
+  {
+   "q": "tomato basil",
+   "limit": 50,
+   "r": {
+    "results": [
+     {
+      "id": "b.md",
+      "t": "Tomato soup",
+      "snippet": "basil on top",
+      "ranges": [
+       [
+        0,
+        5
+       ]
+      ],
+      "n": 1,
+      "inTitle": false
+     },
+     {
+      "id": "a.md",
+      "t": "Garden",
+      "snippet": "tomato and basil",
+      "ranges": [
+       [
+        0,
+        6
+       ],
+       [
+        11,
+        16
+       ]
+      ],
+      "n": 2,
+      "inTitle": false
+     }
+    ],
+    "total": 2,
+    "truncated": false
+   }
+  },
+  {
+   "q": "tomato",
+   "limit": 50,
+   "r": {
+    "results": [
+     {
+      "id": "b.md",
+      "t": "Tomato soup",
+      "snippet": "basil on top",
+      "ranges": [],
+      "n": 0,
+      "inTitle": true
+     },
+     {
+      "id": "c.md",
+      "t": "Other",
+      "snippet": "tomato tomato tomato",
+      "ranges": [
+       [
+        0,
+        6
+       ],
+       [
+        7,
+        13
+       ],
+       [
+        14,
+        20
+       ]
+      ],
+      "n": 3,
+      "inTitle": false
+     },
+     {
+      "id": "a.md",
+      "t": "Garden",
+      "snippet": "tomato and basil",
+      "ranges": [
+       [
+        0,
+        6
+       ]
+      ],
+      "n": 1,
+      "inTitle": false
+     }
+    ],
+    "total": 3,
+    "truncated": false
+   }
+  },
+  {
+   "q": "tomato",
+   "limit": 1,
+   "r": {
+    "results": [
+     {
+      "id": "b.md",
+      "t": "Tomato soup",
+      "snippet": "basil on top",
+      "ranges": [],
+      "n": 0,
+      "inTitle": true
+     }
+    ],
+    "total": 3,
+    "truncated": true
+   }
+  },
+  {
+   "q": "big",
+   "limit": 50,
+   "r": {
+    "results": [
+     {
+      "id": "big.md",
+      "t": "Big",
+      "snippet": "",
+      "ranges": [],
+      "n": 0,
+      "inTitle": true
+     }
+    ],
+    "total": 1,
+    "truncated": false
+   }
+  },
+  {
+   "q": "x",
+   "limit": 1000000000,
+   "r": {
+    "results": [],
+    "total": 0,
+    "truncated": false
+   }
+  },
+  {
+   "q": "οδος",
+   "limit": 50,
+   "r": {
+    "results": [
+     {
+      "id": "d/İz.md",
+      "t": "İz",
+      "snippet": "ΟΔΟΣ οδος 日本",
+      "ranges": [
+       [
+        0,
+        4
+       ],
+       [
+        5,
+        9
+       ]
+      ],
+      "n": 2,
+      "inTitle": false
+     }
+    ],
+    "total": 1,
+    "truncated": false
+   }
+  },
+  {
+   "q": "iz",
+   "limit": 50,
+   "r": {
+    "results": [
+     {
+      "id": "d/İz.md",
+      "t": "İz",
+      "snippet": "ΟΔΟΣ οδος 日本",
+      "ranges": [],
+      "n": 0,
+      "inTitle": true
+     }
+    ],
+    "total": 1,
+    "truncated": false
+   }
+  },
+  {
+   "q": "日",
+   "limit": 50,
+   "r": {
+    "results": [
+     {
+      "id": "d/İz.md",
+      "t": "İz",
+      "snippet": "ΟΔΟΣ οδος 日本",
+      "ranges": [
+       [
+        10,
+        11
+       ]
+      ],
+      "n": 1,
+      "inTitle": false
+     }
+    ],
+    "total": 1,
+    "truncated": false
+   }
+  },
+  {
+   "q": "d/",
+   "limit": 50,
+   "r": {
+    "results": [
+     {
+      "id": "d/İz.md",
+      "t": "İz",
+      "snippet": "ΟΔΟΣ οδος 日本",
+      "ranges": [],
+      "n": 0,
+      "inTitle": true
+     }
+    ],
+    "total": 1,
+    "truncated": false
+   }
+  }
+ ],
+ "demo": {
+  "status": {
+   "connected": true,
+   "rootName": "demo-vault",
+   "counts": {
+    "notes": 24,
+    "images": 1,
+    "folders": 11,
+    "edges": 39
+   },
+   "hidden": 0,
+   "truncated": false,
+   "rev": 0
+  },
+  "index": {
+   "tree": {
+    "name": "demo-vault",
+    "path": "",
+    "dirs": [
+     {
+      "name": "🌱 Garden",
+      "path": "🌱 Garden",
+      "dirs": [],
+      "notes": [
+       "🌱 Garden/Compost.md",
+       "🌱 Garden/Evergreen.md",
+       "🌱 Garden/Seedlings.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Düşünceler",
+      "path": "Düşünceler",
+      "dirs": [
+       {
+        "name": "Ideas",
+        "path": "Düşünceler/Ideas",
+        "dirs": [],
+        "notes": [
+         "Düşünceler/Ideas/Spark.md"
+        ],
+        "images": []
+       }
+      ],
+      "notes": [
+       "Düşünceler/Questions.md",
+       "Düşünceler/Slow notes.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Inbox",
+      "path": "Inbox",
+      "dirs": [],
+      "notes": [
+       "Inbox/Meeting.md",
+       "Inbox/Unsorted.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Journal",
+      "path": "Journal",
+      "dirs": [
+       {
+        "name": "Archive",
+        "path": "Journal/Archive",
+        "dirs": [],
+        "notes": [
+         "Journal/Archive/2025-12-30.md"
+        ],
+        "images": []
+       }
+      ],
+      "notes": [
+       "Journal/2026-01-12.md",
+       "Journal/2026-01-13.md",
+       "Journal/2026-01-14.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Projects",
+      "path": "Projects",
+      "dirs": [
+       {
+        "name": "Harbour",
+        "path": "Projects/Harbour",
+        "dirs": [],
+        "notes": [
+         "Projects/Harbour/Charts.md",
+         "Projects/Harbour/Moorings.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "Lighthouse",
+        "path": "Projects/Lighthouse",
+        "dirs": [],
+        "notes": [
+         "Projects/Lighthouse/Lamp design.md",
+         "Projects/Lighthouse/Lens notes.md",
+         "Projects/Lighthouse/Overview.md",
+         "Projects/Lighthouse/Tasks.md"
+        ],
+        "images": [
+         "Projects/Lighthouse/sketch.png"
+        ]
+       }
+      ],
+      "notes": [],
+      "images": []
+     },
+     {
+      "name": "Reference",
+      "path": "Reference",
+      "dirs": [],
+      "notes": [
+       "Reference/Glossary.md",
+       "Reference/Reading list.md",
+       "Reference/Snippets.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Templates",
+      "path": "Templates",
+      "dirs": [],
+      "notes": [
+       "Templates/Daily.md",
+       "Templates/Project.md"
+      ],
+      "images": []
+     }
+    ],
+    "notes": [
+     "Welcome.md"
+    ],
+    "images": []
+   },
+   "nodes": [
+    {
+     "id": "Düşünceler/Ideas/Spark.md",
+     "t": "Spark",
+     "g": 0,
+     "d": 2,
+     "m": 1768468620000,
+     "c": 1768468620000
+    },
+    {
+     "id": "Düşünceler/Questions.md",
+     "t": "Questions",
+     "g": 0,
+     "d": 2,
+     "m": 1768468560000,
+     "c": 1768468560000
+    },
+    {
+     "id": "Düşünceler/Slow notes.md",
+     "t": "Slow notes",
+     "g": 0,
+     "d": 4,
+     "m": 1768468500000,
+     "c": 1768468500000
+    },
+    {
+     "id": "Inbox/Meeting.md",
+     "t": "Meeting notes",
+     "g": 1,
+     "d": 1,
+     "m": 1768468920000,
+     "c": 1768468920000
+    },
+    {
+     "id": "Inbox/Unsorted.md",
+     "t": "Unsorted",
+     "g": 1,
+     "d": 2,
+     "m": 1768468860000,
+     "c": 1768468860000
+    },
+    {
+     "id": "Journal/2026-01-12.md",
+     "t": "12 January",
+     "g": 2,
+     "d": 3,
+     "m": 1768468080000,
+     "c": 1768468080000
+    },
+    {
+     "id": "Journal/2026-01-13.md",
+     "t": "13 January",
+     "g": 2,
+     "d": 3,
+     "m": 1768468140000,
+     "c": 1768468140000
+    },
+    {
+     "id": "Journal/2026-01-14.md",
+     "t": "Private reflection",
+     "g": 2,
+     "d": 1,
+     "m": 1768468200000,
+     "c": 1768468200000
+    },
+    {
+     "id": "Journal/Archive/2025-12-30.md",
+     "t": "Year end",
+     "g": 2,
+     "d": 1,
+     "m": 1768468260000,
+     "c": 1768468260000
+    },
+    {
+     "id": "Projects/Harbour/Charts.md",
+     "t": "Charts",
+     "g": 3,
+     "d": 4,
+     "m": 1768467960000,
+     "c": 1768467960000
+    },
+    {
+     "id": "Projects/Harbour/Moorings.md",
+     "t": "Moorings",
+     "g": 3,
+     "d": 3,
+     "m": 1768468020000,
+     "c": 1768468020000
+    },
+    {
+     "id": "Projects/Lighthouse/Lamp design.md",
+     "t": "Lamp design",
+     "g": 3,
+     "d": 7,
+     "m": 1768467720000,
+     "c": 1768467720000
+    },
+    {
+     "id": "Projects/Lighthouse/Lens notes.md",
+     "t": "Lens notes",
+     "g": 3,
+     "d": 5,
+     "m": 1768467780000,
+     "c": 1768467780000
+    },
+    {
+     "id": "Projects/Lighthouse/Overview.md",
+     "t": "Lighthouse overview",
+     "g": 3,
+     "d": 7,
+     "m": 1768467660000,
+     "c": 1768467660000,
+     "a": [
+      "Beacon"
+     ]
+    },
+    {
+     "id": "Projects/Lighthouse/Tasks.md",
+     "t": "Tasks",
+     "g": 3,
+     "d": 2,
+     "m": 1768467840000,
+     "c": 1768467840000
+    },
+    {
+     "id": "Reference/Glossary.md",
+     "t": "Glossary",
+     "g": 4,
+     "d": 8,
+     "m": 1768468320000,
+     "c": 1768468320000
+    },
+    {
+     "id": "Reference/Reading list.md",
+     "t": "Reading list",
+     "g": 4,
+     "d": 2,
+     "m": 1768468380000,
+     "c": 1768468380000
+    },
+    {
+     "id": "Reference/Snippets.md",
+     "t": "Snippets",
+     "g": 4,
+     "d": 1,
+     "m": 1768468440000,
+     "c": 1768468440000
+    },
+    {
+     "id": "Templates/Daily.md",
+     "t": "{{date}}",
+     "g": 5,
+     "d": 0,
+     "m": 1768468980000,
+     "c": 1768468980000
+    },
+    {
+     "id": "Templates/Project.md",
+     "t": "{{title}}",
+     "g": 5,
+     "d": 1,
+     "m": 1768469040000,
+     "c": 1768469040000
+    },
+    {
+     "id": "Welcome.md",
+     "t": "Welcome",
+     "g": 6,
+     "d": 10,
+     "m": 1768467600000,
+     "c": 1768467600000
+    },
+    {
+     "id": "🌱 Garden/Compost.md",
+     "t": "Compost",
+     "g": 7,
+     "d": 2,
+     "m": 1768468740000,
+     "c": 1768468740000
+    },
+    {
+     "id": "🌱 Garden/Evergreen.md",
+     "t": "Evergreen",
+     "g": 7,
+     "d": 2,
+     "m": 1768468800000,
+     "c": 1768468800000
+    },
+    {
+     "id": "🌱 Garden/Seedlings.md",
+     "t": "Seedlings",
+     "g": 7,
+     "d": 5,
+     "m": 1768468680000,
+     "c": 1768468680000
+    }
+   ],
+   "groups": [
+    "Düşünceler",
+    "Inbox",
+    "Journal",
+    "Projects",
+    "Reference",
+    "Templates",
+    "(root)",
+    "🌱 Garden"
+   ],
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     23
+    ],
+    [
+     2,
+     20
+    ],
+    [
+     3,
+     13
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     4,
+     10
+    ],
+    [
+     5,
+     11
+    ],
+    [
+     6,
+     15
+    ],
+    [
+     6,
+     23
+    ],
+    [
+     7,
+     20
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     20
+    ],
+    [
+     10,
+     13
+    ],
+    [
+     10,
+     9
+    ],
+    [
+     11,
+     13
+    ],
+    [
+     11,
+     9
+    ],
+    [
+     12,
+     11
+    ],
+    [
+     12,
+     15
+    ],
+    [
+     13,
+     11
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     13,
+     12
+    ],
+    [
+     14,
+     12
+    ],
+    [
+     15,
+     11
+    ],
+    [
+     15,
+     12
+    ],
+    [
+     15,
+     9
+    ],
+    [
+     16,
+     15
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     13
+    ],
+    [
+     20,
+     15
+    ],
+    [
+     20,
+     5
+    ],
+    [
+     20,
+     6
+    ],
+    [
+     20,
+     2
+    ],
+    [
+     20,
+     23
+    ],
+    [
+     21,
+     23
+    ],
+    [
+     22,
+     15
+    ],
+    [
+     22,
+     17
+    ],
+    [
+     23,
+     21
+    ]
+   ],
+   "truncated": false,
+   "rev": 0
+  },
+  "statusHidden": {
+   "connected": true,
+   "rootName": "demo-vault",
+   "counts": {
+    "notes": 23,
+    "images": 1,
+    "folders": 11,
+    "edges": 38
+   },
+   "hidden": 1,
+   "truncated": false,
+   "rev": 0
+  },
+  "indexHidden": {
+   "tree": {
+    "name": "demo-vault",
+    "path": "",
+    "dirs": [
+     {
+      "name": "🌱 Garden",
+      "path": "🌱 Garden",
+      "dirs": [],
+      "notes": [
+       "🌱 Garden/Compost.md",
+       "🌱 Garden/Evergreen.md",
+       "🌱 Garden/Seedlings.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Düşünceler",
+      "path": "Düşünceler",
+      "dirs": [
+       {
+        "name": "Ideas",
+        "path": "Düşünceler/Ideas",
+        "dirs": [],
+        "notes": [
+         "Düşünceler/Ideas/Spark.md"
+        ],
+        "images": []
+       }
+      ],
+      "notes": [
+       "Düşünceler/Questions.md",
+       "Düşünceler/Slow notes.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Inbox",
+      "path": "Inbox",
+      "dirs": [],
+      "notes": [
+       "Inbox/Meeting.md",
+       "Inbox/Unsorted.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Journal",
+      "path": "Journal",
+      "dirs": [
+       {
+        "name": "Archive",
+        "path": "Journal/Archive",
+        "dirs": [],
+        "notes": [
+         "Journal/Archive/2025-12-30.md"
+        ],
+        "images": []
+       }
+      ],
+      "notes": [
+       "Journal/2026-01-12.md",
+       "Journal/2026-01-13.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Projects",
+      "path": "Projects",
+      "dirs": [
+       {
+        "name": "Harbour",
+        "path": "Projects/Harbour",
+        "dirs": [],
+        "notes": [
+         "Projects/Harbour/Charts.md",
+         "Projects/Harbour/Moorings.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "Lighthouse",
+        "path": "Projects/Lighthouse",
+        "dirs": [],
+        "notes": [
+         "Projects/Lighthouse/Lamp design.md",
+         "Projects/Lighthouse/Lens notes.md",
+         "Projects/Lighthouse/Overview.md",
+         "Projects/Lighthouse/Tasks.md"
+        ],
+        "images": [
+         "Projects/Lighthouse/sketch.png"
+        ]
+       }
+      ],
+      "notes": [],
+      "images": []
+     },
+     {
+      "name": "Reference",
+      "path": "Reference",
+      "dirs": [],
+      "notes": [
+       "Reference/Glossary.md",
+       "Reference/Reading list.md",
+       "Reference/Snippets.md"
+      ],
+      "images": []
+     },
+     {
+      "name": "Templates",
+      "path": "Templates",
+      "dirs": [],
+      "notes": [
+       "Templates/Daily.md",
+       "Templates/Project.md"
+      ],
+      "images": []
+     }
+    ],
+    "notes": [
+     "Welcome.md"
+    ],
+    "images": []
+   },
+   "nodes": [
+    {
+     "id": "Düşünceler/Ideas/Spark.md",
+     "t": "Spark",
+     "g": 0,
+     "d": 2,
+     "m": 1768468620000,
+     "c": 1768468620000
+    },
+    {
+     "id": "Düşünceler/Questions.md",
+     "t": "Questions",
+     "g": 0,
+     "d": 2,
+     "m": 1768468560000,
+     "c": 1768468560000
+    },
+    {
+     "id": "Düşünceler/Slow notes.md",
+     "t": "Slow notes",
+     "g": 0,
+     "d": 4,
+     "m": 1768468500000,
+     "c": 1768468500000
+    },
+    {
+     "id": "Inbox/Meeting.md",
+     "t": "Meeting notes",
+     "g": 1,
+     "d": 1,
+     "m": 1768468920000,
+     "c": 1768468920000
+    },
+    {
+     "id": "Inbox/Unsorted.md",
+     "t": "Unsorted",
+     "g": 1,
+     "d": 2,
+     "m": 1768468860000,
+     "c": 1768468860000
+    },
+    {
+     "id": "Journal/2026-01-12.md",
+     "t": "12 January",
+     "g": 2,
+     "d": 3,
+     "m": 1768468080000,
+     "c": 1768468080000
+    },
+    {
+     "id": "Journal/2026-01-13.md",
+     "t": "13 January",
+     "g": 2,
+     "d": 3,
+     "m": 1768468140000,
+     "c": 1768468140000
+    },
+    {
+     "id": "Journal/Archive/2025-12-30.md",
+     "t": "Year end",
+     "g": 2,
+     "d": 1,
+     "m": 1768468260000,
+     "c": 1768468260000
+    },
+    {
+     "id": "Projects/Harbour/Charts.md",
+     "t": "Charts",
+     "g": 3,
+     "d": 4,
+     "m": 1768467960000,
+     "c": 1768467960000
+    },
+    {
+     "id": "Projects/Harbour/Moorings.md",
+     "t": "Moorings",
+     "g": 3,
+     "d": 3,
+     "m": 1768468020000,
+     "c": 1768468020000
+    },
+    {
+     "id": "Projects/Lighthouse/Lamp design.md",
+     "t": "Lamp design",
+     "g": 3,
+     "d": 7,
+     "m": 1768467720000,
+     "c": 1768467720000
+    },
+    {
+     "id": "Projects/Lighthouse/Lens notes.md",
+     "t": "Lens notes",
+     "g": 3,
+     "d": 5,
+     "m": 1768467780000,
+     "c": 1768467780000
+    },
+    {
+     "id": "Projects/Lighthouse/Overview.md",
+     "t": "Lighthouse overview",
+     "g": 3,
+     "d": 7,
+     "m": 1768467660000,
+     "c": 1768467660000,
+     "a": [
+      "Beacon"
+     ]
+    },
+    {
+     "id": "Projects/Lighthouse/Tasks.md",
+     "t": "Tasks",
+     "g": 3,
+     "d": 2,
+     "m": 1768467840000,
+     "c": 1768467840000
+    },
+    {
+     "id": "Reference/Glossary.md",
+     "t": "Glossary",
+     "g": 4,
+     "d": 8,
+     "m": 1768468320000,
+     "c": 1768468320000
+    },
+    {
+     "id": "Reference/Reading list.md",
+     "t": "Reading list",
+     "g": 4,
+     "d": 2,
+     "m": 1768468380000,
+     "c": 1768468380000
+    },
+    {
+     "id": "Reference/Snippets.md",
+     "t": "Snippets",
+     "g": 4,
+     "d": 1,
+     "m": 1768468440000,
+     "c": 1768468440000
+    },
+    {
+     "id": "Templates/Daily.md",
+     "t": "{{date}}",
+     "g": 5,
+     "d": 0,
+     "m": 1768468980000,
+     "c": 1768468980000
+    },
+    {
+     "id": "Templates/Project.md",
+     "t": "{{title}}",
+     "g": 5,
+     "d": 1,
+     "m": 1768469040000,
+     "c": 1768469040000
+    },
+    {
+     "id": "Welcome.md",
+     "t": "Welcome",
+     "g": 6,
+     "d": 9,
+     "m": 1768467600000,
+     "c": 1768467600000
+    },
+    {
+     "id": "🌱 Garden/Compost.md",
+     "t": "Compost",
+     "g": 7,
+     "d": 2,
+     "m": 1768468740000,
+     "c": 1768468740000
+    },
+    {
+     "id": "🌱 Garden/Evergreen.md",
+     "t": "Evergreen",
+     "g": 7,
+     "d": 2,
+     "m": 1768468800000,
+     "c": 1768468800000
+    },
+    {
+     "id": "🌱 Garden/Seedlings.md",
+     "t": "Seedlings",
+     "g": 7,
+     "d": 5,
+     "m": 1768468680000,
+     "c": 1768468680000
+    }
+   ],
+   "groups": [
+    "Düşünceler",
+    "Inbox",
+    "Journal",
+    "Projects",
+    "Reference",
+    "Templates",
+    "(root)",
+    "🌱 Garden"
+   ],
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     22
+    ],
+    [
+     2,
+     19
+    ],
+    [
+     3,
+     12
+    ],
+    [
+     4,
+     15
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     10
+    ],
+    [
+     6,
+     14
+    ],
+    [
+     6,
+     22
+    ],
+    [
+     7,
+     5
+    ],
+    [
+     8,
+     19
+    ],
+    [
+     9,
+     12
+    ],
+    [
+     9,
+     8
+    ],
+    [
+     10,
+     12
+    ],
+    [
+     10,
+     8
+    ],
+    [
+     11,
+     10
+    ],
+    [
+     11,
+     14
+    ],
+    [
+     12,
+     10
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     12,
+     11
+    ],
+    [
+     13,
+     11
+    ],
+    [
+     14,
+     10
+    ],
+    [
+     14,
+     11
+    ],
+    [
+     14,
+     8
+    ],
+    [
+     15,
+     14
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     12
+    ],
+    [
+     19,
+     14
+    ],
+    [
+     19,
+     5
+    ],
+    [
+     19,
+     6
+    ],
+    [
+     19,
+     2
+    ],
+    [
+     19,
+     22
+    ],
+    [
+     20,
+     22
+    ],
+    [
+     21,
+     14
+    ],
+    [
+     21,
+     16
+    ],
+    [
+     22,
+     20
+    ]
+   ],
+   "truncated": false,
+   "rev": 0
+  },
+  "notes": {
+   "Düşünceler/Ideas/Spark.md": {
+    "path": "Düşünceler/Ideas/Spark.md",
+    "title": "Spark",
+    "frontmatter": {},
+    "body": "# Spark\n\nA small idea, linked to [[Questions]] and [[Lamp design]].\n",
+    "links": [
+     "Düşünceler/Questions.md",
+     "Projects/Lighthouse/Lamp design.md"
+    ],
+    "backlinks": []
+   },
+   "Düşünceler/Questions.md": {
+    "path": "Düşünceler/Questions.md",
+    "title": "Questions",
+    "frontmatter": {},
+    "body": "# Questions\n\n- What makes a note useful?\n- How many links is too many? See [[Slow notes]].\n",
+    "links": [
+     "Düşünceler/Slow notes.md"
+    ],
+    "backlinks": [
+     "Düşünceler/Ideas/Spark.md"
+    ]
+   },
+   "Düşünceler/Slow notes.md": {
+    "path": "Düşünceler/Slow notes.md",
+    "title": "Slow notes",
+    "frontmatter": {},
+    "body": "# Slow notes\n\nThinking in no hurry. Connects to [[Seedlings]] and [[Welcome]].\n",
+    "links": [
+     "Welcome.md",
+     "🌱 Garden/Seedlings.md"
+    ],
+    "backlinks": [
+     "Düşünceler/Questions.md",
+     "Welcome.md"
+    ]
+   },
+   "Inbox/Meeting.md": {
+    "path": "Inbox/Meeting.md",
+    "title": "Meeting notes",
+    "frontmatter": {
+     "title": "Meeting notes",
+     "tags": "meeting"
+    },
+    "body": "Notes from an invented meeting about [[Overview]].\n",
+    "links": [
+     "Projects/Lighthouse/Overview.md"
+    ],
+    "backlinks": []
+   },
+   "Inbox/Unsorted.md": {
+    "path": "Inbox/Unsorted.md",
+    "title": "Unsorted",
+    "frontmatter": {},
+    "body": "# Unsorted\n\nTo file: [[Reading list]], [[Moorings]], [[Missing page]].\n",
+    "links": [
+     "Projects/Harbour/Moorings.md",
+     "Reference/Reading list.md"
+    ],
+    "backlinks": []
+   },
+   "Journal/2026-01-12.md": {
+    "path": "Journal/2026-01-12.md",
+    "title": "12 January",
+    "frontmatter": {
+     "date": "2026-01-12",
+     "tags": "journal"
+    },
+    "body": "# 12 January\n\nWorked on [[Lamp design]]. Felt calm.\n",
+    "links": [
+     "Projects/Lighthouse/Lamp design.md"
+    ],
+    "backlinks": [
+     "Journal/Archive/2025-12-30.md",
+     "Welcome.md"
+    ]
+   },
+   "Journal/2026-01-13.md": {
+    "path": "Journal/2026-01-13.md",
+    "title": "13 January",
+    "frontmatter": {},
+    "body": "# 13 January\n\nNothing urgent. Read about [[Glossary]] terms and [[Seedlings]].\n",
+    "links": [
+     "Reference/Glossary.md",
+     "🌱 Garden/Seedlings.md"
+    ],
+    "backlinks": [
+     "Welcome.md"
+    ]
+   },
+   "Journal/2026-01-14.md": {
+    "path": "Journal/2026-01-14.md",
+    "title": "Private reflection",
+    "frontmatter": {
+     "title": "Private reflection",
+     "visibility": "private"
+    },
+    "body": "# Private reflection\n\nAn invented private note that links to [[Welcome]].\n",
+    "links": [
+     "Welcome.md"
+    ],
+    "backlinks": []
+   },
+   "Journal/Archive/2025-12-30.md": {
+    "path": "Journal/Archive/2025-12-30.md",
+    "title": "Year end",
+    "frontmatter": {},
+    "body": "# Year end\n\nLooking back. See [[2026-01-12]].\n",
+    "links": [
+     "Journal/2026-01-12.md"
+    ],
+    "backlinks": []
+   },
+   "Projects/Harbour/Charts.md": {
+    "path": "Projects/Harbour/Charts.md",
+    "title": "Charts",
+    "frontmatter": {},
+    "body": "# Charts\n\nTide tables, invented. Back to [[Welcome]].\n\n| Day | Tide |\n| --- | --- |\n| Mon | high |\n| Tue | low |\n",
+    "links": [
+     "Welcome.md"
+    ],
+    "backlinks": [
+     "Projects/Harbour/Moorings.md",
+     "Projects/Lighthouse/Lamp design.md",
+     "Reference/Glossary.md"
+    ]
+   },
+   "Projects/Harbour/Moorings.md": {
+    "path": "Projects/Harbour/Moorings.md",
+    "title": "Moorings",
+    "frontmatter": {},
+    "body": "# Moorings\n\nBeacon notes: [[Beacon]]. Also [[Charts]].\n",
+    "links": [
+     "Projects/Harbour/Charts.md",
+     "Projects/Lighthouse/Overview.md"
+    ],
+    "backlinks": [
+     "Inbox/Unsorted.md"
+    ]
+   },
+   "Projects/Lighthouse/Lamp design.md": {
+    "path": "Projects/Lighthouse/Lamp design.md",
+    "title": "Lamp design",
+    "frontmatter": {},
+    "body": "# Lamp design\n\nSee [[Overview]] and the [diagram notes](../Harbour/Charts.md).\n\n![[sketch.png]]\n\nTags: #lamp\n",
+    "links": [
+     "Projects/Harbour/Charts.md",
+     "Projects/Lighthouse/Overview.md"
+    ],
+    "backlinks": [
+     "Düşünceler/Ideas/Spark.md",
+     "Journal/2026-01-12.md",
+     "Projects/Lighthouse/Lens notes.md",
+     "Projects/Lighthouse/Overview.md",
+     "Reference/Glossary.md"
+    ]
+   },
+   "Projects/Lighthouse/Lens notes.md": {
+    "path": "Projects/Lighthouse/Lens notes.md",
+    "title": "Lens notes",
+    "frontmatter": {},
+    "body": "# Lens notes\n\n## Fresnel\n\nStepped rings bend light. Related: [[Lamp design]], [[Glossary]].\n",
+    "links": [
+     "Projects/Lighthouse/Lamp design.md",
+     "Reference/Glossary.md"
+    ],
+    "backlinks": [
+     "Projects/Lighthouse/Overview.md",
+     "Projects/Lighthouse/Tasks.md",
+     "Reference/Glossary.md"
+    ]
+   },
+   "Projects/Lighthouse/Overview.md": {
+    "path": "Projects/Lighthouse/Overview.md",
+    "title": "Lighthouse overview",
+    "frontmatter": {
+     "title": "Lighthouse overview",
+     "tags": "demo, project",
+     "aliases": "Beacon",
+     "status": "active"
+    },
+    "body": "# Lighthouse overview\n\nA made-up project about signalling.\n\n## Parts\n\n- [[Lamp design]]\n- [[Projects/Lighthouse/Tasks]]\n- [[Lens notes#Fresnel|the lens]]\n\n```\n[[Not a link in code]]\n```\n",
+    "links": [
+     "Projects/Lighthouse/Lamp design.md",
+     "Projects/Lighthouse/Lens notes.md",
+     "Projects/Lighthouse/Tasks.md"
+    ],
+    "backlinks": [
+     "Inbox/Meeting.md",
+     "Projects/Harbour/Moorings.md",
+     "Projects/Lighthouse/Lamp design.md",
+     "Welcome.md"
+    ]
+   },
+   "Projects/Lighthouse/Tasks.md": {
+    "path": "Projects/Lighthouse/Tasks.md",
+    "title": "Tasks",
+    "frontmatter": {},
+    "body": "# Tasks\n\n- [x] Draft overview\n- [ ] Pick a lamp\n- [ ] Review [[Lens notes]]\n",
+    "links": [
+     "Projects/Lighthouse/Lens notes.md"
+    ],
+    "backlinks": [
+     "Projects/Lighthouse/Overview.md"
+    ]
+   },
+   "Reference/Glossary.md": {
+    "path": "Reference/Glossary.md",
+    "title": "Glossary",
+    "frontmatter": {},
+    "body": "# Glossary\n\n- **Lamp**: the light source, see [[Lamp design]].\n- **Lens**: see [[Lens notes]].\n- *Tide*: see [[Charts]].\n",
+    "links": [
+     "Projects/Harbour/Charts.md",
+     "Projects/Lighthouse/Lamp design.md",
+     "Projects/Lighthouse/Lens notes.md"
+    ],
+    "backlinks": [
+     "Journal/2026-01-13.md",
+     "Projects/Lighthouse/Lens notes.md",
+     "Reference/Reading list.md",
+     "Welcome.md",
+     "🌱 Garden/Evergreen.md"
+    ]
+   },
+   "Reference/Reading list.md": {
+    "path": "Reference/Reading list.md",
+    "title": "Reading list",
+    "frontmatter": {},
+    "body": "# Reading list\n\n1. A book about lights\n2. A book about tides\n\nLinks: [the docs](https://example.com/docs), [[Glossary]].\n",
+    "links": [
+     "Reference/Glossary.md"
+    ],
+    "backlinks": [
+     "Inbox/Unsorted.md"
+    ]
+   },
+   "Reference/Snippets.md": {
+    "path": "Reference/Snippets.md",
+    "title": "Snippets",
+    "frontmatter": {},
+    "body": "# Snippets\n\nInline `code` and a block:\n\n```js\nconst lamp = on();\n```\n\n> A quote about patience.\n",
+    "links": [],
+    "backlinks": [
+     "🌱 Garden/Evergreen.md"
+    ]
+   },
+   "Templates/Daily.md": {
+    "path": "Templates/Daily.md",
+    "title": "{{date}}",
+    "frontmatter": {},
+    "body": "# {{date}}\n\n- [ ] \n",
+    "links": [],
+    "backlinks": []
+   },
+   "Templates/Project.md": {
+    "path": "Templates/Project.md",
+    "title": "{{title}}",
+    "frontmatter": {},
+    "body": "# {{title}}\n\nLinks: [[Welcome]]\n",
+    "links": [
+     "Welcome.md"
+    ],
+    "backlinks": []
+   },
+   "Welcome.md": {
+    "path": "Welcome.md",
+    "title": "Welcome",
+    "frontmatter": {},
+    "body": "# Welcome\n\nThis is an invented demo vault. Start with [[Projects/Lighthouse/Overview]] or the [[Reference/Glossary]].\n\n- [[Journal/2026-01-12]]\n- [[Journal/2026-01-13]]\n- [[Düşünceler/Slow notes]]\n- [[🌱 Garden/Seedlings]]\n",
+    "links": [
+     "Düşünceler/Slow notes.md",
+     "Journal/2026-01-12.md",
+     "Journal/2026-01-13.md",
+     "Projects/Lighthouse/Overview.md",
+     "Reference/Glossary.md",
+     "🌱 Garden/Seedlings.md"
+    ],
+    "backlinks": [
+     "Düşünceler/Slow notes.md",
+     "Journal/2026-01-14.md",
+     "Projects/Harbour/Charts.md",
+     "Templates/Project.md"
+    ]
+   },
+   "🌱 Garden/Compost.md": {
+    "path": "🌱 Garden/Compost.md",
+    "title": "Compost",
+    "frontmatter": {},
+    "body": "# Compost\n\nOld notes become new ones. Back to [[Seedlings]].\n",
+    "links": [
+     "🌱 Garden/Seedlings.md"
+    ],
+    "backlinks": [
+     "🌱 Garden/Seedlings.md"
+    ]
+   },
+   "🌱 Garden/Evergreen.md": {
+    "path": "🌱 Garden/Evergreen.md",
+    "title": "Evergreen",
+    "frontmatter": {},
+    "body": "# Evergreen\n\nNotes that stay useful: [[Glossary]], [[Snippets]].\n",
+    "links": [
+     "Reference/Glossary.md",
+     "Reference/Snippets.md"
+    ],
+    "backlinks": []
+   },
+   "🌱 Garden/Seedlings.md": {
+    "path": "🌱 Garden/Seedlings.md",
+    "title": "Seedlings",
+    "frontmatter": {},
+    "body": "# Seedlings\n\nEarly notes that may grow. [[Compost]] feeds them.\n",
+    "links": [
+     "🌱 Garden/Compost.md"
+    ],
+    "backlinks": [
+     "Düşünceler/Slow notes.md",
+     "Journal/2026-01-13.md",
+     "Welcome.md",
+     "🌱 Garden/Compost.md"
+    ]
+   }
+  },
+  "search": {
+   "lamp": {
+    "open": {
+     "results": [
+      {
+       "id": "Projects/Lighthouse/Lamp design.md",
+       "t": "Lamp design",
+       "snippet": "# Lamp design See [[Overview]] and the [diagram notes](../Harbour/Charts.md). ![[sketch.png]] Tags: #lamp",
+       "ranges": [
+        [
+         2,
+         6
+        ],
+        [
+         101,
+         105
+        ]
+       ],
+       "n": 2,
+       "inTitle": true
+      },
+      {
+       "id": "Reference/Glossary.md",
+       "t": "Glossary",
+       "snippet": "# Glossary - **Lamp**: the light source, see [[Lamp design]]. - **Lens**: see [[Lens notes]]. - *Tide*: see [[Charts]].",
+       "ranges": [
+        [
+         15,
+         19
+        ],
+        [
+         47,
+         51
+        ]
+       ],
+       "n": 2,
+       "inTitle": false
+      },
+      {
+       "id": "Düşünceler/Ideas/Spark.md",
+       "t": "Spark",
+       "snippet": "# Spark A small idea, linked to [[Questions]] and [[Lamp design]].",
+       "ranges": [
+        [
+         52,
+         56
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Reference/Snippets.md",
+       "t": "Snippets",
+       "snippet": "# Snippets Inline `code` and a block: ```js const lamp = on(); ``` > A quote about patience.",
+       "ranges": [
+        [
+         50,
+         54
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Journal/2026-01-12.md",
+       "t": "12 January",
+       "snippet": "# 12 January Worked on [[Lamp design]]. Felt calm.",
+       "ranges": [
+        [
+         25,
+         29
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Tasks.md",
+       "t": "Tasks",
+       "snippet": "# Tasks - [x] Draft overview - [ ] Pick a lamp - [ ] Review [[Lens notes]]",
+       "ranges": [
+        [
+         42,
+         46
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Lens notes.md",
+       "t": "Lens notes",
+       "snippet": "… ## Fresnel Stepped rings bend light. Related: [[Lamp design]], [[Glossary]].",
+       "ranges": [
+        [
+         50,
+         54
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Overview.md",
+       "t": "Lighthouse overview",
+       "snippet": "… A made-up project about signalling. ## Parts - [[Lamp design]] - [[Projects/Lighthouse/Tasks]] - [[Lens notes#Fresnel|the lens]] ``` [[Not a link in code]] ```",
+       "ranges": [
+        [
+         51,
+         55
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 8,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    },
+    "hidden": {
+     "results": [
+      {
+       "id": "Projects/Lighthouse/Lamp design.md",
+       "t": "Lamp design",
+       "snippet": "# Lamp design See [[Overview]] and the [diagram notes](../Harbour/Charts.md). ![[sketch.png]] Tags: #lamp",
+       "ranges": [
+        [
+         2,
+         6
+        ],
+        [
+         101,
+         105
+        ]
+       ],
+       "n": 2,
+       "inTitle": true
+      },
+      {
+       "id": "Reference/Glossary.md",
+       "t": "Glossary",
+       "snippet": "# Glossary - **Lamp**: the light source, see [[Lamp design]]. - **Lens**: see [[Lens notes]]. - *Tide*: see [[Charts]].",
+       "ranges": [
+        [
+         15,
+         19
+        ],
+        [
+         47,
+         51
+        ]
+       ],
+       "n": 2,
+       "inTitle": false
+      },
+      {
+       "id": "Düşünceler/Ideas/Spark.md",
+       "t": "Spark",
+       "snippet": "# Spark A small idea, linked to [[Questions]] and [[Lamp design]].",
+       "ranges": [
+        [
+         52,
+         56
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Reference/Snippets.md",
+       "t": "Snippets",
+       "snippet": "# Snippets Inline `code` and a block: ```js const lamp = on(); ``` > A quote about patience.",
+       "ranges": [
+        [
+         50,
+         54
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Journal/2026-01-12.md",
+       "t": "12 January",
+       "snippet": "# 12 January Worked on [[Lamp design]]. Felt calm.",
+       "ranges": [
+        [
+         25,
+         29
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Tasks.md",
+       "t": "Tasks",
+       "snippet": "# Tasks - [x] Draft overview - [ ] Pick a lamp - [ ] Review [[Lens notes]]",
+       "ranges": [
+        [
+         42,
+         46
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Lens notes.md",
+       "t": "Lens notes",
+       "snippet": "… ## Fresnel Stepped rings bend light. Related: [[Lamp design]], [[Glossary]].",
+       "ranges": [
+        [
+         50,
+         54
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Overview.md",
+       "t": "Lighthouse overview",
+       "snippet": "… A made-up project about signalling. ## Parts - [[Lamp design]] - [[Projects/Lighthouse/Tasks]] - [[Lens notes#Fresnel|the lens]] ``` [[Not a link in code]] ```",
+       "ranges": [
+        [
+         51,
+         55
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 8,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   },
+   "notes": {
+    "open": {
+     "results": [
+      {
+       "id": "Inbox/Meeting.md",
+       "t": "Meeting notes",
+       "snippet": "Notes from an invented meeting about [[Overview]].",
+       "ranges": [
+        [
+         0,
+         5
+        ]
+       ],
+       "n": 1,
+       "inTitle": true
+      },
+      {
+       "id": "Düşünceler/Slow notes.md",
+       "t": "Slow notes",
+       "snippet": "# Slow notes Thinking in no hurry. Connects to [[Seedlings]] and [[Welcome]].",
+       "ranges": [
+        [
+         7,
+         12
+        ]
+       ],
+       "n": 1,
+       "inTitle": true
+      },
+      {
+       "id": "Projects/Lighthouse/Lens notes.md",
+       "t": "Lens notes",
+       "snippet": "# Lens notes ## Fresnel Stepped rings bend light. Related: [[Lamp design]], [[Glossary]].",
+       "ranges": [
+        [
+         7,
+         12
+        ]
+       ],
+       "n": 1,
+       "inTitle": true
+      },
+      {
+       "id": "🌱 Garden/Evergreen.md",
+       "t": "Evergreen",
+       "snippet": "# Evergreen Notes that stay useful: [[Glossary]], [[Snippets]].",
+       "ranges": [
+        [
+         12,
+         17
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "🌱 Garden/Compost.md",
+       "t": "Compost",
+       "snippet": "# Compost Old notes become new ones. Back to [[Seedlings]].",
+       "ranges": [
+        [
+         14,
+         19
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "🌱 Garden/Seedlings.md",
+       "t": "Seedlings",
+       "snippet": "# Seedlings Early notes that may grow. [[Compost]] feeds them.",
+       "ranges": [
+        [
+         18,
+         23
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Düşünceler/Questions.md",
+       "t": "Questions",
+       "snippet": "… useful? - How many links is too many? See [[Slow notes]].",
+       "ranges": [
+        [
+         51,
+         56
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Reference/Glossary.md",
+       "t": "Glossary",
+       "snippet": "… source, see [[Lamp design]]. - **Lens**: see [[Lens notes]]. - *Tide*: see [[Charts]].",
+       "ranges": [
+        [
+         54,
+         59
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Harbour/Moorings.md",
+       "t": "Moorings",
+       "snippet": "# Moorings Beacon notes: [[Beacon]]. Also [[Charts]].",
+       "ranges": [
+        [
+         18,
+         23
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Tasks.md",
+       "t": "Tasks",
+       "snippet": "… overview - [ ] Pick a lamp - [ ] Review [[Lens notes]]",
+       "ranges": [
+        [
+         49,
+         54
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Lamp design.md",
+       "t": "Lamp design",
+       "snippet": "# Lamp design See [[Overview]] and the [diagram notes](../Harbour/Charts.md). ![[sketch.png]] Tags: #lamp",
+       "ranges": [
+        [
+         48,
+         53
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Overview.md",
+       "t": "Lighthouse overview",
+       "snippet": "… design]] - [[Projects/Lighthouse/Tasks]] - [[Lens notes#Fresnel|the lens]] ``` [[Not a link in code]] ```",
+       "ranges": [
+        [
+         52,
+         57
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Welcome.md",
+       "t": "Welcome",
+       "snippet": "… - [[Journal/2026-01-13]] - [[Düşünceler/Slow notes]] - [[🌱 Garden/Seedlings]]",
+       "ranges": [
+        [
+         47,
+         52
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 13,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    },
+    "hidden": {
+     "results": [
+      {
+       "id": "Inbox/Meeting.md",
+       "t": "Meeting notes",
+       "snippet": "Notes from an invented meeting about [[Overview]].",
+       "ranges": [
+        [
+         0,
+         5
+        ]
+       ],
+       "n": 1,
+       "inTitle": true
+      },
+      {
+       "id": "Düşünceler/Slow notes.md",
+       "t": "Slow notes",
+       "snippet": "# Slow notes Thinking in no hurry. Connects to [[Seedlings]] and [[Welcome]].",
+       "ranges": [
+        [
+         7,
+         12
+        ]
+       ],
+       "n": 1,
+       "inTitle": true
+      },
+      {
+       "id": "Projects/Lighthouse/Lens notes.md",
+       "t": "Lens notes",
+       "snippet": "# Lens notes ## Fresnel Stepped rings bend light. Related: [[Lamp design]], [[Glossary]].",
+       "ranges": [
+        [
+         7,
+         12
+        ]
+       ],
+       "n": 1,
+       "inTitle": true
+      },
+      {
+       "id": "🌱 Garden/Evergreen.md",
+       "t": "Evergreen",
+       "snippet": "# Evergreen Notes that stay useful: [[Glossary]], [[Snippets]].",
+       "ranges": [
+        [
+         12,
+         17
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "🌱 Garden/Compost.md",
+       "t": "Compost",
+       "snippet": "# Compost Old notes become new ones. Back to [[Seedlings]].",
+       "ranges": [
+        [
+         14,
+         19
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "🌱 Garden/Seedlings.md",
+       "t": "Seedlings",
+       "snippet": "# Seedlings Early notes that may grow. [[Compost]] feeds them.",
+       "ranges": [
+        [
+         18,
+         23
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Düşünceler/Questions.md",
+       "t": "Questions",
+       "snippet": "… useful? - How many links is too many? See [[Slow notes]].",
+       "ranges": [
+        [
+         51,
+         56
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Reference/Glossary.md",
+       "t": "Glossary",
+       "snippet": "… source, see [[Lamp design]]. - **Lens**: see [[Lens notes]]. - *Tide*: see [[Charts]].",
+       "ranges": [
+        [
+         54,
+         59
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Harbour/Moorings.md",
+       "t": "Moorings",
+       "snippet": "# Moorings Beacon notes: [[Beacon]]. Also [[Charts]].",
+       "ranges": [
+        [
+         18,
+         23
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Tasks.md",
+       "t": "Tasks",
+       "snippet": "… overview - [ ] Pick a lamp - [ ] Review [[Lens notes]]",
+       "ranges": [
+        [
+         49,
+         54
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Lamp design.md",
+       "t": "Lamp design",
+       "snippet": "# Lamp design See [[Overview]] and the [diagram notes](../Harbour/Charts.md). ![[sketch.png]] Tags: #lamp",
+       "ranges": [
+        [
+         48,
+         53
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Lighthouse/Overview.md",
+       "t": "Lighthouse overview",
+       "snippet": "… design]] - [[Projects/Lighthouse/Tasks]] - [[Lens notes#Fresnel|the lens]] ``` [[Not a link in code]] ```",
+       "ranges": [
+        [
+         52,
+         57
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Welcome.md",
+       "t": "Welcome",
+       "snippet": "… - [[Journal/2026-01-13]] - [[Düşünceler/Slow notes]] - [[🌱 Garden/Seedlings]]",
+       "ranges": [
+        [
+         47,
+         52
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 13,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   },
+   "invented": {
+    "open": {
+     "results": [
+      {
+       "id": "Inbox/Meeting.md",
+       "t": "Meeting notes",
+       "snippet": "Notes from an invented meeting about [[Overview]].",
+       "ranges": [
+        [
+         14,
+         22
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Journal/2026-01-14.md",
+       "t": "Private reflection",
+       "snippet": "# Private reflection An invented private note that links to [[Welcome]].",
+       "ranges": [
+        [
+         24,
+         32
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Harbour/Charts.md",
+       "t": "Charts",
+       "snippet": "# Charts Tide tables, invented. Back to [[Welcome]]. | Day | Tide | | --- | --- | | Mon | high | | Tue | low |",
+       "ranges": [
+        [
+         22,
+         30
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Welcome.md",
+       "t": "Welcome",
+       "snippet": "# Welcome This is an invented demo vault. Start with [[Projects/Lighthouse/Overview]] or the [[Reference/Glossary]]. - [[Journal/2026-01-12]] - [[Journal/2026-0 …",
+       "ranges": [
+        [
+         21,
+         29
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 4,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    },
+    "hidden": {
+     "results": [
+      {
+       "id": "Inbox/Meeting.md",
+       "t": "Meeting notes",
+       "snippet": "Notes from an invented meeting about [[Overview]].",
+       "ranges": [
+        [
+         14,
+         22
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Projects/Harbour/Charts.md",
+       "t": "Charts",
+       "snippet": "# Charts Tide tables, invented. Back to [[Welcome]]. | Day | Tide | | --- | --- | | Mon | high | | Tue | low |",
+       "ranges": [
+        [
+         22,
+         30
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "Welcome.md",
+       "t": "Welcome",
+       "snippet": "# Welcome This is an invented demo vault. Start with [[Projects/Lighthouse/Overview]] or the [[Reference/Glossary]]. - [[Journal/2026-01-12]] - [[Journal/2026-0 …",
+       "ranges": [
+        [
+         21,
+         29
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 3,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   },
+   "private reflection": {
+    "open": {
+     "results": [
+      {
+       "id": "Journal/2026-01-14.md",
+       "t": "Private reflection",
+       "snippet": "# Private reflection An invented private note that links to [[Welcome]].",
+       "ranges": [
+        [
+         2,
+         9
+        ],
+        [
+         10,
+         20
+        ],
+        [
+         33,
+         40
+        ]
+       ],
+       "n": 3,
+       "inTitle": true
+      }
+     ],
+     "total": 1,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    },
+    "hidden": {
+     "results": [],
+     "total": 0,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   },
+   "seedlings compost": {
+    "open": {
+     "results": [
+      {
+       "id": "🌱 Garden/Compost.md",
+       "t": "Compost",
+       "snippet": "# Compost Old notes become new ones. Back to [[Seedlings]].",
+       "ranges": [
+        [
+         2,
+         9
+        ],
+        [
+         47,
+         56
+        ]
+       ],
+       "n": 2,
+       "inTitle": false
+      },
+      {
+       "id": "🌱 Garden/Seedlings.md",
+       "t": "Seedlings",
+       "snippet": "# Seedlings Early notes that may grow. [[Compost]] feeds them.",
+       "ranges": [
+        [
+         2,
+         11
+        ],
+        [
+         41,
+         48
+        ]
+       ],
+       "n": 2,
+       "inTitle": false
+      }
+     ],
+     "total": 2,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    },
+    "hidden": {
+     "results": [
+      {
+       "id": "🌱 Garden/Compost.md",
+       "t": "Compost",
+       "snippet": "# Compost Old notes become new ones. Back to [[Seedlings]].",
+       "ranges": [
+        [
+         2,
+         9
+        ],
+        [
+         47,
+         56
+        ]
+       ],
+       "n": 2,
+       "inTitle": false
+      },
+      {
+       "id": "🌱 Garden/Seedlings.md",
+       "t": "Seedlings",
+       "snippet": "# Seedlings Early notes that may grow. [[Compost]] feeds them.",
+       "ranges": [
+        [
+         2,
+         11
+        ],
+        [
+         41,
+         48
+        ]
+       ],
+       "n": 2,
+       "inTitle": false
+      }
+     ],
+     "total": 2,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   },
+   "ü": {
+    "open": {
+     "results": [],
+     "total": 0,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    },
+    "hidden": {
+     "results": [],
+     "total": 0,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   },
+   "düşünce": {
+    "open": {
+     "results": [
+      {
+       "id": "Düşünceler/Ideas/Spark.md",
+       "t": "Spark",
+       "snippet": "# Spark A small idea, linked to [[Questions]] and [[Lamp design]].",
+       "ranges": [],
+       "n": 0,
+       "inTitle": true
+      },
+      {
+       "id": "Düşünceler/Questions.md",
+       "t": "Questions",
+       "snippet": "# Questions - What makes a note useful? - How many links is too many? See [[Slow notes]].",
+       "ranges": [],
+       "n": 0,
+       "inTitle": true
+      },
+      {
+       "id": "Düşünceler/Slow notes.md",
+       "t": "Slow notes",
+       "snippet": "# Slow notes Thinking in no hurry. Connects to [[Seedlings]] and [[Welcome]].",
+       "ranges": [],
+       "n": 0,
+       "inTitle": true
+      },
+      {
+       "id": "Welcome.md",
+       "t": "Welcome",
+       "snippet": "… [[Journal/2026-01-12]] - [[Journal/2026-01-13]] - [[Düşünceler/Slow notes]] - [[🌱 Garden/Seedlings]]",
+       "ranges": [
+        [
+         54,
+         61
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 4,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    },
+    "hidden": {
+     "results": [
+      {
+       "id": "Düşünceler/Ideas/Spark.md",
+       "t": "Spark",
+       "snippet": "# Spark A small idea, linked to [[Questions]] and [[Lamp design]].",
+       "ranges": [],
+       "n": 0,
+       "inTitle": true
+      },
+      {
+       "id": "Düşünceler/Questions.md",
+       "t": "Questions",
+       "snippet": "# Questions - What makes a note useful? - How many links is too many? See [[Slow notes]].",
+       "ranges": [],
+       "n": 0,
+       "inTitle": true
+      },
+      {
+       "id": "Düşünceler/Slow notes.md",
+       "t": "Slow notes",
+       "snippet": "# Slow notes Thinking in no hurry. Connects to [[Seedlings]] and [[Welcome]].",
+       "ranges": [],
+       "n": 0,
+       "inTitle": true
+      },
+      {
+       "id": "Welcome.md",
+       "t": "Welcome",
+       "snippet": "… [[Journal/2026-01-12]] - [[Journal/2026-01-13]] - [[Düşünceler/Slow notes]] - [[🌱 Garden/Seedlings]]",
+       "ranges": [
+        [
+         54,
+         61
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 4,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   }
+  }
+ },
+ "real": {
+  "files": {
+   "a.md": "---\ntitle: Alpha\naliases: [First]\n---\nZEBRA body\n[[b]] [[First]] [c](sub/c.md)",
+   "b.md": "# Bee heading ##\n\n```\n# not a title\n```\nbee [[a]]",
+   "sub/c.md": "---\ntags: [x, private]\n---\n# C\nzebra in c",
+   "Klasör/ç.md": "İstanbul ders [[a]]",
+   "Zeta/z.md": "z",
+   "alpha/l.md": "l",
+   "Émile/e.md": "e",
+   "🌱 x/s.md": "s",
+   "1 num/n.md": "n",
+   "img.png": [
+    137,
+    80,
+    78,
+    71
+   ],
+   "big.md": {
+    "fill": 97,
+    "n": 1048581
+   }
+  },
+  "routes": {
+   "false:/api/vault": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "connected": true,
+     "rootName": "myvault",
+     "counts": {
+      "notes": 10,
+      "images": 1,
+      "folders": 7,
+      "edges": 4
+     },
+     "hidden": 0,
+     "truncated": false,
+     "rev": 0
+    }
+   },
+   "false:/api/vault/index": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "tree": {
+      "name": "myvault",
+      "path": "",
+      "dirs": [
+       {
+        "name": "🌱 x",
+        "path": "🌱 x",
+        "dirs": [],
+        "notes": [
+         "🌱 x/s.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "1 num",
+        "path": "1 num",
+        "dirs": [],
+        "notes": [
+         "1 num/n.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "alpha",
+        "path": "alpha",
+        "dirs": [],
+        "notes": [
+         "alpha/l.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "Émile",
+        "path": "Émile",
+        "dirs": [],
+        "notes": [
+         "Émile/e.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "Klasör",
+        "path": "Klasör",
+        "dirs": [],
+        "notes": [
+         "Klasör/ç.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "sub",
+        "path": "sub",
+        "dirs": [],
+        "notes": [
+         "sub/c.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "Zeta",
+        "path": "Zeta",
+        "dirs": [],
+        "notes": [
+         "Zeta/z.md"
+        ],
+        "images": []
+       }
+      ],
+      "notes": [
+       "a.md",
+       "b.md",
+       "big.md"
+      ],
+      "images": [
+       "img.png"
+      ]
+     },
+     "nodes": [
+      {
+       "id": "1 num/n.md",
+       "t": "n",
+       "g": 0,
+       "d": 0
+      },
+      {
+       "id": "Klasör/ç.md",
+       "t": "ç",
+       "g": 1,
+       "d": 1
+      },
+      {
+       "id": "Zeta/z.md",
+       "t": "z",
+       "g": 2,
+       "d": 0
+      },
+      {
+       "id": "a.md",
+       "t": "Alpha",
+       "g": 3,
+       "d": 4,
+       "a": [
+        "First"
+       ]
+      },
+      {
+       "id": "alpha/l.md",
+       "t": "l",
+       "g": 4,
+       "d": 0
+      },
+      {
+       "id": "b.md",
+       "t": "Bee heading",
+       "g": 3,
+       "d": 2
+      },
+      {
+       "id": "big.md",
+       "t": "big",
+       "g": 3,
+       "d": 0
+      },
+      {
+       "id": "sub/c.md",
+       "t": "C",
+       "g": 5,
+       "d": 1
+      },
+      {
+       "id": "Émile/e.md",
+       "t": "e",
+       "g": 6,
+       "d": 0
+      },
+      {
+       "id": "🌱 x/s.md",
+       "t": "s",
+       "g": 7,
+       "d": 0
+      }
+     ],
+     "groups": [
+      "1 num",
+      "Klasör",
+      "Zeta",
+      "(root)",
+      "alpha",
+      "sub",
+      "Émile",
+      "🌱 x"
+     ],
+     "edges": [
+      [
+       1,
+       3
+      ],
+      [
+       3,
+       5
+      ],
+      [
+       3,
+       7
+      ],
+      [
+       5,
+       3
+      ]
+     ],
+     "truncated": false,
+     "rev": 0
+    }
+   },
+   "false:/api/vault/note?path=a.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "a.md",
+     "title": "Alpha",
+     "frontmatter": {
+      "title": "Alpha",
+      "aliases": "First"
+     },
+     "body": "ZEBRA body\n[[b]] [[First]] [c](sub/c.md)",
+     "links": [
+      "b.md",
+      "sub/c.md"
+     ],
+     "backlinks": [
+      "Klasör/ç.md",
+      "b.md"
+     ]
+    }
+   },
+   "false:/api/vault/note?path=b.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "b.md",
+     "title": "Bee heading",
+     "frontmatter": {},
+     "body": "# Bee heading ##\n\n```\n# not a title\n```\nbee [[a]]",
+     "links": [
+      "a.md"
+     ],
+     "backlinks": [
+      "a.md"
+     ]
+    }
+   },
+   "false:/api/vault/note?path=sub%2Fc.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "sub/c.md",
+     "title": "C",
+     "frontmatter": {
+      "tags": "x, private"
+     },
+     "body": "# C\nzebra in c",
+     "links": [],
+     "backlinks": [
+      "a.md"
+     ]
+    }
+   },
+   "false:/api/vault/note?path=big.md": {
+    "status": 413,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "too_large"
+    }
+   },
+   "false:/api/vault/note?path=..%2Fx.md": {
+    "status": 400,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "bad_path"
+    }
+   },
+   "false:/api/vault/note": {
+    "status": 400,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "bad_path"
+    }
+   },
+   "false:/api/vault/file?path=img.png": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "image/png",
+     "Content-Security-Policy": "default-src 'none'",
+     "Cross-Origin-Resource-Policy": "same-origin"
+    },
+    "body": [
+     137,
+     80,
+     78,
+     71
+    ]
+   },
+   "false:/api/vault/file?path=a.md": {
+    "status": 400,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "bad_path"
+    }
+   },
+   "false:/api/vault/search?q=zebra": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "q": "zebra",
+     "results": [
+      {
+       "id": "sub/c.md",
+       "t": "C",
+       "snippet": "# C zebra in c",
+       "ranges": [
+        [
+         4,
+         9
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      },
+      {
+       "id": "a.md",
+       "t": "Alpha",
+       "snippet": "ZEBRA body [[b]] [[First]] [c](sub/c.md)",
+       "ranges": [
+        [
+         0,
+         5
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 2,
+     "truncated": false,
+     "partial": 1,
+     "rev": 0
+    }
+   },
+   "false:/api/vault/search?q=zebra&limit=1": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "q": "zebra",
+     "results": [
+      {
+       "id": "sub/c.md",
+       "t": "C",
+       "snippet": "# C zebra in c",
+       "ranges": [
+        [
+         4,
+         9
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 2,
+     "truncated": true,
+     "partial": 1,
+     "rev": 0
+    }
+   },
+   "false:/api/vault/search?q=istanbul&limit=0x2": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "q": "istanbul",
+     "results": [
+      {
+       "id": "Klasör/ç.md",
+       "t": "ç",
+       "snippet": "İstanbul ders [[a]]",
+       "ranges": [
+        [
+         0,
+         8
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 1,
+     "truncated": false,
+     "partial": 1,
+     "rev": 0
+    }
+   },
+   "false:/api/vault/sessions?path=sub%2Fc.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "sub/c.md",
+     "sessions": [
+      {
+       "id": "s1",
+       "n": 1
+      }
+     ]
+    }
+   },
+   "false:/api/vault/sessions?path=a.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "a.md",
+     "sessions": [
+      {
+       "id": "s1",
+       "n": 1
+      }
+     ]
+    }
+   },
+   "false:/api/vault/note?path=Klas%C3%B6r%2F%C3%A7.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "Klasör/ç.md",
+     "title": "ç",
+     "frontmatter": {},
+     "body": "İstanbul ders [[a]]",
+     "links": [
+      "a.md"
+     ],
+     "backlinks": []
+    }
+   },
+   "true:/api/vault": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "connected": true,
+     "rootName": "myvault",
+     "counts": {
+      "notes": 8,
+      "images": 1,
+      "folders": 6,
+      "edges": 3
+     },
+     "hidden": 2,
+     "truncated": false,
+     "rev": 0
+    }
+   },
+   "true:/api/vault/index": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "tree": {
+      "name": "myvault",
+      "path": "",
+      "dirs": [
+       {
+        "name": "🌱 x",
+        "path": "🌱 x",
+        "dirs": [],
+        "notes": [
+         "🌱 x/s.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "1 num",
+        "path": "1 num",
+        "dirs": [],
+        "notes": [
+         "1 num/n.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "alpha",
+        "path": "alpha",
+        "dirs": [],
+        "notes": [
+         "alpha/l.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "Émile",
+        "path": "Émile",
+        "dirs": [],
+        "notes": [
+         "Émile/e.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "Klasör",
+        "path": "Klasör",
+        "dirs": [],
+        "notes": [
+         "Klasör/ç.md"
+        ],
+        "images": []
+       },
+       {
+        "name": "Zeta",
+        "path": "Zeta",
+        "dirs": [],
+        "notes": [
+         "Zeta/z.md"
+        ],
+        "images": []
+       }
+      ],
+      "notes": [
+       "a.md",
+       "b.md"
+      ],
+      "images": [
+       "img.png"
+      ]
+     },
+     "nodes": [
+      {
+       "id": "1 num/n.md",
+       "t": "n",
+       "g": 0,
+       "d": 0
+      },
+      {
+       "id": "Klasör/ç.md",
+       "t": "ç",
+       "g": 1,
+       "d": 1
+      },
+      {
+       "id": "Zeta/z.md",
+       "t": "z",
+       "g": 2,
+       "d": 0
+      },
+      {
+       "id": "a.md",
+       "t": "Alpha",
+       "g": 3,
+       "d": 3,
+       "a": [
+        "First"
+       ]
+      },
+      {
+       "id": "alpha/l.md",
+       "t": "l",
+       "g": 4,
+       "d": 0
+      },
+      {
+       "id": "b.md",
+       "t": "Bee heading",
+       "g": 3,
+       "d": 2
+      },
+      {
+       "id": "Émile/e.md",
+       "t": "e",
+       "g": 5,
+       "d": 0
+      },
+      {
+       "id": "🌱 x/s.md",
+       "t": "s",
+       "g": 6,
+       "d": 0
+      }
+     ],
+     "groups": [
+      "1 num",
+      "Klasör",
+      "Zeta",
+      "(root)",
+      "alpha",
+      "Émile",
+      "🌱 x"
+     ],
+     "edges": [
+      [
+       1,
+       3
+      ],
+      [
+       3,
+       5
+      ],
+      [
+       5,
+       3
+      ]
+     ],
+     "truncated": false,
+     "rev": 0
+    }
+   },
+   "true:/api/vault/note?path=a.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "a.md",
+     "title": "Alpha",
+     "frontmatter": {
+      "title": "Alpha",
+      "aliases": "First"
+     },
+     "body": "ZEBRA body\n[[b]] [[First]] [c](sub/c.md)",
+     "links": [
+      "b.md"
+     ],
+     "backlinks": [
+      "Klasör/ç.md",
+      "b.md"
+     ]
+    }
+   },
+   "true:/api/vault/note?path=b.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "b.md",
+     "title": "Bee heading",
+     "frontmatter": {},
+     "body": "# Bee heading ##\n\n```\n# not a title\n```\nbee [[a]]",
+     "links": [
+      "a.md"
+     ],
+     "backlinks": [
+      "a.md"
+     ]
+    }
+   },
+   "true:/api/vault/note?path=sub%2Fc.md": {
+    "status": 404,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "not_found"
+    }
+   },
+   "true:/api/vault/note?path=big.md": {
+    "status": 413,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "too_large"
+    }
+   },
+   "true:/api/vault/note?path=..%2Fx.md": {
+    "status": 400,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "bad_path"
+    }
+   },
+   "true:/api/vault/note": {
+    "status": 400,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "bad_path"
+    }
+   },
+   "true:/api/vault/file?path=img.png": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "image/png",
+     "Content-Security-Policy": "default-src 'none'",
+     "Cross-Origin-Resource-Policy": "same-origin"
+    },
+    "body": [
+     137,
+     80,
+     78,
+     71
+    ]
+   },
+   "true:/api/vault/file?path=a.md": {
+    "status": 400,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "bad_path"
+    }
+   },
+   "true:/api/vault/search?q=zebra": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "q": "zebra",
+     "results": [
+      {
+       "id": "a.md",
+       "t": "Alpha",
+       "snippet": "ZEBRA body [[b]] [[First]] [c](sub/c.md)",
+       "ranges": [
+        [
+         0,
+         5
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 1,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   },
+   "true:/api/vault/search?q=zebra&limit=1": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "q": "zebra",
+     "results": [
+      {
+       "id": "a.md",
+       "t": "Alpha",
+       "snippet": "ZEBRA body [[b]] [[First]] [c](sub/c.md)",
+       "ranges": [
+        [
+         0,
+         5
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 1,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   },
+   "true:/api/vault/search?q=istanbul&limit=0x2": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "q": "istanbul",
+     "results": [
+      {
+       "id": "Klasör/ç.md",
+       "t": "ç",
+       "snippet": "İstanbul ders [[a]]",
+       "ranges": [
+        [
+         0,
+         8
+        ]
+       ],
+       "n": 1,
+       "inTitle": false
+      }
+     ],
+     "total": 1,
+     "truncated": false,
+     "partial": 0,
+     "rev": 0
+    }
+   },
+   "true:/api/vault/sessions?path=sub%2Fc.md": {
+    "status": 404,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "not_found"
+    }
+   },
+   "true:/api/vault/sessions?path=a.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "a.md",
+     "sessions": [
+      {
+       "id": "s1",
+       "n": 1
+      }
+     ]
+    }
+   },
+   "true:/api/vault/note?path=Klas%C3%B6r%2F%C3%A7.md": {
+    "status": 200,
+    "headers": {
+     "Cache-Control": "no-store",
+     "X-Content-Type-Options": "nosniff",
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "path": "Klasör/ç.md",
+     "title": "ç",
+     "frontmatter": {},
+     "body": "İstanbul ders [[a]]",
+     "links": [
+      "a.md"
+     ],
+     "backlinks": []
+    }
+   }
+  }
+ }
+}

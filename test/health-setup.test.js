@@ -1,9 +1,7 @@
 // AC13: the Health view renders health.setup.rows as a "Setup" section from DOM nodes; /api/setup, api.health and demo mode.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // ---- lenient fake DOM ------------------------------------------------------------------------------------
@@ -81,57 +79,6 @@ test('AC13 health view: row text is plain text, never markup', () => {
   const r = render({ rows: [{ id: 'skills', label: evil, state: 'ok', detail: evil, hint: evil }] });
   assert.ok(r.text.includes(evil), 'shown literally');
   assert.ok(!r.all.some((n) => n.tag === 'img'), 'no img element created');
-});
-
-// ---- integration -----------------------------------------------------------------------------------------
-const { startApp } = await import('../src/app.js');
-const { demoSetup } = await import('../src/core/setup-status.js');
-
-const getJson = (port, p) => new Promise((resolve, reject) => {
-  http.get({ host: '127.0.0.1', port, path: p }, (res) => {
-    let b = '';
-    res.on('data', (d) => (b += d));
-    res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: b }));
-  }).on('error', reject);
-});
-
-test('AC13 demo mode: /api/setup and api.health serve demoSetup()', { timeout: 60_000 }, async () => {
-  const home = join(tmpdir(), `kulis-hsetup-demo-${process.pid}`);
-  const app = await startApp({ home, port: 0, demo: true, notify: false });
-  try {
-    const r = await getJson(app.port, '/api/setup');
-    assert.equal(r.status, 200);
-    assert.match(r.headers['content-type'], /application\/json/);
-    assert.match(r.headers['cache-control'], /no-store/);
-    assert.deepEqual(JSON.parse(r.body), demoSetup());
-    const h = await getJson(app.port, '/api/health');
-    assert.deepEqual(JSON.parse(h.body).setup, demoSetup());
-  } finally { await app.close(); }
-});
-
-test('AC13 real mode over an empty fake home: /api/setup returns the seven rows and health includes setup', { timeout: 60_000 }, async () => {
-  const home = mkdtempSync(join(tmpdir(), 'kulis-hsetup-'));
-  const saved = process.env.KULIS_NET;
-  process.env.KULIS_NET = '0';
-  let app;
-  try {
-    app = await startApp({ home, port: 0, notify: false });
-    const r = await getJson(app.port, '/api/setup');
-    assert.equal(r.status, 200);
-    assert.match(r.headers['cache-control'], /no-store/);
-    const body = JSON.parse(r.body);
-    assert.deepEqual(body.rows.map((x) => x.id).sort(), ['agy', 'ffmpeg', 'node', 'omp', 'skills', 'team', 'vault']);
-    assert.equal(body.rows.find((x) => x.id === 'skills').state, 'missing');
-    assert.equal(body.rows.find((x) => x.id === 'team').state, 'missing');
-    assert.notEqual(body.rows.find((x) => x.id === 'vault').state, 'ok', 'no vault configured');
-    const h = JSON.parse((await getJson(app.port, '/api/health')).body);
-    assert.ok(Array.isArray(h.setup?.rows), 'health.setup.rows');
-    assert.equal((await getJson(app.port, '/api/setup')).status, 200);
-  } finally {
-    await app?.close();
-    if (saved === undefined) delete process.env.KULIS_NET; else process.env.KULIS_NET = saved;
-    rmSync(home, { recursive: true, force: true });
-  }
 });
 
 test('R34-01 uptime advances between health frames (uptimeMs is as of when the frame arrived)', () => {

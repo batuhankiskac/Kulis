@@ -1,12 +1,12 @@
 // KulisWindow.swift - the macOS window for Kulis: one native window (WKWebView) around the local dashboard.
 //
-// Built by `kulis install-app` (src/desktop.js) into ~/Applications/Kulis.app, or by setup/package.sh into the
-// self-contained macOS release download. Not used on other platforms.
+// Built by setup/package.sh into a self-contained Kulis.app: the macOS release download, or ~/Applications/Kulis.app
+// from a source checkout (setup/install-app.sh). Not used on other platforms.
 //
 // What it does:
-//   1. Reads Contents/Resources/launch.json: { node, script, port } written by the installer (absolute paths) or by
-//      setup/package.sh for the release download (paths relative to Contents/Resources).
-//   2. If a Kulis server already answers on that port, shows it. Otherwise starts `node <script> serve`
+//   1. Reads Contents/Resources/launch.json: { server, port, version } written by setup/package.sh (server is relative to
+//      Contents/Resources).
+//   2. If a Kulis server already answers on that port, shows it. Otherwise starts `<server> serve`
 //      as a child, reads the "listening on http://127.0.0.1:<port>" line from its stdout and shows that.
 //   3. Menu bar item (NSStatusItem) that lives as long as the app: running agents, whether something needs
 //      the user, today's API-equivalent cost and the most used limit. Polls GET /api/summary every few seconds
@@ -144,14 +144,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard let url = Bundle.main.url(forResource: "launch", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let cfg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let nodeRaw = cfg["node"] as? String, let scriptRaw = cfg["script"] as? String else {
-            note_("Kulis is not installed correctly.", detail: "Run `kulis install-app` again from the Kulis folder."); return
+              let program = cfg["server"] as? String else {
+            note_("Kulis is not installed correctly.", detail: "Download Kulis again, or run setup/install-app.sh in the source folder."); return
         }
-        // Relative paths (the downloadable release bundle carries its own Node and app under Contents/Resources)
+        // Relative paths (the downloadable release bundle carries its server under Contents/Resources)
         // resolve against Resources, so the bundle keeps working wherever the user moves it.
         let resources = Bundle.main.resourcePath ?? ""
         let resolve = { (p: String) in p.hasPrefix("/") ? p : (resources as NSString).appendingPathComponent(p) }
-        let node = resolve(nodeRaw), script = resolve(scriptRaw)
+        let server = resolve(program)
         let port = (cfg["port"] as? Int) ?? 4317
         let extra = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn") && !$0.hasPrefix("-NS") && !$0.hasPrefix("-Apple") }
         // `kulis` accepts both --flag value and --flag=value: match either spelling.
@@ -161,19 +161,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         probe(port: port) { alive in
             self.starting = false
             if alive && !wantsOwn { self.show(port: port); return }
-            guard FileManager.default.isExecutableFile(atPath: node), FileManager.default.fileExists(atPath: script) else {
-                self.note_("Kulis cannot find its files.", detail: "The Kulis folder or Node moved. Run `kulis install-app` again from the Kulis folder."); return
+            guard FileManager.default.isExecutableFile(atPath: server) else {
+                self.note_("Kulis cannot find its files.", detail: "Its server file is missing. Download Kulis again, or run setup/install-app.sh in the source folder."); return
             }
-            var args = [script, "serve"] + extra
+            var args = ["serve"] + extra
             // The usual port is taken by something that is not Kulis (or by a non-demo Kulis): let the OS pick one.
             if !has("--port") && (alive || self.portBusy(port)) { args += ["--port", "0"] }
-            self.spawn(node: node, args: args)
+            self.spawn(server: server, args: args)
         }
     }
 
-    func spawn(node: String, args: [String]) {
+    func spawn(server: String, args: [String]) {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: node)
+        p.executableURL = URL(fileURLWithPath: server)
         p.arguments = args
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "") // Finder launches have a bare PATH; osascript lives in /usr/bin
@@ -206,7 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 self.note_("The Kulis server stopped.", detail: self.stderrTail.isEmpty ? "Exit code \(proc.terminationStatus). Quit and open Kulis again." : self.stderrTail)
             }
         }
-        do { try p.run(); child = p } catch { note_("Kulis could not start Node.", detail: error.localizedDescription) }
+        do { try p.run(); child = p } catch { note_("Kulis could not start its server.", detail: error.localizedDescription) }
     }
 
     func show(port: Int) {
