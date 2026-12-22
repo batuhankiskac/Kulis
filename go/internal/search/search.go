@@ -6,8 +6,8 @@
 //     ending in half a surrogate pair), and returned snippets are redacted once more, so a secret-like string never
 //     leaves through a result. A returned snippet is a window of at most 160 units around the first hit, ranges
 //     (UTF-16 offsets) relative to it.
-//   - Bounded: at most PerSession (500) live snippets per session and Global (50000) overall; the oldest inserted
-//     snippet is evicted first. Nothing is persisted.
+//   - Bounded: at most PerSession (500) live snippets per session and Global (50000) overall; the oldest
+//     snippet (by its time) is evicted first. Nothing is persisted.
 //   - Events replayed with the same ev.Key are indexed once (bounded key set of Global keys).
 //   - Query is a case-insensitive AND of whitespace-separated tokens (substring match, NFC on both sides), newest ts
 //     first, with a deadline checked every 256 snippets (clock = the injected Now) and a result cap of 1..50.
@@ -63,6 +63,7 @@ const (
 var kindNames = [...]string{"user", "assistant", "tool", "file"}
 
 type entry struct {
+	key                   string // of its event, "" = none
 	sid, harness, project string
 	text                  string
 	lower                 string // "" = same as text
@@ -96,6 +97,7 @@ type Search struct {
 	head     int
 	live     int
 	bySid    map[string]*sessList
+	held     map[string]int // live snippets per event key: never indexed again, also when gone from seen
 	seen     map[string]struct{}
 	seenQ    []string
 	seenHead int
@@ -105,7 +107,7 @@ type Search struct {
 // New is createSearch.
 func New(o Options) *Search {
 	s := &Search{redact: o.Redact, now: o.Now, perSession: o.PerSession, global: o.Global,
-		bySid: map[string]*sessList{}, seen: map[string]struct{}{}, intern: map[string]string{}}
+		bySid: map[string]*sessList{}, held: map[string]int{}, seen: map[string]struct{}{}, intern: map[string]string{}}
 	if s.now == nil {
 		s.now = jsx.NowMs
 	}
@@ -298,6 +300,11 @@ func (s *Search) kill(e *entry) {
 	}
 	e.dead = true
 	s.live--
+	if n := s.held[e.key]; n > 1 {
+		s.held[e.key] = n - 1
+	} else {
+		delete(s.held, e.key)
+	}
 	if l := s.bySid[e.sid]; l != nil {
 		l.count--
 		if l.count <= 0 {
@@ -322,18 +329,21 @@ func (s *Search) compact() {
 	}
 }
 
-func (s *Search) push(sid, harness, project string, ts float64, k kind, raw string) {
+func (s *Search) push(key, sid, harness, project string, ts float64, k kind, raw string) {
 	text := clipUnitsNoHalf(s.scrub(nfc.String(raw)), clipUnits)
 	if strings.TrimFunc(text, isJSSpace) == "" {
 		return
 	}
 	text = strings.Clone(text) // never pin a large redacted/raw buffer
-	e := &entry{harness: s.in(harness), project: s.in(project), ts: ts, kind: k, text: text}
+	e := &entry{key: key, harness: s.in(harness), project: s.in(project), ts: ts, kind: k, text: text}
 	if l := fold(text); l != text {
 		e.lower = l
 	}
 	s.queue = append(s.queue, e)
 	s.live++
+	if key != "" {
+		s.held[key]++
+	}
 	l := s.bySid[sid]
 	if l == nil {
 		l = &sessList{sid: strings.Clone(sid)}
@@ -341,7 +351,11 @@ func (s *Search) push(sid, harness, project string, ts float64, k kind, raw stri
 	}
 	sid = l.sid
 	e.sid = sid
+	// In time order, so the session cap drops the oldest snippet also when a transcript is read again.
 	l.list = append(l.list, e)
+	for i := len(l.list) - 1; i > l.head && l.list[i-1].ts > ts; i-- {
+		l.list[i], l.list[i-1] = l.list[i-1], l.list[i]
+	}
 	l.count++
 	for l.count > s.perSession && l.head < len(l.list) {
 		old := l.list[l.head]
@@ -356,20 +370,43 @@ func (s *Search) push(sid, harness, project string, ts float64, k kind, raw stri
 		l.list = append([]*entry(nil), l.list[l.head:]...)
 		l.head = 0
 	}
-	for s.live > s.global && s.head < len(s.queue) {
-		x := s.queue[s.head]
-		s.queue[s.head] = nil
-		s.head++
-		s.kill(x)
+	if s.live > s.global {
+		s.evictOldest()
 	}
 	s.compact()
 }
 
+// evictOldest drops the oldest snippets by their time (the first indexed among equal times). A large index gives up
+// 1/16 of its cap at once, so the sort is rare.
+// The first scan reads the newest files first: dropping the first indexed ones would lose the recent sessions to the old
+// ones that are read later.
+func (s *Search) evictOldest() {
+	live := make([]*entry, 0, s.live)
+	for _, x := range s.queue[s.head:] {
+		if x != nil && !x.dead {
+			live = append(live, x)
+		}
+	}
+	byTime := append([]*entry(nil), live...)
+	sort.SliceStable(byTime, func(i, j int) bool { return byTime[i].ts < byTime[j].ts })
+	for _, x := range byTime[:min(len(byTime), max(len(byTime)-s.global, s.global/1024*64))] {
+		s.kill(x)
+	}
+	kept := live[:0]
+	for _, x := range live {
+		if !x.dead {
+			kept = append(kept, x)
+		}
+	}
+	clear(live[len(kept):])
+	s.queue, s.head = kept, 0
+}
+
+// seenKey reports whether an event was indexed before; k must be a string of its own (not part of a larger one).
 func (s *Search) seenKey(k string) bool {
-	if _, ok := s.seen[k]; ok {
+	if _, ok := s.seen[k]; ok || s.held[k] > 0 {
 		return true
 	}
-	k = strings.Clone(k)
 	s.seen[k] = struct{}{}
 	s.seenQ = append(s.seenQ, k)
 	if len(s.seen) > s.global {
@@ -391,7 +428,8 @@ func (s *Search) Index(ev *event.Event, meta Meta) {
 	if ev == nil || ev.SessionID == "" {
 		return
 	}
-	if ev.Key != "" && s.seenKey(ev.Key) {
+	key := strings.Clone(ev.Key)
+	if key != "" && s.seenKey(key) {
 		return
 	}
 	ts := ev.Ts
@@ -409,15 +447,15 @@ func (s *Search) Index(ev *event.Event, meta Meta) {
 		if ev.Role == "user" {
 			k = kUser
 		}
-		s.push(ev.SessionID, harness, project, ts, k, ev.Text)
+		s.push(key, ev.SessionID, harness, project, ts, k, ev.Text)
 	case ev.Type == "tool" && ev.Tool != nil:
 		t := ev.Tool.Name
 		if ev.Tool.Summary != "" {
 			t = ev.Tool.Name + " " + ev.Tool.Summary
 		}
-		s.push(ev.SessionID, harness, project, ts, kTool, t)
+		s.push(key, ev.SessionID, harness, project, ts, kTool, t)
 		if len(ev.Tool.Files) > 0 {
-			s.push(ev.SessionID, harness, project, ts, kFile, strings.Join(ev.Tool.Files, " "))
+			s.push(key, ev.SessionID, harness, project, ts, kFile, strings.Join(ev.Tool.Files, " "))
 		}
 	}
 }
@@ -645,13 +683,13 @@ func (s *Search) ForgetSession(sid string) (ok bool) {
 	if l == nil {
 		return false
 	}
-	for i := l.head; i < len(l.list); i++ {
-		if e := l.list[i]; e != nil && !e.dead {
+	// Unlinked first: kill() compacts a list it finds in bySid, and entries that moved would be skipped here.
+	delete(s.bySid, sid)
+	for _, e := range l.list[l.head:] {
+		if e != nil {
 			s.kill(e)
 		}
 	}
-	l.list, l.head, l.count = nil, 0, 0
-	delete(s.bySid, sid)
 	s.compact()
 	return true
 }

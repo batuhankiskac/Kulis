@@ -120,17 +120,60 @@ func (a *App) readSetup() map[string]any {
 	return res
 }
 
-func (a *App) setupFresh(maxAge time.Duration) map[string]any {
+// setupWait bounds how long a request waits for a running setup read.
+const setupWait = 2 * time.Second
+
+// setupFresh returns the setup rows, re-read when older than maxAge (nil: nothing read yet). The read runs on its own
+// goroutine, one at a time: a PATH folder on a dead network share blocks it for minutes, and the callers (some hold
+// a.mu) then go on with the last known rows. They wait only until the read is `wait` old.
+func (a *App) setupFresh(maxAge, wait time.Duration) map[string]any {
 	a.setupMu.Lock()
 	defer a.setupMu.Unlock()
-	if a.setupCache == nil || time.Since(a.setupAt) > maxAge {
-		func() {
-			defer func() { _ = recover() }()
-			a.setupCache = a.readSetup()
+	if a.setupCache != nil && time.Since(a.setupAt) <= maxAge {
+		return a.setupCache
+	}
+	if a.setupRun == nil {
+		ch := make(chan struct{})
+		a.setupRun, a.setupStart = ch, time.Now()
+		go func() {
+			defer close(ch)
+			var rows map[string]any
+			func() {
+				defer func() { _ = recover() }()
+				rows = a.readSetup()
+			}()
+			a.setupMu.Lock()
+			defer a.setupMu.Unlock()
+			if rows != nil {
+				a.setupCache = rows
+			}
+			a.setupAt, a.setupRun = time.Now(), nil
 		}()
-		a.setupAt = time.Now()
+	}
+	if left := wait - time.Since(a.setupStart); left > 0 {
+		ch := a.setupRun
+		a.setupMu.Unlock()
+		t := time.NewTimer(left)
+		select {
+		case <-ch:
+		case <-t.C:
+		}
+		t.Stop()
+		a.setupMu.Lock()
 	}
 	return a.setupCache
+}
+
+// setupForHealth is setupFresh for the health view, which is built under a.mu: it takes the last known rows (the next
+// health push has the new ones) and waits, shortly, only when there are none yet.
+func (a *App) setupForHealth() map[string]any {
+	wait := time.Duration(0)
+	a.setupMu.Lock()
+	if a.setupCache == nil {
+		wait = 100 * time.Millisecond
+	}
+	a.setupMu.Unlock()
+	return a.setupFresh(15*time.Second, wait)
 }
 
 // ---- session drawer ---------------------------------------------------------------------------------------------
@@ -417,7 +460,12 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 		return a.out(m), nil
 	}
 	routes["/api/runs"] = lock(func(url.Values) any { return a.out(a.runsView()) })
-	routes["/api/setup"] = func(url.Values) (any, error) { return a.out(a.setupFresh(0)), nil }
+	routes["/api/setup"] = func(url.Values) (any, error) {
+		if v := a.setupFresh(0, setupWait); v != nil {
+			return a.out(v), nil
+		}
+		return map[string]any{"rows": []any{}}, nil
+	}
 }
 
 func getMap(v any, k string) (map[string]any, bool) {

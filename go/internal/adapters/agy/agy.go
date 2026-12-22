@@ -65,6 +65,16 @@ func nodeMtimeMs(fi os.FileInfo) float64 {
 	return float64(float64(t.Unix())*1e3) + float64(t.Nanosecond())/1e6
 }
 
+// walMtimeOf is mtimeOf of a database's -wal file. An empty one tells nothing about the conversation: SQLite creates
+// it for any reader, Kulis included, so its time is when somebody looked (R99-C1).
+func walMtimeOf(p string) (float64, bool) {
+	fi, err := os.Stat(p)
+	if err != nil || fi.Size() == 0 {
+		return 0, false
+	}
+	return nodeMtimeMs(fi), true
+}
+
 type adapter struct{}
 
 // New returns the agy adapter.
@@ -121,7 +131,11 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 	var best []cand
 	idx := map[string]int{}
 	offer := func(uuid, p string) {
-		m, ok := mtimeOf(p)
+		stat := mtimeOf
+		if strings.HasSuffix(p, ".db-wal") {
+			stat = walMtimeOf
+		}
+		m, ok := stat(p)
 		if !ok {
 			return
 		}
@@ -236,7 +250,7 @@ func (adapter) SQLitePaths(env adapters.Env, cutoff float64) (out []string) {
 		}
 		p := filepath.Join(conv, e.Name())
 		m, _ := mtimeOf(p)
-		w, _ := mtimeOf(p + "-wal")
+		w, _ := walMtimeOf(p + "-wal")
 		if m >= cutoff || w >= cutoff {
 			out = append(out, p)
 		}

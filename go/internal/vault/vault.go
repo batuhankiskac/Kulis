@@ -10,7 +10,7 @@
 //     kind; a regular file; size caps (notes 1 MB, images 8 MB).
 //   - The walk skips dot entries and node_modules, never follows directory symlinks and stops at maxFiles files,
 //     max(1000, maxFiles*10) listed entries or depth maxDepth (then truncated is true).
-//   - Notes are parsed once and cached by mtime+size. Unparseable frontmatter means no metadata.
+//   - Notes are parsed once and cached by mtime+size (and change time, where the platform has one). Unparseable frontmatter means no metadata.
 //   - Default: every note is visible. With HidePrivate (a courtesy filter for screen sharing, not a security
 //     boundary) notes marked private are excluded everywhere and read as not_found. Unreadable or unparseable
 //     notes count as private (fail closed).
@@ -25,6 +25,7 @@ package vault
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"path/filepath"
 	"sort"
@@ -102,6 +103,7 @@ type entry struct {
 	size    int64
 	mtimeMs float64
 	birthMs float64
+	ctimeNs int64
 	title   string
 	links   []Link
 	aliases []string
@@ -145,11 +147,14 @@ type snapshot struct {
 	visible     map[string]bool
 	folders     int
 	truncated   bool
+	rev         int  // the revision it was built for
+	incomplete  bool // a folder could not be listed: private notes may be missing from hiddenNames
 }
 
 // PrivacyView is what callers need to decide whether an edited path may be named (never sent in a payload):
-// the visible note ids, the HiddenNameKey of hidden (private) notes, and whether the walk was truncated (then a
-// private note may be in neither set, so callers fail closed).
+// the visible note ids, the HiddenNameKey of hidden (private) notes, and whether the walk was truncated or a folder
+// could not be read (then a private note may be in neither set, so callers fail closed). HiddenNames also keeps the
+// names of private notes that were deleted, renamed or moved since the start: sessions still name them.
 type PrivacyView struct {
 	IDs         map[string]bool
 	HiddenNames map[string]bool
@@ -176,13 +181,21 @@ type Vault struct {
 	parsed    map[string]*entry
 	files     map[string]walked
 	snap      *snapshot
-	building  chan struct{}
-	buildErr  error
+	building  *buildRun
 	dirty     bool
 	textChars int
+	hidden    map[string]bool // every HiddenNameKey seen so far, except names a visible note has now
 
 	pvMu  sync.Mutex
 	pvReq *pvRequest
+}
+
+// buildRun is one index build; the fields are set before done is closed.
+type buildRun struct {
+	done  chan struct{}
+	snap  *snapshot
+	err   error
+	stale bool // invalidated while it ran
 }
 
 type pvRequest struct {
@@ -376,9 +389,8 @@ func (v *Vault) readChecked(info *Resolved) ([]byte, error) {
 	return b, err
 }
 
-func (v *Vault) walk() (map[string]walked, bool) {
-	found := map[string]walked{}
-	trunc := false
+func (v *Vault) walk() (found map[string]walked, trunc, incomplete bool) {
+	found = map[string]walked{}
 	type dir struct {
 		abs, rel string
 		depth    int
@@ -407,8 +419,8 @@ func (v *Vault) walk() (map[string]walked, bool) {
 		var nextDirs []dir
 		for _, d := range batch {
 			entries, err := v.fs.ReadDir(d.abs)
-			if err != nil {
-				continue
+			if err != nil && (d.rel == "" || !errors.Is(err, fs.ErrNotExist)) {
+				incomplete = true
 			}
 			listed += len(entries)
 			for _, e := range entries {
@@ -463,7 +475,7 @@ func (v *Vault) walk() (map[string]walked, bool) {
 		}
 		queue = append(nextDirs, queue...)
 	}
-	return found, trunc
+	return found, trunc, incomplete
 }
 
 // titleFrom is the note title: frontmatter title, else the first # heading outside code, else the file name.
@@ -514,14 +526,14 @@ func (v *Vault) parseNote(rel string, f walked) {
 	cached := v.parsed[rel]
 	if cached != nil {
 		starvedFits := cached.starved > 0 && v.textChars+cached.starved*2 <= SearchBudgetChars
-		if cached.size == st.Size && cached.mtimeMs == st.MtimeMs && cached.abs == f.abs && !cached.retry && !starvedFits {
+		if cached.size == st.Size && cached.mtimeMs == st.MtimeMs && cached.ctimeNs == st.CtimeNs && cached.abs == f.abs && !cached.retry && !starvedFits {
 			v.mu.Unlock()
 			return
 		}
 		v.dropParsedLocked(rel)
 	}
 	v.mu.Unlock()
-	e := &entry{abs: f.abs, size: st.Size, mtimeMs: st.MtimeMs, birthMs: st.BirthMs, title: stripNoteExt(baseOf(rel)), private: true}
+	e := &entry{abs: f.abs, size: st.Size, mtimeMs: st.MtimeMs, birthMs: st.BirthMs, ctimeNs: st.CtimeNs, title: stripNoteExt(baseOf(rel)), private: true}
 	var body string
 	haveBody := false
 	if st.Size <= MaxNoteBytes {
@@ -537,7 +549,8 @@ func (v *Vault) parseNote(rel string, f walked) {
 				return
 			}
 			sp := splitFrontmatter(utf8Text(b))
-			e.title = titleFrom(sp.data, sp.rest, rel)
+			// Copies: a substring would keep the whole note in memory for as long as the entry lives.
+			e.title = strings.Clone(titleFrom(sp.data, sp.rest, rel))
 			if sp.data != nil {
 				al, _ := sp.data.Get("aliases")
 				a1, _ := sp.data.Get("alias")
@@ -545,10 +558,19 @@ func (v *Vault) parseNote(rel string, f walked) {
 				if len(e.aliases) > 20 {
 					e.aliases = e.aliases[:20]
 				}
+				for i, a := range e.aliases {
+					e.aliases[i] = strings.Clone(a)
+				}
 			}
 			e.private = sp.bad || isPrivate(sp.data)
 			e.links = ExtractLinks(sp.rest)
-			body = jsHead(nfc(sp.rest), SearchNoteChars)
+			for i := range e.links {
+				e.links[i].Target = strings.Clone(e.links[i].Target)
+			}
+			body = nfc(sp.rest)
+			if head := jsHead(body, SearchNoteChars); len(head) < len(body) {
+				body = strings.Clone(head)
+			}
 			haveBody = true
 		}()
 	}
@@ -583,7 +605,7 @@ func (v *Vault) build() (s *snapshot, err error) {
 			s, err = nil, fmt.Errorf("vault build failed")
 		}
 	}()
-	found, trunc := v.walk()
+	found, trunc, incomplete := v.walk()
 	var noteRels, images []string
 	for rel, f := range found {
 		if f.kind == "note" {
@@ -655,6 +677,7 @@ func (v *Vault) build() (s *snapshot, err error) {
 			visible = append(visible, rel)
 		}
 	}
+	v.keepHiddenNames(hiddenNames, visible)
 	items := make([]CatalogItem, 0, len(visible)+len(images))
 	for _, rel := range visible {
 		items = append(items, CatalogItem{Rel: rel, Aliases: ents[rel].aliases})
@@ -769,51 +792,87 @@ func (v *Vault) build() (s *snapshot, err error) {
 		sort.SliceStable(d.Dirs, func(i, j int) bool { return localeCompare(d.Dirs[i].Name, d.Dirs[j].Name) < 0 })
 	}
 	return &snapshot{tree: treeRoot, nodes: nodes, groups: groups, edges: edges, fwd: fwd, back: back, hidden: hidden,
-		hiddenNames: hiddenNames, images: len(images), visible: visibleSet, folders: len(dirMap) - 1, truncated: trunc}, nil
+		hiddenNames: hiddenNames, images: len(images), visible: visibleSet, folders: len(dirMap) - 1, truncated: trunc, incomplete: incomplete}, nil
 }
 
-// ensure returns a snapshot built after the last Invalidate (waiting for a running build).
+// maxKeptNames bounds the names of private notes that are gone (a visible note takes its name out).
+const maxKeptNames = 20000
+
+// keepHiddenNames adds to names the ones hidden in earlier builds, unless a visible note is called so now.
+func (v *Vault) keepHiddenNames(names map[string]bool, visible []string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, rel := range visible {
+		if len(v.hidden) == 0 {
+			break
+		}
+		delete(v.hidden, jsLower(baseOf(rel)))
+	}
+	kept := make(map[string]bool, len(names))
+	for n := range names {
+		kept[n] = true
+	}
+	for n := range v.hidden {
+		if len(kept) >= maxKeptNames {
+			break
+		}
+		kept[n] = true
+		names[n] = true
+	}
+	v.hidden = kept
+}
+
+// Indexed reports whether an index was built or is being built.
+func (v *Vault) Indexed() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.snap != nil || v.building != nil
+}
+
+// ensure returns a snapshot built after the last Invalidate. While a build runs, the snapshot at hand is the one from
+// before the change: every caller waits, not only the one that started the build.
 func (v *Vault) ensure() (*snapshot, error) {
 	for {
 		v.mu.Lock()
-		if v.snap != nil && !v.dirty {
+		if v.snap != nil && !v.dirty && v.building == nil {
 			s := v.snap
 			v.mu.Unlock()
 			return s, nil
 		}
-		if v.building == nil {
+		b := v.building
+		if b == nil {
 			v.dirty = false
-			ch := make(chan struct{})
-			v.building = ch
+			b = &buildRun{done: make(chan struct{})}
+			v.building = b
+			rev := v.rev
 			go func() {
-				s, err := v.build()
+				b.snap, b.err = v.build()
 				v.mu.Lock()
-				if err == nil {
-					v.snap = s
+				if b.err == nil {
+					b.snap.rev = rev
+					v.snap = b.snap
+				} else {
+					v.dirty = true
 				}
-				v.buildErr = err
+				b.stale = v.dirty
 				v.building = nil
 				v.mu.Unlock()
-				close(ch)
+				close(b.done)
 			}()
 		}
-		ch := v.building
 		v.mu.Unlock()
-		<-ch
-		v.mu.Lock()
-		s, err, dirty := v.snap, v.buildErr, v.dirty
-		v.mu.Unlock()
-		if err != nil {
-			return nil, err
+		<-b.done
+		if b.err != nil {
+			return nil, b.err
 		}
-		if !dirty && s != nil {
-			return s, nil
+		if !b.stale {
+			return b.snap, nil
 		}
 	}
 }
 
 // Invalidate marks the index stale and returns the new revision. paths (absolute) drop the cached parse of every
-// note at or under one of them; nil or empty is a rescan (entries stay cached; a changed mtime+size re-parses).
+// note at or under one of them; nil or empty is a rescan (entries stay cached; a changed mtime, size or change time re-parses).
 func (v *Vault) Invalidate(paths []string) int {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -848,7 +907,7 @@ func (v *Vault) Status() (map[string]any, error) {
 		"counts":    map[string]any{"notes": len(s.nodes), "images": s.images, "folders": s.folders, "edges": len(s.edges)},
 		"hidden":    s.hidden,
 		"truncated": s.truncated,
-		"rev":       v.Rev(),
+		"rev":       s.rev,
 	}, nil
 }
 
@@ -858,7 +917,7 @@ func (v *Vault) PrivacyView() (*PrivacyView, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &PrivacyView{IDs: s.visible, HiddenNames: s.hiddenNames, Truncated: s.truncated}, nil
+	return &PrivacyView{IDs: s.visible, HiddenNames: s.hiddenNames, Truncated: s.truncated || s.incomplete}, nil
 }
 
 // PrivacyViewWithin waits at most d for PrivacyView, sharing one in-flight request between callers (a hung mount
@@ -900,7 +959,7 @@ func (v *Vault) Index() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"tree": s.tree, "nodes": s.nodes, "groups": s.groups, "edges": s.edges, "truncated": s.truncated, "rev": v.Rev()}, nil
+	return map[string]any{"tree": s.tree, "nodes": s.nodes, "groups": s.groups, "edges": s.edges, "truncated": s.truncated, "rev": s.rev}, nil
 }
 
 func clipUnitsRaw(s string, n int) string { return jsHead(s, n) }
@@ -1017,10 +1076,9 @@ func (v *Vault) Search(q string, limit int) (map[string]any, error) {
 		}
 		notes = append(notes, SearchNote{ID: nd.ID, Title: nd.T, Text: e.text, Fold: e.fold, HasBody: e.hasText, MtimeMs: e.mtimeMs})
 	}
-	rev := v.rev
 	v.mu.Unlock()
 	r := SearchNotes(notes, q, limit)
-	return map[string]any{"results": r.Results, "total": r.Total, "truncated": r.Truncated, "partial": partial, "rev": rev}, nil
+	return map[string]any{"results": r.Results, "total": r.Total, "truncated": r.Truncated, "partial": partial, "rev": s.rev}, nil
 }
 
 // Locate returns the absolute spellings of a visible note (server-side joins only; never put these in a response).

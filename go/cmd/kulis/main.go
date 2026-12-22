@@ -188,7 +188,9 @@ func resolveStatusPort(port *int) int {
 
 // getJSON is one bounded loopback GET: (status, body); status 0 = no answer.
 func getJSON(port int, path string) (int, any) {
-	c := &http.Client{Timeout: 1500 * time.Millisecond, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	// A redirect is an answer, never followed: whatever holds the port must not send this request anywhere else.
+	c := &http.Client{Timeout: 1500 * time.Millisecond, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d%s", port, path), nil)
 	if err != nil {
 		return 0, nil
@@ -314,6 +316,27 @@ func portTaken(port int) bool {
 	return false
 }
 
+// handleSignals ends the process: at once while Start still runs (nothing new to save, and the saved state, written
+// atomically, stays as it was), afterwards through closeApp. A second signal quits without waiting for closeApp, which can
+// take seconds (a running token refresh, a slow disk).
+func handleSignals(sig <-chan os.Signal, ready <-chan struct{}, closeApp func(), exit func(int)) {
+	<-sig
+	select {
+	case <-ready:
+	default:
+		exit(0)
+		return
+	}
+	closed := make(chan struct{})
+	go func() { closeApp(); close(closed) }()
+	select {
+	case <-closed:
+		exit(0)
+	case <-sig:
+		exit(130)
+	}
+}
+
 func serve(o *opts, announce bool) (*app.App, int) {
 	ao := app.Options{
 		Home:      homeDir(),
@@ -333,26 +356,16 @@ func serve(o *opts, announce bool) (*app.App, int) {
 	// leave a server working in the background); afterwards it closes the app, which saves the history.
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	// A reader of our output that goes away must not end the server: with SIGPIPE taken, such a write just fails. (Not
+	// ignored: the browser we start would inherit that.)
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	var a *app.App
 	ready := make(chan struct{})
-	go func() {
-		stopping := false
-		for range sig {
-			if stopping {
-				os.Exit(130)
-			}
-			stopping = true
-			select {
-			case <-ready:
-				if a != nil {
-					a.Close()
-				}
-				os.Exit(0)
-			default:
-				os.Exit(0) // still indexing: nothing new to save, and the saved state (written atomically) stays as it was
-			}
+	go handleSignals(sig, ready, func() {
+		if a != nil {
+			a.Close()
 		}
-	}()
+	}, os.Exit)
 	port := 0
 	ao.OnListening = func(p int) {
 		port = p
@@ -447,6 +460,7 @@ func main() {
 			os.Exit(3)
 		}
 		if a != nil {
+			desktop.WaitProfileFree(homeDir())
 			a.Close()
 		}
 	case "install-app":

@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -57,6 +58,7 @@ type extras struct {
 	branchOrder   []string
 	projectBySid  map[string]projCache
 	hiddenSess    map[string]bool
+	hold          *placeHold // only during the first scan, while hidden.json is in use
 	hiddenCwdMemo map[string]bool
 	flagMemo      map[string]string
 	lastPriceAt   float64
@@ -80,7 +82,9 @@ func (a *App) initExtras(saved *historyState) {
 	x.tests = testhealth.New(testhealth.Options{Now: clock})
 	x.waste = waste.New(waste.Options{Now: clock})
 	x.wait = waiting.New(waiting.Options{Now: clock})
-	x.feed = dayfeed.New(dayfeed.Options{Now: clock})
+	// The feed must remember every session of the store: one it has forgotten counts as started now (R99-A3).
+	feedSessions := 100_000.0
+	x.feed = dayfeed.New(dayfeed.Options{Now: clock, MaxSessions: &feedSessions})
 	x.commits = repocommits.New(repocommits.Options{Now: clock})
 	x.archive = sessionarchive.New(sessionarchive.Options{Now: clock})
 	if a.o.Demo {
@@ -166,6 +170,9 @@ func (a *App) projectOfX(sid string, s *store.Session) *project.Project {
 		return c.proj
 	}
 	p := a.resolveProject(s.Cwd)
+	if p != nil && p.Unsure {
+		return p // the resolver asks again in a few minutes
+	}
 	a.x.projectBySid[sid] = projCache{cwd: s.Cwd, proj: p}
 	return p
 }
@@ -200,7 +207,10 @@ func (a *App) cwdIsHidden(cwd string) bool {
 			return true
 		}
 		p := a.resolveProject(cwd)
-		return p != nil && a.x.hidden.IsHiddenProject(p.Name)
+		if p != nil && a.x.hidden.IsHiddenProject(p.Name) {
+			return true
+		}
+		return !a.o.Demo && !a.x.resolver.Reachable(cwd) && a.underHiddenName(cwd)
 	}()
 	if len(a.x.hiddenCwdMemo) >= 2000 {
 		for k := range a.x.hiddenCwdMemo {
@@ -210,6 +220,20 @@ func (a *App) cwdIsHidden(cwd string) bool {
 	}
 	a.x.hiddenCwdMemo[cwd] = hit
 	return hit
+}
+
+// underHiddenName reports whether a folder on the way to cwd has the name of a hidden project. It decides for a cwd that
+// is gone or does not answer: the repository above it cannot be found then, so its name alone must be enough (R98-A2).
+// The home folder and what is above it do not count.
+func (a *App) underHiddenName(cwd string) bool {
+	parts := func(p string) []string {
+		return strings.FieldsFunc(filepath.Clean(p), func(r rune) bool { return r == '/' || r == '\\' })
+	}
+	segs, home := parts(cwd), parts(a.o.Home)
+	if len(home) > 0 && len(segs) >= len(home) && slices.Equal(segs[:len(home)], home) {
+		segs = segs[len(home):]
+	}
+	return slices.ContainsFunc(segs, a.x.hidden.IsHiddenProject)
 }
 
 func (a *App) filterHidden(events []event.Event) ([]event.Event, []string) {
@@ -240,6 +264,9 @@ func (a *App) filterHidden(events []event.Event) ([]event.Event, []string) {
 	}
 	for qi := 0; qi < len(queue) && qi < 2000; qi++ {
 		sid := queue[qi]
+		if a.store.Get(sid) != nil {
+			a.noteSessions(sortedKeys(a.store.SettleAdoption())) // its children must be known before it goes
+		}
 		if k := a.store.Get(sid); k != nil {
 			for _, c := range k.Children {
 				mark(c)
@@ -266,15 +293,19 @@ func (a *App) filterHidden(events []event.Event) ([]event.Event, []string) {
 
 func (a *App) purgeHidden(id string) {
 	defer func() { _ = recover() }()
-	if s := a.store.Get(id); s != nil {
+	s := a.store.Get(id)
+	if s != nil {
 		if s.Project != "" {
 			a.x.tests.ForgetProject(s.Project)
 		}
 		// Edit conflicts and replay frames still name the session's files (only a session the store knew has any).
 		a.x.insights.Forget(id)
 	}
+	a.x.wait.Forget(id)
 	a.forgetSession(id)
-	if a.ready {
+	// During the first scan too when it was listed: a client that connected meanwhile shows it already, and the full
+	// list sent at the end only adds sessions.
+	if a.ready || s != nil {
 		a.bus.Emit("patch", server.Patch{Removed: []string{id}})
 	}
 }

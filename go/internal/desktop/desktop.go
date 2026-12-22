@@ -5,10 +5,14 @@
 package desktop
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -73,6 +77,37 @@ func WindowProfileDir(home string) string {
 		base = filepath.Join(home, ".config")
 	}
 	return filepath.Join(base, "kulis", "window")
+}
+
+// WaitProfileFree waits until no browser uses the window profile. A browser that finds the profile open hands its window
+// to the running one and exits at once, so the server behind that window must live until the running one is gone.
+func WaitProfileFree(home string) {
+	for profileInUse(WindowProfileDir(home)) {
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// profileInUse reads the lock Chromium keeps in a profile that is open: a link named "<host>-<pid>", on Windows a file
+// that nobody else can open for writing. A lock left by a browser that is gone does not count.
+func profileInUse(dir string) bool {
+	if Platform() == "win32" {
+		f, err := os.OpenFile(filepath.Join(dir, "lockfile"), os.O_WRONLY, 0)
+		if err == nil {
+			f.Close()
+		}
+		var n syscall.Errno
+		return errors.As(err, &n) && n == 32 // ERROR_SHARING_VIOLATION
+	}
+	link, err := os.Readlink(filepath.Join(dir, "SingletonLock"))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(link[strings.LastIndexByte(link, '-')+1:])
+	if err != nil || pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	return err == nil && p.Signal(syscall.Signal(0)) == nil
 }
 
 // AppWindowArgs are the browser flags for the standalone window.

@@ -279,6 +279,7 @@ type Store struct {
 	spawns       map[string][]*spawnHint // harness -> unclaimed spawn hints
 	spawnKeys    fifoSet
 	holdSpawnCap bool // see HoldSpawnCap
+	adoptSkipped int  // batches since the last matching pass (see deferAdoption)
 	tlTotal      int  // timeline entries over all sessions
 	linkMoves    int
 	recSeq       uint64
@@ -1702,7 +1703,7 @@ func (st *Store) Apply(events []event.Event) map[string]struct{} {
 	for i := range events {
 		st.applyOne(&events[i], changed)
 	}
-	if len(changed.adopt) > 0 {
+	if len(changed.adopt) > 0 && !st.deferAdoption() {
 		st.adoptAll(changed)
 		if !st.holdSpawnCap {
 			st.capSpawns()
@@ -1732,13 +1733,49 @@ func (st *Store) capSpawns() {
 	}
 }
 
-// HoldSpawnCap suspends the spawn hint cap during the initial scan: the scan arrives file by file, and a hint evicted
-// after one file could never adopt a child that is read later. Releasing it applies the cap.
-func (st *Store) HoldSpawnCap(on bool) {
-	st.holdSpawnCap = on
-	if !on {
-		st.capSpawns()
+// deferAdoption reports whether this batch leaves the matching pass to a later one. A pass costs O(hints + sessions);
+// while the cap is held the list grows with the whole history, so a pass per file would be quadratic. Up to the cap
+// every batch matches as usual; above it a pass waits until the skipped batches are 1/8 of the hints.
+func (st *Store) deferAdoption() bool {
+	if !st.holdSpawnCap {
+		return false
 	}
+	n := 0
+	for _, list := range st.spawns {
+		n += len(list)
+	}
+	if n > spawnMax && st.adoptSkipped < n/8 {
+		st.adoptSkipped++
+		return true
+	}
+	st.adoptSkipped = 0
+	return false
+}
+
+// HoldSpawnCap suspends the spawn hint cap during the initial scan: the scan arrives file by file, and a hint evicted
+// after one file could never adopt a child that is read later. Releasing it runs the pass that is still due, applies the
+// cap and returns the ids of the sessions that pass changed (like Apply).
+func (st *Store) HoldSpawnCap(on bool) map[string]struct{} {
+	st.holdSpawnCap = on
+	if on {
+		return nil
+	}
+	ids := st.SettleAdoption()
+	st.capSpawns()
+	return ids
+}
+
+// SettleAdoption runs a matching pass that is still due (see deferAdoption) and returns the ids it changed. Callers that
+// act on the tree as a whole (hiding a session with its children) need it complete.
+func (st *Store) SettleAdoption() map[string]struct{} {
+	if st.adoptSkipped == 0 {
+		return nil
+	}
+	st.adoptSkipped = 0
+	changed := &changeSet{ids: map[string]struct{}{}}
+	st.adoptAll(changed)
+	st.emit(changed.ids)
+	return changed.ids
 }
 
 // Tick recomputes statuses and attention at `at` (NaN = now()) and returns the transitions. hints may be nil.

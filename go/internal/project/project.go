@@ -12,6 +12,8 @@
 //   - Every filesystem read goes through Guard("project-git", path) or, for ReadReflog, Guard("project-reflog",
 //     path) (internal/safe allow-lists the exact shapes). A denial or any I/O error is "not found", never a panic.
 //     No git process is ever run.
+//   - The app calls the resolver under its lock, so a read that does not answer (a folder on a dead network share) is
+//     given up after fsWait and counts as "not found"; see bounded.
 //   - Bounded: LRU of 500 cwd -> project entries (5 min TTL), 500 root -> branch entries (30 s TTL) and 64 root ->
 //     reflog entries (15 s TTL); the walk is capped at 64 levels. NoFsAccess (demo, tests) performs NO reads: the
 //     key derives from the cwd string.
@@ -26,6 +28,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"kulis/internal/adapters"
 	"kulis/internal/jsx"
@@ -50,6 +54,8 @@ type Project struct {
 	Key  string
 	Name string
 	Root string
+	// Unsure: the lookup was given up because the disk did not answer, so Root is only the cwd. Not to be remembered.
+	Unsure bool
 }
 
 // StatInfo is what the resolver needs from a stat call.
@@ -70,6 +76,8 @@ type Options struct {
 	Stat       func(p string) (StatInfo, error)
 	Now        func() float64
 	NoFsAccess bool // JS fsAccess:false
+	// Wait bounds one filesystem call; default fsWait.
+	Wait time.Duration
 }
 
 var errTooBig = errors.New("project: file too large or not a regular file")
@@ -225,11 +233,68 @@ type Resolver struct {
 	branches ttlLRU[optStr]
 	reflogs  ttlLRU[optStr]
 	gitdirs  lmap[string, string] // root -> directory holding HEAD (bounded with the project cache)
+
+	wait    time.Duration
+	stuckMu sync.Mutex
+	stuck   map[string]bool // reads that were given up and still run
+}
+
+const (
+	fsWait      = 2 * time.Second
+	fsWaitMore  = 100 * time.Millisecond // while another read is stuck: the next one is probably on the same disk
+	fsWaitLeast = 10 * time.Millisecond
+)
+
+// bounded runs one guarded read of p and waits for it only for a while: ok=false when it was given up. The read goes on
+// in the background (a blocked system call cannot be cancelled); until it ends, p is not tried again, so at most one
+// goroutine per path waits.
+func bounded[T any](r *Resolver, p string, read func() T) (v T, ok bool) {
+	r.stuckMu.Lock()
+	wait := r.wait
+	if n := len(r.stuck); n > 0 {
+		// Shorter with every stuck read: with many folders on that disk the waits must not add up.
+		wait = min(wait, max(fsWaitMore/time.Duration(n), fsWaitLeast))
+	}
+	again := r.stuck[p]
+	r.stuckMu.Unlock()
+	if again {
+		return v, false
+	}
+	done := make(chan T, 1)
+	ended := false
+	go func() {
+		var res T
+		defer func() {
+			_ = recover()
+			r.stuckMu.Lock()
+			ended = true
+			delete(r.stuck, p)
+			r.stuckMu.Unlock()
+			done <- res
+		}()
+		res = read()
+	}()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case v = <-done:
+		return v, true
+	case <-t.C:
+	}
+	r.stuckMu.Lock()
+	defer r.stuckMu.Unlock()
+	if !ended {
+		r.stuck[p] = true
+	}
+	return v, false
 }
 
 // New is createProjectResolver(o).
 func New(o Options) *Resolver {
-	r := &Resolver{guard: o.Guard, readFile: o.ReadFile, stat: o.Stat, now: o.Now, fs: !o.NoFsAccess}
+	r := &Resolver{guard: o.Guard, readFile: o.ReadFile, stat: o.Stat, now: o.Now, fs: !o.NoFsAccess, wait: o.Wait, stuck: map[string]bool{}}
+	if r.wait <= 0 {
+		r.wait = fsWait
+	}
 	if r.guard == nil {
 		env := o.Env
 		r.guard = func(id, p string) error { return safe.AssertReadable(id, p, env) }
@@ -257,50 +322,62 @@ func New(o Options) *Resolver {
 	return r
 }
 
-// safeStat is a guarded stat: ok=false on denial, missing file or any error.
-func (r *Resolver) safeStat(p string) (st StatInfo, ok bool) {
-	defer func() {
-		if recover() != nil {
-			ok = false
-		}
-	}()
-	if r.guard("project-git", p) != nil {
-		return StatInfo{}, false
-	}
-	st, err := r.stat(p)
-	return st, err == nil
+type statRes struct {
+	st StatInfo
+	ok bool
 }
 
-func (r *Resolver) safeRead(p string) (t string, ok bool) {
-	defer func() {
-		if recover() != nil {
-			ok = false
+// safeStat is a guarded stat: ok=false on denial, missing file or any error; answered=false when it was given up.
+func (r *Resolver) safeStat(p string) (st StatInfo, ok, answered bool) {
+	res, answered := bounded(r, p, func() statRes {
+		if r.guard("project-git", p) != nil {
+			return statRes{}
 		}
-	}()
-	if r.guard("project-git", p) != nil {
-		return "", false
-	}
-	t, err := r.readFile(p, GitFileMax)
-	if err != nil || jsx.Len(t) > 8192 {
-		return "", false
-	}
-	return t, true
+		st, err := r.stat(p)
+		return statRes{st, err == nil}
+	})
+	return res.st, res.ok, answered
+}
+
+func (r *Resolver) safeRead(p string) (t string, ok, answered bool) {
+	res, answered := bounded(r, p, func() optStr {
+		if r.guard("project-git", p) != nil {
+			return optStr{}
+		}
+		t, err := r.readFile(p, GitFileMax)
+		if err != nil || jsx.Len(t) > 8192 {
+			return optStr{}
+		}
+		return optStr{t, true}
+	})
+	return res.s, res.ok, answered
 }
 
 func (r *Resolver) safeReadReflog(p string) (t string, ok bool) {
-	defer func() {
-		if recover() != nil {
-			ok = false
+	res, _ := bounded(r, p, func() optStr {
+		if r.guard("project-reflog", p) != nil {
+			return optStr{}
 		}
-	}()
-	if r.guard("project-reflog", p) != nil {
-		return "", false
+		t, err := r.readFile(p, ReflogFileMax)
+		if err != nil || len(t) > ReflogFileMax && jsx.Len(t) > ReflogFileMax {
+			return optStr{}
+		}
+		return optStr{t, true}
+	})
+	return res.s, res.ok
+}
+
+// Reachable reports whether cwd is a folder that can be looked at now. A project found for one that is not (deleted,
+// moved, on a disk that is not there) is only a guess. Stat only: no content is read.
+func (r *Resolver) Reachable(cwd string) bool {
+	if !r.fs || cwd == "" || strings.ContainsRune(cwd, 0) || !safe.IsAbs(cwd) {
+		return false
 	}
-	t, err := r.readFile(p, ReflogFileMax)
-	if err != nil || len(t) > ReflogFileMax && jsx.Len(t) > ReflogFileMax {
-		return "", false
-	}
-	return t, true
+	res, _ := bounded(r, cwd, func() statRes {
+		st, err := r.stat(cwd)
+		return statRes{st, err == nil}
+	})
+	return res.ok && res.st.IsDir
 }
 
 func (r *Resolver) remember(root, gitdir string) {
@@ -311,21 +388,28 @@ func (r *Resolver) remember(root, gitdir string) {
 	}
 }
 
-func (r *Resolver) walk(cwd string) (string, bool) {
+// walk returns the project root of cwd; answered=false when a read was given up (the folders above are on the same disk).
+func (r *Resolver) walk(cwd string) (root string, ok, answered bool) {
 	dir := cwd
 	for i := 0; i < maxDepth; i++ {
 		g := filepath.Join(dir, ".git")
-		if st, ok := r.safeStat(g); ok {
-			if st.IsDir {
-				r.remember(dir, g)
-				return dir, true
+		st, ok, answered := r.safeStat(g)
+		if !answered {
+			return "", false, false
+		}
+		if ok && st.IsDir {
+			r.remember(dir, g)
+			return dir, true, true
+		}
+		if ok && st.IsFile {
+			txt, ok, answered := r.safeRead(g)
+			if !answered {
+				return "", false, false
 			}
-			if st.IsFile {
-				if txt, ok := r.safeRead(g); ok {
-					if m := gitdirRe.FindStringSubmatch(txt); m != nil {
-						r.remember(dir, resolvePath(dir, jsTrim(m[1])))
-						return dir, true
-					}
+			if ok {
+				if m := gitdirRe.FindStringSubmatch(txt); m != nil {
+					r.remember(dir, resolvePath(dir, jsTrim(m[1])))
+					return dir, true, true
 				}
 			}
 		}
@@ -335,7 +419,7 @@ func (r *Resolver) walk(cwd string) (string, bool) {
 		}
 		dir = up
 	}
-	return "", false
+	return "", false, true
 }
 
 // ResolveProject is resolveProject(cwd): nil for bad input (empty, NUL, relative). Returns a fresh copy.
@@ -353,13 +437,16 @@ func (r *Resolver) ResolveProject(cwd string) (p *Project) {
 		c := hit
 		return &c
 	}
-	root := cwdN
+	root, unsure := cwdN, false
 	if r.fs {
-		if w, ok := r.walk(cwdN); ok {
+		w, ok, answered := r.walk(cwdN)
+		if ok {
 			root = w
 		}
+		unsure = !answered
 	}
 	pr := MakeProject(root)
+	pr.Unsure = unsure
 	r.projects.set(cwdN, pr)
 	c := pr
 	return &c
@@ -371,9 +458,12 @@ func (r *Resolver) gitdirFor(root string) string {
 		return g
 	}
 	gitdir := filepath.Join(root, ".git")
-	if st, ok := r.safeStat(gitdir); ok {
+	if st, ok, _ := r.safeStat(gitdir); ok {
 		if st.IsFile {
-			txt, _ := r.safeRead(gitdir)
+			txt, _, answered := r.safeRead(gitdir)
+			if !answered {
+				return gitdir
+			}
 			if m := gitdirRe.FindStringSubmatch(txt); m != nil {
 				gitdir = resolvePath(root, jsTrim(m[1]))
 			}
@@ -400,7 +490,7 @@ func (r *Resolver) ResolveBranch(root, hint string) (b string, ok bool) {
 		return c.s, c.ok
 	}
 	var res optStr
-	if txt, ok := r.safeRead(filepath.Join(r.gitdirFor(root), "HEAD")); ok {
+	if txt, ok, _ := r.safeRead(filepath.Join(r.gitdirFor(root), "HEAD")); ok {
 		if h := ParseHead(txt); h != "" {
 			res = optStr{h, true}
 		}

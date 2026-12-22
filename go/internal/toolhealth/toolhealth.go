@@ -158,12 +158,15 @@ func (l *lru[V]) set(k string, v V) {
 	}
 }
 
+// sample is one measured call: its end and how long it took.
+type sample struct{ ts, ms float64 }
+
 type toolRow struct {
 	name, mcp   string
 	calls       int
 	errors      int
 	errorTs     []float64
-	durations   []float64
+	durations   []sample
 	lastTs      float64 // NaN = null
 	lastErrorAt float64 // NaN = null
 }
@@ -236,13 +239,23 @@ func (h *Health) ensureTool(name, mcp string) *toolRow {
 	row := &toolRow{name: name, mcp: mcp, lastTs: math.NaN(), lastErrorAt: math.NaN()}
 	h.tools[name] = row
 	h.toolOrder = append(h.toolOrder, name)
-	for len(h.tools) > h.capTools {
-		oldest := h.toolOrder[0]
-		h.toolOrder = h.toolOrder[1:]
-		delete(h.tools, oldest)
+	if n := len(h.toolOrder) - 1; n >= h.capTools {
+		// Drop the tool that was used last the longest ago (never the new one): the first scan reads the newest files
+		// first, so the first observed tools are the ones in use.
+		drop := 0
+		for i := 1; i < n; i++ {
+			if olderTs(h.tools[h.toolOrder[i]].lastTs, h.tools[h.toolOrder[drop]].lastTs) {
+				drop = i
+			}
+		}
+		delete(h.tools, h.toolOrder[drop])
+		h.toolOrder = append(h.toolOrder[:drop], h.toolOrder[drop+1:]...)
 	}
 	return row
 }
+
+// olderTs reports a < b, with NaN (no time) before every time.
+func olderTs(a, b float64) bool { return a < b || math.IsNaN(a) && !math.IsNaN(b) }
 
 func callKeyOf(ev *event.Event) string {
 	if ev.CallID == "" {
@@ -270,7 +283,13 @@ func addError(row *toolRow, ts float64) {
 	if fin(ts) {
 		row.errorTs = append(row.errorTs, ts)
 		if len(row.errorTs) > maxErrorTsPerTool {
-			row.errorTs = row.errorTs[1:]
+			oldest := 0
+			for i, x := range row.errorTs {
+				if x < row.errorTs[oldest] {
+					oldest = i
+				}
+			}
+			row.errorTs = append(row.errorTs[:oldest], row.errorTs[oldest+1:]...)
 		}
 		row.lastErrorAt = maxNullable(row.lastErrorAt, ts)
 	}
@@ -390,9 +409,15 @@ func (h *Health) onToolResult(ev *event.Event) {
 	}
 	if fin(startTs) && fin(ts) {
 		if d := ts - startTs; d <= latencyCapMs {
-			row.durations = append(row.durations, math.Max(0, d))
+			row.durations = append(row.durations, sample{ts, math.Max(0, d)})
 			if len(row.durations) > maxDurationsPerTool {
-				row.durations = row.durations[1:]
+				oldest := 0
+				for i := range row.durations {
+					if row.durations[i].ts < row.durations[oldest].ts {
+						oldest = i
+					}
+				}
+				row.durations = append(row.durations[:oldest], row.durations[oldest+1:]...)
 			}
 		}
 	}
@@ -460,8 +485,11 @@ func rate(errors, calls int) any {
 	return nil
 }
 
-func sortedCopy(xs []float64) []float64 {
-	out := append([]float64(nil), xs...)
+func sortedCopy(xs []sample) []float64 {
+	out := make([]float64, len(xs))
+	for i, x := range xs {
+		out[i] = x.ms
+	}
 	sort.Float64s(out)
 	return out
 }
@@ -498,7 +526,7 @@ func (h *Health) Snapshot(at float64) (res map[string]any) {
 	type mcpAgg struct {
 		server              string
 		calls, errors, n    int
-		durations           []float64
+		durations           []sample
 		lastTs, lastErrorAt float64
 	}
 	type trow struct {

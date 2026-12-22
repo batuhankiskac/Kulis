@@ -8,6 +8,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"kulis/internal/jsx"
 )
 
 // Config is loadLimitsConfig()'s result: the bundled limits.json merged with the user override.
@@ -89,7 +91,7 @@ func LoadConfig(o LoadOptions) *Config {
 		}
 		b = bytes.TrimPrefix(b, []byte("\uFEFF")) // a BOM (Notepad's UTF-8) is not a syntax error
 		var v any
-		if err := json.Unmarshal(b, &v); err != nil {
+		if err := jsx.ParseJSON(b, &v); err != nil {
 			warnings = append(warnings, label+" limits unreadable: "+errText(err))
 			return fileCfg{}
 		}

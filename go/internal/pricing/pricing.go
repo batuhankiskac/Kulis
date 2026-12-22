@@ -13,7 +13,6 @@ package pricing
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -166,7 +165,7 @@ func readJSON(p string) (any, *readErr) {
 	}
 	b = bytes.TrimPrefix(b, []byte("\xEF\xBB\xBF"))
 	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
+	if err := jsx.ParseJSON(b, &v); err != nil {
 		return nil, &readErr{msg: err.Error()}
 	}
 	return v, nil
@@ -538,6 +537,17 @@ func (p *Pricer) forgetKey(key string) {
 				p.order = append(p.order[:i], p.order[i+1:]...)
 				break
 			}
+		}
+	}
+}
+
+// Forget drops the usage records that match from the list of unpriced models.
+func (p *Pricer) Forget(match func(key string) bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key := range p.keyOwner {
+		if match(key) {
+			p.forgetKey(key)
 		}
 	}
 }

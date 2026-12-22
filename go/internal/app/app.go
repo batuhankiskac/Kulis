@@ -15,6 +15,8 @@ package app
 
 import (
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"math"
 	"net/url"
 	"os"
@@ -22,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +38,7 @@ import (
 	"kulis/internal/hidden"
 	"kulis/internal/history"
 	"kulis/internal/jsx"
+	knet "kulis/internal/net"
 	"kulis/internal/notifier"
 	"kulis/internal/perf"
 	"kulis/internal/pricing"
@@ -61,17 +65,19 @@ type Options struct {
 	// LimitsOverridePath replaces ~/.config/kulis/limits.json; NoNetwork keeps every network feature off (tests).
 	LimitsOverridePath string
 	NoNetwork          bool
-	Home               string
-	Demo               bool
-	Notify             bool
-	ShowPaths          bool
-	IdleMs             *float64
-	FinishMs           *float64
-	VaultPath          *string
-	Port               int
-	History            bool
-	Seed               *int
-	OnListening        func(port int)
+	// NetDoer replaces the HTTP client of every network feature (tests; nil = the real one).
+	NetDoer     knet.Doer
+	Home        string
+	Demo        bool
+	Notify      bool
+	ShowPaths   bool
+	IdleMs      *float64
+	FinishMs    *float64
+	VaultPath   *string
+	Port        int
+	History     bool
+	Seed        *int
+	OnListening func(port int)
 	// Adapters replaces the adapter list (tests). Nil = the built-in list.
 	Adapters []adapters.Adapter
 	// RepoRoot is where web/ and pricing/ live. "" = found next to the executable or the working directory.
@@ -113,6 +119,8 @@ type App struct {
 	setupMu     sync.Mutex
 	setupCache  map[string]any
 	setupAt     time.Time
+	setupRun    chan struct{} // open while a setup read runs; nil = none
+	setupStart  time.Time
 
 	costByKey      map[string]costRec
 	costBySession  map[string]*sessCost
@@ -183,10 +191,8 @@ func findRepo(explicit string) string {
 		cands = append(cands, wd, filepath.Dir(wd))
 	}
 	for _, c := range cands {
-		if st, err := os.Stat(filepath.Join(c, "web", "index.html")); err == nil && !st.IsDir() {
-			if _, err := os.Stat(filepath.Join(c, "pricing", "pricing.json")); err == nil {
-				return c
-			}
+		if hasFiles(c) {
+			return c
 		}
 	}
 	if len(cands) > 0 {
@@ -195,11 +201,40 @@ func findRepo(explicit string) string {
 	return "."
 }
 
+// hasFiles tells whether dir holds the files the server needs at run time.
+func hasFiles(dir string) bool {
+	if st, err := os.Stat(filepath.Join(dir, "web", "index.html")); err != nil || st.IsDir() {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, "pricing", "pricing.json"))
+	return err == nil
+}
+
 func platform() string {
 	if runtime.GOOS == "windows" {
 		return "win32"
 	}
 	return runtime.GOOS
+}
+
+// givenMs keeps a time of 0 the user asked for: a zero field of store.Config means the default. The value next to zero
+// compares with every age like 0 does.
+func givenMs(v float64) float64 {
+	if v == 0 {
+		return -math.SmallestNonzeroFloat64
+	}
+	return v
+}
+
+// packageVersion is the version of package.json in a source checkout, else Version (a release build carries its own).
+func packageVersion(repo string) string {
+	var p struct {
+		Version string `json:"version"`
+	}
+	if b, err := os.ReadFile(filepath.Join(repo, "package.json")); err == nil && json.Unmarshal(b, &p) == nil && p.Version != "" {
+		return p.Version
+	}
+	return Version
 }
 
 // Start builds the app, starts the server, runs the initial scan and arms the timers. It returns after the
@@ -212,6 +247,10 @@ func Start(o Options) (*App, error) {
 	}
 	if o.Home == "" {
 		o.Home, _ = os.UserHomeDir()
+	}
+	if o.RepoRoot == "" && !hasFiles(findRepo("")) {
+		// Without them every page is "not found" and no usage has a price.
+		return nil, errors.New("cannot find the web and pricing folders; they must stay next to the program")
 	}
 	a := &App{o: o, started: nowMs(), repo: findRepo(o.RepoRoot),
 		costByKey: map[string]costRec{}, costBySession: map[string]*sessCost{}, cacheByKey: map[string]cacheRec{},
@@ -228,10 +267,10 @@ func Start(o Options) (*App, error) {
 	a.red = redact.New(o.Home, username, o.ShowPaths)
 	cfg := store.Config{}
 	if o.IdleMs != nil {
-		cfg.IdleMs = *o.IdleMs
+		cfg.IdleMs = givenMs(*o.IdleMs)
 	}
 	if o.FinishMs != nil {
-		cfg.FinishMs = *o.FinishMs
+		cfg.FinishMs = givenMs(*o.FinishMs)
 	}
 	a.store = store.New(store.Options{Cfg: cfg, Redact: a.red.Str})
 	a.stats = stats.New(stats.Options{})
@@ -319,10 +358,14 @@ func Start(o Options) (*App, error) {
 		}()
 		a.mu.Lock()
 		a.store.HoldSpawnCap(true)
+		a.holdUnplaced()
 		a.mu.Unlock()
 		a.runScan(true)
 		a.mu.Lock()
-		a.store.HoldSpawnCap(false)
+		a.releaseUnplaced()
+		linked := a.store.HoldSpawnCap(false)
+		a.noteSessions(sortedKeys(linked))
+		a.flushDirty()
 		a.mu.Unlock()
 		close(stop)
 		debug.FreeOSMemory() // hand the scan's transient buffers back to the OS
@@ -338,7 +381,7 @@ func Start(o Options) (*App, error) {
 		a.lw.lim.MarkReady() // calibration needs the full initial scan in the ledger
 	}
 	a.saveHistory()
-	a.startNetwork()
+	a.buildNetwork()
 	if !a.o.Demo {
 		a.checkPrices(nowMs())
 		func() {
@@ -371,6 +414,7 @@ func Start(o Options) (*App, error) {
 	a.mu.Unlock()
 	a.bus.Emit("health", a.lockedHealth())
 	a.startTimers()
+	a.startNetwork()
 	return a, nil
 }
 
@@ -460,6 +504,7 @@ func (a *App) pump() {
 		a.scanMu.Unlock()
 		a.mu.Lock()
 		closed := a.closed
+		held := a.holdNew()
 		a.mu.Unlock()
 		if !closed {
 			// A quick tick covers the files agents are writing now; the full walk runs when a folder changed, when a
@@ -468,6 +513,11 @@ func (a *App) pump() {
 				a.lastFullScan = time.Now()
 				a.registry.Scan(nil, a.ingestLocked)
 			}
+		}
+		if held {
+			a.mu.Lock()
+			a.releaseUnplaced()
+			a.mu.Unlock()
 		}
 		for _, w := range ws {
 			close(w)
@@ -480,6 +530,9 @@ func (a *App) ingestLocked(evs []event.Event) {
 	defer a.mu.Unlock()
 	if a.closed {
 		return
+	}
+	if a.x.hold != nil {
+		evs = a.x.hold.pass(evs, a.x.hiddenSess)
 	}
 	a.ingest(evs)
 }
@@ -560,8 +613,13 @@ func (a *App) ingest(events []event.Event) {
 		}
 	}
 	sort.Strings(rest)
-	order = append(order, rest...)
-	for _, id := range order {
+	a.noteSessions(append(order, rest...))
+	a.flushDirty()
+}
+
+// noteSessions passes changed sessions on to the parts that keep their own copy of the parent link and the times.
+func (a *App) noteSessions(ids []string) {
+	for _, id := range ids {
 		s := a.store.Get(id)
 		if s == nil {
 			continue
@@ -570,7 +628,6 @@ func (a *App) ingest(events []event.Event) {
 		proj := s.Project
 		a.stats.UpsertSession(stats.SessionInfo{ID: s.ID, Harness: s.Harness, ParentID: s.ParentID, StartedAt: s.StartedAt, LastActivityAt: s.LastActivityAt, Project: &proj})
 	}
-	a.flushDirty()
 }
 
 const orphanMax = 2000
@@ -688,7 +745,9 @@ func (a *App) flushDirty() {
 	sort.Strings(ids)
 	for _, id := range ids {
 		if s := a.store.Get(id); s != nil {
-			sessions = append(sessions, a.sessionView(s))
+			if a.ready { // nothing is sent before that: the first scan would build every view many times
+				sessions = append(sessions, a.sessionView(s))
+			}
 			a.noteArchive(s)
 		}
 	}
@@ -745,12 +804,32 @@ func (a *App) forgetSession(id string) {
 	delete(a.cacheBySession, id)
 	delete(a.dirty, id)
 	a.statsMemo = nil
+	a.forgetWaitingUsage(id)
 	a.x.search.ForgetSession(id)
 	a.x.archive.Forget(id)
 	a.x.feed.ForgetSession(id)
 	a.x.waste.ForgetSession(id)
-	delete(a.x.branchHints, id)
+	// The list of models without a price sums the tokens per usage key (R99-C5).
+	a.pricer.Forget(func(key string) bool { return a.costByKey[key].sid == id })
+	if _, ok := a.x.branchHints[id]; ok {
+		delete(a.x.branchHints, id)
+		a.x.branchOrder = slices.DeleteFunc(a.x.branchOrder, func(k string) bool { return k == id })
+	}
 	delete(a.x.projectBySid, id)
+}
+
+// forgetWaitingUsage drops the usage events of a forgotten session that wait for a price or for the parent's model:
+// applied later, they would bring its cost back into every view (R97-A3).
+func (a *App) forgetWaitingUsage(id string) {
+	for k, ev := range a.orphanUsage {
+		if ev.SessionID == id {
+			delete(a.orphanUsage, k) // retryOrphans compacts orphanOrder
+		}
+	}
+	if a.lw == nil {
+		return
+	}
+	a.lw.unpricedEvents = slices.DeleteFunc(a.lw.unpricedEvents, func(ev event.Event) bool { return ev.SessionID == id })
 }
 
 func (a *App) tickOnce(silent bool, offsetMs float64) {
@@ -843,7 +922,7 @@ func (a *App) healthView() map[string]any {
 		hist = a.history.Status()
 	}
 	t := nowMs()
-	return a.out(map[string]any{
+	view := map[string]any{
 		"adapters": ads, "progress": progress, "ready": a.ready, "demo": a.o.Demo, "version": Version,
 		"history":        hist,
 		"live":           a.liveHealth(),
@@ -852,9 +931,12 @@ func (a *App) healthView() map[string]any {
 		"claudeAuth":     a.claudeAuthHealth(),
 		"providerHealth": a.stats.ProviderHealth("d7", t),
 		"uptimeMs":       t - a.started, "showPaths": a.o.ShowPaths, "serverTime": t,
-		"setup":  a.setupFresh(15 * time.Second),
 		"hidden": map[string]any{"configured": a.x.hidden.HiddenCount, "warnings": hiddenWarnings(a.x.hiddenCfg.Warnings)},
-	}).(map[string]any)
+	}
+	if s := a.setupForHealth(); s != nil {
+		view["setup"] = s
+	}
+	return a.out(view).(map[string]any)
 }
 
 func (a *App) lockedHealth() any {

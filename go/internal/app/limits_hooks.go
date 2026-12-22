@@ -111,7 +111,7 @@ func (a *App) initLimits(saved *history.State) {
 		l.sw = limits.Switches{}
 		return
 	}
-	l.net = knet.New(knet.Config{Now: nowMs, Env: env})
+	l.net = knet.New(knet.Config{Doer: a.o.NetDoer, Now: nowMs, Env: env})
 	fetch := l.net.Fetch
 	if l.sw.Prices {
 		var cached any
@@ -123,7 +123,7 @@ func (a *App) initLimits(saved *history.State) {
 	if l.sw.Status {
 		l.provStatus = kextras.NewProviderStatus(fetch, nowMs, func(t string) string { return a.red.StrN(t, 200) })
 		if u := releasesURL(env, a.repo); u != "" {
-			l.update = updatecheck.New(updatecheck.Options{Fetch: fetch, Current: Version, URL: u, Now: nowMs})
+			l.update = updatecheck.New(updatecheck.Options{Fetch: fetch, Current: packageVersion(a.repo), URL: u, Now: nowMs})
 		}
 	}
 }
@@ -243,8 +243,11 @@ func (a *App) noteError(provider string, ts float64) {
 		return
 	}
 	l := a.lw
-	xs := append(l.recentErrors[provider], ts)
 	cut := nowMsF() - spikeWindowMs
+	if ts < cut {
+		return // the first scan reads old sessions after the recent ones
+	}
+	xs := append(l.recentErrors[provider], ts)
 	for len(xs) > 0 && xs[0] < cut {
 		xs = xs[1:]
 	}
@@ -473,9 +476,8 @@ func (a *App) providerStatusView() any {
 
 // network -----------------------------------------------------------------------------------------------------
 
-// startNetwork builds the live poller (after the initial scan, as app.js does) and starts the 60 s network tick.
-// Called with a.mu held.
-func (a *App) startNetwork() {
+// buildNetwork builds the live poller (after the initial scan, as app.js does). Called with a.mu held.
+func (a *App) buildNetwork() {
 	l := a.lw
 	if a.o.Demo || l == nil || l.net == nil {
 		return
@@ -510,6 +512,14 @@ func (a *App) startNetwork() {
 				}()
 			},
 		})
+	}
+}
+
+// startNetwork starts the first poll and the 60 s network tick. Start calls it last: a quit before Start has returned
+// ends the process without Close, which would cut off a token refresh between its request and the write-back.
+func (a *App) startNetwork() {
+	if a.o.Demo || a.lw == nil || a.lw.net == nil {
+		return
 	}
 	go a.networkTick()
 	a.timersDone.Add(1)

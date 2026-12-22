@@ -83,8 +83,8 @@ func localDay(ts float64) dayBounds {
 	d := time.UnixMilli(int64(math.Floor(ts))).In(time.Local)
 	y, m, day := d.Date()
 	return dayBounds{
-		start: float64(time.Date(y, m, day, 0, 0, 0, 0, time.Local).UnixMilli()),
-		end:   float64(time.Date(y, m, day+1, 0, 0, 0, 0, time.Local).UnixMilli()),
+		start: jsx.LocalMidnight(y, m, day),
+		end:   jsx.LocalMidnight(y, m, day+1),
 		label: fmt.Sprintf("%d-%02d-%02d", y, int(m), day),
 	}
 }

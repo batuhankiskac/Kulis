@@ -445,6 +445,7 @@ func jsKeyOrder(keys []string) []string {
 // decodeOrdered is JSON.parse with objects as *jobj (property order kept).
 func decodeOrdered(data []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber() // a number beyond float64 is Infinity in JS (and skipped later), not a reason to lose the archive
 	v, err := decodeValue(dec)
 	if err != nil {
 		return nil, err
@@ -496,6 +497,9 @@ func decodeValue(dec *json.Decoder) (any, error) {
 			}
 			return arr, nil
 		}
+	case json.Number:
+		f, _ := t.Float64()
+		return f, nil
 	}
 	return tok, nil
 }
