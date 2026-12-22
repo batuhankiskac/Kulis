@@ -82,12 +82,13 @@ type Options struct {
 
 // App is a running instance.
 type App struct {
-	o       Options
-	mu      sync.Mutex
-	closed  bool
-	ready   bool
-	started float64
-	repo    string
+	o         Options
+	mu        sync.Mutex
+	closed    bool
+	closeDone chan struct{} // closed when Close has finished
+	ready     bool
+	started   float64
+	repo      string
 
 	red         *redact.Redactor
 	store       *store.Store
@@ -216,7 +217,7 @@ func Start(o Options) (*App, error) {
 		costByKey: map[string]costRec{}, costBySession: map[string]*sessCost{}, cacheByKey: map[string]cacheRec{},
 		cacheBySession: map[string]*cacheSess{}, orphanUsage: map[string]event.Event{},
 		dirty: map[string]struct{}{}, pendingLive: map[string]int{}, statsMemoAt: math.Inf(-1),
-		stopTimers: make(chan struct{}), demoHint: &hintMap{m: map[string]store.Hint{}}}
+		stopTimers: make(chan struct{}), closeDone: make(chan struct{}), demoHint: &hintMap{m: map[string]store.Hint{}}}
 	username := ""
 	if u, err := user.Current(); err == nil {
 		username = u.Username
@@ -316,7 +317,13 @@ func Start(o Options) (*App, error) {
 				}
 			}
 		}()
+		a.mu.Lock()
+		a.store.HoldSpawnCap(true)
+		a.mu.Unlock()
 		a.runScan(true)
+		a.mu.Lock()
+		a.store.HoldSpawnCap(false)
+		a.mu.Unlock()
 		close(stop)
 		debug.FreeOSMemory() // hand the scan's transient buffers back to the OS
 		a.watcher.Start()
@@ -360,8 +367,8 @@ func Start(o Options) (*App, error) {
 	for _, s := range a.store.List() {
 		all = append(all, a.sessionView(s))
 	}
+	a.bus.Emit("patch", server.Patch{Sessions: all}) // under the lock: the watcher runs already and may send a newer one
 	a.mu.Unlock()
-	a.bus.Emit("patch", server.Patch{Sessions: all})
 	a.bus.Emit("health", a.lockedHealth())
 	a.startTimers()
 	return a, nil
@@ -559,6 +566,7 @@ func (a *App) ingest(events []event.Event) {
 		if s == nil {
 			continue
 		}
+		a.x.insights.NoteParent(id, s.ParentID)
 		proj := s.Project
 		a.stats.UpsertSession(stats.SessionInfo{ID: s.ID, Harness: s.Harness, ParentID: s.ParentID, StartedAt: s.StartedAt, LastActivityAt: s.LastActivityAt, Project: &proj})
 	}
@@ -970,14 +978,19 @@ func (a *App) statsPayload() any {
 }
 
 // Close stops timers, the watcher, the demo and the server, and saves the history once more.
+//
+// A second caller waits for the first: the window closing and a signal can come together, and whichever returns first
+// ends the process, history save included.
 func (a *App) Close() {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
+		<-a.closeDone
 		return
 	}
 	a.closed = true
 	a.mu.Unlock()
+	defer close(a.closeDone)
 	close(a.stopTimers)
 	a.timersDone.Wait()
 	if a.demoRun != nil {
@@ -995,7 +1008,13 @@ func (a *App) Close() {
 	if a.srv != nil {
 		a.srv.Close()
 	}
+	if a.lw != nil && a.lw.auth != nil {
+		a.lw.auth.Close(tokenExchangeWait)
+	}
 }
+
+// tokenExchangeWait bounds how long Close waits for a running Claude token refresh to be written back.
+const tokenExchangeWait = 5 * time.Second
 
 // Port the server listens on.
 func (a *App) Port() int { return a.srv.Port }

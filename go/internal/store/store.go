@@ -267,21 +267,22 @@ func (c *changeSet) adoptH(h string) {
 
 // Store is the in-memory session reducer.
 type Store struct {
-	now       func() float64
-	conf      Config
-	redact    func(string) string
-	sessions  map[string]*Session
-	order     []string // insertion order of sessions (JS Map order)
-	meta      map[string]*meta
-	usages    map[string]*UsageRecord
-	parked    map[string][]string // parentId -> child ids waiting for the parent to exist (insertion order)
-	listeners []*listener
-	spawns    map[string][]*spawnHint // harness -> unclaimed spawn hints
-	spawnKeys fifoSet
-	tlTotal   int // timeline entries over all sessions
-	linkMoves int
-	recSeq    uint64
-	interned  map[string]string
+	now          func() float64
+	conf         Config
+	redact       func(string) string
+	sessions     map[string]*Session
+	order        []string // insertion order of sessions (JS Map order)
+	meta         map[string]*meta
+	usages       map[string]*UsageRecord
+	parked       map[string][]string // parentId -> child ids waiting for the parent to exist (insertion order)
+	listeners    []*listener
+	spawns       map[string][]*spawnHint // harness -> unclaimed spawn hints
+	spawnKeys    fifoSet
+	holdSpawnCap bool // see HoldSpawnCap
+	tlTotal      int  // timeline entries over all sessions
+	linkMoves    int
+	recSeq       uint64
+	interned     map[string]string
 }
 
 // New creates a store (JS createStore).
@@ -1703,25 +1704,41 @@ func (st *Store) Apply(events []event.Event) map[string]struct{} {
 	}
 	if len(changed.adopt) > 0 {
 		st.adoptAll(changed)
-		// Cap after the pass and by ts, not arrival: a cold scan reads the newest file first, so evicting on push
-		// would drop the newest hints before they were ever matched (and make the tree depend on read order).
-		for h, list := range st.spawns {
-			if len(list) <= spawnMax {
-				continue
-			}
-			sort.SliceStable(list, func(a, b int) bool {
-				if list[a].ts != list[b].ts {
-					return list[a].ts < list[b].ts
-				}
-				return cmpStr(list[a].key, list[b].key) < 0
-			})
-			st.spawns[h] = append([]*spawnHint(nil), list[len(list)-spawnMax:]...)
+		if !st.holdSpawnCap {
+			st.capSpawns()
 		}
 	}
 	changed.adopt = nil
 	st.enforceTimelineCap()
 	st.emit(changed.ids)
 	return changed.ids
+}
+
+// capSpawns keeps the newest hints per harness. It runs after the matching pass and goes by ts, not arrival: a cold scan
+// reads the newest file first, so evicting on push would drop hints before they were ever matched (and make the tree
+// depend on read order).
+func (st *Store) capSpawns() {
+	for h, list := range st.spawns {
+		if len(list) <= spawnMax {
+			continue
+		}
+		sort.SliceStable(list, func(a, b int) bool {
+			if list[a].ts != list[b].ts {
+				return list[a].ts < list[b].ts
+			}
+			return cmpStr(list[a].key, list[b].key) < 0
+		})
+		st.spawns[h] = append([]*spawnHint(nil), list[len(list)-spawnMax:]...)
+	}
+}
+
+// HoldSpawnCap suspends the spawn hint cap during the initial scan: the scan arrives file by file, and a hint evicted
+// after one file could never adopt a child that is read later. Releasing it applies the cap.
+func (st *Store) HoldSpawnCap(on bool) {
+	st.holdSpawnCap = on
+	if !on {
+		st.capSpawns()
+	}
 }
 
 // Tick recomputes statuses and attention at `at` (NaN = now()) and returns the transitions. hints may be nil.

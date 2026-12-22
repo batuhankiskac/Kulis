@@ -125,11 +125,12 @@ func clampLimit(n int) int {
 
 // colList renders the explicit column list. Each column is selected as `+"c" AS "c"`: unary plus is a no-op on
 // every SQLite value but drops the declared type, so the driver hands back the stored text of a DATETIME column
-// (as node:sqlite does) instead of converting it to a time.Time.
-func colList(cols []string) string {
+// (as node:sqlite does) instead of converting it to a time.Time. The table prefix matters too: SQLite reads a bare
+// "c" that names no column as the string 'c', so a renamed column would yield made-up rows instead of an error.
+func colList(table string, cols []string) string {
 	parts := make([]string, len(cols))
 	for i, c := range cols {
-		parts[i] = `+"` + c + `" AS "` + c + `"`
+		parts[i] = `+"` + table + `"."` + c + `" AS "` + c + `"`
 	}
 	return strings.Join(parts, ", ")
 }
@@ -170,7 +171,7 @@ func SafeSelect(db Querier, table string, columns []string, o SelectOpts) ([]Row
 	if err := checkColumns(columns); err != nil {
 		return nil, err
 	}
-	q := `SELECT rowid AS _rowid, ` + colList(columns) + ` FROM "` + table + `" WHERE rowid > ? ORDER BY rowid LIMIT ?`
+	q := `SELECT rowid AS _rowid, ` + colList(table, columns) + ` FROM "` + table + `" WHERE rowid > ? ORDER BY rowid LIMIT ?`
 	rows, err := db.Query(q, o.AfterRowid, clampLimit(o.Limit))
 	if err != nil {
 		return nil, err
@@ -192,7 +193,7 @@ func SafeSelectSince(db Querier, table string, columns []string, sinceColumn str
 	if since == nil {
 		since = 0
 	}
-	q := `SELECT rowid AS _rowid, ` + colList(columns) + ` FROM "` + table + `" WHERE "` + sinceColumn + `" >= ? ORDER BY "` + sinceColumn + `", rowid LIMIT ?`
+	q := `SELECT rowid AS _rowid, ` + colList(table, columns) + ` FROM "` + table + `" WHERE "` + table + `"."` + sinceColumn + `" >= ? ORDER BY "` + table + `"."` + sinceColumn + `", rowid LIMIT ?`
 	rows, err := db.Query(q, since, clampLimit(o.Limit))
 	if err != nil {
 		return nil, err

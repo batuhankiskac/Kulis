@@ -14,7 +14,6 @@ package omp
 import (
 	"database/sql"
 	"math"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -96,7 +95,7 @@ func startCwd(root string, startedAt float64, home string) (out string) {
 			out = ""
 		}
 	}()
-	entries, err := os.ReadDir(root)
+	entries, err := safe.ReadDir(root)
 	if err != nil {
 		return ""
 	}
@@ -331,7 +330,7 @@ func (adapter) PendingStarts(env adapters.Env, readJSON adapters.ReadJSON) (out 
 	if d == "" || !safe.DirExists(d) || readJSON == nil {
 		return nil
 	}
-	entries, err := os.ReadDir(d)
+	entries, err := safe.ReadDir(d)
 	if err != nil {
 		return nil
 	}

@@ -390,13 +390,15 @@ func TestHidePrivateFailsClosed(t *testing.T) {
 		"almost.md": "{\"private\": true,}\nsecret\n", "dup.md": "---\nVisibility: public\nvisibility: private\n---\nSECRET",
 		"dup2.md": "---\nTags: work\ntags: private\n---\nSECRET", "f1.md": "---\ntags: [o'brien,private]\n---\nSECRET",
 		"k1.md": "---\nPRİVATE: true\n---\nSECRET", "k2.md": "---\nVİSİBİLİTY: private\n---\nSECRET",
+		"l1.md": "---\nprivate:\n  - true\n---\nSECRET", "l2.md": "---\nvisibility: [team, Private]\n---\nSECRET",
+		"l3.md": "---\nkulis:\n- private\n---\nSECRET", "l4.md": "---\n{\"private\": [[1]]}\n---\nSECRET",
 		"yes.md": "---\nprivate: yes\n---\nSECRET", "on.md": "---\nprivate: On\n---\nSECRET", "one.md": "---\nprivate: 1\n---\nSECRET",
 		"no.md": "---\nprivate: no\n---\nSECRET no", "qc.md": "---\nvisibility: \"private\" # hide\n---\nSECRET",
 		"st.md": "---\ntags: work private\n---\nSECRET", "hq.md": "---\nvisibility: \"a # b\"\n---\nvisible",
 	})
 	ids := nodeIDs(t, New(Options{Root: root, HidePrivate: true}))
 	eq(t, "hidden ids", ids, []string{"foo.md", "hq.md", "no.md", "ok.md", "tpl.md"})
-	eq(t, "open", len(nodeIDs(t, New(Options{Root: root}))), 20)
+	eq(t, "open", len(nodeIDs(t, New(Options{Root: root}))), 24)
 	r := Routes(New(Options{Root: root, HidePrivate: true}), RouteOptions{})
 	res, _ := r["/api/vault/search"](url.Values{"q": {"secret"}})
 	var body map[string]any

@@ -119,7 +119,7 @@ test('a cwd learned after first ingest still purges the hidden session everywher
       { type: 'user', uuid: 'u1', sessionId: sid, timestamp: iso(t0), message: { role: 'user', content: 'early hidden marker alpha' } },
       {
         type: 'assistant', uuid: 'a1', requestId: 'req1', sessionId: sid, timestamp: iso(t0 + 1000),
-        message: { id: 'msg_1', model: 'claude-sonnet-4-5', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'early hidden marker beta' }], usage: { input_tokens: 10, output_tokens: 5 } },
+        message: { id: 'msg_1', model: 'claude-sonnet-4-5', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'early hidden marker beta' }, { type: 'tool_use', id: 'toolu_1', name: 'Edit', input: { file_path: path.join(CWD, 'late.js'), old_string: 'a', new_string: 'b' } }], usage: { input_tokens: 10, output_tokens: 5 } },
       },
     ].map((x) => JSON.stringify(x)).join('\n') + '\n',
   );
@@ -132,6 +132,7 @@ test('a cwd learned after first ingest still purges the hidden session everywher
     assert.ok(searchBefore.body.results.length >= 1);
     const todayBefore = await get(app.port, '/api/today');
     assert.ok(todayBefore.body.events.some((e) => e.sessionId === sid));
+    assert.ok(JSON.stringify((await get(app.port, '/api/replay')).body).includes(sid));
 
     fs.appendFileSync(
       fx.paths.claude,
@@ -160,6 +161,7 @@ test('a cwd learned after first ingest still purges the hidden session everywher
     assert.equal(archiveAfter.body.sessions.length, 0);
     const todayAfter = await get(app.port, '/api/today');
     assert.equal(todayAfter.body.events.filter((e) => e.sessionId === sid).length, 0);
+    assert.ok(!JSON.stringify((await get(app.port, '/api/replay')).body).includes(sid), 'replay frames are gone too');
   } finally {
     if (app) await app.close();
     await fx.cleanup();

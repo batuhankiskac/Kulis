@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -273,14 +274,48 @@ func marshalOrdered(pairs []kv) []byte {
 	return buf.Bytes()
 }
 
+// marshal is JSON.stringify: a NaN or infinite number becomes null. A value that still cannot be encoded panics, so
+// that Save fails and keeps the last file instead of writing an empty section over it.
 func marshal(v any) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return []byte("null")
+	if enc.Encode(v) != nil {
+		buf.Reset()
+		if err := enc.Encode(finiteOnly(v)); err != nil {
+			panic(err)
+		}
 	}
 	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
+// finiteOnly is a copy of v with NaN and infinite numbers as nil.
+func finiteOnly(v any) any {
+	switch x := v.(type) {
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil
+		}
+	case map[string]any:
+		m := make(map[string]any, len(x))
+		for k, e := range x {
+			m[k] = finiteOnly(e)
+		}
+		return m
+	case []any:
+		l := make([]any, len(x))
+		for i, e := range x {
+			l[i] = finiteOnly(e)
+		}
+		return l
+	case []float64:
+		l := make([]any, len(x))
+		for i, e := range x {
+			l[i] = finiteOnly(e)
+		}
+		return l
+	}
+	return v
 }
 
 // Save writes the state; false when nothing was written (unchanged, disabled or failed).
@@ -294,6 +329,7 @@ func (h *History) Save(d Data) (ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			ok = false
+			h.saveFailed = "failed"
 		}
 		if !ok && tmpPath != "" {
 			_ = os.Remove(tmpPath)

@@ -89,6 +89,7 @@ type Server struct {
 	unsub   func()
 
 	pmu          sync.Mutex
+	flushMu      sync.Mutex // one patch flush at a time, so a later one never overtakes it
 	pending      map[string]any
 	pendingOrder []string
 	pendingTimer *time.Timer
@@ -208,6 +209,45 @@ func (s *Server) Close() {
 	_ = s.srv.Close()
 }
 
+// parseQuery reads a query string like URLSearchParams: a malformed escape stays as typed and `;` is an ordinary
+// character (net/url drops such pairs, so a search for `100%` answered "bad request").
+func parseQuery(raw string) url.Values {
+	q := url.Values{}
+	for _, pair := range strings.Split(raw, "&") {
+		if pair == "" {
+			continue
+		}
+		k, v, _ := strings.Cut(pair, "=")
+		k = unescapeLoose(k)
+		q[k] = append(q[k], unescapeLoose(v))
+	}
+	return q
+}
+
+func unescapeLoose(s string) string {
+	if strings.IndexAny(s, "%+") < 0 {
+		return string([]rune(s))
+	}
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '+':
+			b = append(b, ' ')
+		case s[i] == '%' && i+2 < len(s):
+			n, err := strconv.ParseUint(s[i+1:i+3], 16, 8)
+			if err != nil {
+				b = append(b, '%')
+				continue
+			}
+			b = append(b, byte(n))
+			i += 2
+		default:
+			b = append(b, s[i])
+		}
+	}
+	return string([]rune(string(b))) // invalid UTF-8 becomes U+FFFD
+}
+
 var rawTraversal = regexp.MustCompile(`(^|/)\.\.(/|$)`)
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -221,11 +261,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	hostHdr := r.Host
 	lh := strings.ToLower(hostHdr)
-	if hostHdr == "" || (lh != fmt.Sprintf("127.0.0.1:%d", s.Port) && lh != fmt.Sprintf("localhost:%d", s.Port)) {
+	// An absolute-form request line replaces the Host header in r.Host, so the header can no longer be checked: no
+	// browser sends that form to an origin server.
+	if hostHdr == "" || r.URL.Host != "" || (lh != fmt.Sprintf("127.0.0.1:%d", s.Port) && lh != fmt.Sprintf("localhost:%d", s.Port)) {
 		sendText(w, r, 403, "forbidden host", nil)
 		return
 	}
-	if origins, ok := r.Header["Origin"]; ok && (len(origins) == 0 || origins[0] != "http://"+hostHdr) {
+	if origins, ok := r.Header["Origin"]; ok && (len(origins) != 1 || origins[0] != "http://"+hostHdr) {
 		sendText(w, r, 403, "forbidden origin", nil)
 		return
 	}
@@ -247,7 +289,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		pathname = (&url.URL{Path: r.URL.Path}).EscapedPath()
 	}
-	q := r.URL.Query()
+	q := parseQuery(r.URL.RawQuery)
 	noStore := map[string]string{"Cache-Control": "no-store"}
 	if pathname == "/api/events" {
 		s.openStream(w, r)

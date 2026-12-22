@@ -393,7 +393,8 @@ const foldCase = (v) => v.normalize('NFKC').replace(/[İı]/g, 'i').toLowerCase(
 function isPrivate(raw) {
   if (!raw || typeof raw !== 'object') return false;
   // Keys are case-insensitive, and every spelling counts (Visibility: public + visibility: private stays hidden).
-  const all = (name) => Object.keys(raw).filter((k) => foldCase(k) === name).map((k) => raw[k]);
+  // A list counts by its items (an Obsidian list property writes `private:` + `- true`).
+  const all = (name) => Object.keys(raw).filter((k) => foldCase(k) === name).flatMap((k) => (Array.isArray(raw[k]) ? raw[k].flat(Infinity) : [raw[k]]));
   const low = (v) => (typeof v === 'string' ? foldCase(v.trim()) : v);
   if (all('visibility').some((v) => low(v) === 'private')) return true;
   // Truthy spellings as the config reader takes them (true/yes/on/1): a privacy filter should fail closed.

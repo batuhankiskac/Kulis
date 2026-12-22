@@ -188,7 +188,7 @@ func (adapter) LiveHints(env adapters.Env, readJSON adapters.ReadJSON) (out []ad
 	if d == "" || !safe.DirExists(d) || readJSON == nil {
 		return nil
 	}
-	entries, err := os.ReadDir(d)
+	entries, err := safe.ReadDir(d)
 	if err != nil {
 		return nil
 	}
@@ -346,7 +346,7 @@ func readRunPhases(jp, runID, home string) (titles []string) {
 	}
 	sidDir := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(jp))))
 	d := filepath.Join(sidDir, "workflows", "scripts")
-	entries, err := os.ReadDir(d)
+	entries, err := safe.ReadDir(d)
 	if err != nil {
 		return nil
 	}
@@ -367,7 +367,7 @@ func readRunPhases(jp, runID, home string) (titles []string) {
 		if err != nil {
 			return nil
 		}
-		if fi.Size() > scriptMax {
+		if !fi.Mode().IsRegular() || fi.Size() > scriptMax { // reading a FIFO would block forever
 			continue
 		}
 		b, err := os.ReadFile(p)

@@ -52,6 +52,10 @@ function safeClone(v, depth = 0, stack = new WeakSet()) {
   return out;
 }
 
+/** Match key of a name or path: NFC first (macOS file names can be decomposed while the config is typed composed, so a
+ * hidden project was shown), then case-insensitive; dotted capital I and final sigma fold to their plain letters. */
+const foldKey = (s) => s.normalize('NFC').replace(/\u0130/g, 'i').toLowerCase().replace(/\u03c2/g, '\u03c3');
+
 const emptyConfig = () => ({ projects: [], paths: [] });
 
 /** Lowercased project basename; strips the archive project-key suffix `<name>#<hex6>`. */
@@ -63,7 +67,7 @@ function projectBase(v) {
   const parts = s.split('/').filter(Boolean);
   if (parts.length) s = parts[parts.length - 1];
   s = s.replace(/#[0-9a-f]{6}$/i, '').trim();
-  return s.toLowerCase();
+  return foldKey(s);
 }
 
 /**
@@ -191,7 +195,7 @@ export function normalizeHiddenConfig(raw) {
           }
           continue;
         }
-        const key = norm.toLowerCase();
+        const key = foldKey(norm);
         if (seen.has(key)) continue;
         seen.add(key);
         config.paths.push(norm);
@@ -270,7 +274,7 @@ export function createHiddenFilter(config) {
   const paths = [];
   for (const p of normalized.paths) {
     const norm = normalizeHiddenPath(p);
-    if (norm) paths.push(norm.toLowerCase());
+    if (norm) paths.push(foldKey(norm));
   }
   // Pathless archives only carry project names/keys; match their final path component
   // fail-closed so a hidden path also scrubs historical rows for a repo with that basename.
@@ -293,7 +297,7 @@ export function createHiddenFilter(config) {
     try {
       const norm = normalizeHiddenPath(cwd, MATCH_CWD_CHARS);
       if (!norm) return false;
-      const lower = norm.toLowerCase();
+      const lower = foldKey(norm);
       for (const prefix of paths) if (pathCovers(prefix, lower)) return true;
       const base = projectBase(norm);
       return Boolean(base) && projects.has(base);

@@ -207,12 +207,11 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []eve
 		m, ok := UtcMs(t)
 		return ok && m > jsx.NowMs()-opencode.GraceMs
 	}
-	rows, t, r, err := opencode.ReadPaged(db, "sessions", cols, "updated_at", s, sq, ID, isRecent)
-	if err != nil {
-		return events, nil, err
-	}
-	for _, row := range rows {
+	t, r, err := opencode.ReadPaged(db, "sessions", cols, "updated_at", s, sq, ID, isRecent, func(row safe.Row) {
 		events = sessionRow(events, row, hasLedger)
+	})
+	if err != nil {
+		return nil, nil, err
 	}
 	if b, ok := t.([]byte); ok {
 		t = JSBytes(b)

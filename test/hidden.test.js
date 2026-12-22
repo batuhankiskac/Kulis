@@ -430,3 +430,10 @@ test('path filters scrub pathless archive rows and session records by final path
   );
   assert.deepEqual(sessions.map((r) => r.h), ['cccccccccccc']);
 });
+
+test('hidden matching folds Unicode spellings: decomposed macOS names, final sigma, dotted capital I', () => {
+  for (const [conf, dir] of [['caf\u00e9', 'cafe\u0301'], ['cafe\u0301', 'caf\u00e9'], ['\u03bf\u03b4\u03bf\u03c2', '\u039f\u0394\u039f\u03a3'], ['\u0130zmir', 'izmir']]) {
+    assert.equal(createHiddenFilter({ projects: [conf] }).isHiddenCwd(`/w/${dir}`), true, conf);
+    assert.equal(createHiddenFilter({ paths: [`/w/${conf}`] }).isHiddenCwd(`/w/${dir}/src`), true, conf);
+  }
+});

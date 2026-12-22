@@ -27,6 +27,7 @@ import (
 	"unicode"
 
 	"kulis/internal/jsx"
+	"kulis/internal/nfc"
 )
 
 const (
@@ -62,6 +63,13 @@ func (c Config) Map() map[string]any {
 func isJSSpace(r rune) bool  { return r != 0x85 && (r == 0xFEFF || unicode.IsSpace(r)) }
 func jsTrim(s string) string { return strings.TrimFunc(s, isJSSpace) }
 
+// foldKey is the match key of a name or path: NFC first (macOS file names can be decomposed while the config is typed
+// composed, so a hidden project was shown), then case-insensitive; dotted capital I and final sigma fold to their
+// plain letters.
+func foldKey(s string) string {
+	return strings.ReplaceAll(strings.ToLower(nfc.String(s)), "\u03c2", "\u03c3")
+}
+
 var keySuffix = regexp.MustCompile(`(?i)#[0-9a-f]{6}$`)
 
 // projectBase is the lowercased project basename; it strips the archive project-key suffix `<name>#<hex6>`.
@@ -79,7 +87,7 @@ func projectBase(v string) string {
 		}
 	}
 	s = jsTrim(keySuffix.ReplaceAllString(s, ""))
-	return strings.ToLower(s)
+	return foldKey(s)
 }
 
 var (
@@ -150,7 +158,9 @@ func parseJSON(b []byte) (any, error) {
 		b = b[3:]
 	}
 	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
+	// A number beyond float64 (1e999, Infinity in JS) is only a type error: the rest is still parsed, and must be used.
+	var te *json.UnmarshalTypeError
+	if err := json.Unmarshal(b, &v); err != nil && !errors.As(err, &te) {
 		return nil, err
 	}
 	return v, nil
@@ -269,7 +279,7 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 					}
 					continue
 				}
-				key := strings.ToLower(norm)
+				key := foldKey(norm)
 				if seen[key] {
 					continue
 				}
@@ -375,7 +385,7 @@ func NewFilter(config any) *Filter {
 	}
 	for _, p := range normalized.Paths {
 		if n := normalizePath(p, maxPathChars); n != "" {
-			f.paths = append(f.paths, strings.ToLower(n))
+			f.paths = append(f.paths, foldKey(n))
 		}
 		// Pathless archives only carry project names/keys: match their final path component fail-closed so a
 		// hidden path also scrubs historical rows for a repo with that basename.
@@ -405,7 +415,7 @@ func (f *Filter) IsHiddenCwd(cwd string) bool {
 	if norm == "" {
 		return false
 	}
-	lower := strings.ToLower(norm)
+	lower := foldKey(norm)
 	for _, prefix := range f.paths {
 		if pathCovers(prefix, lower) {
 			return true

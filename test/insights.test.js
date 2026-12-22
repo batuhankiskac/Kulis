@@ -248,3 +248,13 @@ test('R12-03 insights: a repeat episode starting at the same ts as an error epis
   assert.ok([...kinds].some((b) => /repeating/.test(b)) || alerts.length >= 1);
   assert.equal(new Set(alerts.map((a) => a.k)).size, alerts.length);
 });
+
+test('forget drops the conflicts and replay frames of one session and keeps the others', () => {
+  const { ins } = make({ shorten: (p) => p.split('/').pop() });
+  for (const sid of ['a', 'b', 'c']) ins.observe(edit(sid, T0, '/w/p/x.js'));
+  assert.equal(ins.conflicts().length, 3);
+  ins.forget('a');
+  assert.deepEqual(ins.conflicts().map((c) => [c.a, c.b]), [['b', 'c']]);
+  const steps = JSON.stringify(ins.replay({ from: T0 - MIN, to: T0 + MIN }));
+  assert.ok(steps.includes('"b"') && !steps.includes('"a":"a"') && !steps.includes('"sid":"a"'));
+});

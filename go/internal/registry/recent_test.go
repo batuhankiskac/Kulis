@@ -1,7 +1,9 @@
 package registry
 
 import (
+	"database/sql"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -9,6 +11,8 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/event"
 	"kulis/internal/tailer"
+
+	_ "modernc.org/sqlite"
 )
 
 // dirAdapter lists *.jsonl below one root and counts its directory walks.
@@ -65,5 +69,36 @@ func TestScanRecentSkipsTheWalkUntilAFolderChanges(t *testing.T) {
 	r.Scan(nil, none)
 	if len(r.list[0].files) != 2 {
 		t.Fatal("full scan missed the new file")
+	}
+}
+
+type dbAdapter struct {
+	dirAdapter
+	path string
+}
+
+func (d *dbAdapter) SQLitePaths(adapters.Env, float64) []string { return []string{d.path} }
+func (d *dbAdapter) SQLiteRead(db *sql.DB, _ any, _ string, _ int) ([]event.Event, any, error) {
+	return nil, nil, db.Ping()
+}
+
+// SQLite opens a FIFO in blocking mode: a pipe in place of a database would hang every later scan.
+func TestScanSkipsAFifoDatabase(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "agent.db")
+	if exec.Command("mkfifo", p).Run() != nil {
+		t.Skip("mkfifo unavailable")
+	}
+	ad := &dbAdapter{dirAdapter{root: t.TempDir()}, p}
+	r := New([]adapters.Adapter{ad}, Options{Tailer: tailer.New(tailer.Options{}),
+		OpenSQLite: func(p string) (*sql.DB, error) { return sql.Open("sqlite", "file:"+p+"?mode=ro") }})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Scan(nil, func([]event.Event) {})
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scan hangs on a FIFO database")
 	}
 }

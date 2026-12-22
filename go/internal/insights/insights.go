@@ -613,7 +613,68 @@ func (st *sessState) hasSig(sig string) bool {
 	return false
 }
 
+// Forget drops every trace of one session: edits, conflict pairs, replay frames and state. Used when a session turns
+// out to belong to a hidden project after its first events were already observed. Never panics.
+func (in *Insights) Forget(sid string) {
+	defer func() { _ = recover() }()
+	in.sess.del(sid)
+	var emptied []string
+	in.paths.each(func(file string, list []editEntry) bool {
+		var kept []editEntry
+		for _, e := range list {
+			if e.sid != sid {
+				kept = append(kept, e)
+			}
+		}
+		if len(kept) == 0 {
+			emptied = append(emptied, file)
+		} else if len(kept) != len(list) {
+			in.paths.set(file, kept)
+		}
+		return true
+	})
+	for _, file := range emptied {
+		in.paths.del(file)
+	}
+	var gone []string
+	in.pairs.each(func(k string, c *pair) bool {
+		if c.a == sid || c.b == sid {
+			gone = append(gone, k)
+		}
+		return true
+	})
+	for _, k := range gone {
+		in.pairs.del(k)
+	}
+	for b, m := range in.ring {
+		for k, f := range m {
+			if f.sid == sid || f.peer == sid {
+				delete(m, k)
+				in.frameCount--
+			}
+		}
+		if len(m) == 0 {
+			delete(in.ring, b)
+		}
+	}
+}
+
 // ---------------------------------------------------------------- observe
+
+// NoteParent records a parent the store found without an event of the child (spawn adoption). Transcripts arrive file by
+// file, so the child is often complete before the spawning session is read and no later event would carry the link; a
+// better match read later moves it.
+func (in *Insights) NoteParent(sid, parent string) {
+	st, ok := in.sess.get(sid)
+	if !ok || parent == "" || st.parent == parent || !fin(st.minTs) || (st.parent != "" && st.spawnKind != "handoff") {
+		return
+	}
+	st.parent, st.spawnKind = parent, "handoff"
+	if st.spawnFrame != nil {
+		in.removeFrame(st.spawnFrame)
+	}
+	st.spawnFrame = in.addFrame(&frame{ts: st.minTs, sid: sid, harness: st.harness, kind: st.spawnKind, cat: st.spawnKind, peer: parent, hasPeer: true})
+}
 
 // Observe feeds one event (with the optional store session context). Never panics.
 func (in *Insights) Observe(ev *event.Event, meta *Meta) {

@@ -3,6 +3,7 @@
 package credentials
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -19,4 +20,14 @@ func openNoFollow(p string, flag int) (*os.File, error) {
 func canWriteCredentials(file string) bool {
 	const wOK = 2
 	return syscall.Access(dirOf(file), wOK) == nil || syscall.Access(file, wOK) == nil
+}
+
+// inPlaceOK: does a failed rename-replace leave an in-place write as the way out (busy mount, folder not writable)?
+func inPlaceOK(err error) bool {
+	for _, e := range []error{syscall.EBUSY, syscall.EXDEV, syscall.EACCES, syscall.EPERM} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
 }

@@ -415,19 +415,34 @@ func (r Raw) JSString() string {
 		f, _ := r.Num()
 		return NumStr(f)
 	case Arr:
-		var sb strings.Builder
-		r.Each(func(i int, v Raw) bool {
-			if i > 0 {
-				sb.WriteByte(',')
-			}
-			if !v.Nullish() {
-				sb.WriteString(v.JSString())
-			}
-			return true
-		})
-		return sb.String()
+		return arrString(r)
 	}
 	return "[object Object]"
+}
+
+// arrString is String(array): nested arrays join with commas too, so the text is the scalars and commas of the
+// whole tree without its brackets. One pass, however deep the nesting is.
+func arrString(r Raw) string {
+	var sb strings.Builder
+	for i := 0; i < len(r); {
+		switch r[i] {
+		case '[', ']', ' ', '\t', '\n', '\r':
+			i++
+		case ',':
+			sb.WriteByte(',')
+			i++
+		default:
+			e := skipValue(r, i)
+			if e <= i {
+				return sb.String()
+			}
+			if v := r[i:e]; !v.Nullish() {
+				sb.WriteString(v.JSString())
+			}
+			i = e
+		}
+	}
+	return sb.String()
 }
 
 // ToNumber is JS Number(r).

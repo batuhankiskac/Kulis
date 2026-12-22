@@ -274,7 +274,13 @@ type rx struct{ re *regexp2.Regexp }
 // mre compiles a pattern written in .NET syntax that reproduces the JS one: no ECMAScript mode (it rejects
 // lookbehind), so \w \d \b \s and $ are spelled out explicitly in every pattern ([A-Za-z0-9_], [0-9], lookarounds,
 // wsClass, \z) and case-insensitivity is written as [Xx] classes (JS /i without /u folds ASCII letters only here).
-func mre(src string) rx { return rx{jsx.MustReNoECMA(src, "").Raw()} }
+// They run without a match timeout: exec reads a timeout as "no match", so on a busy machine a slow scan would leave a
+// secret in the text. The patterns are linear (TestLinear).
+func mre(src string) rx {
+	re := jsx.MustReNoECMA(src, "").Raw()
+	re.MatchTimeout = regexp2.DefaultMatchTimeout
+	return rx{re}
+}
 
 type match struct {
 	idx, end int

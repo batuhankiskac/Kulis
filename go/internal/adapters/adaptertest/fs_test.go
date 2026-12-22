@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -313,6 +314,32 @@ func TestClaudeJournalEvents(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprintf("%+v", Views(evs)), "JOURNAL-RESULT-SENTINEL") {
 		t.Error("result payload kept")
+	}
+}
+
+// A FIFO named like the workflow script must not block parse() (and every later scan with it).
+func TestClaudeJournalFifoScript(t *testing.T) {
+	home := workflowHome(t, meta, nil)
+	script := filepath.Join(home, ".claude", "projects", proj, sid, "workflows", "scripts", "demo-flow-"+run+".js")
+	if err := os.Remove(script); err != nil {
+		t.Fatal(err)
+	}
+	if exec.Command("mkfifo", script).Run() != nil {
+		t.Skip("mkfifo unavailable")
+	}
+	ref := journalRef(t, home)
+	recs := fileRecords(t, ref.Path)
+	done := make(chan int)
+	go func() {
+		done <- len(claude.New().Parse(ref, recs, &adapters.ParseCtx{Now: t0 + 1000, FileState: &adapters.FileState{}}))
+	}()
+	select {
+	case n := <-done:
+		if n != len(journal) {
+			t.Fatalf("%d events", n)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("parse hangs on a FIFO script")
 	}
 }
 

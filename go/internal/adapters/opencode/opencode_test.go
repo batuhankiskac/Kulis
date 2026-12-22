@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
@@ -273,5 +275,45 @@ func TestRootsAndDetect(t *testing.T) {
 	}
 	if d := a.Discover(env, adapters.DiscoverOpts{}); len(d) != 0 || len(a.Parse(adapters.SourceRef{}, nil, nil)) != 0 {
 		t.Fatal("no file refs")
+	}
+}
+
+// Part rows hold whole tool outputs: a first read must not keep pages of them in memory at once.
+func TestPartRowsNotHeld(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	exec(t, db, `PRAGMA synchronous=OFF`, `CREATE TABLE session(id TEXT, time_updated INTEGER)`, `CREATE TABLE part(id TEXT, session_id TEXT, time_updated INTEGER, data TEXT)`,
+		`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<600)
+		 INSERT INTO part SELECT 'p'||i, 's', 1768471200000+i, '{"type":"tool","tool":"bash","state":{"input":{"command":"ls"},"output":"'||printf('%.*c', 60000, 'x')||'"}}' FROM c`)
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	base, peak := m.HeapAlloc, uint64(0)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+				var s runtime.MemStats
+				runtime.ReadMemStats(&s)
+				peak = max(peak, s.HeapAlloc)
+			}
+		}
+	}()
+	evs, _ := read(t, db, nil)
+	close(stop)
+	<-done
+	if len(evs) != 600 {
+		t.Fatalf("%d events", len(evs))
+	}
+	if peak > base+24<<20 {
+		t.Fatalf("heap grew by %d MB for 36 MB of rows", (peak-base)>>20)
 	}
 }

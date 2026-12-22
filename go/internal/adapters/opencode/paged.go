@@ -68,16 +68,17 @@ func bindable(v any) bool {
 	return false
 }
 
-// ReadPaged reads up to MaxPages pages of table after the compound cursor (t, r). It returns the rows plus the
-// advanced cursor (unchanged when nothing was read). Any error (denied table or column, query failure) aborts
-// the whole read: no rows are returned, like the JS throw.
-func ReadPaged(db *sql.DB, table string, cols []string, tcol string, t any, r float64, adapterID string, isRecent func(any) bool) (rows []safe.Row, nt any, nr float64, err error) {
+// ReadPaged reads up to MaxPages pages of table after the compound cursor (t, r), hands each row to each and returns
+// the advanced cursor (unchanged when nothing was read). Rows are not kept: part rows carry whole tool outputs, so
+// holding 8 pages of them cost hundreds of MB on a first read. Any error (denied table or column, query failure)
+// aborts the whole read: the caller must then drop what each collected, like the JS throw.
+func ReadPaged(db *sql.DB, table string, cols []string, tcol string, t any, r float64, adapterID string, isRecent func(any) bool, each func(safe.Row)) (nt any, nr float64, err error) {
 	if err = safe.GuardTable(table, adapterID); err != nil {
-		return nil, t, r, err
+		return t, r, err
 	}
 	okCols, err := safe.SafeColumns(db, table, adapterID)
 	if err != nil {
-		return nil, t, r, err
+		return t, r, err
 	}
 	ok := map[string]bool{}
 	for _, c := range okCols {
@@ -85,11 +86,11 @@ func ReadPaged(db *sql.DB, table string, cols []string, tcol string, t any, r fl
 	}
 	for _, c := range append(append([]string{}, cols...), tcol) {
 		if !ok[c] {
-			return nil, t, r, &safe.DeniedError{Msg: "kulis: sqlite column denied: " + jsx.Head(c, 40)}
+			return t, r, &safe.DeniedError{Msg: "kulis: sqlite column denied: " + jsx.Head(c, 40)}
 		}
 	}
 	if !bindable(t) {
-		return nil, t, r, &safe.DeniedError{Msg: "kulis: cursor value cannot be bound"}
+		return t, r, &safe.DeniedError{Msg: "kulis: cursor value cannot be bound"}
 	}
 	bt := t
 	if b, ok := t.(interface{ Bytes() []byte }); ok {
@@ -112,40 +113,38 @@ func ReadPaged(db *sql.DB, table string, cols []string, tcol string, t any, r fl
 	}
 	moved := false
 	for i := 0; i < MaxPages; i++ {
-		page, err := query(db, q, ct, cr, Page)
+		n, last, err := query(db, q, each, ct, cr, Page)
 		if err != nil {
-			return nil, t, r, err
+			return t, r, err
 		}
-		if len(page) == 0 {
+		if n == 0 {
 			break
 		}
-		rows = append(rows, page...)
-		last := page[len(page)-1]
 		ct = last[tcol]
 		cr = NumOr0(last["_rowid"])
 		moved = true
-		if len(page) < Page {
+		if n < Page {
 			break
 		}
 	}
 	if !moved {
 		// nothing new: keep the stored cursor exactly (the grace rewind must not lower it)
-		return rows, t, r, nil
+		return t, r, nil
 	}
-	return rows, ct, cr, nil
+	return ct, cr, nil
 }
 
-func query(db *sql.DB, q string, args ...any) ([]safe.Row, error) {
+// query streams the rows of one page to each; it returns their count and the last one.
+func query(db *sql.DB, q string, each func(safe.Row), args ...any) (n int, last safe.Row, err error) {
 	rs, err := db.Query(q, args...)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	defer rs.Close()
 	names, err := rs.Columns()
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
-	var out []safe.Row
 	for rs.Next() {
 		vals := make([]any, len(names))
 		ptrs := make([]any, len(names))
@@ -153,15 +152,16 @@ func query(db *sql.DB, q string, args ...any) ([]safe.Row, error) {
 			ptrs[i] = &vals[i]
 		}
 		if err := rs.Scan(ptrs...); err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 		row := make(safe.Row, len(names))
-		for i, n := range names {
-			row[n] = vals[i]
+		for i, c := range names {
+			row[c] = vals[i]
 		}
-		out = append(out, row)
+		each(row)
+		n, last = n+1, row
 	}
-	return out, rs.Err()
+	return n, last, rs.Err()
 }
 
 // RowStr is kit.js str() of a database value: a non-empty string.

@@ -603,3 +603,40 @@ test('R91-03 refreshing an unsaved held login whose response omits refresh_token
   assert.equal(o.refreshToken, NEW_RT);
   assert.equal(o.refreshTokenExpiresAt, T0 + 2_592_000_000);
 });
+
+// Quitting while the refresh POST runs: the server has rotated the refresh token, so close() must wait until the new
+// login is stored, and no refresh may start afterwards.
+test('close() waits for a running refresh to be stored and starts no new one', async () => {
+  const k = keychain(doc());
+  const store = createClaudeCredentialStore({ platform: 'darwin', execFileImpl: k.exec, spawnImpl: k.spawn, user: 'demo.user', home: '/nonexistent-home' });
+  let posts = 0, answer, posted;
+  const reached = new Promise((r) => { posted = r; });
+  const auth = createClaudeAuth({ now: () => T0, store, refresh: true, fetchJson: () => {
+    posts += 1;
+    posted();
+    return new Promise((r) => { answer = () => r({ ok: true, status: 200, json: tokenBody() }); });
+  } });
+  auth.getToken();
+  await reached;
+  await auth.close(20); // bounded while the server does not answer
+  assert.equal(k.doc().claudeAiOauth.refreshToken, OLD_RT);
+  setTimeout(answer, 30);
+  await auth.close(10_000);
+  assert.equal(k.doc().claudeAiOauth.refreshToken, NEW_RT);
+  k.text = JSON.stringify(doc());
+  await auth.getToken();
+  assert.equal(posts, 1);
+});
+
+test('app.close(): a second caller waits for the same shutdown', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kulis-close-'));
+  try {
+    const app = await startApp({ home, port: 0, notify: false, history: true });
+    let done = false;
+    const first = app.close().then(() => { done = true; });
+    await app.close();
+    await Promise.resolve();
+    assert.equal(done, true);
+    await first;
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

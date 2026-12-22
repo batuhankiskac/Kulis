@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -156,6 +157,11 @@ var kindText = map[string]string{"input": "waiting for input", "permission": "wa
 func homeDir() string {
 	h, err := os.UserHomeDir()
 	if err != nil {
+		// No HOME (a system service, cron): the account's own folder, as os.homedir() does. An empty home would read
+		// and write relative to the current folder.
+		if u, uerr := user.Current(); uerr == nil {
+			return u.HomeDir
+		}
 		return ""
 	}
 	return h
@@ -293,6 +299,12 @@ func printStatus(port int, s map[string]any) {
 	}
 }
 
+// addrInUse: 10048 is WSAEADDRINUSE; Go does not map it to syscall.EADDRINUSE on Windows.
+func addrInUse(err error) bool {
+	var n syscall.Errno
+	return errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.As(err, &n) && n == 10048
+}
+
 func portTaken(port int) bool {
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
@@ -373,8 +385,7 @@ func serve(o *opts, announce bool) (*app.App, int) {
 	}
 	close(ready)
 	if err != nil {
-		var oe *net.OpError
-		if errors.As(err, &oe) && strings.Contains(err.Error(), "address already in use") {
+		if addrInUse(err) {
 			fmt.Fprintf(os.Stderr, "kulis: port %d is already in use (try --port)\n", ao.Port)
 		} else {
 			fmt.Fprintf(os.Stderr, "kulis: %s\n", err.Error())

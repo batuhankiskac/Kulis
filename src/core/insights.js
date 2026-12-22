@@ -291,6 +291,22 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     }
   }
 
+  /** Drops every trace of one session: edits, conflict pairs, replay frames and state (a session found to belong to a
+   * hidden project after its first events were already observed). */
+  function forget(sid) {
+    sess.delete(sid);
+    for (const [file, list] of paths) {
+      const kept = list.filter((e) => e.sid !== sid);
+      if (!kept.length) paths.delete(file);
+      else if (kept.length !== list.length) paths.set(file, kept);
+    }
+    for (const [k, c] of pairs) if (c.a === sid || c.b === sid) pairs.delete(k);
+    for (const [b, m] of ring) {
+      for (const [k, f] of m) if (f.sid === sid || f.peer === sid) { m.delete(k); frameCount--; }
+      if (m.size === 0) ring.delete(b);
+    }
+  }
+
   // ---------------------------------------------------------------- observe
   function observe(ev, session) {
     try {
@@ -532,5 +548,5 @@ export function createInsights({ now = Date.now, alert = () => null, shorten = (
     return list ? list.map((e) => ({ sid: e.sid, ts: e.ts })).sort((a, b) => b.ts - a.ts) : [];
   }
 
-  return { observe, conflicts, rawConflicts, bySession, stuck, replay, stats, files, lastStuck, editsOf };
+  return { observe, forget, conflicts, rawConflicts, bySession, stuck, replay, stats, files, lastStuck, editsOf };
 }

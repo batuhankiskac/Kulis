@@ -25,6 +25,34 @@ var NaN = math.NaN()
 func tool(sid string, ts float64, sig string) *event.Event {
 	return &event.Event{Key: fmt.Sprintf("%s:%v:%s", sid, ts, sig), Harness: "claude", SessionID: sid, Ts: ts, Type: "tool", Tool: &event.Tool{Name: "Bash", Sig: sig}}
 }
+
+// A session found to be hidden later leaves nothing behind; the others keep their state.
+func TestForget(t *testing.T) {
+	m := make1(nil)
+	for _, sid := range []string{"a", "b", "c"} {
+		m.ins.Observe(edit(sid, T0, "/w/p/x.js"), nil)
+	}
+	m.ins.Observe(edit("a", T0, "/w/p/only.js"), nil)
+	if len(m.ins.Conflicts(T0)) != 3 {
+		t.Fatalf("setup: %v", m.ins.Conflicts(T0))
+	}
+	m.ins.Forget("a")
+	c := m.ins.Conflicts(T0)
+	if s := fmt.Sprint(c...); len(c) != 1 || strings.Contains(s, "a:a ") {
+		t.Errorf("conflicts %v", c)
+	}
+	n := 0
+	for _, f := range m.ins.ring {
+		n += len(f)
+	}
+	if n != m.ins.frameCount || n == 0 {
+		t.Errorf("frameCount %d, frames %d", m.ins.frameCount, n)
+	}
+	if _, ok := m.ins.paths.get("/w/p/only.js"); ok {
+		t.Error("path kept")
+	}
+}
+
 func toolN(sid string, ts float64, sig, name string) *event.Event {
 	e := tool(sid, ts, sig)
 	e.Tool.Name = name

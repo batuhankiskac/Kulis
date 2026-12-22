@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"kulis/internal/server"
 	"kulis/internal/vault"
@@ -150,8 +151,13 @@ func (a *App) api() *server.API {
 	api := &server.API{
 		Snapshot: func() any { a.mu.Lock(); defer a.mu.Unlock(); return a.snapshot() },
 		Stats:    func() any { a.mu.Lock(); defer a.mu.Unlock(); return a.statsPayload() },
-		Health:   func() any { a.mu.Lock(); defer a.mu.Unlock(); return a.healthView() },
-		Routes:   routes,
+		Health: func() any {
+			a.setupFresh(2 * time.Second) // as app.js; read outside the app lock
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.healthView()
+		},
+		Routes: routes,
 	}
 	a.stage2Routes(routes)
 	api.RawRoutes = vault.Routes(a.vault, vault.RouteOptions{Reason: a.vaultReason, Writers: a.vaultWriters})

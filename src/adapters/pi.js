@@ -70,8 +70,12 @@ export default {
       // the entry, not the file (entry id + its time): every copy shares the original's key and the store counts
       // it once. Entries older than this file's header are marked copied, so the original keeps them.
       const head = mapped.find((r) => r && isObj(r.obj) && r.obj.type === 'session')?.obj;
-      const parent = head && typeof head.parentSession === 'string' && head.parentSession ? head.parentSession.slice(0, 200) : null;
-      const forkTs = parent ? Date.parse(head.timestamp) : NaN;
+      // The copies may continue in later batches of the same file: the header is kept in the file's state.
+      const st = isObj(ctx.fileState) ? ctx.fileState : {};
+      if (!st.fork && head && typeof head.parentSession === 'string' && head.parentSession) {
+        st.fork = { parent: head.parentSession.slice(0, 200), ts: Date.parse(head.timestamp) };
+      }
+      const { parent, ts: forkTs } = st.fork ?? { parent: null, ts: NaN };
       return events.map((ev) => {
         const e = { ...ev, harness: ID, key: ev.key.replace(/^omp:/, `${ID}:`) };
         delete e.inferredParent; // pi's parentSession link is explicit

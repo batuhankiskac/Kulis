@@ -19,7 +19,6 @@ package opencode
 import (
 	"database/sql"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -89,7 +88,7 @@ func (a *Adapter) dbFiles(env adapters.Env) (out []string) {
 		if !safe.DirExists(root) {
 			continue
 		}
-		ents, err := os.ReadDir(root)
+		ents, err := safe.ReadDir(root)
 		if err != nil {
 			continue
 		}
@@ -251,14 +250,13 @@ func (a *Adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []
 		return events, nil, nil
 	}
 	cols := filter([]string{"id", "parent_id", "directory", "title", "time_created", "time_updated", "model", "cost", "tokens_input", "tokens_output", "tokens_reasoning", "tokens_cache_read", "tokens_cache_write"}, have)
-	rows, t, r, err := ReadPaged(db, stable, cols, "time_updated", cur["s"], cur["sq"], id, recentMs)
+	t, r, err := ReadPaged(db, stable, cols, "time_updated", cur["s"], cur["sq"], id, recentMs, func(row safe.Row) {
+		events = sessionRow(events, id, row, v2)
+	})
 	if err != nil {
-		return events, nil, err
+		return nil, nil, err
 	}
 	cur["s"], cur["sq"] = NumOr0(t), r
-	for _, row := range rows {
-		events = sessionRow(events, id, row, v2)
-	}
 	if v2 {
 		return events, nil, nil
 	}
@@ -268,14 +266,14 @@ func (a *Adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []
 	}
 	mcols := filter([]string{"id", "session_id", "time_created", "time_updated", "data"}, mhave)
 	if mhave["data"] && mhave["session_id"] {
-		rows, t, r, err := ReadPaged(db, "message", mcols, "time_updated", cur["m"], cur["mq"], id, recentMs)
+		done := len(events)
+		t, r, err := ReadPaged(db, "message", mcols, "time_updated", cur["m"], cur["mq"], id, recentMs, func(row safe.Row) {
+			events = messageRow(events, id, row)
+		})
 		if err != nil {
-			return events, nil, err
+			return events[:done], nil, err
 		}
 		cur["m"], cur["mq"] = NumOr0(t), r
-		for _, row := range rows {
-			events = messageRow(events, id, row)
-		}
 	}
 	phave, err := columnSet(db, "part", id)
 	if err != nil {
@@ -283,14 +281,14 @@ func (a *Adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []
 	}
 	pcols := filter([]string{"id", "session_id", "time_updated", "data"}, phave)
 	if phave["data"] && phave["session_id"] {
-		rows, t, r, err := ReadPaged(db, "part", pcols, "time_updated", cur["p"], cur["pq"], id, recentMs)
+		done := len(events)
+		t, r, err := ReadPaged(db, "part", pcols, "time_updated", cur["p"], cur["pq"], id, recentMs, func(row safe.Row) {
+			events = partRow(events, id, row)
+		})
 		if err != nil {
-			return events, nil, err
+			return events[:done], nil, err
 		}
 		cur["p"], cur["pq"] = NumOr0(t), r
-		for _, row := range rows {
-			events = partRow(events, id, row)
-		}
 	}
 	return events, nil, nil
 }

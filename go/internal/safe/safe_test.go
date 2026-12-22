@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"kulis/internal/adapters"
 
@@ -294,6 +296,13 @@ func TestSafeSelect(t *testing.T) {
 			t.Errorf("columns %v accepted", cols)
 		}
 	}
+	// A renamed column must be an error (as in node:sqlite), not the string 'gone' in every row.
+	if rows, err := SafeSelect(db, "model_usage", []string{"id", "gone"}, SelectOpts{}); err == nil {
+		t.Errorf("missing column answered %v", rows)
+	}
+	if rows, err := SafeSelectSince(db, "model_usage", []string{"id"}, "gone", 0, SelectOpts{}); err == nil {
+		t.Errorf("missing since column answered %v", rows)
+	}
 	cols, err := SafeColumns(db, "model_usage", "")
 	must(t, err)
 	if len(cols) != 3 { // secret_col is filtered out by the column-name guard
@@ -419,5 +428,63 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// R96-02: files with the same mtime are read in path order, whatever order the directory lists them in.
+func TestWalkFilesTieOrder(t *testing.T) {
+	root := t.TempDir()
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, n := range []string{"b/2.jsonl", "a/9.jsonl", "a/1.jsonl", "c.jsonl"} {
+		p := filepath.Join(root, filepath.FromSlash(n))
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(p, at, at)
+	}
+	var got []string
+	for _, f := range WalkFiles(root, WalkOpts{MaxDepth: 4, MaxFiles: 10, Accept: func([]string, string) bool { return true }}) {
+		got = append(got, strings.Join(f.Rel, "/"))
+	}
+	if s := strings.Join(got, " "); s != "a/1.jsonl a/9.jsonl b/2.jsonl c.jsonl" {
+		t.Fatal(s)
+	}
+}
+
+// Expected values are Date.parse's (V8).
+func TestParseDateZoneForms(t *testing.T) {
+	const at = 1768471200000.0
+	for in, want := range map[string]float64{
+		"2026-01-15 10:00:00 UTC":    at,
+		"2026-01-15 10:00:00 GMT":    at,
+		"2026-01-15 10:00:00 +0300":  at - 3*3600e3,
+		"2026-01-15 10:00:00 -05:00": at + 5*3600e3,
+		"2026-01-15t10:00:00z":       at,
+		"2026-01-15T10:00:00Z":       at,
+	} {
+		if got := ParseDate(in); got != want {
+			t.Errorf("ParseDate(%q) = %v, want %v", in, got, want)
+		}
+	}
+	for _, in := range []string{"2026-01-15T10:00:00+25:00", "2026-01-15T10:00:00+10:60", "2026-01-15T10:00:00 x"} {
+		if got := ParseDate(in); !math.IsNaN(got) {
+			t.Errorf("ParseDate(%q) = %v", in, got)
+		}
+	}
+}
+
+// path.extname(".jsonl") is "": the JS allowlist refuses such a name, so must this one.
+func TestDotfileHasNoExtension(t *testing.T) {
+	env := adapters.Env{Home: abs("/h/u"), Platform: "linux"}
+	for _, p := range []string{"/h/u/.codex/sessions/2026/.jsonl", "/h/u/.claude/projects/p/.jsonl", "/h/u/.omp/agent/sessions/.jsonl"} {
+		for _, id := range []string{"codex", "claude", "omp"} {
+			if IsAllowedPath(id, abs(p), env) {
+				t.Errorf("%s may read %s", id, p)
+			}
+		}
+	}
+	if !IsAllowedPath("codex", abs("/h/u/.codex/sessions/2026/.a.JSONL"), env) {
+		t.Error("a dotfile with an extension is refused")
 	}
 }

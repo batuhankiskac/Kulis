@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
@@ -116,13 +117,21 @@ func URIToPath(u string) (string, bool) {
 		return "", false
 	}
 	if strings.HasPrefix(u, "file://") {
-		pu, err := url.Parse(u)
+		// WHATWG URL rules for file: '\' separates like '/', and a drive in the host place (file://C:/x) is path.
+		rest := strings.ReplaceAll(u[len("file://"):], `\`, "/")
+		if winDrive.MatchString(rest) {
+			rest = "/" + rest
+		}
+		pu, err := url.Parse("file://" + rest)
 		if err != nil {
 			return "", false
 		}
 		p, err := url.PathUnescape(pu.EscapedPath())
-		if err != nil {
+		if err != nil || !utf8.ValidString(p) {
 			return "", false
+		}
+		if strings.Contains(p, "/.") {
+			p = posixNormalize(p)
 		}
 		if winDriveSlash.MatchString(p) {
 			return p[1:], true
