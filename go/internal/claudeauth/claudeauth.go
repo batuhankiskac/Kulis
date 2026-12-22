@@ -296,20 +296,63 @@ func (a *Auth) endExchange(ch chan struct{}) {
 }
 
 // Close stops new refreshes and waits, at most d, for a running one to store its login: the server has already
-// rotated the refresh token by then, so exiting before the write would log the claude CLI out.
+// rotated the refresh token by then, so exiting before the write would log the claude CLI out. A login that could not be
+// stored gets one more try, whenever its next one is due (R101-C5).
 func (a *Auth) Close(d time.Duration) {
 	a.mu.Lock()
 	a.closing = true
-	ch := a.exchange
+	todo := a.exchange != nil || a.pub.warning
 	a.mu.Unlock()
-	if ch == nil {
+	if !todo {
 		return
 	}
+	ch := make(chan struct{})
+	go func() {
+		defer close(ch)
+		a.storeHeld()
+	}()
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-ch:
 	case <-t.C:
+	}
+}
+
+// storeHeld writes the login held in memory once the running resolution has ended, if the store still has the one it
+// replaces.
+func (a *Auth) storeHeld() {
+	f := &flight{done: make(chan struct{})}
+	for {
+		a.mu.Lock()
+		cur := a.inflight
+		if cur == nil {
+			a.inflight = f
+			a.mu.Unlock()
+			break
+		}
+		a.mu.Unlock()
+		<-cur.done
+	}
+	defer func() {
+		_ = recover()
+		a.mu.Lock()
+		a.pub = a.st
+		a.inflight = nil
+		a.mu.Unlock()
+		close(f.done)
+	}()
+	m := a.mem
+	if m == nil {
+		return
+	}
+	cur := a.readStore()
+	if cur == nil || cur.f == nil || cur.source != m.src || fp(cur.f.refreshToken) != m.storeFp {
+		return
+	}
+	if a.writeBack(cur, &m.fields) {
+		a.mem = nil
+		a.st.tokenState, a.st.warning, a.st.reason = "refreshed", false, ""
 	}
 }
 

@@ -123,10 +123,10 @@ func (u *Usage) Record(r Rec) {
 	s.rows[*key] = row
 	for len(s.rows) > u.cap {
 		var oldK string
-		var oldS uint64 = math.MaxUint64
+		var old *Row // the oldest by time: a call priced again later arrives last but is not a new one (R101-B3)
 		for k, v := range s.rows {
-			if v.seq < oldS {
-				oldK, oldS = k, v.seq
+			if old == nil || v.Ts < old.Ts || v.Ts == old.Ts && v.seq < old.seq {
+				oldK, old = k, v
 			}
 		}
 		delete(s.rows, oldK)

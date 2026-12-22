@@ -582,10 +582,12 @@ func (a *App) ingest(events []event.Event) {
 		}
 	}
 	touched := map[string]bool{}
+	at := make([]place, len(kept))          // where the session was at each event
 	stuck := map[int]*insights.StuckState{} // as it was when the call was made, not at the end of the batch
 	for i := range kept {
 		if kept[i].Type != "limits" {
-			a.observeEvent(&kept[i], touched)
+			at[i] = places.follow(&kept[i])
+			a.observeEvent(&kept[i], at[i].cwd, touched)
 		}
 		if kept[i].Type == "usage" {
 			if x := a.x.insights.Stuck(kept[i].SessionID, kept[i].Ts); x != nil {
@@ -602,12 +604,11 @@ func (a *App) ingest(events []event.Event) {
 			a.observeLimitsEvent(*ev)
 			continue
 		}
-		p := places.follow(ev)
 		if ev.Type != "usage" || ev.Tokens == nil {
 			continue
 		}
 		u := *ev
-		u.Cwd, u.Branch = p.cwd, p.branch
+		u.Cwd, u.Branch = at[i].cwd, at[i].branch
 		a.applyUsageEvent(u, stuck[i])
 	}
 	if len(a.orphanUsage) > 0 {
@@ -651,27 +652,34 @@ func (a *App) noteSessions(ids []string) {
 	}
 }
 
-// place is the folder and branch a session worked in at some point of its transcript ("" = not known).
-// and its model before the batch.
+// place is the folder and branch a session worked in at some point of its transcript ("" = not known), and its model
+// before the batch.
 type place struct{ cwd, branch, model string }
 
 type places map[string]place
 
 // placesBefore returns where the sessions of a batch were before it. Usage belongs to the folder and branch at its own
 // point of the transcript: with the session's latest ones, a start (which reads a transcript in one batch) would move
-// all earlier usage of a session to the branch it ended on.
+// all earlier usage of a session to the branch it ended on. A session without a known place gets the first one that the
+// batch names, for the usage before it (R101-B2).
 func (a *App) placesBefore(events []event.Event) places {
 	ps := places{}
 	for i := range events {
-		sid := events[i].SessionID
-		if _, ok := ps[sid]; ok {
-			continue
+		ev := &events[i]
+		p, ok := ps[ev.SessionID]
+		if !ok {
+			p.branch = a.x.branchHints[ev.SessionID]
+			if s := a.store.Get(ev.SessionID); s != nil {
+				p.cwd, p.model = s.Cwd, s.Model
+			}
 		}
-		p := place{branch: a.x.branchHints[sid]}
-		if s := a.store.Get(sid); s != nil {
-			p.cwd, p.model = s.Cwd, s.Model
+		if p.cwd == "" {
+			p.cwd = ev.Cwd
 		}
-		ps[sid] = p
+		if p.branch == "" {
+			p.branch = ev.Branch
+		}
+		ps[ev.SessionID] = p
 	}
 	return ps
 }
@@ -861,20 +869,27 @@ func (a *App) syncPendingStarts(hints map[string]store.Hint) {
 func jsNum(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
 func (a *App) forgetSession(id string) {
+	// Most sessions of a hidden project were never listed or counted; for those the walks over all calls are left out
+	// (R101-A4).
+	_, used := a.costBySession[id]
+	if used || a.store.Get(id) != nil {
+		a.stats.ForgetSession(id)
+	}
 	a.store.Forget(id)
-	a.stats.ForgetSession(id)
 	a.usage.Forget(id)
 	delete(a.costBySession, id)
 	delete(a.cacheBySession, id)
 	delete(a.dirty, id)
 	a.statsMemo = nil
-	a.forgetWaitingUsage(id)
+	a.forgetWaitingUsage(id, used)
 	a.x.search.ForgetSession(id)
 	a.x.archive.Forget(id)
 	a.x.feed.ForgetSession(id)
-	a.x.waste.ForgetSession(id)
-	// The list of models without a price sums the tokens per usage key (R99-C5).
-	a.pricer.Forget(func(key string) bool { return a.costByKey[key].sid == id })
+	if used {
+		a.x.waste.ForgetSession(id)
+		// The list of models without a price sums the tokens per usage key (R99-C5).
+		a.pricer.Forget(func(key string) bool { return a.costByKey[key].sid == id })
+	}
 	if _, ok := a.x.branchHints[id]; ok {
 		delete(a.x.branchHints, id)
 		a.x.branchOrder = slices.DeleteFunc(a.x.branchOrder, func(k string) bool { return k == id })
@@ -884,13 +899,16 @@ func (a *App) forgetSession(id string) {
 
 // forgetWaitingUsage drops the usage events of a forgotten session that wait for a price or for the parent's model:
 // applied later, they would bring its cost back into every view (R97-A3).
-func (a *App) forgetWaitingUsage(id string) {
+func (a *App) forgetWaitingUsage(id string, used bool) {
 	for k, ev := range a.orphanUsage {
 		if ev.SessionID == id {
 			delete(a.orphanUsage, k) // retryOrphans compacts orphanOrder
 		}
 	}
 	if a.lw == nil {
+		return
+	}
+	if !used {
 		return
 	}
 	a.forgetSeenModels(id)

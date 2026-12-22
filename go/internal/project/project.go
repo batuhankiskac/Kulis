@@ -400,27 +400,36 @@ func (r *Resolver) RealPath(cwd string) (real string, answered bool) {
 	return bounded(r, cwd, func() string { return safe.RealSpelling(cwd) })
 }
 
-// MainRepo is the folder of the repository that a worktree or submodule at root belongs to, "" for any other root. It is
-// read from the `.git` pointer file, so it is found wherever the checkout itself is.
-func (r *Resolver) MainRepo(root string) string {
+// MainRepo is the folder of the repository that a worktree or submodule at root belongs to, "" for any other root, and
+// twin the folder in it that root is another checkout of: main itself, or the place of the submodule. They are read from
+// the `.git` pointer file, so they are found wherever the checkout itself is.
+func (r *Resolver) MainRepo(root string) (main, twin string) {
 	if !r.fs || root == "" {
-		return ""
+		return "", ""
 	}
 	g := filepath.ToSlash(r.gitdirFor(root))
 	if i := strings.Index(g, "/.git/"); i >= 0 { // <main>/.git/worktrees/<n>, <main>/.git/modules/<path>
-		return filepath.FromSlash(g[:i])
+		main = filepath.FromSlash(g[:i])
+		in := strings.TrimPrefix(worktreeDir.ReplaceAllString(g[i+len("/.git"):], ""), "/modules/")
+		return main, filepath.Join(main, filepath.FromSlash(strings.ReplaceAll(in, "/modules/", "/")))
 	}
 	i := strings.LastIndex(g, "/worktrees/")
 	if i <= 0 || g == filepath.ToSlash(filepath.Join(root, ".git")) || // a repository of its own in a folder of that name
 		strings.Contains(g[i+len("/worktrees/"):], "/") {
-		return ""
+		return "", ""
 	}
 	common := g[:i] // a bare repository: <main>.git, or a dot folder next to its worktrees (<main>/.bare)
 	if k := strings.LastIndex(common, "/"); k > 0 && strings.HasPrefix(common[k+1:], ".") {
-		return filepath.FromSlash(common[:k])
+		main = filepath.FromSlash(common[:k])
+	} else {
+		main = filepath.FromSlash(strings.TrimSuffix(common, ".git"))
 	}
-	return filepath.FromSlash(strings.TrimSuffix(common, ".git"))
+	return main, main
 }
+
+// worktreeDir is the part of a git folder's path that stands for a worktree: at its start (of the repository) or at its
+// end (of a submodule).
+var worktreeDir = regexp.MustCompile(`^/worktrees/[^/]+|/worktrees/[^/]+$`)
 
 func (r *Resolver) remember(root, gitdir string) {
 	r.gitdirs.del(root)

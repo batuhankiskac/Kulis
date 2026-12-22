@@ -204,8 +204,7 @@ func TestCutHomePathIsNotShown(t *testing.T) {
 	var evs []event.Event
 	for i := 0; i < 8; i++ { // the cut falls on every letter of the folder name
 		id := "s" + string(rune('0'+i))
-		title := strings.Repeat("a", 100) // cut at 120 by the day feed
-		title = title[:max(0, 120-len(home)+i)] + home + "/work"
+		title := strings.Repeat("a", max(1, 120-len(home)+i)-1) + " " + home + "/work" // cut at 120 by the day feed
 		evs = append(evs, event.Event{Key: id, Harness: "claude", SessionID: id, Ts: now - 1000, Type: "session", Title: title, Cwd: "/w/other"})
 	}
 	a.ingestLocked(evs)

@@ -70,14 +70,21 @@ Method: differential runs of Node and Go on the same synthetic input (units and 
 | 3 | store, stats, app caches, SSE client state; soak with -race | correctness over time | STATE, CONC, RES |
 | 4 | Windows and macOS code paths, with tests for the CI | never checked by hand | CONTRACT, SEC, ERR |
 
-### Still unreviewed after round 96 (the hunt was stopped by the owner after this round; the stop rule was NOT met)
+## Targets (round 101, Go server)
+| rank | unit | why | categories |
+|---|---|---|---|
+| 1 | round 100 diff: hidden folders, links, worktrees, redaction | fixes breed bugs; fail-open is worst here | SEC, STATE, PERF |
+| 2 | round 100 diff: live usage, waste, history retries; live against cold start against restart, Node to Go and back | same | STATE, CONC, ERR |
+| 3 | testhealth, search, dayfeed, limithistory, claudeauth, net, livelimits, notifier, setupstatus | least independent review so far | STATE, ERR, CONTRACT |
+| 4 | first real Windows run of the round 100 tests | vetted only until then | CONTRACT |
+
+### Still unreviewed after round 101 (the round limit was reached; the stop rule was NOT met)
 Start the next hunt here:
-1. The round 96 fixes themselves: no independent review yet. Riskiest: sse.go (hello/early frames, one encoding for all clients), registry.go locking, claudeauth/app Close (up to 5 s wait against the desktop apps' own quit), hidden purge + insights Forget, opencode paged streaming, foldKey.
-2. Real Windows: vault root below a junction and `realpath` in safe/paths.go (filepath.EvalSymlinks changes case and 8.3 names; credential reads may be refused, fails closed), path guards with `file:stream`, `\\?\` and short names, OneDrive vaults.
-3. Real desktops: KulisWindow.swift, KulisLauncher.cs, kulis.iss, AppImage: start, quit, force quit, upgrade while running. Read only so far.
-4. Go by reading only: net, livelimits, updatecheck, extras, notifier, setupstatus, desktop; races in the live network pollers (all stress runs had the network off).
-5. Analytics packages only covered by whole-server parity with claude, codex and omp data: budget, trends, waste, dayfeed, toolhealth, testhealth (live counts drift in both servers after heavy rewrites), repocommits, planning, limithistory, search. R95-02..06 are still unconfirmed.
-6. Known and open: perf.SanitizeError redacts before it clips (8 MB error text: about 3 s in Go); periodic setup status reads files under the app lock (a dead network folder in PATH could stall requests); Node readPaged still holds up to 8000 rows; a live WAL writer during a read and a full disk were not tested.
+1. The round 101 fixes: only a short check by the root. Riskiest: wire.go folderIsHidden/followHiddenLinks, forgetSession shortcuts, waste Amend, claudeauth Close.
+2. Real desktops, never run by hand: Windows (junctions, cloud folders, console closed during a save, upgrade over a running version, notifications, browser profile lock), macOS (Keychain, Kulis.app start/quit/force quit/upgrade, notifications, case-insensitive disk), a real AppImage.
+3. A dead network share, a full disk, a live SQLite WAL writer during a read, runs of many hours.
+4. The random comparison of live against cold start used claude and codex only; SQLite agents and omp are covered by fixed cases.
+5. Known and open: R100-E1, R101-E1; the Node server still has every bug marked "also Node".
 
 ## Findings
 | id | file:line | cat | defect (one line) | trigger -> wrong result | status | test / fix ref |
@@ -749,6 +756,21 @@ Start the next hunt here:
 | R100-D7 | go registry/os_windows.go | STATE | a database was identified by its creation time, which Windows reuses | database deleted and created again -> new rows not read | low, fixed: file index | TestRecreatedFileHasANewIdentity (Windows CI) |
 | R100-D8 | go project.go cleanAbs | CONTRACT | absolute path without a drive kept as is on Windows | project key differs from the one Node saved | low, fixed | TestProjectPathForms (Windows CI) |
 | R100-E1 | rejected or left | - | Git Bash folder spelling against a hidden Windows path (same in Node); tokens as the user part of a URL and cookie values (same in Node); search and test health label a session by its last folder; short lookup wait while many reads are stuck; order of ties after a cold start; vault rebuild storms (not reachable) | - | rejected or left | - |
+| R101-A1 | go testhealth.go ForgetSession, wire.go purgeHidden (gap of R100-B3; found by two reviewers; also Node by reading, not changed there) | SEC/STATE | a purged session was taken out of test health by its last visible project | session tested in two folders, then moves into a hidden project -> its runs in the first stay listed, and the runs of other sessions in the last one are gone | medium, fixed: runs carry their session | TestHiddenSessionTakesOnlyItsOwnTestRuns, TestMovedSessionTakesOnlyItsOwnTestRuns |
+| R101-A2 | go app.go, wire.go observeEvent (class of R100-C2; also Node by reading, not changed there) | STATE | test runs and search hits took the folder the session had at the end of the batch | session that changed folder, then a start -> its earlier test runs and search hits are listed under the last project | medium, fixed | TestTestRunsAndSearchKeepTheirFolder |
+| R101-A3 | go project.go MainRepo, wire.go folderIsHidden (gap of R100-B1; Node matches no worktree at all) | SEC | a checkout was matched by its outer repository only, not by its place in it | worktree of a hidden submodule, or a hidden sub-folder opened in another checkout -> shown | high (uncommon), fixed | TestWorktreeOfAHiddenSubmoduleIsHidden, TestHiddenPathInAWorktreeIsHidden |
+| R101-A4 | go app.go forgetSession | PERF | every hidden session walked all counted calls, although most were never listed | many hidden sessions next to much usage -> the app lock is held for seconds at the start | medium, fixed | TestManyHiddenSessionsNextToMuchUsage |
+| R101-B1 | go waste.go Amend (gap of R100-C4; also Node, not changed there) | STATE | a call written again kept the time, outcome and stuck state of its first version | call that fails after it was first written -> missing from the waste report until a restart | medium, fixed | TestWasteUsesTheOutcomeOfTheFinalCall |
+| R101-B2 | go app.go placesBefore (gap of R100-C2; also Node by reading, not changed there) | STATE | usage before the first known branch took the last one of the batch | session that gets its branch later, then a start -> its first usage is on the branch it ended on | low, fixed | TestUsageBeforeTheFirstBranch |
+| R101-B3 | go sessusage.go Record (class of R98-D3; also Node, not changed there) | STATE | the cap of 240 calls per session dropped by arrival | long session whose older calls get their price late -> the drawer lists old calls, the newest are gone | medium, fixed: by time | TestLatePriceKeepsTheNewestCallsOfASession |
+| R101-C1 | go api2.go /api/today (also Node by reading, not changed there) | STATE | the day feed took its starting list from a request made during the first scan | Today view open while the server starts -> sessions read later are listed as started today | medium, fixed: observed only when ready | TestTodayDuringTheFirstScanInventsNoStarts |
+| R101-C2 | go limits_hooks.go attachSamples (class of R101-C1; also Node by reading, not changed there) | STATE | limit samples were recorded from partly read usage | dashboard connected during the first scan -> saved samples of the running window replaced | medium, fixed | TestLimitsDuringTheFirstScanKeepSavedSamples |
+| R101-C3 | go limithistory.go (also Node, not changed there) | STATE | a window was recognised by its exact reset time | reset time differs by fractions of a second between answers -> the curve starts again at each poll | medium, fixed: 60 s tolerance | TestJitterOfTheResetTimeKeepsTheSamples |
+| R101-C5 | go claudeauth.go Close (gap of R96-06; also Node by reading, not changed there) | ERR | a renewed login that could not be stored was dropped on quit | store not writable during the renewal, quit before the next try -> CLI logged out | medium (rare), fixed: one more try within the same time limit | TestCloseWritesTheHeldLogin |
+| R101-C6 | go net.go (class of R98-C3) | CONTRACT | an answer with a byte order mark or a huge number was refused as a whole | such an answer -> ignored | low, fixed | TestToleratedJSONBodies |
+| R101-D1 | go redact/cut.go (gap of R100-B5, found by the Windows CI) | SEC | the cut home folder was looked for after the user's name had been replaced | home folder that holds more than the user's name, cut inside the rest -> the rest is shown | low, fixed | TestCutHomeThatExtendsTheUserName, TestCutHomePathIsNotShown |
+| R101-D2 | go wire.go followHiddenLinks (gap of R100-B2, class of R100-A2) | SEC | the link of a hidden path was followed once, at the start | its disk does not answer in time -> sessions in the folder behind it are shown for the whole run | high (rare), fixed: asked again, earlier answers dropped | TestHiddenLinkIsFollowedLater (unanswered state set by the test) |
+| R101-E1 | rejected, left or test only | - | open question: day statistics saved before a worktree's repository was hidden keep its folder name; archive counts a session once per branch (saved format); one pause of about a second when a price list arrives for 20,000 calls; a worktree deleted later cannot be linked to its repository; stuck calls after an in-place rewrite; three round 100 Windows tests were wrong (short home name, no clock, a lock that does not stop elevated readers) and now pass on Windows; a watcher test with a fixed wait failed now and then on a busy machine | - | rejected or left | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -763,6 +785,8 @@ Start the next hunt here:
 | blocking open of an agent-writable path before the type check (FIFO swapped in) | 3 (vault readChecked, tailer, registry json refs) | tests R18-03, R19-01; remaining sync reads are the user's own config files (config, pricing, context, limits, history) |
 | a cap that drops what was observed first, while the first scan reads the newest files first | 10 (waste, testhealth, search global and per session, insights x3, toolhealth, provider errors, repocommits) | caps evict by event time; tests R98-D3..D7 |
 | a waiting list or index that outlives a purged session | 5 (unpriced events, orphan usage, wait tracker, search snippets, branch order) | tests R97-A3, R97-B3, R98-D1, R98-A4 |
+| something observed from a partly finished first scan and kept as the starting state | 2 (day feed, limit samples) | observed only when ready; tests R101-C1, R101-C2 |
+| the first or the last state of a batch used for every event in it | 6 (usage branch and folder, stuck, test runs, search, usage before the first branch) | places.follow; tests R100-C2, R101-A2, R101-B2 |
 | file read on a session or PATH folder under the app lock | 2 (setup status, project lookups) | bounded reads; tests R97-D2, R98-A3 |
 
 ## Yield
@@ -864,3 +888,4 @@ Start the next hunt here:
 | 98 | 25 | 30 | 16 | 14 | 3 | 4 reviewers + root; R97 regression review (no regression), web boundary (1 low) and large folders (2), persistence (1 data loss), analytics (7, one privacy; about 28,000 differential cases); 5 of 16 are one class: a cap by arrival order while the first scan reads newest first; NOT low-yield |
 | 99 | 28 | 35 | 25 | 10 | 4 | 4 reviewers + root; R98 regression review (1 gap; 5 more of the cap class), vault (8, 3 privacy; 344,000 differential responses), all adapters live (5; the settled state equals Node apart from ties), CLI and packaging (6, mostly low); critical = 4 privacy; NOT low-yield |
 | 100 | 27 | 37 | 25 | 12 | 6 | 4 reviewers + root; R99 regression review (2 gaps), privacy data-flow audit (8), store and stats equal to Node over 190,000 random steps but 6 app-level bugs, Windows and macOS (7); critical = 5 privacy, 1 data loss; 16 of 25 also in Node; NOT low-yield |
+| 101 | 24 | 36 | 14 | 22 | 2 | 3 reviewers + root; R100 regression review (7 gaps of its own fixes), least reviewed units (5), Windows CI (1); live, cold start and restart agree over 100 random seeds, Node to Go and back equal; critical = 2 uncommon privacy; NOT low-yield |

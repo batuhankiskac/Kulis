@@ -403,7 +403,9 @@ func (a *App) attachSamples(raw any) (out any) {
 			out = raw
 		}
 	}()
-	a.lw.hist.Observe(raw, nowMs())
+	if a.ready { // from a part of the usage the window and its percentage are wrong, and replace saved samples (R101-C2)
+		a.lw.hist.Observe(raw, nowMs())
+	}
 	if v := a.lw.hist.Attach(raw); v != nil {
 		return v
 	}

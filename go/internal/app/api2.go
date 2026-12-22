@@ -385,7 +385,10 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 		at := nowMs()
 		func() {
 			defer func() { _ = recover() }()
-			a.x.feed.Observe(a.store.List(), at)
+			// The first call decides what is not new, so it must see every session: not during the first scan (R101-C1).
+			if a.ready {
+				a.x.feed.Observe(a.store.List(), at)
+			}
 		}()
 		snap := a.x.feed.Snapshot(at)
 		sv := a.statsNow()

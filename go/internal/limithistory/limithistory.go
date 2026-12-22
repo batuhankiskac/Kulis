@@ -3,7 +3,8 @@
 //
 // Invariants (same as the JS):
 //   - Never panics; malformed payloads are ignored and returned unchanged by Attach.
-//   - A window instance is identified by resetsAt. When resetsAt changes (or appears/disappears) the sample list
+//   - A window instance is identified by resetsAt, give or take instanceTolMs (the providers' answers jitter; Node
+//     compares exactly). When resetsAt changes (or appears/disappears) the sample list
 //     restarts: old samples belong to the previous window and are never mixed in.
 //   - Samples are appended at most once per minGapMs and never out of order; capped at maxSamples (oldest dropped).
 //     At most 64 keys are kept (least recently sampled evicted first).
@@ -27,6 +28,8 @@ const (
 	maxKeys  = 64
 	keyMax   = 160
 	labelMax = 80
+	// instanceTolMs: reset times closer than this belong to one window (limits compares a reading the same way).
+	instanceTolMs = 60_000
 )
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
@@ -93,6 +96,11 @@ type reset struct {
 func resetOf(v any) reset {
 	n, ok := num(v)
 	return reset{n, ok}
+}
+
+// same reports whether two reset times belong to one window instance (R101-C3).
+func (r reset) same(o reset) bool {
+	return r.ok == o.ok && (!r.ok || math.Abs(r.v-o.v) < instanceTolMs)
 }
 
 func (r reset) json() any {
@@ -303,7 +311,7 @@ func (h *History) Observe(payload any, at float64) (changed bool) {
 			wLabel := label(win["label"])
 			key := pid + "|" + wid
 			prev, i := h.find(key)
-			if prev == nil || prev.r != r {
+			if prev == nil || !prev.r.same(r) {
 				if !tOK {
 					continue
 				}
@@ -397,7 +405,7 @@ func (h *History) Attach(payload any) (out any) {
 					continue
 				}
 				e, _ := h.find(pid + "|" + wid)
-				if e == nil || e.r != resetOf(win["resetsAt"]) {
+				if e == nil || !e.r.same(resetOf(win["resetsAt"])) {
 					continue
 				}
 				if len(e.s) >= 1 {

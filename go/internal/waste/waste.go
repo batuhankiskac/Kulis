@@ -263,11 +263,7 @@ func (w *Tracker) Observe(info Obs) {
 	}
 	sid := jsx.Head(info.Sid, maxSid)
 	tokens, api, billed := amounts(&info)
-	failed := (info.ErrorStatus != nil && *info.ErrorStatus != 0) || info.StopReason == "error"
-	kind := ""
-	if failed {
-		kind = categoryOf(info.ErrorStatus, info.ErrorText)
-	}
+	failed, kind := outcome(&info)
 	reason := ""
 	since, stuckCost := math.NaN(), math.NaN()
 	if st := info.Stuck; st != nil && validReason(st.Reason) {
@@ -348,9 +344,18 @@ func amounts(info *Obs) (tokens, api, billed float64) {
 	return tokens, api, finNonNeg(info.BilledUsd)
 }
 
-// Amend gives an already counted call its newer owner, labels, tokens and cost: a call is written again while its answer
-// grows, and its model or price can arrive later. When it was made and whether it failed, was a retry or was stuck stay as
-// first observed. False when the call is not in the list.
+// outcome tells whether the call failed, and how.
+func outcome(info *Obs) (failed bool, kind string) {
+	if (info.ErrorStatus != nil && *info.ErrorStatus != 0) || info.StopReason == "error" {
+		return true, categoryOf(info.ErrorStatus, info.ErrorText)
+	}
+	return false, ""
+}
+
+// Amend gives an already counted call its newer owner, labels, tokens, cost, time and outcome: a call is written again
+// while its answer grows, and its model or price can arrive later. A start sees only the last version, so the report must
+// not depend on the first one (R101-B1). Whether it was a retry stays as first observed. The stuck state changes only
+// with the time: a call that is applied again for its price comes without one. False when the call is not in the list.
 func (w *Tracker) Amend(info Obs) bool {
 	i, ok := w.held[jsx.Head(info.Key, maxKey)]
 	if !ok || i < 0 {
@@ -360,6 +365,17 @@ func (w *Tracker) Amend(info Obs) bool {
 	r.sid = jsx.Head(info.Sid, maxSid)
 	r.harness, r.model, r.project = label(info.Harness), label(info.Model), label(info.Project)
 	r.tokens, r.api, r.billed = amounts(&info)
+	r.failed, r.kind = outcome(&info)
+	if fin(info.Ts) && info.Ts != r.ts {
+		r.ts, r.stuck = info.Ts, ""
+		if info.Stuck != nil && validReason(info.Stuck.Reason) {
+			r.stuck = info.Stuck.Reason
+		}
+	}
+	// The next call of the session is a retry when this one failed after all.
+	if s := w.sessions[r.sid]; s != nil && (math.IsNaN(s.lastTs) || r.ts >= s.lastTs) {
+		s.lastTs, s.lastFailed = r.ts, r.failed
+	}
 	return true
 }
 

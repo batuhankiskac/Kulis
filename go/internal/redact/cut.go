@@ -164,13 +164,14 @@ func (r *Redactor) clean(s units) units {
 	if r.homeNorm != nil {
 		out = replaceAllU(out, r.homeNorm, tilde)
 	}
+	out = r.cutHome(out) // before the user name: a home folder can hold more than that name (R101-D1)
 	if r.user != nil {
 		out = replaceAllU(out, r.user, userWord)
 	}
 	for _, f := range r.homeForms { // left over when the folder is not named like the user
 		out = replaceAllU(out, f, tilde)
 	}
-	return scrubBase64(r.cutHome(out))
+	return scrubBase64(out)
 }
 
 // cutHome replaces a home path that the text ends in the middle of. Texts are cut to size before they get here, and the

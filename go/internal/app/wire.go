@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"math"
 	"math/big"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"kulis/internal/pricing"
 	"kulis/internal/project"
 	"kulis/internal/repocommits"
+	"kulis/internal/safe"
 	"kulis/internal/search"
 	"kulis/internal/server"
 	"kulis/internal/sessionarchive"
@@ -36,24 +38,25 @@ const searchTextMax = 400 // = search.js CLIP
 
 // extras are the stage-2 parts of app.js: insights, search, project attribution, diagnostics, archive, budget.
 type extras struct {
-	insights   *insights.Insights
-	search     *search.Search
-	resolver   *project.Resolver
-	runs       *workflowruns.Runs
-	tools      *toolhealth.Health
-	tests      *testhealth.Health
-	waste      *waste.Tracker
-	wait       *waiting.Tracker
-	feed       *dayfeed.Feed
-	commits    *repocommits.Commits
-	archive    *sessionarchive.Archive
-	priceWatch *pricewatch.Watch
-	budgetCfg  budget.LoadResult
-	budgetAl   *budget.Alerts
-	hiddenCfg  hidden.LoadResult
-	hidden     *hidden.Filter
-	hiddenOn   bool
-	realHome   string // the home folder with its symbolic links resolved
+	insights    *insights.Insights
+	search      *search.Search
+	resolver    *project.Resolver
+	runs        *workflowruns.Runs
+	tools       *toolhealth.Health
+	tests       *testhealth.Health
+	waste       *waste.Tracker
+	wait        *waiting.Tracker
+	feed        *dayfeed.Feed
+	commits     *repocommits.Commits
+	archive     *sessionarchive.Archive
+	priceWatch  *pricewatch.Watch
+	budgetCfg   budget.LoadResult
+	budgetAl    *budget.Alerts
+	hiddenCfg   hidden.LoadResult
+	hidden      *hidden.Filter
+	hiddenOn    bool
+	hiddenLinks []string // paths of hidden.json whose links are still to be followed
+	realHome    string   // the home folder with its symbolic links resolved
 
 	branchHints   map[string]string
 	branchOrder   []string
@@ -96,12 +99,8 @@ func (a *App) initExtras(saved *historyState) {
 		x.hidden = hidden.NewFilter(x.hiddenCfg.Config)
 	}
 	x.hiddenOn = x.hidden != nil && x.hidden.HiddenCount > 0
-	for _, p := range x.hiddenCfg.Config.Paths {
-		// An agent often records the folder behind a symbolic link, not the link that hidden.json names (R100-B2).
-		if real, _ := x.resolver.RealPath(filepath.FromSlash(p)); real != "" {
-			x.hidden.AlsoPath(real)
-		}
-	}
+	x.hiddenLinks = slices.Clone(x.hiddenCfg.Config.Paths)
+	a.followHiddenLinks()
 	if !a.o.Demo {
 		x.budgetCfg = budget.LoadConfig(budget.LoadOptions{Home: a.o.Home, Hidden: x.hidden.IsHiddenArchiveName})
 	}
@@ -205,7 +204,7 @@ func (a *App) branchFor(proj *project.Project, hint string, has bool) (string, b
 	return hint, has
 }
 
-// projectOfUsage is the project of the folder the session was in when it made the call (see placesBefore).
+// projectOfUsage is the project of the folder the session was in when it made the call (see places.follow).
 func (a *App) projectOfUsage(ev *event.Event, s *store.Session) *project.Project {
 	if ev.Cwd == "" || s == nil || ev.Cwd == s.Cwd {
 		return a.projectOfX(ev.SessionID, s)
@@ -222,9 +221,25 @@ func (a *App) branchOfUsage(ev *event.Event, proj *project.Project) (string, boo
 
 // ---- hidden projects (fail closed) ----------------------------------------------------------------------------
 
+// followHiddenLinks also hides the folders behind the symbolic links that hidden.json names: an agent often records those
+// (R100-B2). A path whose disk does not answer stays in hiddenLinks and is asked again (R101-D2).
+func (a *App) followHiddenLinks() {
+	a.x.hiddenLinks = slices.DeleteFunc(a.x.hiddenLinks, func(p string) bool {
+		real, answered := a.x.resolver.RealPath(filepath.FromSlash(p))
+		if real != "" {
+			a.x.hidden.AlsoPath(real)
+			clear(a.x.hiddenCwdMemo) // the answers so far did not know this folder
+		}
+		return answered
+	})
+}
+
 func (a *App) cwdIsHidden(cwd string) bool {
 	if !a.x.hiddenOn || cwd == "" {
 		return false
+	}
+	if len(a.x.hiddenLinks) > 0 {
+		a.followHiddenLinks()
 	}
 	if v, ok := a.x.hiddenCwdMemo[cwd]; ok {
 		return v
@@ -283,7 +298,17 @@ func (a *App) folderIsHidden(cwd string, sure *bool) bool {
 		*sure = false
 		return false
 	}
-	return !a.o.Demo && h.IsHiddenCwd(a.x.resolver.MainRepo(p.Root))
+	if a.o.Demo {
+		return false
+	}
+	main, twin := a.x.resolver.MainRepo(p.Root)
+	if main == "" {
+		return false
+	}
+	if rel, err := filepath.Rel(p.Root, filepath.Clean(safe.PlainPath(cwd))); err == nil && h.IsHiddenCwd(filepath.Join(twin, rel)) {
+		return true // a folder in the checkout that is hidden by its path in the repository (R101-A3)
+	}
+	return h.IsHiddenCwd(main) || h.IsHiddenCwd(twin)
 }
 
 // underHiddenName reports whether a folder on the way to cwd has the name of a hidden project. It decides for a cwd that
@@ -363,14 +388,12 @@ func (a *App) purgeHidden(id string) {
 	defer func() { _ = recover() }()
 	s := a.store.Get(id)
 	if s != nil {
-		if s.Project != "" {
-			a.x.tests.ForgetProject(s.Project)
-		}
 		// Edit conflicts and replay frames still name the session's files (only a session the store knew has any).
 		a.x.insights.Forget(id)
 	}
 	a.x.wait.Forget(id)
 	a.x.tools.ForgetSession(id)
+	a.x.tests.ForgetSession(id) // not its whole project: that can be a visible one it has left (R101-A1)
 	a.forgetSession(id)
 	// During the first scan too when it was listed: a client that connected meanwhile shows it already, and the full
 	// list sent at the end only adds sessions.
@@ -385,7 +408,8 @@ const maxBranchHints = 100_000
 
 // ---- per-event observers --------------------------------------------------------------------------------------
 
-func (a *App) observeEvent(ev *event.Event, touched map[string]bool) {
+// observeEvent passes one event on. cwd is the folder its session was in at that point (see places.follow).
+func (a *App) observeEvent(ev *event.Event, cwd string, touched map[string]bool) {
 	defer func() { _ = recover() }()
 	if ev.Branch != "" {
 		if _, ok := a.x.branchHints[ev.SessionID]; !ok {
@@ -403,6 +427,9 @@ func (a *App) observeEvent(ev *event.Event, touched map[string]bool) {
 	if s != nil {
 		meta = &insights.Meta{Harness: s.Harness, ParentID: s.ParentID}
 		project, harness = s.Project, s.Harness
+		if cwd != s.Cwd {
+			project = cmp.Or(store.ProjectName(cwd), project)
+		}
 	}
 	a.x.insights.Observe(ev, meta)
 	a.x.search.Index(ev, search.Meta{Harness: ev.Harness, Project: project})

@@ -13,7 +13,7 @@ func TestMoreCredentialFormats(t *testing.T) {
 		"workspace token":   "dapi" + hex,
 		"age key":           "AGE-SECRET-KEY-1" + strings.Repeat("QPZRY9X8", 7),
 		"license-like key":  "NRAK-" + strings.Repeat("AB3", 9),
-		"runner token":      "glrt-" + strings.Repeat("aB3x", 5),
+		"ci token":          "glrt-" + strings.Repeat("aB3x", 5),
 		"payment key":       "sk_live_" + strings.Repeat("aBcD", 6),
 		"private app token": "pat-eu1-" + hex[:8] + "-0a1b-2c3d-4e5f-" + hex[:12],
 		"bot token":         "M" + strings.Repeat("Tk3", 8) + ".Gabc_1." + strings.Repeat("xY9", 10),
@@ -55,5 +55,13 @@ func TestCutAndRespelledHome(t *testing.T) {
 		if got := w.Str(in); got != want {
 			t.Errorf("%q -> %q, want %q", in, got, want)
 		}
+	}
+}
+
+// R101-D1: a home folder that holds more than the user's name, cut after that name.
+func TestCutHomeThatExtendsTheUserName(t *testing.T) {
+	r := New("/home/alexandra.office", "alexandra", false)
+	if got := r.Str("see /home/alexandra.off…"); got != "see ~…" {
+		t.Errorf("got %q", got)
 	}
 }
