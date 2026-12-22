@@ -1,4 +1,4 @@
-// Package opencode ports src/adapters/opencode.js: OpenCode via its sqlite database, and the factory used by the
+// Package opencode: OpenCode via its sqlite database, and the factory used by the
 // kilo adapter (Kilo Code v7 is an OpenCode fork with the same schema in kilo.db).
 //
 // Confidence: FROM DOCS (read from the Drizzle schema files; no real database was opened).

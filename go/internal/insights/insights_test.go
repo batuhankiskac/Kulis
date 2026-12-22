@@ -1,6 +1,6 @@
 package insights
 
-// Ports of test/insights.test.js plus the insights cases of session-card, brain-links, bughunt-r1-server and
+// Ports of the original JS test insights plus the insights cases of session-card, brain-links, bughunt-r1-server and
 // bughunt-r5-core.
 
 import (

@@ -1,6 +1,6 @@
 package vault
 
-// Port of src/core/vault-demo.js: an invented, in-memory notes vault for demo mode. DemoVaultFS returns the FS
+// An invented, in-memory notes vault for demo mode. DemoVaultFS returns the FS
 // New expects over about 25 made-up notes in nested folders, including a non-ASCII folder, an emoji folder, one
 // note marked private and one tiny image. Nothing is read from disk; nothing here is real user content.
 

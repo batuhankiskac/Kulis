@@ -1,6 +1,6 @@
 // views/projects.js - API-equivalent cost, tokens, sessions and active time per repo and per branch.
 // Data: GET /api/projects?range=today|7d|30d|all -> {range, projects:[{key,name,usd|null,partial,tokens,sessions,activeMs,lastTs,
-//   branches:[{branch,usd|null,partial,tokens,sessions,activeMs,lastTs}]}]} (src/core/stats.js projects()).
+//   branches:[{branch,usd|null,partial,tokens,sessions,activeMs,lastTs}]}]} (shape defined by go/internal/stats).
 // Invariants (for the AI maintainer):
 //  - Read-only; same-origin fetch through the injected fetchJson; all text via textContent. Project names are folder names
 //    and branches are git refs: the server never sends absolute paths here, and none is ever invented client-side.

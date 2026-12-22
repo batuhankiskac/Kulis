@@ -471,7 +471,7 @@ func TestAlertsBounded(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- projection (budget-projection.test.js)
+// ---------------------------------------------------------------- projection (original JS test budget-projection)
 
 var CONFIG = map[string]any{"dailyUsd": 10.0, "weeklyUsd": 50.0, "monthlyUsd": 100.0, "warnPct": 80.0, "critPct": 100.0, "anomalyFactor": 2.0}
 

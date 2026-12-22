@@ -1,7 +1,7 @@
-// Package repocommits is the port of src/core/repo-commits.js: pure reflog parser + bounded repo/commit timeline
+// Package repocommits: pure reflog parser + bounded repo/commit timeline
 // builder.
 //
-// Invariants (same as the JS module):
+// Invariants:
 //   - Never runs git or any child process: the caller reads the reflog text (project.Resolver.ReadReflog) and passes
 //     it in; this package is pure/in-memory.
 //   - Author identity (name and email) is ignored during parsing and never enters an entry. Messages are

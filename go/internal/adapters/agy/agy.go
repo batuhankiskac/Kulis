@@ -1,4 +1,4 @@
-// Package agy ports src/adapters/agy.js: the Antigravity CLI adapter. mtime liveness plus read-only
+// Package agy: the Antigravity CLI adapter. mtime liveness plus read-only
 // model/token/parent data decoded from the per-conversation sqlite databases (structure verified, protobuf field
 // meaning inferred; every decode failure degrades silently).
 //

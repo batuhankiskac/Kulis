@@ -1,4 +1,4 @@
-// Package registry is the sandboxed host for adapters (port of src/core/registry.js): it turns files on disk into
+// Package registry is the sandboxed host for adapters: it turns files on disk into
 // NormalizedEvents. Adapters are pure parsers; this package owns all I/O around them (stat, tailer reads,
 // read-only sqlite).
 //
@@ -213,7 +213,7 @@ const (
 )
 
 // bySession puts the files of one session next to each other, at the place of the first one. Some agents keep the
-// folder and the model of a session in another file than its messages. The Node reference applies a whole scan at once;
+// folder and the model of a session in another file than its messages. The original JS implementation applies a whole scan at once;
 // here the files are streamed, and usage read before its model or folder stayed unpriced and without a project, and a
 // session was listed before the file that hides it was read (R99-C3).
 func bySession(plans []workItem) [][]workItem {

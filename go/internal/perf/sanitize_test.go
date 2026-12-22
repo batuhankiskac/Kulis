@@ -6,7 +6,7 @@ import (
 	"unicode/utf16"
 )
 
-// Port of the sanitizeError parts of test/perf.test.js, plus outputs taken from the JS implementation.
+// Port of the sanitizeError parts of the original JS test perf, plus outputs taken from the JS implementation.
 
 func ip(v int) *int { return &v }
 

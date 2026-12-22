@@ -2,7 +2,7 @@ package app
 
 import "kulis/internal/event"
 
-// The Node reference hands the whole first scan to one ingest, so a session is matched against hidden.json with
+// The original JS implementation hands the whole first scan to one ingest, so a session is matched against hidden.json with
 // everything known about it. Here the scan is streamed, file by file: a session whose folder (or whose parent) is still
 // unread would be listed until the file that hides it is reached. While hidden.json is in use, the events of such
 // sessions wait here during the first scan. Later scans do the same for sessions that are new in them (R99-C4): the

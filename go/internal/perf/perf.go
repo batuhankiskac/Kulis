@@ -1,5 +1,5 @@
-// Package perf ports src/core/perf.js: per-call token speed, error classification, cache and context-fill
-// helpers, and the sparse log-bucket histograms stats.js keeps per model cell. Pure functions.
+// Package perf: per-call token speed, error classification, cache and context-fill
+// helpers, and the sparse log-bucket histograms the stats package keeps per model cell. Pure functions.
 package perf
 
 import (
@@ -40,7 +40,7 @@ type Speed struct {
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-// CallSpeed returns the speed of one call or nil (see perf.js callSpeed).
+// CallSpeed returns the speed of one call or nil.
 func CallSpeed(r SpeedInput) *Speed {
 	basis := r.SpeedBasis
 	if basis != "measured" && basis != "estimated" {

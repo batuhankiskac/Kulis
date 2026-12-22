@@ -1,5 +1,5 @@
 // views/stats.js - totals by window, breakdowns (rendered under Trends; the heatmap and streak live in Activity).
-// Invariant: the StatsPayload shape comes from src/core/stats.js; this view normalises it
+// Invariant: the StatsPayload shape comes from go/internal/stats; this view normalises it
 // defensively (numbers or {in,out,..} token objects, arrays or keyed maps) so a small shape
 // change degrades to empty cards instead of a blank page. Read-only; text via textContent.
 import { el, barList, donut, costChip } from '../lib/charts.js';

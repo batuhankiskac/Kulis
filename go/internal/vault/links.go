@@ -1,6 +1,6 @@
 package vault
 
-// Link extraction and Obsidian-style link resolution (src/core/vault.js extractLinks, buildCatalog, resolveLink).
+// Link extraction and Obsidian-style link resolution (extractLinks, buildCatalog, resolveLink).
 // Resolution order: exact root-relative path (with or without .md/.markdown); else a case-insensitive NFC basename
 // match (ties: shortest path, then code unit order), narrowed by the link's trailing path segments; else a
 // frontmatter alias; else unresolved.

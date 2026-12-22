@@ -1,5 +1,5 @@
 // Package adaptertest holds test helpers shared by the adapter packages: the JSON view of an event exactly as
-// the JS adapters build it (for comparisons with the Node reference), and record builders.
+// the JS adapters build it (for comparisons with the recorded goldens), and record builders.
 package adaptertest
 
 import (

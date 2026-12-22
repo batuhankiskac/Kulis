@@ -18,7 +18,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// GroupGolden is a per-package golden written by testdata/gen_droid_group.mjs: parse cases (as in golden.json.gz
+// GroupGolden is a per-package golden recorded from the original JS implementation; frozen: parse cases (as in golden.json.gz
 // of this package) plus sqlite cases.
 type GroupGolden struct {
 	GenNow float64 `json:"genNow"`

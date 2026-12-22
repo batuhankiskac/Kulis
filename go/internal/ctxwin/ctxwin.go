@@ -1,5 +1,5 @@
-// Package ctxwin is the model context-window table (tokens): bundled JSON plus a hand-edited user override. Port of
-// src/core/context.js:
+// Package ctxwin is the model context-window table (tokens): bundled JSON plus a hand-edited user override.
+//
 //   - user entries come BEFORE bundled ones, first match wins; Kulis only READS the override;
 //   - Lookup returns nil for unknown models (callers then show tokens without a percentage; never guess);
 //   - never panics on bad input: problems become warnings; a missing override file is silent;

@@ -1,4 +1,4 @@
-// Package copilot ports src/adapters/copilot.js: the GitHub Copilot CLI adapter (pure parser, from docs).
+// Package copilot: the GitHub Copilot CLI adapter (pure parser, from docs).
 //
 // Source layout (read-only): <COPILOT_HOME | ~/.copilot>/session-state/<session id>/events.jsonl.
 // Lines {id, type, timestamp, data}. Live sessions only expose assistant.message.outputTokens; exact per-model

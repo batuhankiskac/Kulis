@@ -21,7 +21,7 @@ import (
 	"kulis/internal/safe"
 )
 
-// golden.json.gz is recorded from the JS test suite by testdata/gen.mjs: every adapter parse() call the tests
+// golden.json.gz was recorded from the original JS test suite (frozen): every adapter parse() call the tests
 // make (inputs + the JS events) and every call into the safe/kit helpers.
 type golden struct {
 	GenNow float64 `json:"genNow"`

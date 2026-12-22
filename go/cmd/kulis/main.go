@@ -1,4 +1,4 @@
-// Command kulis is the Go build of the Kulis CLI (port of bin/kulis.js): it parses the command and flags, then runs
+// Command kulis is the Go build of the Kulis CLI: it parses the command and flags, then runs
 // the local server, opens the window, or asks a running server for its status.
 //
 // Invariants: read-only dashboard; binds 127.0.0.1 only. Exits non-zero on bad flags (2).

@@ -1,6 +1,6 @@
 package gemini
 
-// Ports of the gemini cases in test/adapters-more.test.js.
+// Ports of the gemini cases in the original JS test adapters-more.
 
 import (
 	"path/filepath"

@@ -1,8 +1,8 @@
-// Package pricewatch is the port of src/core/price-watch.js: it watches model price snapshots (input/output USD
+// Package pricewatch: it watches model price snapshots (input/output USD
 // per million tokens) and reports changes. Persisted as history.json's `prices` key
 // ({models:{"<provider>|<model>": {m,p,i,o,c,ts}}}).
 //
-// Invariants (same as the JS):
+// Invariants:
 //   - Never panics; invalid rows are ignored. Only model names, providers and numbers are kept.
 //   - A row is valid when model is non-empty and inputPerM/outputPerM are finite numbers >= 0.
 //   - Change detection compares the stored previous snapshot (i/o) with a 1e-12 epsilon; the first observation of

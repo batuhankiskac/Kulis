@@ -5,39 +5,46 @@ are **pure parsers**: they list files and turn records into normalised events. T
 timers, watchers, file handles or notification logic. The core does all reading, tailing,
 watching, liveness, pricing and notifying.
 
-Contract version: `apiVersion: 1` (exported by every adapter). Source of truth for the contract
-is the code in `src/adapters/`; the shipped adapters are the best examples.
+The contract is the Go interface `adapters.Adapter` in `go/internal/adapters/adapter.go`; the shipped adapters in
+`go/internal/adapters/<id>/` are the best examples (`pi` and `vibe` are short ones). A full minimal adapter is in the
+README, "Writing an adapter".
 
 ## Adapter shape
 
-```js
-export default {
-  id: 'myagent',            // lowercase, unique
-  label: 'My Agent',
-  color: '#ff8800',
-  apiVersion: 1,
-  confidence: 'from docs',  // 'verified' | 'from docs' (shown in health; see "Confidence" below)
-  roots(env) { return [path.join(env.home, '.myagent')]; },   // directories to watch
-  detect(env) { return { state: 'ok' | 'absent' | 'unknown-format', reason: 'why' }; },
-  discover(env, { sinceMs, maxDepth, maxFiles }) { return [/* SourceRef */]; },
-  parse(ref, records, ctx) { return [/* NormalizedEvent */]; },
-};
+```go
+type Adapter interface {
+	ID() string         // lowercase, unique
+	Label() string
+	Color() string      // "#ff8800"
+	Confidence() string // "verified" | "from docs" (shown in health; see "Confidence" below)
+	Roots(env Env) []string                                       // directories to watch
+	Detect(env Env) Detect                                        // {State: "ok" | "absent" | "unknown-format", Reason}
+	Discover(env Env, opts DiscoverOpts) []SourceRef              // opts: {SinceMs, MaxDepth, MaxFiles}
+	Parse(ref SourceRef, records []Record, ctx *ParseCtx) []event.Event
+}
 ```
 
-* `env` is `{home, platform, now, vars?}`. Never call `os.homedir()` or read `process.env` yourself: tests and demo
-  mode inject a fake home, and `env.vars` is the app's snapshot of the path-related variables (`XDG_*_HOME`, `APPDATA`,
-  `PI_CODING_AGENT_DIR`, `GEMINI_CLI_HOME`, ...). Without `vars` everything resolves under `env.home`.
-* `detect` must be cheap and never throw. Return `absent` when the directory does not exist and
+Optional parts, found by interface assertion: `LiveHinter` (liveness registry files), `PendingStarter` (agent
+processes that run but have written nothing yet; omp) and `SQLite` (read-only databases, see Safety rules).
+
+* `env` is `{Home, Platform, Vars, Now}`. Never call `os.UserHomeDir()` or `os.Getenv()` yourself: tests and demo
+  mode inject a fake home, and `env.Var(name)` reads the app's snapshot of the path-related variables (`XDG_*_HOME`,
+  `APPDATA`, `PI_CODING_AGENT_DIR`, `GEMINI_CLI_HOME`, ...). Without `Vars` everything resolves under `env.Home`.
+  `Platform` is `darwin`, `linux` or `win32`.
+* `Detect` must be cheap and never panic. Return `absent` when the directory does not exist and
   `unknown-format` when files exist that you cannot understand.
-* `discover` only lists directories and stats files. It **never reads file contents**. Return
-  `SourceRef = {adapterId, path, kind: 'jsonl' | 'json' | 'sqlite' | 'mtime', sessionHint?, parentHint?}`.
-  Respect `maxDepth` and `maxFiles`, and skip files whose mtime is older than `sinceMs` ago.
-* `parse(ref, records, ctx)` receives already-decoded JSON records `[{obj, offset}]` (the core's
-  tailer reads only appended bytes and buffers partial lines). For `kind: 'mtime'` it is called with
-  `records = []` and `ctx.stat`. Count records you do not recognise in `ctx.fileState.unknown`
-  instead of throwing.
+* `Discover` only lists directories and stats files. It **never reads file contents**. Return
+  `SourceRef{AdapterID, Path, Kind: "jsonl" | "json" | "mtime", SessionHint, ParentHint, ...}`. Respect `MaxDepth` and
+  `MaxFiles`, and skip files whose mtime is older than `SinceMs` ago (`kit.DiscoverRoots` does all of this).
+* `Parse(ref, records, ctx)` receives the raw JSON of each record, `[]Record{Raw []byte, Offset int64}` (the core's
+  tailer reads only appended bytes and buffers partial lines; a `json` ref arrives as one record). Decode only the
+  fields you need and do not keep `Raw` after returning. For `Kind: "mtime"` it is called with no records and
+  `ctx.MtimeMs`. Count records you do not recognise in `ctx.FileState.Unknown` instead of failing.
 
 ## NormalizedEvent
+
+The wire shape is JSON; in Go it is the struct `event.Event` (`go/internal/event/event.go`). Optional strings are `""`
+when absent and optional numbers are pointers (`*float64`, `*int`). Names below are the JSON names.
 
 ```js
 {
@@ -45,7 +52,7 @@ export default {
   harness, sessionId,  // harness = your adapter id
   parentSessionId?, inferredParent?,   // set inferredParent:true when the link is a guess
   agentId?,
-  ts,                  // epoch milliseconds
+  ts,                  // epoch milliseconds (float64; NaN = no valid time)
   type,                // 'session'|'usage'|'tool'|'message'|'title'|'model'|'end'
                        // |'progress'|'exit'|'spawn'|'limits'|'tool_error' (optional, see below)
   cwd?, model?, provider?, title?,
@@ -70,25 +77,25 @@ Optional event types that sharpen the live view (emit them only when the format 
   tracked one by one; without it the store falls back to one slot holding the newest call.
 * `exit`: the harness wrote its own process-exit marker. The session finishes after the 20 s grace
   window instead of after `--finish-ms`.
-* `spawn: {harness}`: a shell tool call started another agent CLI (`safe.spawnedHarnesses(command)`).
+* `spawn: {harness}`: a shell tool call started another agent CLI (`safe.SpawnedHarnesses(command)`).
   The store links the next parentless session of that harness (within 2 minutes, preferring one in the
   spawner's cwd) as an inferred child. Only run-style invocations count (`omp -p`, `codex exec`, a prompt
   argument); lookups, quoted text and heredoc bodies do not.
-* `limits`: an official plan-usage reading (Codex `rate_limits`), consumed by `core/limits.js`.
+* `limits`: an official plan-usage reading (Codex `rate_limits`), consumed by `go/internal/limits`.
 
 ### Insight fields (optional): `tool.files`, `tool.sig`, `tool_error`, `branch`
 
 They feed same-file conflict detection, stuck-loop detection, the replay ring, search and the Projects view. Implemented for
-`claude`, `codex` and `omp` (via the helpers in `adapters/kit.js`); other adapters simply omit them. All are optional and a malformed
-input yields nothing (never throws); the store and stats ignore what they do not know.
+`claude`, `codex` and `omp` (via the helpers in `go/internal/kit`); other adapters simply omit them. All are optional and a malformed
+input yields nothing (never panics); the store and stats ignore what they do not know.
 
 * `tool.files: string[]`: absolute paths a file-editing tool call touches, resolved against the session cwd. Claude `Edit`, `Write`,
   `MultiEdit`, `NotebookEdit`; Codex `apply_patch` (from the `*** Update|Add|Delete File:` lines); omp `edit`, `write`, `str_replace*`.
   Only edits belong here, not reads.
 * `tool.sig: string`: an 8-hex fingerprint of the tool name plus its normalised arguments (sorted keys, collapsed whitespace, ids and
-  timestamps stripped, input clipped to 2 KB), so the same call has the same `sig` whatever the key order. `kit.toolSig(name, args)`.
+  timestamps stripped, input clipped to 2 KB), so the same call has the same `sig` whatever the key order. `kit.ToolSig(name, args)`.
 * `tool_error` event: `{type: 'tool_error', sig}` (top-level `sig`) for a tool result that reports an error (Claude `tool_result` with
-  `is_error`, a failing Codex `function_call_output`, an omp `toolResult` with `isError`); `sig` is `kit.errorSig(name, errText)` (a hash of
+  `is_error`, a failing Codex `function_call_output`, an omp `toolResult` with `isError`); `sig` is `kit.ErrorSig(name, errText)` (a hash of
   the tool name and the first 200 characters of the normalised error). It changes no session status.
 * `branch: string` on `session` events: the git branch hint the transcript carries (Claude `gitBranch`, Codex `session_meta` git info).
   Without it the Projects view reads the repository's `HEAD`.
@@ -108,14 +115,14 @@ All of these are optional; emit one only when the format really records it, neve
   300 ms and at most 10 minutes, and output is at least 20 tokens. Otherwise the fields are omitted, not faked.
   Claude streaming snapshots of one message id reuse the same base timestamp, so the last snapshot wins with the full duration.
 * `reasoningTokens`: reasoning/thinking tokens when the harness reports them separately.
-* `errorStatus` (integer HTTP-style status) and `errorText` (already sanitised through `core/perf.js sanitizeError`:
+* `errorStatus` (integer HTTP-style status) and `errorText` (already sanitised through `perf.SanitizeError`:
   HTML bodies collapse to `HTML error page (status N)`, everything else is redacted, tag-stripped and clipped to 120
   characters). A failed omp call with `stopReason: 'error'` still emits a usage event, with zero tokens if the record
   has no usage object, so it counts as a call.
 
 ### Plan fields (optional): pipeline progress
 
-An event may carry `plan: {source: 'workflow'|'tasks', op: 'replace'|'upsert'|'advance'|'finish'|'phase', steps?, done?, start?, phases?, runId?, journal?}`.
+An event may carry `plan: {source: 'workflow'|'tasks'|'agents', op: 'replace'|'upsert'|'advance'|'finish'|'phase', steps?, done?, start?, phases?, runId?, journal?}`.
 The store turns plan events, plus `Agent`/`Task` tool calls paired with their results by `callId`, into the optional
 `progress` field of a session (see PROTOCOL.md). Only the Claude adapter emits plans today, from these sources:
 
@@ -142,26 +149,29 @@ This is what makes rescans, file truncation and streaming duplicates safe. Rules
 * A streaming assistant message that is written several times with growing usage must reuse the
   same key (for example the message id), so the last line wins instead of being summed.
 * A key must be stable across restarts: derive it from ids in the file, or from the byte offset when the format has no ids.
-* Never put `Date.now()` or random values into a key.
+* Never put the current time or random values into a key.
 
 ## Safety rules (enforced by the core, not optional)
 
 * The core's tailer is the only code that reads transcript content, and every read passes
-  `assertReadable(adapterId, path, env)` from `src/adapters/safe.js`. A path outside your adapter's allowlist,
+  `safe.AssertReadable(adapterID, path, env)` (`go/internal/safe`). A path outside your adapter's allowlist,
   or matching the global denylist (`*.key`, `auth*`, `*credential*`, `*oauth*`, `*cache.json`,
-  `whoami*`, `config*.toml/json`, `.env*`), throws `KULIS_DENIED`.
-* SQLite is opened read-only by the core, and only through `guardTable(name, adapterId)` plus `safeSelect` /
-  `safeSelectSince(db, table, columns, ...)` with an explicit column list (never `SELECT *`). Only the global tables
-  (`model_usage`, `usage_history`) and the per-adapter `ADAPTER_TABLES` entries in `safe.js` are reachable; any table
-  whose name matches `/auth|cred|token|key|secret/i` throws. Use `safeSelectSince` (a `time_updated >= cursor` read)
-  for tables that are updated in place; a rowid cursor would miss those updates.
-* An adapter that reads sqlite exports `sqlite: {path(env) | paths(env, {cutoff}), read(db, cursor, {path})}`. `paths`
-  may list many databases (Antigravity has one per conversation); each has its own signature, cursor and backoff.
-* New file-based adapters declare their roots and an `accept(relParts)` filter in `ADAPTER_SPECS` (`safe.js`), and
-  build `roots()`/`discover()` from the same table via `kit.js` (`adapterRoots`, `discoverRoots`), so the reader
-  allowlist and discovery cannot drift apart.
-* Adapters never throw from `detect`, `discover` or `parse`. The registry additionally wraps every call: a throwing
-  adapter becomes `degraded {reason, since}` and backs off, while the other adapters keep running.
+  `whoami*`, `config*.toml/json`, `.env*`), returns a `*safe.DeniedError` (`safe.IsDenied(err)`).
+* SQLite is opened read-only by the core, and only through `safe.GuardTable(name, adapterID)` plus `safe.SafeSelect` /
+  `safe.SafeSelectSince(db, table, columns, ...)` with an explicit column list (never `SELECT *`). Only the global tables
+  (`model_usage`, `usage_history`) and the per-adapter `safe.AdapterTables` entries are reachable; credential-looking
+  tables and columns are refused. Use `SafeSelectSince` (a `time_updated >= cursor` read) for tables that are updated
+  in place; a rowid cursor would miss those updates.
+* An adapter that reads sqlite implements `SQLite`: `SQLitePaths(env, cutoff)` lists the databases (Antigravity has
+  one per conversation; each has its own signature, cursor and backoff) and `SQLiteRead(db, cursor, path, gen)` reads
+  one bounded batch after the cursor and returns the events and the next cursor. Return busy or locked errors
+  as errors (`safe.IsBusyError`) so the registry retries; any other error disables that database.
+* New file-based adapters declare their roots and an `Accept(relParts)` filter in `safe.AdapterSpecs`
+  (`go/internal/safe/paths.go`), and build `Roots()`, `Detect()` and `Discover()` from the same table via
+  `safe.AdapterRoots`, `kit.DetectRoots` and `kit.DiscoverRoots`, so the reader allowlist and discovery cannot
+  drift apart.
+* Adapters never panic from `Detect`, `Discover` or `Parse`. The registry additionally wraps every call with
+  `recover()`: a failing adapter becomes `degraded {reason, since}` and backs off, while the other adapters keep running.
 
 ## Health states
 
@@ -170,11 +180,11 @@ This is what makes rescans, file truncation and streaming duplicates safe. Rules
 | `ok` | Directory found and format understood. |
 | `absent` | Directory not found. The adapter is silent and costs nothing. |
 | `unknown-format` | Files found but not understood. Sessions can still appear from file mtimes (no tokens). |
-| `degraded` | The adapter threw. The registry records the reason and the time, then retries with backoff. |
+| `degraded` | The adapter panicked. The registry records the reason and the time, then retries with backoff. |
 
 ## Confidence: verified vs from docs
 
-Each adapter exports `confidence`, the health panel / `/api/health` repeat it, and `detect()` reasons end with it.
+Each adapter reports a `Confidence()`, the health panel / `/api/health` repeat it, and `detect()` reasons end with it.
 
 * **verified**: the format was inspected on real files on a developer machine (structure only: keys, types, schema).
 * **from docs**: written from the project's public source code or documentation (named below) and unit-tested
@@ -227,15 +237,18 @@ Google publishes no schema.
 
 ## Testing an adapter
 
-Build a synthetic home with `makeFakeHome` from `test/fixtures/make.js`, never real transcripts:
+Use a synthetic home (a temp directory), never real transcripts. The helpers in `go/internal/adapters/adaptertest`
+build records (`Records`, `Objs`) and turn events into their JSON view (`Views`) for comparisons. Cover:
 
-1. Missing directory: `detect` returns `absent`, `discover` returns `[]`, nothing throws.
-2. Garbage (random bytes, invalid JSON, wrong shapes): `parse` never throws and the unknown counter grows.
+1. Missing directory: `Detect` returns `absent`, `Discover` returns nothing, nothing panics.
+2. Garbage (random bytes, invalid JSON, wrong shapes): `Parse` never panics and the unknown counter grows.
 3. Idempotence: apply the same events to a store twice and the totals stay identical.
 4. Streaming duplicates: two records with the same message id yield one usage key and the last usage wins.
-5. Allowlist: a credential file next to the data (for example `oauth_creds.json`) is refused by `assertReadable`.
+5. Allowlist: a credential file next to the data (for example `oauth_creds.json`) is refused by `safe.AssertReadable`.
 
-`test/adapters-more.test.js` shows the pattern for every harness, including sqlite (synthetic `node:sqlite`
-databases) and protobuf blobs (encoded in the test).
+The `*_test.go` files next to each adapter show the pattern, including sqlite (synthetic in-memory databases) and
+protobuf blobs (encoded in the test). Golden files under `testdata/` were recorded from the original JS
+implementation and are frozen.
 
-Register the adapter by adding it to the array exported from `src/adapters/index.js`.
+Register the adapter by adding `<id>.New()` to `builtinAdapters` in `go/internal/app/sources.go`, and its roots and
+file filter to `safe.AdapterSpecs`.

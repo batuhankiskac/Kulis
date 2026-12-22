@@ -1,7 +1,6 @@
 // Package workflowruns is the bounded in-memory view of saved workflow runs driven by plan events
-// (src/core/workflow-runs.js: createWorkflowRuns, derivePhases, phaseEconomics).
 //
-// Invariants (same as the JS reference):
+// Invariants:
 //   - Observe never panics and tolerates malformed events; a non-finite ev.Ts falls back to now().
 //   - Runs are keyed by sessionId + runId, bounded by maxRuns (oldest lastTs dropped first).
 //   - Phases keep their order, are trimmed/clipped, deduped and capped at 50; agents are capped at 80 per run.

@@ -1,6 +1,6 @@
 package repocommits
 
-// Ports of the parseReflog/createRepoCommits cases of test/repo-commits.test.js. Object ids are built at runtime
+// Ports of the parseReflog/createRepoCommits cases of the original JS test repo-commits. Object ids are built at runtime
 // (strings.Repeat), never written out.
 
 import (

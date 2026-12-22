@@ -1,4 +1,4 @@
-// Package kilo ports src/adapters/kilo.js: Kilo Code. Two generations, one adapter id:
+// Package kilo: Kilo Code. Two generations, one adapter id:
 //   - v7+ (OpenCode fork): <XDG_DATA_HOME | ~/.local/share>/kilo/kilo.db, same schema as OpenCode (package opencode).
 //   - legacy (<7, Cline/Roo fork): VS Code globalStorage kilocode.kilo-code/tasks/<id>/{ui_messages,history_item}.json
 //     parsed with the shared Cline task parser (package cline).

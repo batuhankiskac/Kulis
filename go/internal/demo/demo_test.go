@@ -268,7 +268,7 @@ func TestPerfFields(t *testing.T) {
 }
 
 func TestRngAndHash(t *testing.T) {
-	// mulberry32(42): first outputs from the JS reference.
+	// mulberry32(42): first outputs from the original JS implementation.
 	r := makeRng(42)
 	want := []float64{0.6011037519201636, 0.44829055899754167, 0.8524657934904099}
 	for i, w := range want {

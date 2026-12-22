@@ -1,4 +1,4 @@
-// Package cline ports src/adapters/cline.js: the Cline adapter and the shared VS Code task parser reused by the
+// Package cline: the Cline adapter and the shared VS Code task parser reused by the
 // roo and kilo adapters (ParseTask, DiscoverTasks, NewTaskAdapter).
 //
 // Confidence: FROM DOCS (written from the cline/cline, Roo-Code and kilocode sources and a third-party parser).

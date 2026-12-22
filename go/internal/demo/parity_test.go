@@ -16,8 +16,7 @@ import (
 	"kulis/internal/perf"
 )
 
-// The fixtures come from testdata/gen.mjs (the JS reference). Regenerate them after a deliberate change to
-// src/demo.js: TZ=America/New_York node go/internal/demo/testdata/gen.mjs
+// The fixtures in testdata were recorded from the original JS implementation; frozen.
 
 func readFixture(t *testing.T, name string, v any) {
 	t.Helper()

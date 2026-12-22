@@ -1,9 +1,9 @@
-// Package credentials is the port of src/core/credentials.js: it reads the user's EXISTING agent login so
+// Package credentials: it reads the user's EXISTING agent login so
 // internal/livelimits can ask the provider for the current plan usage, and (Claude only) writes a refreshed login
 // back to where it was read from, exactly the way the Claude Code CLI does. The refresh decision lives in
 // internal/claudeauth; this package only does I/O.
 //
-// Invariants (see the JS header for the full list):
+// Invariants:
 //   - A token lives only in the values returned to the caller. No package-level state, no cache, no logging.
 //     Every failure (missing file, guard denial, malformed JSON, exec error, expired token) yields nil / false;
 //     nothing here panics out. Error messages are never forwarded.

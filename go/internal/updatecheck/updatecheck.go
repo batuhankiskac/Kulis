@@ -1,7 +1,7 @@
-// Package updatecheck is the port of src/core/update-check.js: a passive "new version available" notice (no
+// Package updatecheck: a passive "new version available" notice (no
 // download, no auto-update).
 //
-// Notes (as in Node):
+// Notes:
 //   - The releases API URL is NOT hard-coded (tracked files must not name the repository owner): it comes from
 //     the KULIS_RELEASES_URL env var. Empty -> the feature is off.
 //   - All I/O goes through the injected Fetch (internal/net: https + host allowlist, timeout, no redirects).

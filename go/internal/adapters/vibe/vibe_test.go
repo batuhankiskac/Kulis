@@ -1,6 +1,6 @@
 package vibe
 
-// Ports of the vibe cases in test/adapters-more.test.js, adapter-degrade, bughunt-r2-adapters (D1, D3),
+// Ports of the vibe cases in the original JS test adapters-more, adapter-degrade, bughunt-r2-adapters (D1, D3),
 // open-findings (F1) and bughunt-r25 (R39-02, R40-03, R41-01, R67-04).
 
 import (

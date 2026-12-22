@@ -1,10 +1,10 @@
-// Package livelimits is the port of src/core/live-limits.js: it polls the providers' own plan-usage endpoints
+// Package livelimits: it polls the providers' own plan-usage endpoints
 // with the user's EXISTING login and hands the parsed readings to the limits engine (limits.IngestLive) as
 // official readings.
 //
-// Endpoints and the response shapes the parsers accept are documented in the Node module.
+// Endpoints and the response shapes the parsers accept are documented next to each parser below.
 //
-// Invariants (as in Node):
+// Invariants:
 //   - Credentials are read ONLY inside a due poll (injected readers) and the Authorization header is built ONLY
 //     here. The token never reaches OnReading, Status(), a log, an error or any payload. A nil token is a silent
 //     skip: no fetch, retry no sooner than MinIntervalMs.

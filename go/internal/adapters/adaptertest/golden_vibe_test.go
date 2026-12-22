@@ -1,7 +1,7 @@
 package adaptertest_test
 
-// Parity with the JS adapters vibe, agy, pi, qwen, gemini and copilot: golden_vibe.json.gz is recorded from the JS
-// test suite by testdata/gen_vibe.mjs (every parse() call those tests make, plus agy sqlite.read() calls with a
+// Parity with the JS adapters vibe, agy, pi, qwen, gemini and copilot: golden_vibe.json.gz was recorded from the original
+// JS test suite (frozen) (every parse() call those tests make, plus agy sqlite.read() calls with a
 // snapshot of the tables they read).
 
 import (

@@ -1,7 +1,6 @@
 // Package waste is the in-memory failed / retry / stuck usage tracking behind the Waste report
-// (src/core/waste.js: createWasteTracker).
 //
-// Invariants (same as the JS reference):
+// Invariants:
 //   - Observe accepts one normalized usage observation and never panics. `Key` dedupes observations
 //     (bounded map): a repeated key is ignored.
 //   - failed = errorStatus != 0 || stopReason == "error"; failed calls are bucketed into one category

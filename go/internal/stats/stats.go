@@ -1,8 +1,8 @@
-// Package stats ports src/core/stats.js: incremental usage statistics (windows, breakdowns, heat map, streaks,
+// Package stats: incremental usage statistics (windows, breakdowns, heat map, streaks,
 // records), model cells (compare / provider health), project cells (cost per repo and branch), the activity heat
 // map and daily trend feeds, and the persisted archive (the `stats` section of history.json).
 //
-// The invariants are the ones documented at the top of stats.js; this file keeps the same structure:
+// Invariants:
 //   - AddUsage is idempotent per key (replace semantics); hour buckets, model cells and project cells are
 //     maintained by adding the new record and subtracting the old one.
 //   - Days and hours are LOCAL (utc + tz offset minutes).
@@ -41,14 +41,14 @@ type Options struct {
 	TzOffsetMin *float64       // local offset in minutes (east positive); default: the system's current offset
 }
 
-// Usage is one priced model call (the record app.js hands to stats.addUsage).
+// Usage is one priced model call (the record the app hands to AddUsage).
 type Usage struct {
 	Key              string // "" = none (a unique synthetic key is used)
 	Ts               float64
 	Harness          string // "" = 'unknown'
 	Provider         string // "" = 'unknown'
 	Model            string // "" = 'unknown'
-	Project          string // kept as given ('' included: the Node app passes '' for "no project")
+	Project          string // kept as given ('' included: callers pass '' for "no project")
 	SessionID        string
 	Tokens           event.Tokens
 	ApiEquivalentUsd *float64

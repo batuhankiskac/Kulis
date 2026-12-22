@@ -1,4 +1,4 @@
-// Package tailer is the SOLE reader of transcript (jsonl) content (port of src/core/tailer.js).
+// Package tailer is the SOLE reader of transcript (jsonl) content.
 //
 // Maintainer notes:
 //   - Read-only: opens files O_RDONLY (|O_NONBLOCK on unix, so a FIFO swapped in never blocks). Never writes or locks.

@@ -1,4 +1,4 @@
-// Package gemini ports src/adapters/gemini.js: the Gemini CLI adapter (pure parser; JSONL envelope verified on
+// Package gemini: the Gemini CLI adapter (pure parser; JSONL envelope verified on
 // real files, assistant token fields from docs). Do not confuse with Antigravity (agy), which also lives under
 // ~/.gemini.
 //

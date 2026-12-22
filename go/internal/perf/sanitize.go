@@ -16,7 +16,7 @@ var (
 	redactor     *redact.Redactor
 )
 
-// getRedactor is the lazily created redactor built from the process environment, like perf.js.
+// getRedactor is the lazily created redactor built from the process environment, like the perf package.
 func getRedactor() *redact.Redactor {
 	redactorOnce.Do(func() {
 		home := os.Getenv("HOME")

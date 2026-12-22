@@ -1,7 +1,7 @@
-// Package notifier is the port of src/core/notifier.js: it turns "session finished" / attention transitions into
+// Package notifier: it turns "session finished" / attention transitions into
 // toast notes and native OS notifications (osascript on macOS, notify-send on Linux, powershell.exe on Windows).
 //
-// Invariants (see the JS header): nothing is returned before MarkReady (keys seen before are still remembered);
+// Invariants: nothing is returned before MarkReady (keys seen before are still remembered);
 // a finish fires at most once per (id, lastActivityAt) through a bounded LRU; native sends only for root sessions,
 // at most MaxNative per WindowMs plus one batched item; subagent finishes are merged toasts; Alert shares the
 // native cap. Never panics out of the package. Not safe for concurrent use (the app serialises calls).

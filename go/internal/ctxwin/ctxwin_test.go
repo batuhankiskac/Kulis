@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Port of test/context.test.js plus the context windows of ../pricing/testdata/parity.json (from context.js).
+// Port of the original JS test context plus the context windows of ../pricing/testdata/parity.json (recorded from the original JS implementation).
 
 const bundledPath = "../../../pricing/context.json"
 

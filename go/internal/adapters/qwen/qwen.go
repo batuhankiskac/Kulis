@@ -1,4 +1,4 @@
-// Package qwen ports src/adapters/qwen.js: the Qwen Code (Gemini CLI fork) adapter (pure parser, from docs).
+// Package qwen: the Qwen Code (Gemini CLI fork) adapter (pure parser, from docs).
 //
 // Source layout (read-only): <QWEN_RUNTIME_DIR | QWEN_HOME | ~/.qwen>/projects/<cwd slug>/chats/<sessionId>.jsonl.
 // Records are tree nodes {uuid, sessionId, timestamp, type: user|assistant|tool_result|system, subtype?, cwd,

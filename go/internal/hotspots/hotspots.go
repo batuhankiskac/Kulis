@@ -1,4 +1,4 @@
-// Package hotspots is the port of src/core/hotspots.js: aggregates per-file edit activity of one project's sessions
+// Package hotspots: aggregates per-file edit activity of one project's sessions
 // into ranked hot files.
 //
 // Invariants:

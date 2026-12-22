@@ -1,5 +1,4 @@
 // Package history is Kulis' own persistent state, ~/.config/kulis/history.json: the ONLY file Kulis writes
-// (port of src/core/history.js; see its header for the full invariants).
 //
 // Content: {v:1, savedAt, stats, limits, net?, alerts?, budget?, prices?, limitSamples?, sessions?}. Numbers, names
 // and timestamps only: never transcripts, prompts, paths or credentials. Writes go through safe.AssertKulisWritable,

@@ -1,6 +1,6 @@
 package adaptertest
 
-// Filesystem-level ports of test/adapter-claude, adapter-omp, adapter-degrade, progress-adapter (AC15 journal),
+// Filesystem-level ports of the original JS tests adapter-claude, adapter-omp, adapter-degrade, progress-adapter (AC15 journal),
 // and bughunt-r95 (omp pendingStarts): discover, liveHints, pendingStarts, the claude workflow journal and the
 // omp agent.db reader, all against synthetic homes in a temp dir.
 

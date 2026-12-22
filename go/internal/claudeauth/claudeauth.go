@@ -1,4 +1,4 @@
-// Package claudeauth is the port of src/core/claude-auth.js: it hands livelimits a usable Claude OAuth access
+// Package claudeauth: it hands livelimits a usable Claude OAuth access
 // token and, when the stored one has expired, renews it with the stored refresh token and writes the new login
 // back, exactly the way the Claude Code CLI does. It has its own off switch (limits.ResolveClaudeTokenRefresh).
 //
@@ -9,7 +9,7 @@
 //	200 -> access_token, refresh_token? (absent: keep the old one), expires_in (s), refresh_token_expires_in? (s),
 //	       scope? (space separated)
 //
-// Invariants (as in Node):
+// Invariants:
 //   - Refresh only when switched on, the access token is expired or expires within RefreshAheadMs, a refresh
 //     token exists and has not expired, it was not refused with 400/401, no backoff is pending and the merged
 //     document fits the store's sanity bound.

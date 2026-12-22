@@ -1,45 +1,45 @@
-# Go port conventions (read before writing code)
+# Go server conventions
 
-The Go server in `go/` is a rewrite of the Node server (`src/`, `bin/kulis.js`). The Node code is the reference:
-behaviour, JSON shapes and edge cases must match it. `web/` is unchanged and served by the Go binary.
+The server in `go/` is the only Kulis server. `web/` is the UI it serves. These are the rules to keep when you
+change it.
 
-## Layout
-- Module `kulis` in `go/` (Go 1.24). `cmd/kulis` = CLI, `internal/<pkg>` = one package per Node module group.
-- Standard library only, except: `github.com/dlclark/regexp2` (only through `internal/jsx`, for JS regexes with
-  lookarounds) and `modernc.org/sqlite` (pure-Go SQLite, only where a Node module opens a sqlite db; a short
-  comment at the import says why).
+## Layout and dependencies
+- Module `kulis` in `go/` (Go 1.24). `cmd/kulis` is the command line, `internal/<pkg>` is one package per concern.
+- Standard library only, except `github.com/dlclark/regexp2` (only through `internal/jsx`, for regexes that need
+  lookarounds) and `modernc.org/sqlite` (pure-Go SQLite, only where an adapter opens a database; a short comment at
+  the import says why). Adding another dependency needs a reason in the commit.
+- Run from the repo (or next to `web/` and `pricing/`): `app.findRepo` looks for both folders.
 
-## Naming and types
-- JS `camelCase` exports become Go `PascalCase` in the matching package (`safeCount` -> `safe.SafeCount`,
-  `createStore` -> `store.New`, `computeStatus` -> `store.ComputeStatus`).
-- Events: `internal/event.Event` (see its doc). Timestamps are float64 epoch ms; `math.NaN()` = no valid time.
-- JS `null`/`undefined` optional numbers -> pointers (`*float64`, `*int`); optional strings -> `""`.
-- API views (anything that becomes JSON for the browser) are plain `map[string]any` / `[]any` / primitives, built
-  the way the JS object literal is built: a key that JS adds only conditionally (`...(x ? {k:x} : {})`) is only
-  set conditionally; JS `null` is Go `nil` in the map. JSON key order does not matter.
-- Integers that JS keeps as numbers: use int64 or float64; JSON output of 3.0 and 3 is the same.
+## Types and JSON
+- Events are `internal/event.Event`. Timestamps are `float64` epoch milliseconds; `math.NaN()` means no valid time.
+- Optional numbers whose absence matters are pointers (`*float64`, `*int`); optional strings are `""`.
+- API views (anything that becomes JSON for the browser) are plain `map[string]any`, `[]any` and primitives. A key
+  that is only sometimes present is only set when present; JSON `null` is Go `nil` in the map. Key order does not
+  matter. The payloads are documented in `docs/PROTOCOL.md`: change both together.
+- Integers that the UI reads as numbers: use `int64` or `float64`; 3 and 3.0 are the same JSON.
 
 ## Strings
-- JS lengths and slices count UTF-16 code units. Where text can be non-ASCII and a length/cut is observable, use
-  `jsx.Len` / `jsx.Slice` / `jsx.Head` (fast path for ASCII).
-- JS regexes: use Go `regexp` when the pattern has no lookaround/backreference; otherwise `jsx.MustRe(src, flags)`.
-  Beware `\s` (JS includes Unicode spaces, Go `\s` is ASCII only) and `\w`/case-insensitivity on non-ASCII.
+- Lengths and slices that reach the API count UTF-16 code units, as the UI does. Where text can be non-ASCII and a
+  length or cut is observable, use `jsx.Len`, `jsx.Slice` and `jsx.Head`.
+- Use Go `regexp` when the pattern has no lookaround or backreference; otherwise `jsx.MustRe(src, flags)`.
+  Beware `\s` (Unicode spaces count in JS, not in Go) and case-insensitive matching of non-ASCII text.
 
 ## Behaviour
-- Never panic out of a package: JS code that is wrapped in try/catch becomes `defer func(){ recover() }()` or
-  explicit error handling with the same fallback.
-- Read-only toward agent data. Loopback only. No outbound network except through `internal/net` (allowlist).
-- Memory matters (the reason for the rewrite): stream files line by line, never hold whole transcripts, keep only
-  the summaries the API needs, bound every cache the way the JS bounds it.
-- Code comments in English. Product name is "Kulis". Never write an OS user name, a GitHub owner name or a home
-  path of a real machine in any file (hygiene tests).
+- Never panic out of a package. Parsers and anything fed by files or the network recover or return errors, and a bad
+  input gives a safe fallback, not a crash. Adapters are also wrapped by the registry.
+- Read-only toward agent data. The only file Kulis writes is its own history (and a renewed Claude login); writes go
+  through `safe.AssertKulisWritable`.
+- Loopback only: the server binds `127.0.0.1`. No outbound network except through `internal/net` (host allowlist,
+  no redirects, size caps).
+- Memory matters: stream files line by line, never hold whole transcripts, keep only the summaries the API needs,
+  and bound every cache and map.
+- Every string that leaves the process goes through `internal/redact`, except the raw vault routes (see
+  `docs/PROTOCOL.md`).
+- Hygiene: comments in English; the product name is "Kulis". Never write a person's name, a GitHub owner or a real
+  home path in any file (the hygiene tests check this). Fixtures use invented paths under a `demo` home.
 
 ## Tests
-- Port the behaviour tests of your module from `test/*.test.js` as Go tests in the same package
-  (`go test ./internal/<pkg>/...`). Keep `go vet ./internal/<pkg>/...` clean.
-- Fixtures are synthetic (invented paths under a `demo` home folder, never a real one).
-
-## Working tree etiquette (several porters work at once)
-- Edit only your own packages (and the stub files you were told to replace). Do not run git commands that change
-  state (no commit, checkout, stash, reset). Build/test only your packages: other packages may be mid-edit.
-- Update your rows in `go/PORTING.md` (status: done / partial (what is missing) / todo).
+- `cd go && go vet ./... && go test ./...`; keep `gofmt -l go` empty.
+- Tests are table-driven or golden. Golden data under `testdata/` was recorded from the original JS
+  implementation and is frozen: do not regenerate it, change the code or add a new case instead.
+- Use synthetic fixtures only. Never read the real home folder in a test.

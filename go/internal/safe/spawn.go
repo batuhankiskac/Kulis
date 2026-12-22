@@ -13,7 +13,7 @@ var agentCLIs = map[string]string{
 	"goose": "goose", "amp": "amp", "qwen": "qwen", "droid": "droid", "pi": "pi", "kit": "kit", "copilot": "copilot",
 }
 
-// SPAWN_RE / RUN_STYLE of safe.js (lookarounds: regexp2 through jsx).
+// SPAWN_RE / RUN_STYLE of the spawn policy (lookarounds: regexp2 through jsx).
 var (
 	spawnRe   = jsx.MustRe(`(?:^|[;&|(`+"`"+`\n])[ \t]*(?:(?:do|then|else|nohup|time|exec|caffeinate(?:[ \t]+-\w+)*|sudo|xargs|timeout[ \t]+\S+|env|\w+=(?:\$\(\([^\n]{0,200}?\)\)|\$\([^()\n]{0,200}\)|[^\s;&|$]|\$(?!\())+)[ \t]+)*(?:[\w.~-]*\/)*([a-z]+)(?=[ \t])(?=([^;&|\n]{0,300}))`, "g")
 	runStyle  = jsx.MustRe(`(?:^|\s)(?:-p|--print|--prompt|-x|--execute)(?=[\s=]|$)|^(?:\s+-[\w-]+(?:=\S+)?)*\s+(?:exec|run|e)(?=\s|$)|^\s+["']`, "")

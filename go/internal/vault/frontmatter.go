@@ -1,6 +1,6 @@
 package vault
 
-// Frontmatter parsing (the YAML subset and JSON frontmatter of src/core/vault.js) and the privacy test.
+// Frontmatter parsing (the YAML subset and JSON frontmatter) and the privacy test.
 //
 // The YAML subset fails closed: every construct it cannot read that could hide a privacy flag makes the whole
 // block unparseable (then the note is "bad" and hidden under hidePrivate). Values are nil, bool, string, []any

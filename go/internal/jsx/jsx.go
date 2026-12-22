@@ -1,4 +1,4 @@
-// Package jsx holds small helpers that reproduce JavaScript semantics the Node reference relies on:
+// Package jsx holds small helpers that reproduce JavaScript semantics the original JS implementation relies on:
 // string lengths and slices in UTF-16 code units, and JS-flavoured regular expressions (lookbehind/lookahead,
 // which Go's RE2 lacks) through github.com/dlclark/regexp2 in ECMAScript mode.
 //

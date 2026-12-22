@@ -1,6 +1,6 @@
-// Package dayfeed is the in-memory daily event feed behind the dashboard's Today view (src/core/day-feed.js).
+// Package dayfeed is the in-memory daily event feed behind the dashboard's Today view.
 //
-// Invariants (same as the JS reference):
+// Invariants:
 //   - Pure/in-memory, never panics on malformed input.
 //   - Tracks only the current local calendar day. Events outside the snapshot day are pruned; at most maxEvents
 //     are retained and at most 200 newest-first returned by Snapshot. Timestamps are clamped to their local day.

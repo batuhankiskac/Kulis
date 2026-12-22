@@ -1,6 +1,6 @@
 package vault
 
-// Port of src/core/vault-routes.js: raw GET handlers for /api/vault, /api/vault/index, /api/vault/note,
+// Raw GET handlers for /api/vault, /api/vault/index, /api/vault/note,
 // /api/vault/file, /api/vault/search and /api/vault/sessions.
 //
 // These responses bypass the API redactor on purpose (it clips every string, which would truncate note bodies).

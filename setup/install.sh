@@ -2,8 +2,8 @@
 # setup/install.sh - installs the agent workflow Kulis is built to watch: the
 # skills plugin, the team workflow and, on request, the Beyin memory system.
 #
-# This script is separate from the dashboard on purpose. Kulis itself (src/)
-# stays read-only; everything that changes the machine lives here and runs
+# This script is separate from the dashboard on purpose. Kulis itself (the Go server
+# in go/ and the UI in web/) stays read-only; everything that changes the machine lives here and runs
 # only when the user starts it.
 #
 # Invariant: every state-changing command goes through run(), so --dry-run

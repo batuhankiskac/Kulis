@@ -1,4 +1,4 @@
-// Package sessusage keeps bounded per-session usage records keyed by event key (port of core/session-usage.js).
+// Package sessusage keeps bounded per-session usage records keyed by event key.
 //
 // Record ignores malformed records (missing key/sid, non-finite ts). Tokens are finite and non-negative; unknown
 // prices stay nil (JSON null), never 0. Replacing a key refreshes its insertion order; the oldest entry is dropped

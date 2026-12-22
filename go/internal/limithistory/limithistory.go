@@ -1,7 +1,7 @@
-// Package limithistory is the port of src/core/limit-history.js: rolling samples of plan-limit percentages per
+// Package limithistory: rolling samples of plan-limit percentages per
 // provider/window, persisted as history.json's `limitSamples` key ({v:1, keys:{"<provider>|<window>": {p,w,r,s}}}).
 //
-// Invariants (same as the JS):
+// Invariants:
 //   - Never panics; malformed payloads are ignored and returned unchanged by Attach.
 //   - A window instance is identified by resetsAt, give or take instanceTolMs (the providers' answers jitter; Node
 //     compares exactly). When resetsAt changes (or appears/disappears) the sample list

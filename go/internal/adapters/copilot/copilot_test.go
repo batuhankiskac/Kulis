@@ -1,6 +1,6 @@
 package copilot
 
-// Ports of the copilot cases in test/adapters-more.test.js and test/bughunt-r2-adapters.test.js.
+// Ports of the copilot cases in the original JS test adapters-more and the original JS test bughunt-r2-adapters.
 
 import (
 	"path/filepath"

@@ -1,4 +1,4 @@
-// Package pi ports src/adapters/pi.js: the pi coding agent adapter (from docs). omp is a fork of pi and shares
+// Package pi: the pi coding agent adapter (from docs). omp is a fork of pi and shares
 // the JSONL tree format, so this adapter translates pi records into omp's shape and runs omp's parser.
 //
 // Source layout (read-only): <PI_CODING_AGENT_SESSION_DIR | PI_CODING_AGENT_DIR/sessions | ~/.pi/agent/sessions>

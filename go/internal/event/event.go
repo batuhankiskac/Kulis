@@ -1,6 +1,6 @@
 // Package event defines the NormalizedEvent every adapter emits and the store, stats and insights consume.
 //
-// It mirrors src/core/types.js. JS optional fields map to Go like this:
+// Optional fields of the JSON shape map to Go like this:
 //   - optional strings: "" means absent;
 //   - optional numbers whose absence matters (durationMs, ttftMs, errorStatus, reportedCost, rawTs): pointers;
 //   - Ts: float64 epoch ms; math.NaN() means "no valid timestamp" (JS undefined/NaN).
@@ -51,7 +51,7 @@ type Journal struct {
 	AgentID string `json:"agentId,omitempty"`
 }
 
-// Plan is the optional pipeline-progress payload (adapters/kit.js normalizePlan and the claude workflow journal).
+// Plan is the optional pipeline-progress payload (kit.NormalizePlan and the claude workflow journal).
 type Plan struct {
 	Source    string     `json:"source"` // tasks|workflow|agents
 	Op        string     `json:"op"`     // replace|upsert|advance|finish|phase

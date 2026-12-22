@@ -1,6 +1,6 @@
 package sessionfacts
 
-// Ports of the session-facts cases of test/session-card.test.js.
+// Ports of the session-facts cases of the original JS test session-card.
 
 import (
 	"encoding/json"

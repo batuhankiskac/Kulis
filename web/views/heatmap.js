@@ -1,5 +1,5 @@
 // views/heatmap.js - activity heat map: local days (rows) x hours of day (columns), coloured by tokens or API-equivalent cost.
-// Data: GET /api/activity?days=N (src/core/stats.js activity()); all bucketing and colour logic lives in lib/heatmap.js.
+// Data: GET /api/activity?days=N (see go/internal/stats); all bucketing and colour logic lives in lib/heatmap.js.
 // Invariants (for the AI maintainer):
 //  - Read-only; same-origin fetch through the injected fetchJson; every piece of text reaches the DOM via textContent / el().
 //    Project and model names are the labels the Stats and Projects views already show (never absolute paths).

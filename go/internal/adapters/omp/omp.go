@@ -1,4 +1,4 @@
-// Package omp ports src/adapters/omp.js: the omp (oh-my-pi) adapter (pure parser) with its liveness pending-start
+// Package omp: the omp (oh-my-pi) adapter (pure parser) with its liveness pending-start
 // detection and the optional read-only agent.db source (model_usage only).
 //
 // Source layout (read-only):

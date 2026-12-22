@@ -1,6 +1,6 @@
 package safe
 
-// Ports of test/safe.test.js and the path-guard parts of test/safe-network-guards.test.js,
+// Ports of the original JS tests safe and the path-guard parts of safe-network-guards,
 // plus Go-side checks of the write guards, the sqlite guards, WalkFiles and the date helpers.
 
 import (

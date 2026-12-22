@@ -12,7 +12,7 @@ import (
 	"kulis/internal/event"
 )
 
-// The cross-check replays testdata/crosscheck-ops.json (written by testdata/gen.mjs from the JS createStats) and
+// The cross-check replays testdata/crosscheck-ops.json (recorded from the original JS implementation; frozen) and
 // compares every view with testdata/crosscheck-expected.json (numbers within 1e-9 relative).
 
 type jsUsage struct {

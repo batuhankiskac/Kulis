@@ -1,5 +1,4 @@
-// Package pricing is the API-equivalent cost engine. Port of src/core/pricing.js; see that file's header for the
-// invariants:
+// Package pricing is the API-equivalent cost engine. Invariants:
 //   - costs are NOTIONAL unless basis == "billed" (a paid provider reported the cost itself); free providers always
 //     have BilledUsd == 0 while still showing an ApiEquivalentUsd;
 //   - unknown models are "unpriced" with ApiEquivalentUsd == nil, never 0;
@@ -125,7 +124,7 @@ type Table struct {
 }
 
 // ModelsView is table.models as JSON.stringify sends it: each entry's own fields as loaded, without the fields that
-// pricing.js redefines as non-enumerable (_re, _providers, source).
+// the original JS code defined as non-enumerable (_re, _providers, source).
 func (t *Table) ModelsView() []any {
 	out := make([]any, 0, len(t.Models))
 	for _, e := range t.Models {
@@ -146,7 +145,7 @@ type readErr struct {
 	enoent bool
 }
 
-// readJSON mirrors pricing.js readJson: regular file only, <= 4 MiB, a UTF-8 BOM tolerated.
+// readJSON reads JSON: regular file only, <= 4 MiB, a UTF-8 BOM tolerated.
 func readJSON(p string) (any, *readErr) {
 	st, err := os.Stat(p)
 	if err != nil {

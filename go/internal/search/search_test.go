@@ -1,6 +1,6 @@
 package search
 
-// Ports of test/search.test.js plus the search cases of bughunt-r2-core, bughunt-r5-core and bughunt-r25.
+// Ports of the original JS test search plus the search cases of bughunt-r2-core, bughunt-r5-core and bughunt-r25.
 
 import (
 	"encoding/json"

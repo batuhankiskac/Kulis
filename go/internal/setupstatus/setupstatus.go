@@ -1,7 +1,7 @@
-// Package setupstatus is the port of src/core/setup-status.js: a read-only report on the optional agent workflow
+// Package setupstatus: a read-only report on the optional agent workflow
 // around Kulis (the Health view's Setup section).
 //
-// Invariants (same as the JS):
+// Invariants:
 //   - Reads files only: no process is ever started, nothing is written. Helper CLIs are looked up by stat plus the
 //     executable bit on each PATH entry, never by running them.
 //   - Reads exactly one JSON file of its own accord, <home>/.claude/plugins/installed_plugins.json (regular file,
@@ -299,8 +299,8 @@ func Platform() string {
 // FS nil = OSFS.
 type Options struct {
 	Home, PathEnv, PathExt, Platform string
-	VaultConnected                                bool
-	FS                                            FS
+	VaultConnected                   bool
+	FS                               FS
 }
 
 // ReadSetup is readSetup(): {rows:[{id,label,state,detail,hint}]} with state ok|missing|optional-missing.

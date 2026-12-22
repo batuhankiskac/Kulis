@@ -13,7 +13,7 @@ test('AC18 docs/ADAPTERS.md documents the adapter contract', () => {
   for (const w of ['detect', 'discover', 'parse', 'absent', 'degraded']) assert.match(t, new RegExp(w), w);
   assert.match(t, /antigravity|agy/i);
   assert.match(t, /TODO/);
-  assert.match(t, /guardTable|assertReadable/);
+  assert.match(t, /GuardTable|AssertReadable/);
 });
 
 test('AC18 docs/PROTOCOL.md documents SSE protocol v1', () => {

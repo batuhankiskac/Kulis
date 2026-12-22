@@ -1,4 +1,4 @@
-// Package config is the port of src/core/config.js: it resolves which notes folder (the "vault") Kulis may show in
+// Package config: it resolves which notes folder (the "vault") Kulis may show in
 // the Brain view.
 //
 // Sources, in order of precedence: the `--vault <path>` CLI flag, then ~/.config/kulis/vault.json

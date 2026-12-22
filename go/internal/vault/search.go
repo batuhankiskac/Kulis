@@ -1,10 +1,10 @@
 package vault
 
-// Port of src/core/vault-search.js: pure, bounded full-text search over vault notes (title, path and body).
+// Search: pure, bounded full-text search over vault notes (title, path and body).
 //
 // Invariants: pure (no I/O, no clock); FoldText is length-preserving in UTF-16 units, so an index into the folded
 // text is the same index into the original. All indexes and ranges this file reports are UTF-16 code units, as
-// in the JS reference. Bounds: MaxQuery chars, MaxTerms terms, MaxLimit results, about SnippetChars per snippet,
+// in the original JS code. Bounds: MaxQuery chars, MaxTerms terms, MaxLimit results, about SnippetChars per snippet,
 // at most maxCount occurrences counted per note. Snippets are plain text.
 
 import (

@@ -1,4 +1,4 @@
-// Package safe ports src/adapters/safe.js: the central read-safety policy for every adapter and for the core
+// Package safe: the central read-safety policy for every adapter and for the core
 // reader (path deny/allow rules, the only write targets, sqlite table/column guards) plus small shared helpers
 // (clip, toMs, walkFiles, spawn detection). Nothing here writes, locks or opens agent data.
 package safe
@@ -366,7 +366,7 @@ var (
 	gooseDB       = regexp.MustCompile(`^sessions\.db(-wal|-shm)?$`)
 )
 
-// Spec is one data-driven adapter's roots + file rule (JS ADAPTER_SPECS entry).
+// Spec is one data-driven adapter's roots + file rule.
 type Spec struct {
 	Roots  func(env adapters.Env) []string
 	Accept func(rel []string) bool

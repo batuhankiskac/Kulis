@@ -1,6 +1,6 @@
-// Package toolhealth is the in-memory tool and MCP server health aggregation (src/core/tool-health.js).
+// Package toolhealth is the in-memory tool and MCP server health aggregation.
 //
-// Invariants (same as the JS reference):
+// Invariants:
 //   - Never panics on malformed events; only tool/tool_result/tool_error events are handled and each present
 //     event key is deduped (bounded). Unknown types are ignored.
 //   - 'tool' counts a call and remembers its start by (sessionId, callId) when callId and a start ts exist.

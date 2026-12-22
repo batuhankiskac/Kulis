@@ -1,7 +1,7 @@
 // Package testhealth is the in-memory project test/build health derived from tool events
-// (src/core/test-health.js: classifyTestTool, createTestHealth).
+// (ClassifyTestTool, New).
 //
-// Invariants (same as the JS reference):
+// Invariants:
 //   - Never panics on malformed events, clips strings, bounds seen/pending/project/run maps.
 //   - ClassifyTestTool recognises common test/build command shapes in a tool summary (or name).
 //   - Observe dedupes by ev.Key, starts pending runs only for classified calls carrying a callId, and records a

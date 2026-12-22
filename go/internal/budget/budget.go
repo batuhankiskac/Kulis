@@ -1,7 +1,7 @@
-// Package budget is the port of src/core/budget.js: pure spending-budget evaluation and the stateful budget
+// Package budget: pure spending-budget evaluation and the stateful budget
 // alert tracker.
 //
-// Invariants (same as the JS):
+// Invariants:
 //   - No app imports, no panics on malformed input. Unknown stays null, never 0: a missing/unpriced
 //     apiEquivalentUsd yields spentUsd null and level 'none' (unknown is not "ok").
 //   - NormalizeConfig is pure and bounded (at most 100 project entries). 0 or invalid budgets become null with a

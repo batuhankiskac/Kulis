@@ -1,4 +1,4 @@
-// Package codex ports src/adapters/codex.js: the OpenAI Codex CLI / Codex Desktop adapter (pure parser, tolerant).
+// Package codex: the OpenAI Codex CLI / Codex Desktop adapter (pure parser, tolerant).
 //
 // Source layout (read-only): ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl. Record shapes are
 // {timestamp, ordinal, type, payload}; see the JS file for the full list. No double counting: once a file has a

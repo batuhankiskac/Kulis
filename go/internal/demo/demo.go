@@ -1,10 +1,10 @@
-// Package demo is the port of src/demo.js: the deterministic synthetic scenario for --demo, screenshots and tests.
+// Package demo: the deterministic synthetic scenario for --demo, screenshots and tests.
 //
-// Invariants (see the JS header): no fs, no os, no env, no home-directory access; everything is fictional
+// Invariants: no fs, no os, no env, no home-directory access; everything is fictional
 // (/home/demo/...). History depends only on (seed, now() sampled ONCE at New, time zone). Live ticks use a second
 // PRNG stream (seed + 1) and the injected now() for timestamps only. With the same seed and clock, History() and
-// the Start()/Step() emissions equal the JS ones event for event (pinned by the parity test against testdata
-// generated from the JS reference). The live scene is bounded by LiveCap.
+// the Start()/Step() emissions equal the original JS ones event for event (pinned by the parity test against testdata
+// recorded from the original JS implementation; frozen). The live scene is bounded by LiveCap.
 package demo
 
 import (
@@ -46,7 +46,7 @@ type FallbackPrice struct {
 	CacheWrite *float64 `json:"cacheWrite,omitempty"`
 }
 
-// Project is the demo stand-in for core/project.js resolveProject. Root is always "" (JS null).
+// Project is the demo stand-in for the project resolver. Root is always "" (JS null).
 type Project struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`

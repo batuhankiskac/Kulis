@@ -1,6 +1,6 @@
 package pi
 
-// Ports of the pi cases in test/adapters-more.test.js and test/bughunt-r25.test.js (R27-04, R30-03, R31-02).
+// Ports of the pi cases in the original JS test adapters-more and the original JS test bughunt-r25 (R27-04, R30-03, R31-02).
 
 import (
 	"path/filepath"

@@ -38,7 +38,7 @@ func NodeMtimeMs(p string) float64 {
 }
 
 // Scan runs one registry-like pass and returns the events. JSONL files are read incrementally from the last
-// offset; a file that shrank is re-read from 0 with a fresh FileState once it has lines again (registry.js).
+// offset; a file that shrank is re-read from 0 with a fresh FileState once it has lines again (see internal/registry).
 func (s *Scanner) Scan() []event.Event {
 	if s.states == nil {
 		s.states, s.offsets, s.cursors, s.reset = map[string]*adapters.FileState{}, map[string]int64{}, map[string]any{}, map[string]bool{}
@@ -73,7 +73,7 @@ func (s *Scanner) Scan() []event.Event {
 				off += int64(len(l))
 			}
 			s.offsets[ref.Path] = off
-			// A rewritten file starts a fresh state, but only once the re-read brings lines (registry.js).
+			// A rewritten file starts a fresh state, but only once the re-read brings lines (see internal/registry).
 			if s.reset[ref.Path] {
 				if len(recs) == 0 {
 					continue

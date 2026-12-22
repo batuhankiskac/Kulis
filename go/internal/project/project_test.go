@@ -1,6 +1,6 @@
 package project
 
-// Ports of test/project.test.js, the resolver cases of test/repo-commits.test.js and R78/R79/R80 of bughunt-r25.
+// Ports of the original JS test project, the resolver cases of the original JS test repo-commits and R78/R79/R80 of bughunt-r25.
 
 import (
 	"crypto/sha256"

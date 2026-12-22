@@ -1,7 +1,6 @@
 // Package adapters defines the contract between the registry (which owns all I/O) and the per-harness parsers.
-// It mirrors the JS adapter objects in src/adapters/*.js (id, label, color, confidence, roots, detect, discover,
-// parse, optional liveHints / pendingStarts / sqlite). Adapters never throw: a Go adapter must recover from
-// its own panics or simply never panic; the registry still wraps every call with recover().
+// An adapter is a value with an id, label, color, confidence, roots, detect, discover and parse, plus the optional
+// LiveHinter, PendingStarter and SQLite parts. Adapters must never panic; the registry still wraps every call with recover().
 package adapters
 
 import (
@@ -10,7 +9,7 @@ import (
 	"kulis/internal/event"
 )
 
-// Env is the adapter environment (JS env object). Platform uses Node's names: darwin | linux | win32.
+// Env is the adapter environment. Platform uses these names: darwin | linux | win32.
 type Env struct {
 	Home     string
 	Platform string
@@ -59,7 +58,7 @@ type Record struct {
 	Offset int64 // byte offset of the start of the line (0 for json documents)
 }
 
-// FileState is the per-file parse state the registry keeps between reads (JS ctx.fileState).
+// FileState is the per-file parse state the registry keeps between reads .
 // Unknown counts unrecognised records (added to the adapter's badLines). X is adapter-private state.
 type FileState struct {
 	Unknown    int

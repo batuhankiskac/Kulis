@@ -1,7 +1,7 @@
 package vault
 
-// Watcher tests adapted from test/vault-watch.test.js and the R54/R55/R56/R57 watcher cases of
-// test/bughunt-r25.test.js to the polling design (see watch.go).
+// Watcher tests adapted from the original JS tests vault-watch and the R54/R55/R56/R57 watcher cases of
+// bughunt-r25 to the polling design (see watch.go).
 
 import (
 	"os"

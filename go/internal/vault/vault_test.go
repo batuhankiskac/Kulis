@@ -1,8 +1,7 @@
 package vault
 
-// Behaviour tests ported from test/vault-guard.test.js, vault-parse.test.js, vault-routes.test.js,
-// brain-links.test.js, bughunt-r3-core.test.js, bughunt-r5-core.test.js, bughunt-r25.test.js and
-// review-fixes-4.test.js.
+// Behaviour tests ported from the original JS tests vault-guard, vault-parse, vault-routes,
+// brain-links, bughunt-r3-core, bughunt-r5-core, bughunt-r25 and review-fixes-4.
 
 import (
 	"encoding/json"
@@ -866,7 +865,7 @@ func TestParserPerf(t *testing.T) {
 	})
 }
 
-// ---- routes (vault-routes.test.js) ----
+// ---- routes (original JS test vault-routes) ----
 
 func routeFiles() map[string]string {
 	return map[string]string{

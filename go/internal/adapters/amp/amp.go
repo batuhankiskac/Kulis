@@ -1,4 +1,4 @@
-// Package amp ports src/adapters/amp.js: the Amp (Sourcegraph) CLI adapter.
+// Package amp: the Amp (Sourcegraph) CLI adapter.
 //
 // Confidence: FROM DOCS (Amp is closed source; shape taken from third-party adapters, never run against real
 // data). Threads are also synced to the cloud, so the local directory may be incomplete.

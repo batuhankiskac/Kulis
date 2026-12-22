@@ -30,7 +30,7 @@ func (s *Stats) LoadArchive(archive any) {
 	defer s.mu.Unlock()
 	next := newOmap[akey, *archCell]()
 	func() {
-		defer func() { _ = recover() }() // a corrupt archive degrades to what was read so far, like the JS catch
+		defer func() { _ = recover() }() // a corrupt archive degrades to what was read so far, like a try/catch
 		data := archive
 		days := get(data, "days")
 		if !isObject(days) {
@@ -89,7 +89,7 @@ func (s *Stats) LoadArchive(archive any) {
 		s.loadModelCells(get(data, "models"), next)
 		s.loadProjectCells(get(data, "projects"), next)
 		// Day labels written under another UTC offset name other instants than live days: each hour bucket is moved
-		// to the local day/hour of its instant now (see stats.js).
+		// to the local day/hour of its instant now (see the package doc).
 		if atz, ok := isFiniteNum(get(data, "tz")); ok && atz != s.tz {
 			s.shiftArchive(next, atz)
 		}

@@ -1,5 +1,4 @@
-// Package server is the hardened loopback-only HTTP server: static files, JSON API, SSE protocol v1
-// (port of src/server.js).
+// Package server is the hardened loopback-only HTTP server: static files, JSON API, SSE protocol v1.
 //
 // Invariants:
 //   - Binds 127.0.0.1 only. Every request must carry Host 127.0.0.1:<port> or localhost:<port> (DNS-rebinding
@@ -521,7 +520,7 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, pathname st
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	_ = mime.TypeByExtension // the fixed table above is authoritative (same as the JS)
+	_ = mime.TypeByExtension // the fixed table above is authoritative
 	h := w.Header()
 	securityHeaders(h)
 	h.Set("Content-Type", ct)

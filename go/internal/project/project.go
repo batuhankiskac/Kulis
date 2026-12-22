@@ -1,7 +1,7 @@
-// Package project is the port of src/core/project.js: attribute a session working directory to a project (git
+// Package project: attribute a session working directory to a project (git
 // repo) and branch.
 //
-// Invariants (same as the JS module):
+// Invariants:
 //   - ResolveProject(cwd) walks up from cwd to the first directory that contains `.git` (a directory, or a
 //     `gitdir:` file as in worktrees/submodules). A worktree checkout is its OWN project root. No `.git` found =>
 //     the cwd itself is the project.
@@ -174,7 +174,7 @@ func ParseHead(text string) string {
 var gitdirRe = regexp.MustCompile(`(?m)^gitdir:\s*(.+)\s*$`)
 
 // cleanAbs is path.resolve(p) of an absolute path. On Windows a path without a drive (/c/work from Git Bash) is on the
-// current one, as in the project keys the Node server saved.
+// current one, as in the project keys saved earlier.
 func cleanAbs(p string) string {
 	if !filepath.IsAbs(p) {
 		if a, err := filepath.Abs(p); err == nil {

@@ -1,7 +1,7 @@
-// Package trends is the port of src/core/trends.js: pure trend summaries over stats.Daily() rows (no I/O, no clock
+// Package trends: pure trend summaries over stats.Daily() rows (no I/O, no clock
 // outside the injected At).
 //
-// Invariants (same as the JS):
+// Invariants:
 //   - Input is the stats.Daily(60+) map ({rows:[DayRow]}) or a bare []any of rows. Rows are sorted by day and
 //     malformed entries are skipped; anything missing produces an empty series/comparisons with zero counts and
 //     null rates/costs, never a panic and never a fabricated number.

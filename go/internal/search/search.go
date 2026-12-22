@@ -1,7 +1,7 @@
-// Package search is the port of src/core/search.js: a bounded in-memory full-text index over the transcript text
+// Package search: a bounded in-memory full-text index over the transcript text
 // the adapters already emit (user/assistant message text, tool names + summaries, edited file paths).
 //
-// Invariants (same as the JS module):
+// Invariants:
 //   - Text is passed through the injected Redact BEFORE it is stored (clipped to 400 UTF-16 units afterwards, never
 //     ending in half a surrogate pair), and returned snippets are redacted once more, so a secret-like string never
 //     leaves through a result. A returned snippet is a window of at most 160 units around the first hit, ranges
@@ -160,7 +160,7 @@ func (s *Search) Size() int { return s.live }
 
 // ---------------------------------------------------------------- text helpers
 
-// fold is the length-preserving lower-case fold of the JS module (String.prototype.toLowerCase after U+0130 became
+// fold is the length-preserving lower-case fold of the original JS code (String.prototype.toLowerCase after U+0130 became
 // "i"): a rune whose lower case has a different UTF-16 length is kept as it is, and a capital sigma at the end of a
 // word becomes the final form, as in JS.
 func fold(t string) string {

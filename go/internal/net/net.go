@@ -1,6 +1,6 @@
-// Package net is the port of src/core/net.js: the ONLY place in Kulis that performs outbound network I/O.
+// Package net: the ONLY place in Kulis that performs outbound network I/O.
 //
-// Invariants (see the JS header):
+// Invariants:
 //   - https only, and only for the exact hosts in Hosts. Anything else resolves to {ok:false, kind:"blocked"}
 //     without calling the Doer. The default client refuses redirects, so an allowed host can never bounce a
 //     request (and its headers) to another origin.

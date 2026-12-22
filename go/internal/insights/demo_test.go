@@ -1,6 +1,6 @@
 package insights
 
-// Port of the insights part of test/demo-features.test.js: the demo scene produces one conflict pair and one stuck
+// Port of the insights part of the original JS test demo-features: the demo scene produces one conflict pair and one stuck
 // session.
 
 import (

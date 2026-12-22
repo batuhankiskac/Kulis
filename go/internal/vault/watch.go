@@ -1,6 +1,6 @@
 package vault
 
-// Live-update hint for the vault (port of src/core/vault-watch.js, by polling).
+// Live-update hint for the vault (by polling).
 //
 // The reference uses a recursive fs.watch plus a periodic root-identity check. Go's standard library has no
 // file-change notification, so this watcher polls instead: every PollInterval it lists the vault (same skips and

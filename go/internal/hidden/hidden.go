@@ -1,7 +1,7 @@
-// Package hidden is the port of src/core/hidden.js: permanent hidden projects (read-only config, matching filter)
+// Package hidden: permanent hidden projects (read-only config, matching filter)
 // and pure archive scrubbers.
 //
-// Invariants (same as the JS):
+// Invariants:
 //   - Config lives in ~/.config/kulis/hidden.json (manual, read-only like budget.json) or a passed OverridePath.
 //     LoadConfig requires a regular non-symlink file <= 64 KB, tolerates a BOM, is silent when missing and never
 //     panics. Error/warning strings never contain paths or file contents.

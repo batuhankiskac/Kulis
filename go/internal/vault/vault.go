@@ -1,5 +1,5 @@
-// Package vault is the read-only index of a Markdown notes folder (an Obsidian-style vault) for the Brain view:
-// port of src/core/vault.js, vault-search.js, vault-demo.js, vault-routes.js and vault-watch.js.
+// Package vault is the read-only index of a Markdown notes folder (an Obsidian-style vault) for the Brain view: index, search, links,
+// demo vault, raw GET routes and the live-update hint.
 //
 // Invariants:
 //   - Read-only: only ReadFile, ReadDir, Stat, Lstat, Realpath (and the pinned ReadChecked) of an injected FS. No

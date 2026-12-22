@@ -1,6 +1,6 @@
 package agy
 
-// Ports of the agy cases in test/adapters-more.test.js, adapter-degrade (AC1), bughunt-r5-adapters (R5-02) and
+// Ports of the agy cases in the original JS test adapters-more, adapter-degrade (AC1), bughunt-r5-adapters (R5-02) and
 // bughunt-r25 (R66-01), with protobuf blobs built here.
 
 import (

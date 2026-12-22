@@ -1,4 +1,4 @@
-// Package droid ports src/adapters/droid.js: the Factory Droid CLI adapter.
+// Package droid: the Factory Droid CLI adapter.
 //
 // Confidence: FROM DOCS (Factory's CLI is closed source; the layout comes from community parsers).
 // Source layout (read-only): <FACTORY_DIR | ~/.factory>/sessions/<cwd slug>/<uuid>.jsonl + <uuid>.settings.json.

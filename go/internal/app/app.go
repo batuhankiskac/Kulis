@@ -1,6 +1,6 @@
-// Package app is the composition root (port of src/app.js): adapters -> registry -> store/stats/pricing -> server.
+// Package app is the composition root: adapters -> registry -> store/stats/pricing -> server.
 //
-// Invariants carried over from app.js (see its header for the long form):
+// Invariants:
 //   - Read-only toward agent data: every transcript read goes through the tailer (guarded by safe.AssertReadable);
 //     sqlite is opened read-only. Kulis' only write is internal/history (never in demo mode).
 //   - Every outbound payload passes through the redactor (a.out). Raw store objects never reach the server.

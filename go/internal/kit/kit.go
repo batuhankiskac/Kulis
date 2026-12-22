@@ -1,4 +1,4 @@
-// Package kit ports src/adapters/kit.js: small shared helpers for adapters (existing-root-aware detect/discover,
+// Package kit: small shared helpers for adapters (existing-root-aware detect/discover,
 // tool-call fingerprints, edited-file extraction, task-list plans, workflow script meta). Pure functions; the only
 // side effects are readdir/stat through safe.WalkFiles. Never panics out.
 package kit

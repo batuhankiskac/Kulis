@@ -1,12 +1,11 @@
-// Package limits is the port of src/core/limits.js: plan limits from LOCAL data only (official readings where a
+// Package limits: plan limits from LOCAL data only (official readings where a
 // harness stores one, calibrated estimates where it does not, request-rate counters for capped free providers, and
 // plan value), plus loadLimitsConfig, the ~/.claude.json account reader, the network switches and the
 // /api/summary flattening.
 //
 // This package never fetches and never reads credentials: live readings are fetched by internal/livelimits and
-// handed in through Limits.IngestLive. See the JS header for the estimation model; the comments below name only
-// what differs in Go. Payload shape: docs/PROTOCOL.md (/api/limits). Views are plain map[string]any / []any.
-// A Limits value is safe for concurrent use (one mutex; JS is single-threaded).
+// handed in through Limits.IngestLive. Payload shape: docs/PROTOCOL.md (/api/limits). Views are plain map[string]any / []any.
+// A Limits value is safe for concurrent use (one mutex).
 package limits
 
 import (

@@ -1,7 +1,7 @@
-// Package planning is the port of src/core/planning.js: pure limit-aware planning math (PlanWindow,
+// Package planning: pure limit-aware planning math (PlanWindow,
 // MedianSessionUsd) and the limit alert tracker (NewLimitAlerts).
 //
-// Invariants (see the JS header): PlanWindow and MedianSessionUsd are pure; unknown stays nil, never 0. Numeric
+// Invariants: PlanWindow and MedianSessionUsd are pure; unknown stays nil, never 0. Numeric
 // inputs use NaN (or ±Inf) for JS null/undefined/non-finite, because JS treats every non-finite number as
 // "unknown" here (fin()). Outputs use pointers, nil = JS null.
 package planning

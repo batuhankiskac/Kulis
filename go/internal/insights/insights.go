@@ -1,7 +1,7 @@
-// Package insights is the port of src/core/insights.js: cross-session signals derived from the normalized event
+// Package insights: cross-session signals derived from the normalized event
 // stream: same-file edit conflicts, stuck-loop detection and a 24 h replay ring for the Stage scrubber.
 //
-// Invariants (same as the JS module):
+// Invariants:
 //   - Fed by app ingest with every event AFTER store.apply; Observe never panics and is O(1) amortized (bounded maps,
 //     lazy pruning keyed on event ts, never on wall clock). No I/O, no timers.
 //   - All time comes from event ts (so the initial transcript scan rebuilds the ring) except the query defaults

@@ -1,7 +1,7 @@
-// Package sessionarchive is the port of src/core/session-archive.js: a compact, privacy-safe archive of sessions
+// Package sessionarchive: a compact, privacy-safe archive of sessions
 // for the dashboard's session list, persisted as history.json's `sessions` key.
 //
-// Invariants (same as the JS):
+// Invariants:
 //   - Pure: no filesystem, no network, never panics on malformed input.
 //   - The raw session id is never stored. The dedupe key `h` is the first 12 hex chars of sha1(id).
 //   - Bounds: records older than keepDays are pruned on upsert; at most maxPerDay records per local day (newest ts

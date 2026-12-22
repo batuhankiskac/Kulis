@@ -1,8 +1,8 @@
 package store
 
-// Port of src/core/store.js.
+// The in-memory, idempotent reducer NormalizedEvents -> Sessions.
 //
-// MAINTAINER NOTES (from the JS header)
+// MAINTAINER NOTES
 //   - Pure in-memory; no I/O, no timers, no cost computation (pricing lives in pricing).
 //   - IDEMPOTENT: usage is held in map[key]record; a repeated key REPLACES the old value and session
 //     tokens/reportedCost change by (new - old). Token counters are sanitised here too (safe.SafeCount: finite,

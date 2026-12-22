@@ -283,7 +283,7 @@ func orNil(m map[string]any) any {
 	return m
 }
 
-// Compute is the stats payload (see the stats.js header). The result depends on `at` only through its local day
+// Compute is the stats payload (see the package doc). The result depends on `at` only through its local day
 // and is memoized per (version, day): the same map is returned while nothing changed (compare with Same).
 // at NaN = now.
 func (s *Stats) Compute(at float64) map[string]any {

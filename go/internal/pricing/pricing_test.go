@@ -11,8 +11,8 @@ import (
 	"kulis/internal/event"
 )
 
-// Ports of test/pricing.test.js, test/pricing-fallback.test.js and test/pricing-rates.test.js, plus a parity replay
-// of pricing.js / context.js verdicts over the bundled tables (testdata/parity.json, from testdata_gen.mjs).
+// Ports of the original JS pricing tests, plus a parity replay of price and context verdicts over the bundled
+// tables (testdata/parity.json, recorded from the original JS implementation; frozen).
 
 const bundledPath = "../../../pricing/pricing.json"
 

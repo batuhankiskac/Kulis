@@ -1,4 +1,4 @@
-// Package claude ports src/adapters/claude.js: the Claude Code adapter (pure parser).
+// Package claude: the Claude Code adapter (pure parser).
 //
 // Source layout (read-only):
 //

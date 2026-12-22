@@ -1,4 +1,4 @@
-// Package vibe ports src/adapters/vibe.js: the Mistral Vibe adapter (pure parser).
+// Package vibe: the Mistral Vibe adapter (pure parser).
 //
 // Source (read-only): ~/.vibe/logs/session/
 //

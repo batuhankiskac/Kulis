@@ -3,7 +3,7 @@
 // composed and decomposed algorithmically.
 //
 // The search index and the session-facts helpers use it so that a decomposed é (macOS file names) matches the
-// precomposed é a user types, exactly as the Node reference does.
+// precomposed é a user types, exactly as the original JS implementation does.
 //
 // Cost: a quick check returns the input unchanged (no allocation) for text that is already NFC, which is nearly all
 // text; only text with a non-NFC or possibly-composing character takes the full decompose/reorder/compose path.

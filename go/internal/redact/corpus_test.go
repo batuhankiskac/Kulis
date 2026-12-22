@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// unrot undoes the corpus encoding (rot13 on ASCII letters, rot5 on digits; see testdata/gen_corpus.mjs).
+// unrot undoes the corpus encoding (rot13 on ASCII letters, rot5 on digits).
 func unrot(s string) string {
 	b := []byte(s)
 	for i, c := range b {
@@ -79,6 +79,6 @@ func TestCorpusParity(t *testing.T) {
 		t.Fatalf("corpus too small: %d", total)
 	}
 	if bad > 0 {
-		t.Errorf("%d/%d corpus cases differ from the JS reference", bad, total)
+		t.Errorf("%d/%d corpus cases differ from the original JS implementation", bad, total)
 	}
 }

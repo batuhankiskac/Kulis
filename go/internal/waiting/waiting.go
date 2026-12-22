@@ -1,7 +1,6 @@
 // Package waiting tracks sessions waiting for user attention (input / permission / stalled)
-// (src/core/waiting.js: createWaitTracker).
 //
-// Invariants (same as the JS reference):
+// Invariants:
 //   - Never panics on malformed session entries; missing strings become null, lengths are capped. Only
 //     attention kinds input, permission and stalled count (tool-quiet and none do not).
 //   - waitedMs = max(0, at - since); since falls back to lastActivityAt and entries without a finite since are

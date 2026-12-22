@@ -1,7 +1,7 @@
-// Package extras is the port of src/core/extras.js: best-effort public network extras, the OpenRouter price
+// Package extras: best-effort public network extras, the OpenRouter price
 // auto-fill and the provider status pages.
 //
-// Invariants (as in Node):
+// Invariants:
 //   - No network here: Fetch is injected (internal/net, the only outbound caller, with its host allowlist). Both
 //     extras are anonymous: no credential is ever sent and nothing user-specific is in a URL.
 //   - Nothing here panics. A failure keeps the previous value (or none) and schedules a backoff.

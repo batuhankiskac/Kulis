@@ -11,7 +11,7 @@ import (
 	"kulis/internal/event"
 )
 
-// Ports of test/stats.test.js, stats-daily, stats-models, stats-projects, heatmap (stats parts), history-models
+// Ports of the original JS tests stats, stats-daily, stats-models, stats-projects, heatmap (stats parts), history-models
 // (stats parts) and the stats cases of the bughunt / open-findings suites.
 
 const (
@@ -42,7 +42,7 @@ var seq int
 
 func nextKey(p string) string { seq++; return fmt.Sprintf("%s%d", p, seq) }
 
-// base usage of stats.test.js
+// base usage of the original stats tests
 func usage(mod func(*Usage)) Usage {
 	u := Usage{Key: nextKey("k"), Ts: tNOW - tH, Harness: "claude", Provider: "anthropic", Model: "m-a", Project: "proj-a", Tokens: tok(100, 50, 0, 0), ApiEquivalentUsd: f(1), BilledUsd: f(0)}
 	if mod != nil {
@@ -107,7 +107,7 @@ func deepEq(t *testing.T, got, want any, msg string) {
 	}
 }
 
-// ---------------------------------------------------------------- stats.test.js
+// ---------------------------------------------------------------- original JS test stats
 
 func TestEmptyPayloadShape(t *testing.T) {
 	p := mk().Compute(tNOW)
@@ -331,7 +331,7 @@ func TestComputeDeterministic(t *testing.T) {
 	eq(t, m(m(x)["records"])["mostTokensDay"].(map[string]any)["day"], "2025-06-15") // tie: first inserted day wins
 }
 
-// ---------------------------------------------------------------- stats-models.test.js
+// ---------------------------------------------------------------- original JS test stats-models
 
 func use(st *Stats, daysAgo float64, mod func(*Usage)) {
 	u := Usage{Key: nextKey("k"), Ts: tNOW - daysAgo*tD - tH, Harness: "omp", Provider: "nim", Model: "big", Project: "p",
@@ -535,7 +535,7 @@ func TestCompareApiNullAndArchive(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- stats-daily.test.js
+// ---------------------------------------------------------------- original JS test stats-daily
 
 func useD(st *Stats, daysAgo float64, mod func(*Usage)) {
 	u := Usage{Key: nextKey("d"), Ts: tNOW - daysAgo*tD - tH, Harness: "omp", Provider: "nim", Model: "big", Project: "p",
@@ -708,7 +708,7 @@ func TestDailyModelsTop8(t *testing.T) {
 	eq(t, len(m(a(m(a(c.Daily(1.0, tNOW)["rows"])[0])["models"])[0])["model"].(string)), 120)
 }
 
-// ---------------------------------------------------------------- stats-projects.test.js
+// ---------------------------------------------------------------- original JS test stats-projects
 
 func usageP(mod func(*Usage)) Usage {
 	u := Usage{Key: nextKey("pk"), Ts: tNOW - tH, Harness: "claude", Provider: "anthropic", Model: "m-a", Project: "legacy",
@@ -898,7 +898,7 @@ func TestProjectsArchiveCap(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- heatmap.test.js (stats.activity)
+// ---------------------------------------------------------------- original JS test heatmap (stats.activity)
 
 func useH(mod func(*Usage)) Usage {
 	u := Usage{Key: nextKey("h"), Ts: tNOW, Harness: "claude", Provider: "anthropic", Model: "m-a", Project: "alpha", Tokens: tok(100, 50, 0, 0), ApiEquivalentUsd: f(1), BilledUsd: f(0), SessionID: "s"}
@@ -989,7 +989,7 @@ func TestActivityTopAndOther(t *testing.T) {
 	eq(t, cnt, 1)
 }
 
-// ---------------------------------------------------------------- history-models.test.js (stats parts)
+// ---------------------------------------------------------------- original JS test history-models (stats parts)
 
 func TestOldArchiveWithoutModels(t *testing.T) {
 	raw := []byte(`{"days":{"2025-06-10":{"claude":{"calls":3,"tokens":300,"roots":1,"agents":1,"buckets":[[10,"anthropic","m","p",100,10,0,0,1,0,3]]}}},"records":{}}`)

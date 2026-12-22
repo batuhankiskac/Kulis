@@ -1,6 +1,5 @@
-// Package redact scrubs every string that leaves the process (applied at the API boundary). Port of
-// src/core/redact.js; see that file's header for the invariants and every rule's rationale. The behaviour is the
-// JS behaviour exactly (pinned by testdata/corpus.json, generated from the JS redactor):
+// Package redact scrubs every string that leaves the process (applied at the API boundary). The
+// behaviour is pinned by testdata/corpus.json (recorded from the original JS redactor; frozen):
 //   - order inside Str: prefix-anchored secrets, then auth schemes, CLI flag values and NAME=value assignments,
 //     then $HOME -> "~", username -> "user", the base64 heuristic, and truncation (CutText);
 //   - all lengths, indexes and bounded scans count UTF-16 code units, like JS.
@@ -44,7 +43,7 @@ type secretPattern struct {
 	group1 bool   // the pattern has a first capture group kept in front of "[redacted]"
 }
 
-// SECRET_PATTERNS (redact.js). The hex pattern is applied by scrubHex (same result, no regex).
+// SECRET_PATTERNS. The hex pattern is applied by scrubHex (same result, no regex).
 var secretPatterns = []secretPattern{
 	{mre(`(https://hooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]+`), "https://hooks.slack.com/", true},
 	{mre(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\z)`), "-----BEGIN ", false},

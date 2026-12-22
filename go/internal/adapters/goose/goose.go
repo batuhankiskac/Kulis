@@ -1,4 +1,4 @@
-// Package goose ports src/adapters/goose.js: Goose via its sqlite session store.
+// Package goose: Goose via its sqlite session store.
 //
 // Confidence: FROM DOCS (read from session_manager.rs and config/paths.rs at v1.62; no real database was opened).
 // Source (read-only, opened read-only by the core): <XDG_DATA_HOME | ~/.local/share>/goose/sessions/sessions.db

@@ -1,5 +1,5 @@
-// Package store ports src/core/liveness.js (pure status inference) and src/core/store.js (the in-memory,
-// idempotent reducer NormalizedEvents -> Sessions).
+// Package store holds pure status inference (liveness) and the in-memory,
+// idempotent reducer NormalizedEvents -> Sessions.
 //
 // liveness MAINTAINER NOTES
 //   - ComputeStatus() is PURE: no clock reads, no I/O. Pass `now` explicitly.

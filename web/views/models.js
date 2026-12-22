@@ -1,5 +1,5 @@
 // views/models.js - model comparison table + provider health block.
-// Data: GET /api/models?window=today|7d|30d -> {window, rows[], providers[]} (shape defined by src/core/stats.js compare()/providerHealth()).
+// Data: GET /api/models?window=today|7d|30d -> {window, rows[], providers[]} (shape defined by go/internal/stats).
 // Invariants (for the AI maintainer):
 //  - Read-only; same-origin fetch through the injected fetchJson; text only via textContent (error text comes from the
 //    server already sanitised, but is still never put in innerHTML).

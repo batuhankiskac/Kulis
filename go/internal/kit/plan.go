@@ -163,7 +163,7 @@ func firstDefined(a, b jv.Raw) jv.Raw {
 	return b
 }
 
-// NormalizePlan maps a task-list tool call to a plan payload, or nil (see kit.js normalizePlan).
+// NormalizePlan maps a task-list tool call to a plan payload, or nil.
 func NormalizePlan(toolName string, input jv.Raw) (p *event.Plan) {
 	defer func() {
 		if recover() != nil {

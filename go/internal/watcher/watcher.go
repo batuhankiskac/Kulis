@@ -1,7 +1,7 @@
 // Package watcher produces rescan hints for the registry.
 //
-// The Node server combines fs.watch (fast, unreliable) with a periodic rescan (the source of
-// correctness). This port keeps only the periodic rescan: the registry's discovery is stat-only and
+// The original Node server combined fs.watch (fast, unreliable) with a periodic rescan (the source of
+// correctness). This package keeps only the periodic rescan: the registry's discovery is stat-only and
 // the tailer reads only appended bytes, so a short interval gives the same liveness without OS-specific
 // watch APIs or an extra dependency. Hints are coalesced: a tick that fires while the previous scan is
 // still running is dropped (the caller merges requests into one follow-up scan anyway).

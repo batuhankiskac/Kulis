@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Store/liveness cases from test/bughunt-r1-server, bughunt-r2-core, bughunt-r3-core, bughunt-r5-core,
+// Store/liveness cases from the original JS tests bughunt-r1-server, bughunt-r2-core, bughunt-r3-core, bughunt-r5-core,
 // bughunt-r25, review-fixes, review-round2 and open-findings.
 
 func TestS1OneFinishPerLastActivity(t *testing.T) {

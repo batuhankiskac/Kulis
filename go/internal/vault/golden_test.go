@@ -1,7 +1,6 @@
 package vault
 
-// Differential tests against outputs recorded from the Node reference (testdata/golden.json, regenerated with
-// `node go/internal/vault/testdata/gen_golden.mjs` from the repo root).
+// Differential tests against outputs recorded from the original JS implementation (testdata/golden.json; frozen).
 
 import (
 	"encoding/json"

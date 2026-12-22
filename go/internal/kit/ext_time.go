@@ -11,7 +11,7 @@ import (
 // sqlNaive is SQLite's datetime('now') text ("2026-01-01 10:00:00[.sss]", no zone), which is UTC.
 var sqlNaive = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d(\.\d+)?)?$`)
 
-// ToMs is JS safe.js toMs() including its SQL_NAIVE rule (naive SQLite datetime text is UTC, not local time).
+// ToMs converts a value to epoch ms, including its SQL_NAIVE rule (naive SQLite datetime text is UTC, not local time).
 // safe.ToMs alone reads such text as local time; this wrapper applies the rule first, so it stays correct
 // whether or not safe.ToMs gains the rule itself. v is what safe.ToMs accepts (jv.Raw, string, numbers, nil).
 func ToMs(v any) (float64, bool) {

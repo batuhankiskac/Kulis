@@ -11,7 +11,7 @@ import (
 
 // The redactor works on JS strings: sequences of UTF-16 code units. Every text is held as a []rune whose elements
 // are code units (a surrogate pair is two elements), so indexes, lengths and the bounded scans below count exactly
-// what the JS reference counts, and regexp2 (which matches over []rune) sees the same characters a non-unicode JS
+// what the original JS implementation counts, and regexp2 (which matches over []rune) sees the same characters a non-unicode JS
 // regex sees.
 type units = []rune
 

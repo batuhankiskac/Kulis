@@ -1,4 +1,4 @@
-// Package sessionfacts is the port of src/core/session-facts.js: pure helpers behind the drawer summary fields of
+// Package sessionfacts: pure helpers behind the drawer summary fields of
 // /api/session (files, filesMore, vaultNotes, stuckLast): which files a session and its subagents edited, and which
 // of them are notes in the notes vault.
 //
