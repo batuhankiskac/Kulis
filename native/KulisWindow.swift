@@ -19,7 +19,8 @@
 //      hidden the app is an accessory (no Dock icon, no app menu); "Open Kulis", the menu bar item, a click on
 //      the Dock icon or launching the app again brings the window back and restores the Dock icon. The Dock
 //      badge shows how many sessions are waiting for the user.
-//   6. Quit (menu bar, app menu, Cmd-Q) stops the child it started. A server it did not start is left alone.
+//   6. Quit (menu bar, app menu, Cmd-Q) stops the child it started; after a crash or a force quit the child
+//      notices that its stdin closed and quits by itself. A server it did not start is left alone.
 //   7. Downloads: `<a download>` links (including blob: URLs) are saved by WKDownload into ~/Downloads under a
 //      non-clobbering name and revealed in Finder; a failure shows an alert.
 //   8. Global hotkey Option+Cmd+K opens the first waiting session.
@@ -81,6 +82,7 @@ func writeIconset(to dir: String) -> Bool {
 final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDownloadDelegate, NSWindowDelegate, NSMenuDelegate {
     var window: NSWindow!
     var web: WKWebView!
+    var lifeline: Pipe?            // the child's stdin: it closes when this app dies in any way, and the server then quits
     var child: Process?            // only set when this app started the server
     var base: URL?                 // http://127.0.0.1:<port>, set once the server is known
     var stderrTail = ""
@@ -177,7 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         p.arguments = args
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "") // Finder launches have a bare PATH; osascript lives in /usr/bin
+        env["KULIS_LIFELINE"] = "stdin"
         p.environment = env
+        let life = Pipe()
+        p.standardInput = life
         let out = Pipe(), err = Pipe()
         p.standardOutput = out; p.standardError = err
         var buf = ""
@@ -206,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 self.note_("The Kulis server stopped.", detail: self.stderrTail.isEmpty ? "Exit code \(proc.terminationStatus). Quit and open Kulis again." : self.stderrTail)
             }
         }
-        do { try p.run(); child = p } catch { note_("Kulis could not start its server.", detail: error.localizedDescription) }
+        do { try p.run(); child = p; lifeline = life } catch { note_("Kulis could not start its server.", detail: error.localizedDescription) }
     }
 
     func show(port: Int) {
