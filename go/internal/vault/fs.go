@@ -16,6 +16,7 @@ type FileInfo struct {
 	Size                     int64
 	MtimeMs                  float64
 	BirthMs                  float64 // 0 when the filesystem has none
+	CtimeNs                  int64   // 0 when the platform has none
 	Dev, Ino                 uint64
 	HasID                    bool // Dev/Ino are meaningful
 }
@@ -27,7 +28,8 @@ type DirEntry struct {
 }
 
 // FS is the read-only filesystem subset createVault uses (readFile, readdir, stat, lstat, realpath). The real
-// vault uses OSFS; the demo vault an in-memory implementation. Errors are opaque: any error is "unreadable".
+// vault uses OSFS; the demo vault an in-memory implementation. Errors are opaque: any error is "unreadable". ReadDir
+// may return the entries it got together with an error.
 type FS interface {
 	ReadFile(p string) ([]byte, error)
 	ReadDir(p string) ([]DirEntry, error)
@@ -54,10 +56,7 @@ func (OSFS) ReadDir(p string) ([]DirEntry, error) {
 		t := e.Type()
 		out = append(out, DirEntry{Name: e.Name(), IsDir: t.IsDir(), IsFile: regular(t), IsSymlink: t&fs.ModeSymlink != 0})
 	}
-	if err != nil && len(out) == 0 {
-		return nil, err
-	}
-	return out, nil
+	return out, err
 }
 
 // regular reports a plain file. On Windows a cloud file (OneDrive) is a reparse point, which Go marks irregular.
@@ -71,6 +70,7 @@ func infoOf(p string, fi os.FileInfo) FileInfo {
 	m := fi.Mode()
 	st := FileInfo{IsFile: regular(m), IsDir: m.IsDir(), IsSymlink: m&fs.ModeSymlink != 0, Size: fi.Size(), MtimeMs: safe.MtimeMs(fi)}
 	st.Dev, st.Ino, st.HasID = fileID(fi)
+	st.CtimeNs = ctimeNs(fi)
 	if st.IsFile {
 		st.BirthMs = safe.BirthtimeMs(p)
 	}

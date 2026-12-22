@@ -207,6 +207,46 @@ type workItem struct {
 	st  fs.FileInfo
 }
 
+const (
+	groupEventsMax = 20_000   // events of one session held back until all of its files are read
+	groupBytesMax  = 32 << 20 // above this the small files of a session (its settings) are read first instead
+)
+
+// bySession puts the files of one session next to each other, at the place of the first one. Some agents keep the
+// folder and the model of a session in another file than its messages. The Node reference applies a whole scan at once;
+// here the files are streamed, and usage read before its model or folder stayed unpriced and without a project, and a
+// session was listed before the file that hides it was read (R99-C3).
+func bySession(plans []workItem) [][]workItem {
+	type key struct {
+		a    *adapterState
+		hint string
+	}
+	at := make(map[key]int, len(plans))
+	groups := make([][]workItem, 0, len(plans))
+	for _, it := range plans {
+		k := key{it.a, it.ref.SessionHint}
+		if i, ok := at[k]; ok && k.hint != "" {
+			groups[i] = append(groups[i], it)
+			continue
+		}
+		at[k] = len(groups)
+		groups = append(groups, []workItem{it})
+	}
+	for _, g := range groups {
+		if len(g) < 2 {
+			continue
+		}
+		var n int64
+		for _, it := range g {
+			n += it.st.Size()
+		}
+		if n > groupBytesMax {
+			sort.SliceStable(g, func(i, j int) bool { return g[i].st.Size() < g[j].st.Size() })
+		}
+	}
+	return groups
+}
+
 // locked runs fn under r.mu. Only the scan writes adapter state; everything Health reads is written through this. It is
 // held for the assignment only, never during I/O, parsing or delivery (the app calls Health with its own lock held).
 func (r *Registry) locked(fn func()) {
@@ -575,6 +615,42 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 
 var errSkip = errors.New("skip")
 
+// runPlans reads the planned files, one session after the other. The events of a session with several files arrive
+// together.
+func (r *Registry) runPlans(plans []workItem, progress bool, deliver func([]event.Event)) {
+	done := 0
+	for _, group := range bySession(plans) {
+		out := deliver
+		var held []event.Event
+		if len(group) > 1 {
+			out = func(evs []event.Event) {
+				held = append(held, evs...)
+				if len(held) > groupEventsMax {
+					deliver(held)
+					held = nil
+				}
+			}
+		}
+		for _, it := range group {
+			r.mu.Lock()
+			a := it.a
+			if !(a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now())) {
+				r.mu.Unlock()
+				r.processItem(it, out)
+				r.mu.Lock()
+			}
+			done++
+			if progress {
+				r.progress = float64(done) / float64(len(plans))
+			}
+			r.mu.Unlock()
+		}
+		if len(held) > 0 {
+			deliver(held)
+		}
+	}
+}
+
 // Scan runs one scan (full when paths is nil) and streams events through deliver. Serialised.
 func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 	r.scanMu.Lock()
@@ -610,19 +686,7 @@ func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 		plans = append(plans, r.plan(a, hint, cutoff)...)
 	}
 
-	for i, it := range plans {
-		r.mu.Lock()
-		a := it.a
-		if !(a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now())) {
-			r.mu.Unlock()
-			r.processItem(it, safeDeliver)
-			r.mu.Lock()
-		}
-		if isInitial {
-			r.progress = float64(i+1) / float64(len(plans))
-		}
-		r.mu.Unlock()
-	}
+	r.runPlans(plans, isInitial, safeDeliver)
 	for _, a := range r.list {
 		r.mu.Lock()
 		skip := a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now())
@@ -682,7 +746,9 @@ func (r *Registry) ScanRecent(deliver func([]event.Event)) bool {
 	safeDeliver := func(evs []event.Event) {
 		_ = call(func() { deliver(evs) })
 	}
+	var plans []workItem
 	for _, a := range r.list {
+		from := len(plans)
 		r.mu.Lock()
 		skip := a.state == "absent" || a.state == "degraded"
 		r.mu.Unlock()
@@ -697,9 +763,18 @@ func (r *Registry) ScanRecent(deliver func([]event.Event)) bool {
 			if known := a.files[ref.Path]; known != nil && known.mtimeMs == mtimeMs(st) && known.size == st.Size() {
 				continue
 			}
-			r.processItem(workItem{a, ref, st}, safeDeliver)
+			plans = append(plans, workItem{a, ref, st})
 		}
+		// The newest file first, as Discover lists them: a.recent has the order of the last full scan (R99-C3).
+		items := plans[from:]
+		sort.SliceStable(items, func(i, j int) bool {
+			if x, y := mtimeMs(items[i].st), mtimeMs(items[j].st); x != y {
+				return x > y
+			}
+			return items[i].ref.Path < items[j].ref.Path
+		})
 	}
+	r.runPlans(plans, false, safeDeliver)
 	return false
 }
 

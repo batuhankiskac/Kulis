@@ -541,6 +541,17 @@ func (p *Pricer) forgetKey(key string) {
 	}
 }
 
+// Forget drops the usage records that match from the list of unpriced models.
+func (p *Pricer) Forget(match func(key string) bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key := range p.keyOwner {
+		if match(key) {
+			p.forgetKey(key)
+		}
+	}
+}
+
 // Price prices a record and updates the unpriced-model tracking.
 func (p *Pricer) Price(u Usage) Price {
 	p.mu.Lock()

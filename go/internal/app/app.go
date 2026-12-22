@@ -15,6 +15,8 @@ package app
 
 import (
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"math"
 	"net/url"
 	"os"
@@ -189,10 +191,8 @@ func findRepo(explicit string) string {
 		cands = append(cands, wd, filepath.Dir(wd))
 	}
 	for _, c := range cands {
-		if st, err := os.Stat(filepath.Join(c, "web", "index.html")); err == nil && !st.IsDir() {
-			if _, err := os.Stat(filepath.Join(c, "pricing", "pricing.json")); err == nil {
-				return c
-			}
+		if hasFiles(c) {
+			return c
 		}
 	}
 	if len(cands) > 0 {
@@ -201,11 +201,40 @@ func findRepo(explicit string) string {
 	return "."
 }
 
+// hasFiles tells whether dir holds the files the server needs at run time.
+func hasFiles(dir string) bool {
+	if st, err := os.Stat(filepath.Join(dir, "web", "index.html")); err != nil || st.IsDir() {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, "pricing", "pricing.json"))
+	return err == nil
+}
+
 func platform() string {
 	if runtime.GOOS == "windows" {
 		return "win32"
 	}
 	return runtime.GOOS
+}
+
+// givenMs keeps a time of 0 the user asked for: a zero field of store.Config means the default. The value next to zero
+// compares with every age like 0 does.
+func givenMs(v float64) float64 {
+	if v == 0 {
+		return -math.SmallestNonzeroFloat64
+	}
+	return v
+}
+
+// packageVersion is the version of package.json in a source checkout, else Version (a release build carries its own).
+func packageVersion(repo string) string {
+	var p struct {
+		Version string `json:"version"`
+	}
+	if b, err := os.ReadFile(filepath.Join(repo, "package.json")); err == nil && json.Unmarshal(b, &p) == nil && p.Version != "" {
+		return p.Version
+	}
+	return Version
 }
 
 // Start builds the app, starts the server, runs the initial scan and arms the timers. It returns after the
@@ -218,6 +247,10 @@ func Start(o Options) (*App, error) {
 	}
 	if o.Home == "" {
 		o.Home, _ = os.UserHomeDir()
+	}
+	if o.RepoRoot == "" && !hasFiles(findRepo("")) {
+		// Without them every page is "not found" and no usage has a price.
+		return nil, errors.New("cannot find the web and pricing folders; they must stay next to the program")
 	}
 	a := &App{o: o, started: nowMs(), repo: findRepo(o.RepoRoot),
 		costByKey: map[string]costRec{}, costBySession: map[string]*sessCost{}, cacheByKey: map[string]cacheRec{},
@@ -234,10 +267,10 @@ func Start(o Options) (*App, error) {
 	a.red = redact.New(o.Home, username, o.ShowPaths)
 	cfg := store.Config{}
 	if o.IdleMs != nil {
-		cfg.IdleMs = *o.IdleMs
+		cfg.IdleMs = givenMs(*o.IdleMs)
 	}
 	if o.FinishMs != nil {
-		cfg.FinishMs = *o.FinishMs
+		cfg.FinishMs = givenMs(*o.FinishMs)
 	}
 	a.store = store.New(store.Options{Cfg: cfg, Redact: a.red.Str})
 	a.stats = stats.New(stats.Options{})
@@ -471,6 +504,7 @@ func (a *App) pump() {
 		a.scanMu.Unlock()
 		a.mu.Lock()
 		closed := a.closed
+		held := a.holdNew()
 		a.mu.Unlock()
 		if !closed {
 			// A quick tick covers the files agents are writing now; the full walk runs when a folder changed, when a
@@ -479,6 +513,11 @@ func (a *App) pump() {
 				a.lastFullScan = time.Now()
 				a.registry.Scan(nil, a.ingestLocked)
 			}
+		}
+		if held {
+			a.mu.Lock()
+			a.releaseUnplaced()
+			a.mu.Unlock()
 		}
 		for _, w := range ws {
 			close(w)
@@ -491,6 +530,9 @@ func (a *App) ingestLocked(evs []event.Event) {
 	defer a.mu.Unlock()
 	if a.closed {
 		return
+	}
+	if a.x.hold != nil {
+		evs = a.x.hold.pass(evs, a.x.hiddenSess)
 	}
 	a.ingest(evs)
 }
@@ -509,9 +551,6 @@ func headUnits(s string, n int) string { return jsx.Head(s, n) }
 func (a *App) ingest(events []event.Event) {
 	if len(events) == 0 {
 		return
-	}
-	if a.x.hold != nil {
-		events = a.x.hold.pass(events, a.x.hiddenSess)
 	}
 	events, newly := a.filterHidden(events)
 	for _, id := range newly {
@@ -770,6 +809,8 @@ func (a *App) forgetSession(id string) {
 	a.x.archive.Forget(id)
 	a.x.feed.ForgetSession(id)
 	a.x.waste.ForgetSession(id)
+	// The list of models without a price sums the tokens per usage key (R99-C5).
+	a.pricer.Forget(func(key string) bool { return a.costByKey[key].sid == id })
 	if _, ok := a.x.branchHints[id]; ok {
 		delete(a.x.branchHints, id)
 		a.x.branchOrder = slices.DeleteFunc(a.x.branchOrder, func(k string) bool { return k == id })

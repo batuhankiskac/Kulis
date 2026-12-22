@@ -472,14 +472,53 @@ func current(st *sessState) *flag {
 
 // ---------------------------------------------------------------- conflicts
 
+// The caps on paths and pairs drop the oldest by their edits: the first scan reads the newest files first, so dropping
+// the first observed ones would lose the conflicts and edits of the last minutes to old sessions that are read later.
+
+// trimPaths drops the paths whose last edit is the oldest, 1/16 of the cap at once, so that the sort is rare. file is the
+// path that is being added, edited at ts.
+func (in *Insights) trimPaths(file string, ts float64) {
+	type last struct {
+		file string
+		ts   float64
+	}
+	all := make([]last, 0, in.paths.len())
+	in.paths.each(func(f string, list []editEntry) bool {
+		l := last{f, math.Inf(-1)}
+		if f == file {
+			l.ts = ts
+		}
+		for _, e := range list {
+			l.ts = math.Max(l.ts, e.ts)
+		}
+		all = append(all, l)
+		return true
+	})
+	sort.SliceStable(all, func(i, j int) bool { return all[i].ts < all[j].ts })
+	for _, l := range all[:min(len(all), max(len(all)-maxPaths, maxPaths/16))] {
+		in.paths.del(l.file)
+	}
+}
+
+func (in *Insights) dropOldestPair() {
+	drop, oldest := "", math.Inf(1)
+	in.pairs.each(func(k string, c *pair) bool {
+		if c.lastTs < oldest {
+			drop, oldest = k, c.lastTs
+		}
+		return true
+	})
+	in.pairs.del(drop)
+}
+
 func (in *Insights) noteEdit(sid, harness, file string, ts float64) {
 	list, ok := in.paths.get(file)
 	if ok {
-		in.paths.toBack(file) // LRU: actively edited paths are evicted last
+		in.paths.toBack(file) // recency order decides between paths with equal times
 	} else {
 		in.paths.set(file, nil)
 		if in.paths.len() > maxPaths {
-			in.paths.dropOldest()
+			in.trimPaths(file, ts)
 		}
 	}
 	for _, e := range list {
@@ -503,7 +542,7 @@ func (in *Insights) noteEdit(sid, harness, file string, ts float64) {
 				cur.alertAt = ts
 				alertAt, hasAlert = ts, true
 			}
-			in.pairs.toBack(pk) // refresh recency for the maxPairs cap
+			in.pairs.toBack(pk) // recency order decides between pairs with equal times
 		} else {
 			at := math.Inf(-1)
 			if fresh {
@@ -512,7 +551,7 @@ func (in *Insights) noteEdit(sid, harness, file string, ts float64) {
 			}
 			in.pairs.set(pk, &pair{a: a, b: b, path: file, lastTs: math.Max(ts, e.ts), alertAt: at})
 			if in.pairs.len() > maxPairs {
-				in.pairs.dropOldest()
+				in.dropOldestPair()
 			}
 		}
 		if hasAlert && !in.safeAlert("conflict:"+a+"|"+b+"|"+pathTag(file)+":"+jsNum(alertAt), "Edit conflict",

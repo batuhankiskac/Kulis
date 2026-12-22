@@ -356,6 +356,9 @@ func serve(o *opts, announce bool) (*app.App, int) {
 	// leave a server working in the background); afterwards it closes the app, which saves the history.
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	// A reader of our output that goes away must not end the server: with SIGPIPE taken, such a write just fails. (Not
+	// ignored: the browser we start would inherit that.)
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	var a *app.App
 	ready := make(chan struct{})
 	go handleSignals(sig, ready, func() {
@@ -457,6 +460,7 @@ func main() {
 			os.Exit(3)
 		}
 		if a != nil {
+			desktop.WaitProfileFree(homeDir())
 			a.Close()
 		}
 	case "install-app":

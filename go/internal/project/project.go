@@ -240,8 +240,9 @@ type Resolver struct {
 }
 
 const (
-	fsWait     = 2 * time.Second
-	fsWaitMore = 100 * time.Millisecond // while another read is stuck: the next one is probably on the same disk
+	fsWait      = 2 * time.Second
+	fsWaitMore  = 100 * time.Millisecond // while another read is stuck: the next one is probably on the same disk
+	fsWaitLeast = 10 * time.Millisecond
 )
 
 // bounded runs one guarded read of p and waits for it only for a while: ok=false when it was given up. The read goes on
@@ -250,8 +251,9 @@ const (
 func bounded[T any](r *Resolver, p string, read func() T) (v T, ok bool) {
 	r.stuckMu.Lock()
 	wait := r.wait
-	if len(r.stuck) > 0 {
-		wait = min(wait, fsWaitMore)
+	if n := len(r.stuck); n > 0 {
+		// Shorter with every stuck read: with many folders on that disk the waits must not add up.
+		wait = min(wait, max(fsWaitMore/time.Duration(n), fsWaitLeast))
 	}
 	again := r.stuck[p]
 	r.stuckMu.Unlock()

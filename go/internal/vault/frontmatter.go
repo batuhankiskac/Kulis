@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -145,8 +146,17 @@ func decodeDoubleQuoted(v string) (string, error) {
 		if err != nil || strings.ContainsAny(h, "+-xX_") || cp > 0x10ffff {
 			return "", errBad
 		}
-		out.WriteRune(rune(cp))
 		k += n
+		// Two \u escapes can spell one character (a surrogate pair), as in JS strings.
+		if utf16.IsSurrogate(rune(cp)) && k+7 <= len(s) && s[k+1] == '\\' && s[k+2] == 'u' {
+			if lo, err := strconv.ParseUint(s[k+3:k+7], 16, 32); err == nil {
+				if r := utf16.DecodeRune(rune(cp), rune(lo)); r != utf8.RuneError {
+					cp = uint64(r)
+					k += 6
+				}
+			}
+		}
+		out.WriteRune(rune(cp))
 	}
 	return out.String(), nil
 }

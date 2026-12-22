@@ -82,7 +82,9 @@ func (a *App) initExtras(saved *historyState) {
 	x.tests = testhealth.New(testhealth.Options{Now: clock})
 	x.waste = waste.New(waste.Options{Now: clock})
 	x.wait = waiting.New(waiting.Options{Now: clock})
-	x.feed = dayfeed.New(dayfeed.Options{Now: clock})
+	// The feed must remember every session of the store: one it has forgotten counts as started now (R99-A3).
+	feedSessions := 100_000.0
+	x.feed = dayfeed.New(dayfeed.Options{Now: clock, MaxSessions: &feedSessions})
 	x.commits = repocommits.New(repocommits.Options{Now: clock})
 	x.archive = sessionarchive.New(sessionarchive.Options{Now: clock})
 	if a.o.Demo {

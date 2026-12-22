@@ -5,14 +5,16 @@ import "kulis/internal/event"
 // The Node reference hands the whole first scan to one ingest, so a session is matched against hidden.json with
 // everything known about it. Here the scan is streamed, file by file: a session whose folder (or whose parent) is still
 // unread would be listed until the file that hides it is reached. While hidden.json is in use, the events of such
-// sessions wait here during the first scan.
+// sessions wait here during the first scan. Later scans do the same for sessions that are new in them (R99-C4): the
+// file of a child is often read before the one of its parent.
 
 // placeHold keeps the events of sessions that cannot be matched against hidden.json yet.
 type placeHold struct {
 	placed map[string]bool   // sessions whose folder was read
 	parent map[string]string // child -> parent
 	held   map[string][]event.Event
-	order  []string // held sessions, in arrival order
+	order  []string              // held sessions, in arrival order
+	listed func(sid string) bool // nil during the first scan: sessions matched by an earlier scan
 }
 
 // known reports whether the folder of the session and of all its ancestors was read, or that it is hidden already.
@@ -22,6 +24,9 @@ func (h *placeHold) known(sid string, hidden map[string]bool) bool {
 			return true
 		}
 		if !h.placed[sid] {
+			if h.listed != nil && h.listed(sid) {
+				return true
+			}
 			return false
 		}
 		p := h.parent[sid]
@@ -79,6 +84,19 @@ func (a *App) holdUnplaced() {
 	if a.x.hiddenOn {
 		a.x.hold = &placeHold{placed: map[string]bool{}, parent: map[string]string{}, held: map[string][]event.Event{}}
 	}
+}
+
+// holdNew is holdUnplaced for a scan after the first one. It reports whether a hold was started.
+func (a *App) holdNew() bool {
+	if a.x.hold != nil || a.closed || !a.ready {
+		return false
+	}
+	a.holdUnplaced()
+	if a.x.hold == nil {
+		return false
+	}
+	a.x.hold.listed = func(sid string) bool { return a.store.Get(sid) != nil }
+	return true
 }
 
 // releaseUnplaced ends the hold: what is still waiting is ingested as one batch.

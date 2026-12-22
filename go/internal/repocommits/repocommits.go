@@ -468,10 +468,22 @@ func (c *Commits) Snapshot(in SnapshotInput) (res map[string]any) {
 
 	// Index same-project session intervals once (bounded scan).
 	byProject := map[string][]*sessIv{}
-	for i, s := range in.Sessions {
-		if i >= maxSessions {
-			break
+	sessions := in.Sessions
+	if len(sessions) > maxSessions { // the newest ones: a session that started after the first scan comes last
+		sessions = append([]SessionIn(nil), sessions...)
+		last := func(s SessionIn) float64 {
+			if fin(s.LastActivityAt) {
+				return s.LastActivityAt
+			}
+			if fin(s.StartedAt) {
+				return s.StartedAt
+			}
+			return math.Inf(-1)
 		}
+		sort.SliceStable(sessions, func(i, j int) bool { return last(sessions[i]) > last(sessions[j]) })
+		sessions = sessions[:maxSessions]
+	}
+	for _, s := range sessions {
 		if s.ProjectKey == "" || s.ID == "" {
 			continue
 		}

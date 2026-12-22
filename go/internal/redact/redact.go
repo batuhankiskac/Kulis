@@ -94,8 +94,26 @@ func scrubHex(s units) units {
 
 func isB64(c rune) bool { return isAlnum(c) || c == '+' || c == '/' || c == '_' || c == '-' }
 
+// isThreadID reports a "T-<lowercase uuid>" run, the session id of an Amp thread. The capital T alone made it look
+// like a token, so every Amp session was sent under the same id "[redacted]" (R99-C2). Bare uuids are kept anyway.
+func isThreadID(m units) bool {
+	if len(m) != 38 || m[0] != 'T' || m[1] != '-' {
+		return false
+	}
+	for i, c := range m[2:] {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+		} else if !isDigit(c) && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func looksLikeToken(m units) bool {
-	return len(m) >= 32 && any1(m, isUpper) && any1(m, isLower) && any1(m, isDigit)
+	return len(m) >= 32 && !isThreadID(m) && any1(m, isUpper) && any1(m, isLower) && any1(m, isDigit)
 }
 
 // scrubBase64 is s.replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g, ...): every maximal run of 32+ such chars (plus up to two

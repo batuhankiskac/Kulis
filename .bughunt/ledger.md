@@ -54,6 +54,14 @@ Method: differential runs of Node and Go on the same synthetic input (units and 
 | 3 | history, stats archive, session archive, config files | upgrade from Node state, data loss | STATE, ERR |
 | 4 | budget, trends, waste, dayfeed, toolhealth, testhealth, planning, limithistory, search, insights, stats, limits | only covered by whole-server parity so far | BND, STATE |
 
+## Targets (round 99, Go server)
+| rank | unit | why | categories |
+|---|---|---|---|
+| 1 | round 98 diff (search, waste, testhealth, insights, archives, project) and more instances of its classes | fixes breed bugs | STATE, CONC |
+| 2 | the whole vault package, routes, watcher, drawer notes | privacy while notes change | SEC, CONC, RES |
+| 3 | whole servers with all 17 adapters at once, live phase, hidden projects | only three adapters covered so far | SEC, STATE, CONTRACT |
+| 4 | CLI, window, demo, asset lookup, packaging, process lifetime | what decides the switch to Go | CONTRACT, ERR, RES |
+
 ### Still unreviewed after round 96 (the hunt was stopped by the owner after this round; the stop rule was NOT met)
 Start the next hunt here:
 1. The round 96 fixes themselves: no independent review yet. Riskiest: sse.go (hello/early frames, one encoding for all clients), registry.go locking, claudeauth/app Close (up to 5 s wait against the desktop apps' own quit), hidden purge + insights Forget, opencode paged streaming, foldKey.
@@ -681,6 +689,32 @@ Start the next hunt here:
 | R98-D6 | go testhealth.go (also Node, not changed there) | STATE | every tool call used up the bounded replay-key set | transcript read again after 20,000 other tool events -> its runs count twice (the drift noted after round 96) | low, fixed | TestReplayedRunCountsOnce |
 | R98-D7 | go insights.go stateOf (also Node, not changed there) | STATE | same class as D3: session cap | more than 2000 sessions in one scan -> state of the newest lost | low, fixed | TestSessionCapKeepsNewest |
 | R98-E1 | rejected or left | - | R95-02 is a Node-only defect (Go is correct); R95-06 unreachable; R95-05 real in both, very rare, left; repocommits starts no process; web boundary: 242 raw requests, no fail-open, Go is stricter on odd targets; unknown top-level keys of history.json are dropped by both; ties at caps ordered differently | - | rejected | - |
+| R99-A1 | go insights.go noteEdit (class of R98-D3; also Node, not changed there) | STATE | the caps on conflict pairs and edited paths dropped what was observed first | more old edits than the caps, then a start -> active conflicts and last editors missing | medium, fixed: caps by edit time | TestConflictCapsKeepNewest |
+| R99-A2 | go toolhealth.go (same class; also Node, not changed there) | STATE | the caps on latency samples, error times and tools dropped the first observed | more than 2048 calls of a tool, then a start -> p50/p95 of the oldest calls; more than 200 tools -> one in use dropped | medium, fixed | TestCapsKeepNewest |
+| R99-A3 | go wire.go day feed cap (also Node, not changed there) | STATE | the feed remembered 4000 sessions; a forgotten one counted as started now | more than 4000 sessions -> the day feed fills with starts that never happened | medium, fixed | TestDayFeedWithManySessions |
+| R99-A5 | go project.go bounded (gap of R98-A3) | CONC | the short waits after a stuck read added up per folder, under the app lock | 100 session folders on a disk that does not answer -> stall of 20 s, now 2 s | medium, fixed | TestManyDeadFoldersDoNotAddUp |
+| R99-A6 | go limits_hooks.go noteError (same class) | STATE | old provider errors pushed recent ones out of the 10-minute window | more than 200 old errors, then a start -> error spike not noticed | low, fixed | TestOldErrorsKeepTheErrorWindow |
+| R99-A7 | go repocommits.go Snapshot (same class) | BND | only the first 10,000 sessions were matched with commits | more sessions -> commits of new ones stay unlinked | low, fixed | TestSessionCapKeepsNewest |
+| R99-B1 | go vault.go ensure (also Node, not changed there) | CONC/SEC | while an index build ran, other callers got the previous index labelled with the new revision | two requests after one vault change -> the second window keeps the old index, also when a note was just made private | high, fixed: every caller waits; the revision belongs to the snapshot | TestEveryCallerGetsTheNewIndex |
+| R99-B2 | go vault.go parseNote | RES | titles, aliases and link targets kept the full text of every note in memory | 5000 notes of 35 KB -> 224 MB heap, now 34 MB | medium, fixed | TestIndexDoesNotKeepNoteTexts |
+| R99-B3 | go watch.go, vault.go, fs.go | STATE/SEC | an edit that keeps size and mtime was never noticed | a tool restores the mtime -> old text and old private state shown | medium, fixed on Linux and macOS (change time); Windows has none, left | TestEditKeepingSizeAndTimeIsSeen |
+| R99-B4 | go watch.go loop (also Node by reading, not changed there) | STATE/SEC | vault changes between the first index and the watcher's first poll were lost | Brain view opened during start-up, note changed before the scan ends -> old state stays | high, fixed: such an index is refreshed once | TestChangeBeforeTheFirstPollIsReported |
+| R99-B5 | go watch.go Stop | RES | Stop waited without limit for a folder listing; the history is saved after it | vault on a share that does not answer -> quit hangs, last save lost | medium, fixed: at most 1 s | TestStopDoesNotWaitForADeadFolder |
+| R99-B6 | go watch.go loop | PERF | a slow listing was repeated without a pause | large or remote vault -> constant listing | low, fixed | TestSlowListingIsRepeatedLessOften |
+| R99-B7 | go vault.go PrivacyView (also Node, not changed there) | SEC | names of private notes were forgotten when the note was deleted, renamed or its folder unreadable | such a note in a session's edits -> its file name can appear in the drawer | high, fixed: names are kept (bounded), an unreadable folder makes the view incomplete | TestPrivacyViewKnowsWhatItMisses, TestDrawerDoesNotNameADeletedPrivateNote |
+| R99-B8 | go frontmatter.go decodeDoubleQuoted | CONTRACT | a character written as two `\u` escapes became two replacement characters | emoji escape in a title -> garbled | low, fixed | TestSurrogatePairInFrontmatter |
+| R99-C1 | go agy.go (also Node, not changed there) | STATE | the time of an empty `-wal` file counted as conversation activity | Kulis reads a finished conversation database -> it is shown as running | medium, fixed | TestEmptyWalIsNoActivity |
+| R99-C2 | go redact.go (also Node, not changed there) | CONTRACT | a thread id of the form `T-<uuid>` was taken for a token | any Amp session -> all sent under the same id, detail not found | medium, fixed: only that exact form is exempt | TestThreadIDIsKept |
+| R99-C3 | go registry.go Scan, ScanRecent | STATE | the files of one session were delivered one by one | message file read before the file with model or folder (cline, roo, kilo, droid, vibe) -> usage unpriced and without a project for good | medium, fixed: delivered together | TestUsageReadBeforeItsModelAndFolder, TestFilesOfOneSessionArriveTogether |
+| R99-C4 | go hold.go, app.go (gap of R97-B4) | SEC | the hold for sessions not yet matched against hidden.json covered only the first scan | a later scan reads a child before its parent -> listed for a moment | high (short-lived), fixed | TestLaterScanHoldsSessionsNotYetMatched |
+| R99-C5 | go pricing.go, app.go (also Node, not changed there) | SEC | the list of unpriced models outlived a purged session | late-hidden session -> its model name and token total stay listed | medium, fixed | TestHiddenSessionLeavesNoUnpricedModel |
+| R99-D1 | go cmd/kulis main.go, desktop.go (also Node by reading, not changed there) | STATE | the server stopped when its browser process only handed the window to a browser already open | second `kulis window` with its own server -> unreachable page | medium, fixed: the server lives until the window profile is free | TestWaitProfileFree, TestProfileInUseWindows |
+| R99-D2 | go app.go Start | ERR | missing web/ and pricing/ folders were not noticed | program copied without them -> empty pages, all costs 0 | low, fixed: clear message, exit code 1 | TestStartNeedsItsFiles |
+| R99-D3 | go jsx/json.go (follow-up to R98-C3) | CONTRACT | the value in place of a number beyond float64 depended on the Go version | newer Go -> such a price counts as 0 | low, fixed: always null | TestParseJSONHugeNumberIsNull, TestHugePriceSkipsTheEntry |
+| R99-D4 | go cmd/kulis main.go serve | ERR | SIGPIPE left at its default | the reader of the server's output goes away -> the server dies | low, fixed | TestServeSurvivesAClosedOutputPipe |
+| R99-D5 | go app.go Start | BND | 0 taken as not given | `--idle-ms 0`, `--finish-ms 0` -> the default is used | low, fixed | TestZeroQuietTimes |
+| R99-D6 | go limits_hooks.go | CONTRACT | a source build compared a fixed version with the latest release | source build with a releases URL -> false update notice | low, fixed | TestUpdateCheckUsesTheCheckoutVersion |
+| R99-E1 | rejected or left | - | `/./index.html` is 404 in Go; stats archive with a clock years ahead for two starts in a row; LocalMidnight on a few historic days; goose child row written behind the read cursor (same in Node); differences in the order of ties; demo mode grows by about 45 MB an hour (same in Node) | - | rejected or left | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -693,7 +727,7 @@ Start the next hunt here:
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 | wall-clock deadline/stamp trusted after a clock step back | 11 (live-limits, OpenRouter x2, status x2, notifier, registry x2, project lru, claude-auth x2); deadlines now carry set-at | tests R12-07, R12-04, R13-01..03, R13-10 |
 | blocking open of an agent-writable path before the type check (FIFO swapped in) | 3 (vault readChecked, tailer, registry json refs) | tests R18-03, R19-01; remaining sync reads are the user's own config files (config, pricing, context, limits, history) |
-| a cap that drops what was observed first, while the first scan reads the newest files first | 5 (waste, testhealth, search global and per session, insights) | caps evict by event time; tests R98-D3..D7 |
+| a cap that drops what was observed first, while the first scan reads the newest files first | 10 (waste, testhealth, search global and per session, insights x3, toolhealth, provider errors, repocommits) | caps evict by event time; tests R98-D3..D7 |
 | a waiting list or index that outlives a purged session | 5 (unpriced events, orphan usage, wait tracker, search snippets, branch order) | tests R97-A3, R97-B3, R98-D1, R98-A4 |
 | file read on a session or PATH folder under the app lock | 2 (setup status, project lookups) | bounded reads; tests R97-D2, R98-A3 |
 
@@ -794,3 +828,4 @@ Start the next hunt here:
 | 96 | 14 | 47 | 39 | 8 | 4 | 4 opus reviewers + root (rich whole-server parity); first round on the Go server: privacy (7), concurrency (7), adapters (10), persistence (7), whole-server (5), Windows CI (1); critical = 4 high (2 privacy, token loss, state wipe); NOT low-yield |
 | 97 | 24 | 24 | 11 | 13 | 1 | 4 reviewers + root; R96 regression review (2 regressions/gaps: A2, A4), privacy (1 high), adapters (about 45,000 differential scenarios, 1), network with fake transports (15,000 scenarios, 1); NOT low-yield |
 | 98 | 25 | 30 | 16 | 14 | 3 | 4 reviewers + root; R97 regression review (no regression), web boundary (1 low) and large folders (2), persistence (1 data loss), analytics (7, one privacy; about 28,000 differential cases); 5 of 16 are one class: a cap by arrival order while the first scan reads newest first; NOT low-yield |
+| 99 | 28 | 35 | 25 | 10 | 4 | 4 reviewers + root; R98 regression review (1 gap; 5 more of the cap class), vault (8, 3 privacy; 344,000 differential responses), all adapters live (5; the settled state equals Node apart from ties), CLI and packaging (6, mostly low); critical = 4 privacy; NOT low-yield |

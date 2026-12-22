@@ -123,7 +123,7 @@ func (a *App) initLimits(saved *history.State) {
 	if l.sw.Status {
 		l.provStatus = kextras.NewProviderStatus(fetch, nowMs, func(t string) string { return a.red.StrN(t, 200) })
 		if u := releasesURL(env, a.repo); u != "" {
-			l.update = updatecheck.New(updatecheck.Options{Fetch: fetch, Current: Version, URL: u, Now: nowMs})
+			l.update = updatecheck.New(updatecheck.Options{Fetch: fetch, Current: packageVersion(a.repo), URL: u, Now: nowMs})
 		}
 	}
 }
@@ -243,8 +243,11 @@ func (a *App) noteError(provider string, ts float64) {
 		return
 	}
 	l := a.lw
-	xs := append(l.recentErrors[provider], ts)
 	cut := nowMsF() - spikeWindowMs
+	if ts < cut {
+		return // the first scan reads old sessions after the recent ones
+	}
+	xs := append(l.recentErrors[provider], ts)
 	for len(xs) > 0 && xs[0] < cut {
 		xs = xs[1:]
 	}
