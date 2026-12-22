@@ -22,6 +22,12 @@ func OpenShared(path string) (*os.File, error) {
 	return os.Open(path) // over-long paths, and the usual error values
 }
 
+// folderAttr reports the folder attribute, which Mode leaves out for a junction.
+func folderAttr(fi os.FileInfo) bool {
+	d, ok := fi.Sys().(*syscall.Win32FileAttributeData)
+	return ok && d.FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY != 0
+}
+
 // ReadDir is os.ReadDir (name order) through OpenShared.
 func ReadDir(path string) ([]os.DirEntry, error) {
 	f, err := OpenShared(path)

@@ -167,8 +167,9 @@ type toolRow struct {
 	errors      int
 	errorTs     []float64
 	durations   []sample
-	lastTs      float64 // NaN = null
-	lastErrorAt float64 // NaN = null
+	lastTs      float64             // NaN = null
+	lastErrorAt float64             // NaN = null
+	sids        map[string]struct{} // sessions that called it (only with TrackSessions)
 }
 
 type pendingCall struct {
@@ -190,12 +191,15 @@ type Options struct {
 	MaxMcp     *float64
 	MaxPending *float64
 	MaxSeen    *float64
+	// TrackSessions remembers which sessions called a tool, which ForgetSession needs.
+	TrackSessions bool
 }
 
 // Health aggregates tool health. Not safe for concurrent use.
 type Health struct {
 	now                                   func() float64
 	capTools, capMcp, capPending, capSeen int
+	track                                 bool
 	tools                                 map[string]*toolRow
 	toolOrder                             []string
 	pending                               *lru[*pendingCall]
@@ -210,7 +214,7 @@ func New(o Options) *Health {
 		now = jsx.NowMs
 	}
 	h := &Health{now: now, capTools: capOpt(o.MaxTools, defaultMaxTools), capMcp: capOpt(o.MaxMcp, defaultMaxMcp),
-		capPending: capOpt(o.MaxPending, defaultMaxPending), capSeen: capOpt(o.MaxSeen, defaultMaxSeen), tools: map[string]*toolRow{}}
+		capPending: capOpt(o.MaxPending, defaultMaxPending), capSeen: capOpt(o.MaxSeen, defaultMaxSeen), tools: map[string]*toolRow{}, track: o.TrackSessions}
 	h.pending = newLRU[*pendingCall](h.capPending)
 	h.completed = newLRU[doneCall](h.capPending)
 	h.seen = newLRU[struct{}](h.capSeen)
@@ -324,6 +328,25 @@ func rawToolName(ev *event.Event) string {
 	return ""
 }
 
+// ForgetSession drops the tools that no other session has called (late hidden-project discovery): their names, often an
+// MCP server's, come from that session alone. The numbers of shared tools stay.
+func (h *Health) ForgetSession(sid string) {
+	kept := h.toolOrder[:0]
+	for _, name := range h.toolOrder {
+		row := h.tools[name]
+		if _, used := row.sids[sid]; used {
+			delete(row.sids, sid)
+			if len(row.sids) == 0 {
+				delete(h.tools, name)
+				continue
+			}
+		}
+		kept = append(kept, name)
+	}
+	clear(h.toolOrder[len(kept):])
+	h.toolOrder = kept
+}
+
 func (h *Health) onTool(ev *event.Event) {
 	raw := rawToolName(ev)
 	if raw == "" {
@@ -338,6 +361,12 @@ func (h *Health) onTool(ev *event.Event) {
 		return
 	}
 	row.calls++
+	if h.track {
+		if row.sids == nil {
+			row.sids = map[string]struct{}{}
+		}
+		row.sids[ev.SessionID] = struct{}{}
+	}
 	ts := ev.Ts
 	touchTs(row, ts)
 	if h.capPending <= 0 {

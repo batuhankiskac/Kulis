@@ -71,7 +71,7 @@ func dbFiles(env adapters.Env) (out []string) {
 	}()
 	for _, root := range safe.AdapterRoots(ID, env) {
 		p := filepath.Join(root, "sessions.db")
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+		if st, err := os.Stat(p); err == nil && safe.IsRegular(st) {
 			out = append(out, p)
 		}
 	}

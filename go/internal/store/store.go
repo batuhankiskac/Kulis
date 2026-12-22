@@ -317,6 +317,9 @@ func (st *Store) intern(s string) string {
 	return s
 }
 
+// ProjectName is the project label of a session in the folder cwd, "" when it has none.
+func ProjectName(cwd string) string { return baseName(cwd) }
+
 func baseName(p string) string {
 	parts := strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' })
 	if len(parts) == 0 {

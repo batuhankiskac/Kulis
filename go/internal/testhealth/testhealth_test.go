@@ -316,7 +316,7 @@ func TestPrivacyAndForget(t *testing.T) {
 		t.Fatal("keys")
 	}
 	h.Observe(toolEv("q1", T0+300, "c9", "npm test"), meta("proj-a"))
-	h.ForgetProject("proj-a")
+	h.ForgetSession("s1")
 	h.Observe(resultEv("q2", T0+400, "c9", yes), Meta{})
 	if len(h.Snapshot(T0 + 500)["projects"].([]any)) != 0 {
 		t.Fatal("forget")

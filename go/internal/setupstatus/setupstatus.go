@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"kulis/internal/jsx"
+	"kulis/internal/safe"
 )
 
 // The plugin is named my-skills; the marketplace part of the key (my-skills@<marketplace>) is not pinned.
@@ -49,8 +50,8 @@ type osFS struct{}
 
 func (osFS) Stat(n string) (fs.FileInfo, error)  { return os.Stat(n) }
 func (osFS) Lstat(n string) (fs.FileInfo, error) { return os.Lstat(n) }
-func (osFS) Realpath(n string) (string, error)   { return filepath.EvalSymlinks(n) }
-func (osFS) ReadFile(n string) ([]byte, error)   { return os.ReadFile(n) }
+func (osFS) Realpath(n string) (string, error)   { return safe.CanonicalPath(n) }
+func (osFS) ReadFile(n string) ([]byte, error)   { return safe.ReadShared(n) }
 func (osFS) Executable(n string) error           { return executable(n) }
 
 // OSFS is the real file system.
@@ -172,7 +173,7 @@ func skillsRow(home string, f FS) (out map[string]any) {
 		}
 	}()
 	file := filepath.Join(home, ".claude", "plugins", "installed_plugins.json")
-	if st, err := f.Stat(file); err == nil && (!st.Mode().IsRegular() || st.Size() > maxJSON) {
+	if st, err := f.Stat(file); err == nil && (!safe.IsRegular(st) || st.Size() > maxJSON) {
 		return row("skills", label, "missing", "plugin list unreadable", hint)
 	}
 	b, err := f.ReadFile(file)
@@ -278,7 +279,7 @@ func found(f FS, file string, win bool) (ok bool) {
 		}
 	}()
 	st, err := f.Stat(file)
-	if err != nil || st == nil || !st.Mode().IsRegular() {
+	if err != nil || st == nil || !safe.IsRegular(st) {
 		return false
 	}
 	if !win && f.Executable(file) != nil {

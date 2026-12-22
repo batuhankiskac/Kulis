@@ -208,8 +208,8 @@ type workItem struct {
 }
 
 const (
-	groupEventsMax = 20_000   // events of one session held back until all of its files are read
-	groupBytesMax  = 32 << 20 // above this the small files of a session (its settings) are read first instead
+	groupEventsMax = 20_000    // events of one session held back until all of its files are read
+	groupBytesMax  = 512 << 10 // above this the small files of a session (its settings) are read first; less text than this never makes groupEventsMax events (R100-A1)
 )
 
 // bySession puts the files of one session next to each other, at the place of the first one. Some agents keep the
@@ -382,7 +382,7 @@ func readJSONCapped(p string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() {
+	if !safe.IsRegular(st) {
 		return nil, errors.New("not a file")
 	}
 	if st.Size() > maxJSONBytes {
@@ -554,7 +554,7 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 		if err != nil {
 			return errSkip
 		}
-		if !main.Mode().IsRegular() {
+		if !safe.IsRegular(main) {
 			return errSkip // SQLite opens in blocking mode: a FIFO here would hang every later scan
 		}
 		walSig := ""
@@ -566,12 +566,14 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 			return errSkip
 		}
 		// A database deleted and created again (new inode) starts its rowids over: reset the cursor.
-		id, birth := fileIdentity(main)
-		if ss.inoSet && (id != ss.ino || (birth != 0 && ss.birth != 0 && birth != ss.birth)) {
+		id, birth := fileIdentity(p, main)
+		if ss.inoSet && id != "" && (id != ss.ino || (birth != 0 && ss.birth != 0 && birth != ss.birth)) {
 			ss.cursor = nil
 			ss.gen++
 		}
-		ss.ino, ss.inoSet = id, true
+		if id != "" {
+			ss.ino, ss.inoSet = id, true
+		}
 		if birth != 0 {
 			ss.birth = birth
 		}
@@ -792,7 +794,7 @@ func (r *Registry) safeReadJSON(p string) []byte {
 		}
 	}
 	st, err := os.Stat(p)
-	if err != nil || !st.Mode().IsRegular() || st.Size() > 65536 {
+	if err != nil || !safe.IsRegular(st) || st.Size() > 65536 {
 		return nil
 	}
 	b, err := readJSONCapped(p) // re-checks the opened file, so a FIFO swapped in after the stat never blocks

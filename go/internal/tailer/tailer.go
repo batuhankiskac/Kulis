@@ -29,6 +29,8 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/jv"
+
+	"kulis/internal/safe"
 )
 
 const tailLen = 32
@@ -136,7 +138,7 @@ func (t *Tailer) read(path string, onBatch func([]adapters.Record, bool), again 
 	if err != nil {
 		return Result{}, err
 	}
-	if !st.Mode().IsRegular() {
+	if !safe.IsRegular(st) {
 		return Result{}, nil
 	}
 	ino := inodeOf(st)

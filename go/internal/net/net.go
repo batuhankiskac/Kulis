@@ -31,6 +31,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kulis/internal/jsx"
 )
 
 // Hosts is the exact-match allowlist of outbound hosts.
@@ -286,7 +288,7 @@ func exchange(doer Doer, req *http.Request, maxBytes int64, now func() float64) 
 		return Result{Kind: "toolarge"}
 	}
 	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
+	if err := jsx.ParseJSON(bytes.TrimPrefix(b, []byte("\uFEFF")), &v); err != nil {
 		return Result{Kind: "badjson"}
 	}
 	return Result{OK: true, Status: res.StatusCode, JSON: v}

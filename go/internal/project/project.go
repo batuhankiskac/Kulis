@@ -87,7 +87,7 @@ func readGitFile(p string, max int) (string, error) {
 	if max <= 0 {
 		return "", errTooBig
 	}
-	f, err := os.OpenFile(p, openFlags, 0)
+	f, err := openGit(p)
 	if err != nil {
 		return "", err
 	}
@@ -96,7 +96,7 @@ func readGitFile(p string, max int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !st.Mode().IsRegular() || st.Size() > int64(max) {
+	if !safe.IsRegular(st) || st.Size() > int64(max) {
 		return "", errTooBig
 	}
 	buf, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
@@ -114,7 +114,7 @@ func osStat(p string) (StatInfo, error) {
 	if err != nil {
 		return StatInfo{}, err
 	}
-	return StatInfo{IsDir: st.IsDir(), IsFile: st.Mode().IsRegular()}, nil
+	return StatInfo{IsDir: st.IsDir(), IsFile: safe.IsRegular(st)}, nil
 }
 
 var driveRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
@@ -173,10 +173,21 @@ func ParseHead(text string) string {
 
 var gitdirRe = regexp.MustCompile(`(?m)^gitdir:\s*(.+)\s*$`)
 
+// cleanAbs is path.resolve(p) of an absolute path. On Windows a path without a drive (/c/work from Git Bash) is on the
+// current one, as in the project keys the Node server saved.
+func cleanAbs(p string) string {
+	if !filepath.IsAbs(p) {
+		if a, err := filepath.Abs(p); err == nil {
+			return a
+		}
+	}
+	return filepath.Clean(p)
+}
+
 // resolvePath is path.resolve(dir, p).
 func resolvePath(dir, p string) string {
 	if safe.IsAbs(p) {
-		return filepath.Clean(p)
+		return cleanAbs(p)
 	}
 	return filepath.Join(dir, p)
 }
@@ -380,6 +391,46 @@ func (r *Resolver) Reachable(cwd string) bool {
 	return res.ok && res.st.IsDir
 }
 
+// RealPath is cwd with every symbolic link on it resolved, folders that are gone kept as they are written; "" when it
+// cannot be told now (answered=false: the disk did not answer). Links are followed by name only: no content is read.
+func (r *Resolver) RealPath(cwd string) (real string, answered bool) {
+	if !r.fs || cwd == "" || strings.ContainsRune(cwd, 0) || !safe.IsAbs(cwd) {
+		return "", true
+	}
+	return bounded(r, cwd, func() string { return safe.RealSpelling(cwd) })
+}
+
+// MainRepo is the folder of the repository that a worktree or submodule at root belongs to, "" for any other root, and
+// twin the folder in it that root is another checkout of: main itself, or the place of the submodule. They are read from
+// the `.git` pointer file, so they are found wherever the checkout itself is.
+func (r *Resolver) MainRepo(root string) (main, twin string) {
+	if !r.fs || root == "" {
+		return "", ""
+	}
+	g := filepath.ToSlash(r.gitdirFor(root))
+	if i := strings.Index(g, "/.git/"); i >= 0 { // <main>/.git/worktrees/<n>, <main>/.git/modules/<path>
+		main = filepath.FromSlash(g[:i])
+		in := strings.TrimPrefix(worktreeDir.ReplaceAllString(g[i+len("/.git"):], ""), "/modules/")
+		return main, filepath.Join(main, filepath.FromSlash(strings.ReplaceAll(in, "/modules/", "/")))
+	}
+	i := strings.LastIndex(g, "/worktrees/")
+	if i <= 0 || g == filepath.ToSlash(filepath.Join(root, ".git")) || // a repository of its own in a folder of that name
+		strings.Contains(g[i+len("/worktrees/"):], "/") {
+		return "", ""
+	}
+	common := g[:i] // a bare repository: <main>.git, or a dot folder next to its worktrees (<main>/.bare)
+	if k := strings.LastIndex(common, "/"); k > 0 && strings.HasPrefix(common[k+1:], ".") {
+		main = filepath.FromSlash(common[:k])
+	} else {
+		main = filepath.FromSlash(strings.TrimSuffix(common, ".git"))
+	}
+	return main, main
+}
+
+// worktreeDir is the part of a git folder's path that stands for a worktree: at its start (of the repository) or at its
+// end (of a submodule).
+var worktreeDir = regexp.MustCompile(`^/worktrees/[^/]+|/worktrees/[^/]+$`)
+
 func (r *Resolver) remember(root, gitdir string) {
 	r.gitdirs.del(root)
 	r.gitdirs.set(root, gitdir)
@@ -432,7 +483,7 @@ func (r *Resolver) ResolveProject(cwd string) (p *Project) {
 	if cwd == "" || strings.ContainsRune(cwd, 0) || !safe.IsAbs(cwd) {
 		return nil
 	}
-	cwdN := filepath.Clean(cwd)
+	cwdN := cleanAbs(safe.PlainPath(cwd))
 	if hit, ok := r.projects.get(cwdN); ok {
 		c := hit
 		return &c

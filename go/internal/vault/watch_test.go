@@ -140,11 +140,15 @@ func TestWatcherSwallowsErrors(t *testing.T) {
 	fv.panic = false
 	fv.mu.Unlock()
 	write(t, filepath.Join(root, "b.md"), "new")
-	time.Sleep(100 * time.Millisecond)
+	calls := 0
+	for i := 0; i < 250 && calls == 0; i++ { // polls are further apart after a slow listing
+		time.Sleep(20 * time.Millisecond)
+		fv.mu.Lock()
+		calls = fv.calls
+		fv.mu.Unlock()
+	}
 	w.Stop()
-	fv.mu.Lock()
-	defer fv.mu.Unlock()
-	if fv.calls == 0 {
+	if calls == 0 {
 		t.Error("watcher stopped working after a panic")
 	}
 	_ = log

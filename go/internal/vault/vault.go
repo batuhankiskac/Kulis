@@ -667,10 +667,10 @@ func (v *Vault) build() (s *snapshot, err error) {
 	var visible []string
 	for _, rel := range noteRels {
 		e := ents[rel]
-		if e == nil {
+		if e == nil && !v.hidePrivate {
 			continue
 		}
-		if v.hidePrivate && e.private {
+		if v.hidePrivate && (e == nil || e.private) { // nil: the note was listed, but its stat failed (R100-A3)
 			hidden++
 			hiddenNames[jsLower(baseOf(rel))] = true
 		} else {

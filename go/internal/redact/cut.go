@@ -108,6 +108,7 @@ func cutUnits(t units, n int, o CutOpts) units {
 // Redactor rewrites strings for the API: secrets scrubbed, $HOME -> "~", username -> "user", cut to a snippet.
 type Redactor struct {
 	homeNorm   units
+	homeForms  []units // other spellings of a Windows home folder
 	user       units
 	showPaths  bool
 	maxSnippet int
@@ -127,6 +128,12 @@ func NewMax(home, username string, showPaths bool, maxSnippet int) *Redactor {
 		}
 		if len(h) > 0 {
 			r.homeNorm = h
+			if indexOf(h, `\`) >= 0 {
+				p := dec(h)
+				for _, sep := range []string{`\\`, "/"} { // as in JSON text, and as many tools write it
+					r.homeForms = append(r.homeForms, enc(strings.ReplaceAll(p, `\`, sep)))
+				}
+			}
 		}
 	}
 	if u := enc(username); len(u) >= 3 {
@@ -157,10 +164,38 @@ func (r *Redactor) clean(s units) units {
 	if r.homeNorm != nil {
 		out = replaceAllU(out, r.homeNorm, tilde)
 	}
+	out = r.cutHome(out) // before the user name: a home folder can hold more than that name (R101-D1)
 	if r.user != nil {
 		out = replaceAllU(out, r.user, userWord)
 	}
+	for _, f := range r.homeForms { // left over when the folder is not named like the user
+		out = replaceAllU(out, f, tilde)
+	}
 	return scrubBase64(out)
+}
+
+// cutHome replaces a home path that the text ends in the middle of. Texts are cut to size before they get here, and the
+// rest of the user's name no longer matches (R100-B5).
+func (r *Redactor) cutHome(s units) units {
+	h := r.homeNorm
+	end := len(s)
+	if end > 0 && s[end-1] == '…' {
+		end--
+	}
+	dir := len(h)
+	for dir > 0 && h[dir-1] != '/' && h[dir-1] != '\\' {
+		dir--
+	}
+	least := dir + 1
+	if dir <= 1 { // a home right below the root: "/r" alone says nothing
+		least = dir + 3
+	}
+	for n := min(len(h)-1, end); dir > 0 && n >= least; n-- {
+		if string(s[end-n:end]) == string(h[:n]) {
+			return cat(s[:end-n], tilde, s[end:])
+		}
+	}
+	return s
 }
 
 // Str redacts s and cuts it to the default snippet length.

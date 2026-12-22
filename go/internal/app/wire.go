@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"math"
 	"math/big"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"kulis/internal/pricing"
 	"kulis/internal/project"
 	"kulis/internal/repocommits"
+	"kulis/internal/safe"
 	"kulis/internal/search"
 	"kulis/internal/server"
 	"kulis/internal/sessionarchive"
@@ -36,23 +38,25 @@ const searchTextMax = 400 // = search.js CLIP
 
 // extras are the stage-2 parts of app.js: insights, search, project attribution, diagnostics, archive, budget.
 type extras struct {
-	insights   *insights.Insights
-	search     *search.Search
-	resolver   *project.Resolver
-	runs       *workflowruns.Runs
-	tools      *toolhealth.Health
-	tests      *testhealth.Health
-	waste      *waste.Tracker
-	wait       *waiting.Tracker
-	feed       *dayfeed.Feed
-	commits    *repocommits.Commits
-	archive    *sessionarchive.Archive
-	priceWatch *pricewatch.Watch
-	budgetCfg  budget.LoadResult
-	budgetAl   *budget.Alerts
-	hiddenCfg  hidden.LoadResult
-	hidden     *hidden.Filter
-	hiddenOn   bool
+	insights    *insights.Insights
+	search      *search.Search
+	resolver    *project.Resolver
+	runs        *workflowruns.Runs
+	tools       *toolhealth.Health
+	tests       *testhealth.Health
+	waste       *waste.Tracker
+	wait        *waiting.Tracker
+	feed        *dayfeed.Feed
+	commits     *repocommits.Commits
+	archive     *sessionarchive.Archive
+	priceWatch  *pricewatch.Watch
+	budgetCfg   budget.LoadResult
+	budgetAl    *budget.Alerts
+	hiddenCfg   hidden.LoadResult
+	hidden      *hidden.Filter
+	hiddenOn    bool
+	hiddenLinks []string // paths of hidden.json whose links are still to be followed
+	realHome    string   // the home folder with its symbolic links resolved
 
 	branchHints   map[string]string
 	branchOrder   []string
@@ -78,7 +82,6 @@ func (a *App) initExtras(saved *historyState) {
 	x.search = search.New(search.Options{Now: clock, Redact: func(t string) string { return a.red.StrN(t, searchTextMax) }})
 	x.resolver = project.New(project.Options{Env: adapters.Env{Home: a.o.Home, Platform: platform(), Now: nowMs()}, Now: clock, NoFsAccess: a.o.Demo})
 	x.runs = workflowruns.New(workflowruns.Options{Now: clock})
-	x.tools = toolhealth.New(toolhealth.Options{Now: clock})
 	x.tests = testhealth.New(testhealth.Options{Now: clock})
 	x.waste = waste.New(waste.Options{Now: clock})
 	x.wait = waiting.New(waiting.Options{Now: clock})
@@ -92,11 +95,19 @@ func (a *App) initExtras(saved *historyState) {
 		x.budgetCfg = budget.LoadResult{Config: cfg}
 		x.hidden = hidden.NewFilter(map[string]any{"projects": []any{}, "paths": []any{}})
 	} else {
-		x.budgetCfg = budget.LoadConfig(budget.LoadOptions{Home: a.o.Home})
 		x.hiddenCfg = hidden.LoadConfig(hidden.LoadOptions{Home: a.o.Home})
 		x.hidden = hidden.NewFilter(x.hiddenCfg.Config)
 	}
 	x.hiddenOn = x.hidden != nil && x.hidden.HiddenCount > 0
+	x.hiddenLinks = slices.Clone(x.hiddenCfg.Config.Paths)
+	a.followHiddenLinks()
+	if !a.o.Demo {
+		x.budgetCfg = budget.LoadConfig(budget.LoadOptions{Home: a.o.Home, Hidden: x.hidden.IsHiddenArchiveName})
+	}
+	x.tools = toolhealth.New(toolhealth.Options{Now: clock, TrackSessions: x.hiddenOn})
+	if x.hiddenOn {
+		x.realHome, _ = x.resolver.RealPath(a.o.Home)
+	}
 	var st historyState
 	if saved != nil {
 		st = *saved
@@ -116,7 +127,7 @@ func (a *App) initExtras(saved *historyState) {
 		ba = st.Budget
 	}
 	x.priceWatch = pricewatch.New(pricewatch.Options{State: pw})
-	x.budgetAl = budget.NewAlerts(budget.AlertsOptions{Alert: a.alertNote, Now: clock, State: ba})
+	x.budgetAl = budget.NewAlerts(budget.AlertsOptions{Alert: a.alertNote, Now: clock, State: ba, Hidden: x.hidden.IsHiddenArchiveName})
 }
 
 // alertNote: conflict / stuck / limit / budget / price notices through the notifier (never before MarkReady).
@@ -179,6 +190,11 @@ func (a *App) projectOfX(sid string, s *store.Session) *project.Project {
 
 func (a *App) branchOf(sid string, proj *project.Project) (string, bool) {
 	hint, has := a.x.branchHints[sid]
+	return a.branchFor(proj, hint, has)
+}
+
+// branchFor is the hint, else the branch the repository is on now.
+func (a *App) branchFor(proj *project.Project, hint string, has bool) (string, bool) {
 	if a.o.Demo || proj == nil || proj.Root == "" {
 		return hint, has
 	}
@@ -188,30 +204,72 @@ func (a *App) branchOf(sid string, proj *project.Project) (string, bool) {
 	return hint, has
 }
 
+// projectOfUsage is the project of the folder the session was in when it made the call (see places.follow).
+func (a *App) projectOfUsage(ev *event.Event, s *store.Session) *project.Project {
+	if ev.Cwd == "" || s == nil || ev.Cwd == s.Cwd {
+		return a.projectOfX(ev.SessionID, s)
+	}
+	return a.resolveProject(ev.Cwd)
+}
+
+func (a *App) branchOfUsage(ev *event.Event, proj *project.Project) (string, bool) {
+	if ev.Branch != "" {
+		return a.branchFor(proj, ev.Branch, true)
+	}
+	return a.branchOf(ev.SessionID, proj)
+}
+
 // ---- hidden projects (fail closed) ----------------------------------------------------------------------------
+
+// followHiddenLinks also hides the folders behind the symbolic links that hidden.json names: an agent often records those
+// (R100-B2). A path whose disk does not answer stays in hiddenLinks and is asked again (R101-D2).
+func (a *App) followHiddenLinks() {
+	a.x.hiddenLinks = slices.DeleteFunc(a.x.hiddenLinks, func(p string) bool {
+		real, answered := a.x.resolver.RealPath(filepath.FromSlash(p))
+		if real != "" {
+			a.x.hidden.AlsoPath(real)
+			clear(a.x.hiddenCwdMemo) // the answers so far did not know this folder
+		}
+		return answered
+	})
+}
 
 func (a *App) cwdIsHidden(cwd string) bool {
 	if !a.x.hiddenOn || cwd == "" {
 		return false
 	}
+	if len(a.x.hiddenLinks) > 0 {
+		a.followHiddenLinks()
+	}
 	if v, ok := a.x.hiddenCwdMemo[cwd]; ok {
 		return v
 	}
+	sure := true
 	hit := func() (hit bool) {
 		defer func() {
 			if recover() != nil {
 				hit = false
 			}
 		}()
-		if a.x.hidden.IsHiddenCwd(cwd) {
+		if a.folderIsHidden(cwd, &sure) {
 			return true
 		}
-		p := a.resolveProject(cwd)
-		if p != nil && a.x.hidden.IsHiddenProject(p.Name) {
+		if a.o.Demo {
+			return false
+		}
+		// The same folder under the name behind a symbolic link (R100-B2).
+		real, answered := a.x.resolver.RealPath(cwd)
+		sure = sure && answered
+		if real != "" && real != filepath.Clean(cwd) && a.folderIsHidden(real, &sure) {
 			return true
 		}
-		return !a.o.Demo && !a.x.resolver.Reachable(cwd) && a.underHiddenName(cwd)
+		// Not reachable, or the repository could not be looked up: it is one of the folders above, so any of their names
+		// decides (R98-A2, R100-A2).
+		return (!sure || !a.x.resolver.Reachable(cwd)) && (a.underHiddenName(cwd) || real != "" && a.underHiddenName(real))
 	}()
+	if !sure {
+		return hit // the disk did not answer: asked again with the next event
+	}
 	if len(a.x.hiddenCwdMemo) >= 2000 {
 		for k := range a.x.hiddenCwdMemo {
 			delete(a.x.hiddenCwdMemo, k)
@@ -222,6 +280,37 @@ func (a *App) cwdIsHidden(cwd string) bool {
 	return hit
 }
 
+// folderIsHidden matches a folder, its project and, for a git worktree or submodule, the repository it belongs to
+// (R100-B1). It clears sure when the project could not be looked up.
+func (a *App) folderIsHidden(cwd string, sure *bool) bool {
+	h := a.x.hidden
+	if h.IsHiddenCwd(cwd) {
+		return true
+	}
+	p := a.resolveProject(cwd)
+	if p == nil {
+		return false
+	}
+	if h.IsHiddenProject(p.Name) {
+		return true
+	}
+	if p.Unsure {
+		*sure = false
+		return false
+	}
+	if a.o.Demo {
+		return false
+	}
+	main, twin := a.x.resolver.MainRepo(p.Root)
+	if main == "" {
+		return false
+	}
+	if rel, err := filepath.Rel(p.Root, filepath.Clean(safe.PlainPath(cwd))); err == nil && h.IsHiddenCwd(filepath.Join(twin, rel)) {
+		return true // a folder in the checkout that is hidden by its path in the repository (R101-A3)
+	}
+	return h.IsHiddenCwd(main) || h.IsHiddenCwd(twin)
+}
+
 // underHiddenName reports whether a folder on the way to cwd has the name of a hidden project. It decides for a cwd that
 // is gone or does not answer: the repository above it cannot be found then, so its name alone must be enough (R98-A2).
 // The home folder and what is above it do not count.
@@ -229,9 +318,13 @@ func (a *App) underHiddenName(cwd string) bool {
 	parts := func(p string) []string {
 		return strings.FieldsFunc(filepath.Clean(p), func(r rune) bool { return r == '/' || r == '\\' })
 	}
-	segs, home := parts(cwd), parts(a.o.Home)
-	if len(home) > 0 && len(segs) >= len(home) && slices.Equal(segs[:len(home)], home) {
-		segs = segs[len(home):]
+	segs := parts(cwd)
+	for _, h := range []string{a.o.Home, a.x.realHome} {
+		home := parts(h)
+		if h != "" && len(home) > 0 && len(segs) >= len(home) && slices.Equal(segs[:len(home)], home) {
+			segs = segs[len(home):]
+			break
+		}
 	}
 	return slices.ContainsFunc(segs, a.x.hidden.IsHiddenProject)
 }
@@ -295,13 +388,12 @@ func (a *App) purgeHidden(id string) {
 	defer func() { _ = recover() }()
 	s := a.store.Get(id)
 	if s != nil {
-		if s.Project != "" {
-			a.x.tests.ForgetProject(s.Project)
-		}
 		// Edit conflicts and replay frames still name the session's files (only a session the store knew has any).
 		a.x.insights.Forget(id)
 	}
 	a.x.wait.Forget(id)
+	a.x.tools.ForgetSession(id)
+	a.x.tests.ForgetSession(id) // not its whole project: that can be a visible one it has left (R101-A1)
 	a.forgetSession(id)
 	// During the first scan too when it was listed: a client that connected meanwhile shows it already, and the full
 	// list sent at the end only adds sessions.
@@ -310,13 +402,18 @@ func (a *App) purgeHidden(id string) {
 	}
 }
 
+// maxBranchHints is more than the sessions of any scan: the first scan reads the newest sessions first, so a cap within
+// reach would drop the branches of the sessions in use (R100-A4).
+const maxBranchHints = 100_000
+
 // ---- per-event observers --------------------------------------------------------------------------------------
 
-func (a *App) observeEvent(ev *event.Event, touched map[string]bool) {
+// observeEvent passes one event on. cwd is the folder its session was in at that point (see places.follow).
+func (a *App) observeEvent(ev *event.Event, cwd string, touched map[string]bool) {
 	defer func() { _ = recover() }()
 	if ev.Branch != "" {
 		if _, ok := a.x.branchHints[ev.SessionID]; !ok {
-			if len(a.x.branchHints) > 5000 && len(a.x.branchOrder) > 0 {
+			if len(a.x.branchHints) >= maxBranchHints && len(a.x.branchOrder) > 0 {
 				delete(a.x.branchHints, a.x.branchOrder[0])
 				a.x.branchOrder = a.x.branchOrder[1:]
 			}
@@ -330,6 +427,9 @@ func (a *App) observeEvent(ev *event.Event, touched map[string]bool) {
 	if s != nil {
 		meta = &insights.Meta{Harness: s.Harness, ParentID: s.ParentID}
 		project, harness = s.Project, s.Harness
+		if cwd != s.Cwd {
+			project = cmp.Or(store.ProjectName(cwd), project)
+		}
 	}
 	a.x.insights.Observe(ev, meta)
 	a.x.search.Index(ev, search.Meta{Harness: ev.Harness, Project: project})

@@ -15,6 +15,7 @@ package testhealth
 
 import (
 	"math"
+	"slices"
 	"sort"
 
 	"kulis/internal/event"
@@ -110,12 +111,13 @@ func (s *seenSet) remember(key string) bool {
 }
 
 type pendingRun struct {
-	kind, command, project, harness string
-	startTs                         float64
-	failedByError                   bool
+	sid, kind, command, project, harness string
+	startTs                              float64
+	failedByError                        bool
 }
 
 type knownRun struct {
+	sid        string
 	ts         float64
 	kind       string
 	command    string
@@ -125,6 +127,7 @@ type knownRun struct {
 }
 
 type redEntry struct {
+	sid string
 	ts  float64
 	seq int
 	ok  bool
@@ -140,7 +143,11 @@ type projectState struct {
 	redLog              []redEntry
 	redSeq              int
 	latestTs            float64 // NaN = null
+	bySid               map[string]*counts
 }
+
+// counts are the runs of one session in a project.
+type counts struct{ pass, fail, unknown int }
 
 // Meta is the session context of an observed event (app.js: {project, harness}). "" = unknown.
 type Meta struct {
@@ -193,11 +200,13 @@ func (h *Health) nowOr0() float64 {
 	return 0
 }
 
+func sidOf(ev *event.Event) string { return jsx.Head(ev.SessionID, callPartMax) }
+
 func callKeyOf(ev *event.Event) string {
 	if ev.CallID == "" {
 		return ""
 	}
-	return jsx.Head(ev.SessionID, callPartMax) + callKeySeparator + jsx.Head(ev.CallID, callPartMax)
+	return sidOf(ev) + callKeySeparator + jsx.Head(ev.CallID, callPartMax)
 }
 
 func (h *Health) prunePending(at float64) {
@@ -235,7 +244,7 @@ func (h *Health) ensureProject(name string) *projectState {
 			h.projectOrder = append(h.projectOrder[:victim], h.projectOrder[victim+1:]...)
 		}
 	}
-	ps := &projectState{project: name, redSince: math.NaN(), latestTs: math.NaN()}
+	ps := &projectState{project: name, redSince: math.NaN(), latestTs: math.NaN(), bySid: map[string]*counts{}}
 	h.projects[name] = ps
 	h.projectOrder = append(h.projectOrder, name)
 	return ps
@@ -293,7 +302,7 @@ func recomputeRed(ps *projectState) {
 	ps.redAccumMs = closed
 }
 
-func (h *Health) recordRun(project string, ts float64, kind, command string, ok *bool, durationMs float64, harness string) {
+func (h *Health) recordRun(sid, project string, ts float64, kind, command string, ok *bool, durationMs float64, harness string) {
 	ps := h.ensureProject(project)
 	if ps == nil {
 		return
@@ -301,19 +310,27 @@ func (h *Health) recordRun(project string, ts float64, kind, command string, ok 
 	if math.IsNaN(ps.latestTs) || ts > ps.latestTs {
 		ps.latestTs = ts
 	}
+	own := ps.bySid[sid]
+	if own == nil {
+		own = &counts{}
+		ps.bySid[sid] = own
+	}
 	if ok == nil {
 		ps.unknown++
+		own.unknown++
 		return
 	}
-	known := knownRun{ts: ts, kind: kind, command: command, ok: *ok, durationMs: durationMs, harness: harness}
+	known := knownRun{sid: sid, ts: ts, kind: kind, command: command, ok: *ok, durationMs: durationMs, harness: harness}
 	if *ok {
 		ps.pass++
+		own.pass++
 	} else {
 		ps.fail++
+		own.fail++
 	}
 	// Red state follows completed runs ordered by start time, not result arrival order.
 	ps.redSeq++
-	ps.redLog = append(ps.redLog, redEntry{ts, ps.redSeq, *ok})
+	ps.redLog = append(ps.redLog, redEntry{sid, ts, ps.redSeq, *ok})
 	recomputeRed(ps)
 	switch kind {
 	case "test":
@@ -378,7 +395,7 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 		if !fin(start) {
 			start = h.nowOr0()
 		}
-		h.pending.setBounded(ck, &pendingRun{kind: cls.Kind, command: cls.Command, startTs: start, project: project, harness: harness}, h.capPen)
+		h.pending.setBounded(ck, &pendingRun{sid: sidOf(ev), kind: cls.Kind, command: cls.Command, startTs: start, project: project, harness: harness}, h.capPen)
 	case "tool_error":
 		ck := callKeyOf(ev)
 		if ck == "" {
@@ -425,7 +442,7 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 			f := false
 			ok = &f
 		}
-		h.recordRun(project, p.startTs, p.kind, p.command, ok, math.Max(0, end-p.startTs), harness)
+		h.recordRun(p.sid, project, p.startTs, p.kind, p.command, ok, math.Max(0, end-p.startTs), harness)
 	}
 }
 
@@ -520,24 +537,45 @@ func (h *Health) Snapshot(at float64) (res map[string]any) {
 	}
 }
 
-// ForgetProject drops one project's observed runs and pending calls (late hidden-project discovery).
-func (h *Health) ForgetProject(project string) {
+// ForgetSession drops the runs of one session, and the projects only that session has tested (late hidden-project
+// discovery). The runs of other sessions stay.
+func (h *Health) ForgetSession(sid string) {
 	defer func() { _ = recover() }()
-	if project == "" {
-		return
-	}
-	if _, ok := h.projects[project]; ok {
-		delete(h.projects, project)
-		for i, k := range h.projectOrder {
-			if k == project {
-				h.projectOrder = append(h.projectOrder[:i], h.projectOrder[i+1:]...)
-				break
-			}
-		}
-	}
-	for _, k := range append([]string(nil), h.pending.keys...) {
-		if h.pending.m[k].project == project {
+	sid = jsx.Head(sid, callPartMax)
+	for _, k := range slices.Clone(h.pending.keys) {
+		if h.pending.m[k].sid == sid {
 			h.pending.del(k)
 		}
 	}
+	h.projectOrder = slices.DeleteFunc(h.projectOrder, func(name string) bool {
+		ps := h.projects[name]
+		own := ps.bySid[sid]
+		if own == nil {
+			return false
+		}
+		delete(ps.bySid, sid)
+		if len(ps.bySid) == 0 {
+			delete(h.projects, name)
+			return true
+		}
+		ps.pass -= own.pass
+		ps.fail -= own.fail
+		ps.unknown -= own.unknown
+		ps.timeline = slices.DeleteFunc(ps.timeline, func(r knownRun) bool { return r.sid == sid })
+		ps.redLog = slices.DeleteFunc(ps.redLog, func(r redEntry) bool { return r.sid == sid })
+		recomputeRed(ps)
+		for _, last := range []**knownRun{&ps.lastTest, &ps.lastBuild} {
+			if *last == nil || (*last).sid != sid {
+				continue
+			}
+			kind := (*last).kind
+			*last = nil
+			for _, r := range ps.timeline {
+				if r.kind == kind && (*last == nil || r.ts >= (*last).ts) {
+					*last = &r
+				}
+			}
+		}
+		return false
+	})
 }

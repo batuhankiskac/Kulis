@@ -2,6 +2,7 @@ package budget
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,8 @@ type AlertsOptions struct {
 	Alert AlertFunc
 	Now   func() float64
 	State any
+	// Hidden: notices of these projects are not taken over from State.
+	Hidden func(project string) bool
 }
 
 type instance struct {
@@ -59,6 +62,15 @@ func NewAlerts(o AlertsOptions) *Alerts {
 		a.now = jsx.NowMs
 	}
 	a.load(o.State)
+	if o.Hidden != nil {
+		a.order = slices.DeleteFunc(a.order, func(in *instance) bool {
+			name, ok := strings.CutPrefix(in.key, "proj:")
+			if i := strings.LastIndexByte(name, ':'); i >= 0 {
+				name = name[:i] // the month
+			}
+			return ok && o.Hidden(name)
+		})
+	}
 	return a
 }
 

@@ -1060,3 +1060,52 @@ func TestCloseIsBounded(t *testing.T) {
 		t.Fatalf("Close took %v", d)
 	}
 }
+
+// R101-C5: a renewed login that could not be written is held in memory only, and its next write may be hours away. Quitting
+// must try once more: the old refresh token in the store no longer works.
+func TestCloseWritesTheHeldLogin(t *testing.T) {
+	r := rig(rigOpts{})
+	r.k.writeExit = 1
+	r.auth.GetToken()
+	r.k.writeExit = 0
+	r.auth.Close(10 * time.Second)
+	if c := r.k.doc()["claudeAiOauth"].(map[string]any); c["refreshToken"] != NEW_RT || c["accessToken"] != NEW_AT {
+		t.Error("the renewed login is lost")
+	}
+	if len(r.n.posts) != 1 {
+		t.Errorf("%d refreshes, want 1", len(r.n.posts))
+	}
+
+	// A login the CLI stored meanwhile is newer and stays.
+	r = rig(rigOpts{})
+	r.k.writeExit = 1
+	r.auth.GetToken()
+	r.k.writeExit = 0
+	r.k.set(doc(map[string]any{"accessToken": sent("cli", "a"), "refreshToken": sent("cli", "r")}, nil))
+	r.auth.Close(10 * time.Second)
+	if c := r.k.doc()["claudeAiOauth"].(map[string]any); c["refreshToken"] != sent("cli", "r") {
+		t.Error("the login of the CLI was overwritten")
+	}
+
+	// A store that does not answer must not hold up the exit.
+	gate := make(chan struct{})
+	defer close(gate)
+	reads := 0
+	kc := kcDoc("oldaccess-AAAAAAAA", "refresh-A-12341234", T-1000)
+	a := New(Options{Store: &fnStore{read: func() *credentials.Record {
+		if reads++; reads > 4 {
+			<-gate
+		}
+		return rec("keychain", kc)
+	}, write: func(string, *credentials.Doc) bool { return false }}, Fetch: okRefresh, Refresh: true, Now: func() float64 { return T }})
+	a.GetToken()
+	if reads > 4 {
+		t.Fatalf("%d reads", reads)
+	}
+	reads = 4
+	start := time.Now()
+	a.Close(30 * time.Millisecond)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("Close took %v", d)
+	}
+}

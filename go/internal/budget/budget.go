@@ -21,6 +21,7 @@ package budget
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -29,6 +30,8 @@ import (
 	"time"
 
 	"kulis/internal/jsx"
+
+	"kulis/internal/safe"
 )
 
 // Defaults (BUDGET_DEFAULTS).
@@ -219,6 +222,9 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 type LoadOptions struct {
 	OverridePath string
 	Home         string
+	// Hidden names the projects that must not appear anywhere (hidden.json): their entries are read past, without a
+	// warning that would name them.
+	Hidden func(project string) bool
 }
 
 // LoadConfig is loadBudgetConfig(): read-only bounded loader for the budget override file. Never panics.
@@ -247,7 +253,7 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 		}
 		return fail("budget config could not be read; using defaults")
 	}
-	if st.Mode()&fs.ModeSymlink != 0 || !st.Mode().IsRegular() {
+	if st.Mode()&fs.ModeSymlink != 0 || !safe.IsRegular(st) {
 		return fail("budget config must be a regular file; using defaults")
 	}
 	if st.Size() > maxConfigBytes {
@@ -261,8 +267,12 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 	if err != nil {
 		return fail("budget config is not valid JSON; using defaults")
 	}
-	if _, ok := obj(parsed); !ok {
+	top, ok := obj(parsed)
+	if !ok {
 		return fail("budget config must be a JSON object; using defaults")
+	}
+	if projects, ok := obj(top["projects"]); ok && o.Hidden != nil {
+		maps.DeleteFunc(projects, func(name string, _ any) bool { return o.Hidden(name) })
 	}
 	cfg, warnings := NormalizeConfig(parsed)
 	return LoadResult{Config: cfg, Warnings: warnings}

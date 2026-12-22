@@ -21,12 +21,16 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"kulis/internal/jsx"
 	"kulis/internal/nfc"
+
+	"kulis/internal/safe"
 )
 
 const (
@@ -109,7 +113,7 @@ func normalizePath(p string, maxChars int) string {
 	if s == "" || strings.Contains(s, "\x00") {
 		return ""
 	}
-	s = strings.ReplaceAll(s, `\`, "/")
+	s = strings.ReplaceAll(safe.PlainPath(s), `\`, "/")
 	drive := ""
 	if driveAbs.MatchString(s) {
 		drive = strings.ToUpper(s[:1]) + ":"
@@ -327,13 +331,17 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 		}
 		return fail("hidden config could not be read; using empty config")
 	}
-	if st.Mode()&fs.ModeSymlink != 0 || !st.Mode().IsRegular() {
+	if st.Mode()&fs.ModeSymlink != 0 || !safe.IsRegular(st) {
 		return fail("hidden config must be a regular file; using empty config")
 	}
 	if st.Size() > maxConfigBytes {
 		return fail("hidden config exceeds " + strconv.Itoa(maxConfigBytes/1024) + " KB; using empty config")
 	}
-	b, err := os.ReadFile(file)
+	b, err := safe.ReadShared(file)
+	for try := 1; err != nil && try < 5; try++ {
+		time.Sleep(200 * time.Millisecond) // on Windows another program can hold the file for a moment
+		b, err = safe.ReadShared(file)
+	}
 	if err != nil {
 		return fail("hidden config could not be read; using empty config")
 	}
@@ -392,6 +400,19 @@ func NewFilter(config any) *Filter {
 	}
 	f.HiddenCount = len(normalized.Projects) + len(normalized.Paths)
 	return f
+}
+
+// AlsoPath hides one more path: another spelling of a configured one (the target of a symbolic link). It does not count
+// in HiddenCount. Not for concurrent use with the queries.
+func (f *Filter) AlsoPath(p string) {
+	n := normalizePath(p, 0)
+	if n == "" || slices.Contains(f.paths, foldKey(n)) {
+		return
+	}
+	f.paths = append(f.paths, foldKey(n))
+	if b := projectBase(n); b != "" {
+		f.pathBases[b] = true
+	}
 }
 
 // IsHiddenProject reports whether a project name or key names a hidden project.

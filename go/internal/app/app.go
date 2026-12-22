@@ -17,6 +17,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -37,6 +38,7 @@ import (
 	"kulis/internal/event"
 	"kulis/internal/hidden"
 	"kulis/internal/history"
+	"kulis/internal/insights"
 	"kulis/internal/jsx"
 	knet "kulis/internal/net"
 	"kulis/internal/notifier"
@@ -565,14 +567,32 @@ func (a *App) ingest(events []event.Event) {
 	if len(kept) == 0 {
 		return
 	}
+	places := a.placesBefore(kept)
 	changed := a.store.Apply(kept)
 	for id := range changed {
 		a.dirty[id] = struct{}{}
 	}
+	for sid, p := range places {
+		if s := a.store.Get(sid); s != nil && s.Model != p.model {
+			for _, c := range s.Children { // one without a model of its own shows this one
+				if cs := a.store.Get(c); cs != nil && cs.Model == "" {
+					a.dirty[c] = struct{}{}
+				}
+			}
+		}
+	}
 	touched := map[string]bool{}
+	at := make([]place, len(kept))          // where the session was at each event
+	stuck := map[int]*insights.StuckState{} // as it was when the call was made, not at the end of the batch
 	for i := range kept {
 		if kept[i].Type != "limits" {
-			a.observeEvent(&kept[i], touched)
+			at[i] = places.follow(&kept[i])
+			a.observeEvent(&kept[i], at[i].cwd, touched)
+		}
+		if kept[i].Type == "usage" {
+			if x := a.x.insights.Stuck(kept[i].SessionID, kept[i].Ts); x != nil {
+				stuck[i] = x
+			}
 		}
 	}
 	for id := range touched {
@@ -587,7 +607,9 @@ func (a *App) ingest(events []event.Event) {
 		if ev.Type != "usage" || ev.Tokens == nil {
 			continue
 		}
-		a.applyUsageEvent(*ev)
+		u := *ev
+		u.Cwd, u.Branch = at[i].cwd, at[i].branch
+		a.applyUsageEvent(u, stuck[i])
 	}
 	if len(a.orphanUsage) > 0 {
 		a.retryOrphans()
@@ -630,6 +652,51 @@ func (a *App) noteSessions(ids []string) {
 	}
 }
 
+// place is the folder and branch a session worked in at some point of its transcript ("" = not known), and its model
+// before the batch.
+type place struct{ cwd, branch, model string }
+
+type places map[string]place
+
+// placesBefore returns where the sessions of a batch were before it. Usage belongs to the folder and branch at its own
+// point of the transcript: with the session's latest ones, a start (which reads a transcript in one batch) would move
+// all earlier usage of a session to the branch it ended on. A session without a known place gets the first one that the
+// batch names, for the usage before it (R101-B2).
+func (a *App) placesBefore(events []event.Event) places {
+	ps := places{}
+	for i := range events {
+		ev := &events[i]
+		p, ok := ps[ev.SessionID]
+		if !ok {
+			p.branch = a.x.branchHints[ev.SessionID]
+			if s := a.store.Get(ev.SessionID); s != nil {
+				p.cwd, p.model = s.Cwd, s.Model
+			}
+		}
+		if p.cwd == "" {
+			p.cwd = ev.Cwd
+		}
+		if p.branch == "" {
+			p.branch = ev.Branch
+		}
+		ps[ev.SessionID] = p
+	}
+	return ps
+}
+
+// follow moves on to ev and returns the place of its session there.
+func (ps places) follow(ev *event.Event) place {
+	p := ps[ev.SessionID]
+	if ev.Cwd != "" {
+		p.cwd = ev.Cwd
+	}
+	if ev.Branch != "" {
+		p.branch = ev.Branch
+	}
+	ps[ev.SessionID] = p
+	return p
+}
+
 const orphanMax = 2000
 
 func (a *App) retryOrphans() {
@@ -641,7 +708,7 @@ func (a *App) retryOrphans() {
 		}
 		s := a.store.Get(ev.SessionID)
 		if s != nil && (s.Model != "" || a.parentModel(s, ev.Harness) != "") {
-			a.applyUsageEvent(ev)
+			a.applyUsageEvent(ev, nil)
 		}
 	}
 	// compact the order list
@@ -654,7 +721,9 @@ func (a *App) retryOrphans() {
 	a.orphanOrder = n
 }
 
-func (a *App) applyUsageEvent(ev event.Event) {
+// applyUsageEvent counts one call. stuck is the stuck state of its session at that time; a call that is applied again
+// (late model or price) keeps the state it was first counted with.
+func (a *App) applyUsageEvent(ev event.Event, stuck *insights.StuckState) {
 	if ev.Key != "" {
 		if owner := a.store.UsageOwner(ev.Key); owner != "" && owner != ev.SessionID {
 			return
@@ -700,7 +769,7 @@ func (a *App) applyUsageEvent(ev event.Event) {
 	if s != nil {
 		project = s.Project
 	}
-	proj := a.projectOfX(ev.SessionID, s)
+	proj := a.projectOfUsage(&ev, s)
 	u := stats.Usage{Key: ev.Key, Ts: ev.Ts, Harness: ev.Harness, Provider: provider, Model: model, Project: project,
 		SessionID: ev.SessionID, Tokens: *ev.Tokens, ApiEquivalentUsd: p.Api, BilledUsd: p.Billed, DurationMs: ev.DurationMs,
 		TtftMs: ev.TtftMs, SpeedBasis: ev.SpeedBasis, StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus,
@@ -708,7 +777,7 @@ func (a *App) applyUsageEvent(ev event.Event) {
 	if proj != nil {
 		u.Project = proj.Name
 		u.ProjectKey, u.ProjectName = proj.Key, proj.Name
-		if b, ok := a.branchOf(ev.SessionID, proj); ok {
+		if b, ok := a.branchOfUsage(&ev, proj); ok {
 			u.Branch = b
 		}
 	}
@@ -717,13 +786,16 @@ func (a *App) applyUsageEvent(ev event.Event) {
 	func() {
 		defer func() { _ = recover() }()
 		var st *waste.Stuck
-		if x := a.x.insights.Stuck(ev.SessionID, nowMs()); x != nil {
-			since := x.Since
-			st = &waste.Stuck{Reason: x.Reason, Since: &since}
+		if stuck != nil {
+			since := stuck.Since
+			st = &waste.Stuck{Reason: stuck.Reason, Since: &since}
 		}
-		a.x.waste.Observe(waste.Obs{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Harness: ev.Harness, Model: model, Provider: provider,
+		o := waste.Obs{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Harness: ev.Harness, Model: model, Provider: provider,
 			Project: u.Project, Tokens: ev.Tokens, ApiEquivalentUsd: p.Api, BilledUsd: p.Billed, Basis: p.Basis,
-			StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus, ErrorText: ev.ErrorText, Stuck: st})
+			StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus, ErrorText: ev.ErrorText, Stuck: st}
+		if !a.x.waste.Amend(o) {
+			a.x.waste.Observe(o)
+		}
 	}()
 	a.dirty[ev.SessionID] = struct{}{}
 }
@@ -797,20 +869,27 @@ func (a *App) syncPendingStarts(hints map[string]store.Hint) {
 func jsNum(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
 func (a *App) forgetSession(id string) {
+	// Most sessions of a hidden project were never listed or counted; for those the walks over all calls are left out
+	// (R101-A4).
+	_, used := a.costBySession[id]
+	if used || a.store.Get(id) != nil {
+		a.stats.ForgetSession(id)
+	}
 	a.store.Forget(id)
-	a.stats.ForgetSession(id)
 	a.usage.Forget(id)
 	delete(a.costBySession, id)
 	delete(a.cacheBySession, id)
 	delete(a.dirty, id)
 	a.statsMemo = nil
-	a.forgetWaitingUsage(id)
+	a.forgetWaitingUsage(id, used)
 	a.x.search.ForgetSession(id)
 	a.x.archive.Forget(id)
 	a.x.feed.ForgetSession(id)
-	a.x.waste.ForgetSession(id)
-	// The list of models without a price sums the tokens per usage key (R99-C5).
-	a.pricer.Forget(func(key string) bool { return a.costByKey[key].sid == id })
+	if used {
+		a.x.waste.ForgetSession(id)
+		// The list of models without a price sums the tokens per usage key (R99-C5).
+		a.pricer.Forget(func(key string) bool { return a.costByKey[key].sid == id })
+	}
 	if _, ok := a.x.branchHints[id]; ok {
 		delete(a.x.branchHints, id)
 		a.x.branchOrder = slices.DeleteFunc(a.x.branchOrder, func(k string) bool { return k == id })
@@ -820,7 +899,7 @@ func (a *App) forgetSession(id string) {
 
 // forgetWaitingUsage drops the usage events of a forgotten session that wait for a price or for the parent's model:
 // applied later, they would bring its cost back into every view (R97-A3).
-func (a *App) forgetWaitingUsage(id string) {
+func (a *App) forgetWaitingUsage(id string, used bool) {
 	for k, ev := range a.orphanUsage {
 		if ev.SessionID == id {
 			delete(a.orphanUsage, k) // retryOrphans compacts orphanOrder
@@ -829,7 +908,12 @@ func (a *App) forgetWaitingUsage(id string) {
 	if a.lw == nil {
 		return
 	}
-	a.lw.unpricedEvents = slices.DeleteFunc(a.lw.unpricedEvents, func(ev event.Event) bool { return ev.SessionID == id })
+	if !used {
+		return
+	}
+	a.forgetSeenModels(id)
+	a.lw.medianAt = math.Inf(-1) // the median counts the forgotten session's cost
+	maps.DeleteFunc(a.lw.unpricedEvents, func(_ string, ev event.Event) bool { return ev.SessionID == id })
 }
 
 func (a *App) tickOnce(silent bool, offsetMs float64) {
@@ -992,51 +1076,7 @@ func (a *App) startTimers() {
 			a.tickOnce(false, 0)
 		}
 	})
-	every(5*time.Second, func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if a.closed {
-			return
-		}
-		sv := a.stats.Compute(nowMs())
-		if s := jsonStr(sv); s != a.lastStats {
-			a.lastStats = s
-			a.bus.Emit("stats", a.statsPayload())
-		}
-		h := a.healthView()
-		probe := make(map[string]any, len(h))
-		for k, v := range h {
-			probe[k] = v
-		}
-		probe["uptimeMs"], probe["serverTime"] = 0, 0
-		if s := jsonStr(probe); s != a.lastHealth {
-			a.lastHealth = s
-			a.bus.Emit("health", h)
-		}
-		func() {
-			defer func() { _ = recover() }()
-			at := nowMs()
-			a.x.feed.Observe(a.store.List(), at)
-			if r, ok := a.statsNow()["records"].(map[string]any); ok {
-				a.x.feed.ObserveRecords(r, at)
-			}
-		}()
-		if l := a.limitsView(); l != nil {
-			if a.limitsChanged(l) {
-				a.bus.Emit("limits", l)
-			}
-			a.observeLimitAlerts(l)
-		}
-		func() {
-			defer func() { _ = recover() }()
-			a.x.budgetAl.Observe(a.budgetNow(), nowMs())
-		}()
-		if !a.o.Demo && nowMs()-a.x.lastPriceAt >= 300_000 {
-			a.x.lastPriceAt = nowMs()
-			a.checkPrices(nowMs())
-		}
-		a.refreshInsightFlags()
-	})
+	every(5*time.Second, a.slowTick)
 	if a.history != nil {
 		every(10*time.Minute, func() {
 			a.mu.Lock()
@@ -1046,6 +1086,57 @@ func (a *App) startTimers() {
 			}
 		})
 	}
+}
+
+// slowTick sends statistics, health and limits when they have changed, and feeds what watches them. Every 5 s.
+func (a *App) slowTick() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return
+	}
+	// The 2 s memo starts again here: a request may have filled it before the latest usage, and sending that one would
+	// leave the clients behind until the next change (R100-C1).
+	a.statsMemoAt = nowMs()
+	a.statsMemo = a.stats.Compute(a.statsMemoAt)
+	sv := a.statsMemo
+	if s := jsonStr(sv); s != a.lastStats {
+		a.lastStats = s
+		a.bus.Emit("stats", a.statsPayload())
+	}
+	h := a.healthView()
+	probe := make(map[string]any, len(h))
+	for k, v := range h {
+		probe[k] = v
+	}
+	probe["uptimeMs"], probe["serverTime"] = 0, 0
+	if s := jsonStr(probe); s != a.lastHealth {
+		a.lastHealth = s
+		a.bus.Emit("health", h)
+	}
+	func() {
+		defer func() { _ = recover() }()
+		at := nowMs()
+		a.x.feed.Observe(a.store.List(), at)
+		if r, ok := a.statsNow()["records"].(map[string]any); ok {
+			a.x.feed.ObserveRecords(r, at)
+		}
+	}()
+	if l := a.limitsView(); l != nil {
+		if a.limitsChanged(l) {
+			a.bus.Emit("limits", l)
+		}
+		a.observeLimitAlerts(l)
+	}
+	func() {
+		defer func() { _ = recover() }()
+		a.x.budgetAl.Observe(a.budgetNow(), nowMs())
+	}()
+	if !a.o.Demo && nowMs()-a.x.lastPriceAt >= 300_000 {
+		a.x.lastPriceAt = nowMs()
+		a.checkPrices(nowMs())
+	}
+	a.refreshInsightFlags()
 }
 
 func (a *App) statsPayload() any {
