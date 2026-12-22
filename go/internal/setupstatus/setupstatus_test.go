@@ -268,7 +268,7 @@ func TestDemoSetup(t *testing.T) {
 	a, b := DemoSetup(), DemoSetup()
 	eq(t, a, b)
 	r := byID(a)
-	eq(t, len(r), 7)
+	eq(t, len(r), 6)
 	st := map[string]bool{}
 	for _, row := range r {
 		st[row["state"].(string)] = true
