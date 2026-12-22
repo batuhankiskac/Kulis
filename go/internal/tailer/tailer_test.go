@@ -194,3 +194,21 @@ func TestByteCapReportsMore(t *testing.T) {
 		t.Fatalf("total %d calls %d", total, calls)
 	}
 }
+
+// A read error in the middle of a file is reported (the registry then retries the file), never taken for its end.
+func TestReadErrorIsNotEOF(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.jsonl")
+	appendFile(t, p, strings.Repeat("{\"a\":1}\n", 100))
+	old := readAt
+	defer func() { readAt = old }()
+	readAt = func(f *os.File, b []byte, off int64) (int, error) {
+		if off >= 128 {
+			return 0, errors.New("input/output error")
+		}
+		return f.ReadAt(b, off)
+	}
+	tl := New(Options{MaxChunk: 128})
+	if _, err := tl.Read(p, nil); err == nil {
+		t.Fatal("the read error was swallowed: the rest of the file would never be read")
+	}
+}

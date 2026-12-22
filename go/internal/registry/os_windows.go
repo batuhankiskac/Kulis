@@ -5,11 +5,8 @@ package registry
 import (
 	"fmt"
 	"io/fs"
-	"os"
 	"syscall"
 )
-
-func openRO(path string) (*os.File, error) { return os.Open(path) }
 
 func fileIdentity(fi fs.FileInfo) (string, float64) {
 	if d, ok := fi.Sys().(*syscall.Win32FileAttributeData); ok {

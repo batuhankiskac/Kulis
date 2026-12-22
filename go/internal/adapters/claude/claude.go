@@ -367,7 +367,7 @@ func readRunPhases(jp, runID, home string) (titles []string) {
 		if err != nil {
 			return nil
 		}
-		if fi.Size() > scriptMax {
+		if !fi.Mode().IsRegular() || fi.Size() > scriptMax { // reading a FIFO would block forever
 			continue
 		}
 		b, err := os.ReadFile(p)

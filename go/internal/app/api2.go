@@ -172,9 +172,11 @@ func (a *App) drawerFacts(id string, f map[string]any) {
 	hiddenNotes := map[int]bool{}
 	if root != "" && a.vault != nil {
 		// Released while waiting: the vault build must not hold the app lock.
-		a.mu.Unlock()
-		pv := a.vault.PrivacyViewWithin(1500 * time.Millisecond)
-		a.mu.Lock()
+		pv := func() *vault.PrivacyView {
+			a.mu.Unlock()
+			defer a.mu.Lock() // also after a panic: the caller's deferred Unlock must find it locked
+			return a.vault.PrivacyViewWithin(1500 * time.Millisecond)
+		}()
 		guard := a.vault.HidesPrivate()
 		closed := guard && (pv == nil || pv.Truncated)
 		placed := map[int]bool{}

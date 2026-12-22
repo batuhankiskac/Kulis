@@ -142,6 +142,9 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 	parent := ""
 	forkTs := math.NaN()
 	headSeen := false
+	if ctx != nil && ctx.FileState != nil && ctx.FileState.Fork != nil { // header read in an earlier batch
+		parent, forkTs, headSeen = ctx.FileState.Fork.Parent, ctx.FileState.Fork.Ts, true
+	}
 	for i, rec := range records {
 		mapped[i] = rec
 		if t := translate(jv.Of(rec.Raw)); t != nil {
@@ -157,6 +160,9 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 				parent = jsx.Head(s, 200)
 				if ts, ok := o.Get("timestamp").Str(); ok {
 					forkTs = safe.ParseDate(ts)
+				}
+				if ctx != nil && ctx.FileState != nil {
+					ctx.FileState.Fork = &adapters.ForkHead{Parent: parent, Ts: forkTs}
 				}
 			}
 		}

@@ -973,6 +973,8 @@ export async function startApp(opts = {}) {
         }
         try { testHealth.forgetProject?.(s.project); } catch { /* best effort */ }
       }
+      // Edit conflicts and replay frames still name the session's files (only a session the store knew has any).
+      if (s) insights.forget(id);
       forgetSessionData(id);
       // A client that already shows the session drops it now, not at its next reconnect.
       if (ready) bus.emit('patch', { sessions: [], removed: [id] });
@@ -1254,6 +1256,7 @@ export async function startApp(opts = {}) {
   let demoRun = null;
   let scanChain = Promise.resolve();
   let closed = false;
+  let closing = null; // the shutdown promise, shared by every close() caller
   const timers = [];
 
   let runScan = null;
@@ -1466,16 +1469,20 @@ export async function startApp(opts = {}) {
     demo,
     /** Resolves when the first network poll round finished (tests; never rejects). */
     livePoll: firstNetworkPoll,
-    async close() {
-      if (closed) return;
-      closed = true;
-      for (const t of timers) clearInterval(t);
-      demoRun?.stop();
-      watcher?.stop();
-      vaultWatcher?.close();
-      await scanChain.catch(() => {});
-      saveHistory();
-      await server.close();
+    /** Every caller waits for the one shutdown: the first to return ends the process, history save included. */
+    close() {
+      closing ??= (async () => {
+        closed = true;
+        for (const t of timers) clearInterval(t);
+        demoRun?.stop();
+        watcher?.stop();
+        vaultWatcher?.close();
+        await scanChain.catch(() => {});
+        saveHistory();
+        await server.close();
+        await claudeAuth?.close(); // a running token refresh must reach the store
+      })();
+      return closing;
     },
   };
 }

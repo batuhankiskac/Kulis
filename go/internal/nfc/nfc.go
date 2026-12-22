@@ -10,6 +10,7 @@
 package nfc
 
 import (
+	"slices"
 	"sort"
 	"unicode/utf8"
 )
@@ -114,19 +115,20 @@ func String(s string) string {
 	for _, r := range s {
 		buf = decompose(buf, r)
 	}
-	// Canonical ordering: stable sort of every run of non-starters by combining class.
-	for i := 1; i < len(buf); i++ {
-		c := ccc(buf[i])
-		if c == 0 {
+	// Canonical ordering: stable sort of every run of non-starters by combining class (not an insertion sort: that
+	// took minutes on text holding one long run of combining marks).
+	for i := 0; i < len(buf); i++ {
+		if ccc(buf[i]) == 0 {
 			continue
 		}
-		for j := i; j > 0; j-- {
-			p := ccc(buf[j-1])
-			if p == 0 || p <= c {
-				break
-			}
-			buf[j], buf[j-1] = buf[j-1], buf[j]
+		j, sorted := i+1, true
+		for ; j < len(buf) && ccc(buf[j]) != 0; j++ {
+			sorted = sorted && ccc(buf[j-1]) <= ccc(buf[j])
 		}
+		if !sorted {
+			slices.SortStableFunc(buf[i:j], func(a, b rune) int { return int(ccc(a)) - int(ccc(b)) })
+		}
+		i = j
 	}
 	if len(buf) == 0 {
 		return ""

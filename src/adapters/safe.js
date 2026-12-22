@@ -832,7 +832,8 @@ export function walkFiles(root, { maxDepth = 8, maxFiles = 20000, minMtimeMs = 0
       }
     }
   }
-  out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  // Equal mtimes (copied or restored homes) are ordered by path, so the read order never depends on the directory order.
+  out.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return out.slice(0, maxFiles);
 }
 

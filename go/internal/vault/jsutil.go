@@ -268,7 +268,8 @@ func finalSigma(rs []rune, i int) bool {
 	return true
 }
 
-// utf8Text is Buffer.toString('utf8'): invalid bytes become U+FFFD.
+// utf8Text is Buffer.toString('utf8'): every maximal invalid subpart (a cut-off character, or one stray byte) becomes
+// one U+FFFD.
 func utf8Text(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
@@ -279,7 +280,15 @@ func utf8Text(b []byte) string {
 		r, w := utf8.DecodeRune(b)
 		if r == utf8.RuneError && w <= 1 {
 			sb.WriteRune(utf8.RuneError)
-			b = b[1:]
+			// The longest prefix that some continuation bytes would complete is one subpart.
+			w = 1
+			for n := min(3, len(b)); n > 1; n-- {
+				if !utf8.FullRune(b[:n]) {
+					w = n
+					break
+				}
+			}
+			b = b[w:]
 			continue
 		}
 		sb.Write(b[:w])

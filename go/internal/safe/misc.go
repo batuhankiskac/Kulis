@@ -75,7 +75,7 @@ const MaxFutureMs = 31 * 24 * 3600e3
 var (
 	digitsOnly = regexp.MustCompile(`^\d+(\.\d+)?$`)
 	// ISO-like dates the adapters see; the second form is what V8's fallback parser also accepts.
-	isoRe = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:([T ])(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(Z|z|[+-]\d{2}:?\d{2})?$`)
+	isoRe = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:([Tt ])(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?( ?(?:Z|z|UTC|GMT|[+-]\d{2}:?\d{2}))?$`)
 )
 
 // ParseDate is Date.parse for the date formats Kulis meets: ISO 8601 / RFC 3339 with or without fraction and
@@ -119,9 +119,16 @@ func ParseDate(s string) float64 {
 	}
 	var off int
 	if z := m[9]; z != "" {
+		if len(z) != len(strings.TrimLeft(z, " ")) && m[4] != " " {
+			return math.NaN() // "... UTC" / "... +0300" only after the "YYYY-MM-DD hh:mm" form
+		}
+		z = strings.TrimLeft(z, " ")
 		loc = time.UTC
-		if z != "Z" && z != "z" {
+		if z[0] == '+' || z[0] == '-' {
 			zz := strings.ReplaceAll(z[1:], ":", "")
+			if atoi(zz[:2]) > 23 || atoi(zz[2:]) > 59 {
+				return math.NaN()
+			}
 			off = (atoi(zz[:2])*60 + atoi(zz[2:])) * 60
 			if z[0] == '-' {
 				off = -off
@@ -287,7 +294,13 @@ func WalkFiles(root string, o WalkOpts) []WalkedFile {
 			}
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].MtimeMs > out[j].MtimeMs })
+	// Equal mtimes (copied or restored homes) are ordered by path, so the read order never depends on the directory order.
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].MtimeMs != out[j].MtimeMs {
+			return out[i].MtimeMs > out[j].MtimeMs
+		}
+		return out[i].Path < out[j].Path
+	})
 	if maxFiles >= 0 && len(out) > maxFiles {
 		out = out[:maxFiles]
 	}

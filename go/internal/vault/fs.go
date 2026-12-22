@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"kulis/internal/safe"
 )
@@ -51,7 +52,7 @@ func (OSFS) ReadDir(p string) ([]DirEntry, error) {
 	out := make([]DirEntry, 0, len(ents))
 	for _, e := range ents {
 		t := e.Type()
-		out = append(out, DirEntry{Name: e.Name(), IsDir: t.IsDir(), IsFile: t.IsRegular(), IsSymlink: t&fs.ModeSymlink != 0})
+		out = append(out, DirEntry{Name: e.Name(), IsDir: t.IsDir(), IsFile: regular(t), IsSymlink: t&fs.ModeSymlink != 0})
 	}
 	if err != nil && len(out) == 0 {
 		return nil, err
@@ -59,9 +60,16 @@ func (OSFS) ReadDir(p string) ([]DirEntry, error) {
 	return out, nil
 }
 
+// regular reports a plain file. On Windows a cloud file (OneDrive) is a reparse point, which Go marks irregular.
+func regular(m fs.FileMode) bool { return regularOn(runtime.GOOS, m) }
+
+func regularOn(goos string, m fs.FileMode) bool {
+	return m.IsRegular() || goos == "windows" && m.Type() == fs.ModeIrregular
+}
+
 func infoOf(p string, fi os.FileInfo) FileInfo {
 	m := fi.Mode()
-	st := FileInfo{IsFile: m.IsRegular(), IsDir: m.IsDir(), IsSymlink: m&fs.ModeSymlink != 0, Size: fi.Size(), MtimeMs: safe.MtimeMs(fi)}
+	st := FileInfo{IsFile: regular(m), IsDir: m.IsDir(), IsSymlink: m&fs.ModeSymlink != 0, Size: fi.Size(), MtimeMs: safe.MtimeMs(fi)}
 	st.Dev, st.Ino, st.HasID = fileID(fi)
 	if st.IsFile {
 		st.BirthMs = safe.BirthtimeMs(p)

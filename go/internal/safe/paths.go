@@ -204,7 +204,10 @@ func IsInside(root, p string) bool {
 	return rel != "" && !strings.HasPrefix(rel, "..") && !IsAbs(rel)
 }
 
-func ext(p string) string { return strings.ToLower(filepath.Ext(p)) }
+// ext is path.extname(p).toLowerCase(): a leading dot starts a name, not an extension (".jsonl" has none).
+func ext(p string) string {
+	return strings.ToLower(filepath.Ext(strings.TrimLeft(filepath.Base(p), ".")))
+}
 
 type rule func(p, home string, env adapters.Env) bool
 

@@ -89,6 +89,9 @@ func New(o Options) *Tailer {
 	return &Tailer{o: o, states: map[string]*state{}}
 }
 
+// readAt is os.File.ReadAt (replaced in tests to inject read errors).
+var readAt = (*os.File).ReadAt
+
 func isMissing(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EISDIR)
 }
@@ -105,7 +108,8 @@ func sameTail(f *os.File, s *state) bool {
 
 // Read reads the new complete lines of path and hands them to onBatch in order (possibly several calls).
 // onBatch must not retain the records' Raw slices.
-// reset tells the first batch(es) that the file was reset (re-read from 0) before these records.
+// reset is true for the first batch only, when the file was reset (re-read from 0) before these records: a caller that
+// starts a fresh parser state on it must not do so again for the later batches of the same read.
 func (t *Tailer) Read(path string, onBatch func(recs []adapters.Record, reset bool)) (Result, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -174,13 +178,15 @@ func (t *Tailer) read(path string, onBatch func([]adapters.Record, bool), again 
 			t.join = nil
 		}
 	}()
+	fresh := reset || again
 	flush := func() {
 		if len(batch) == 0 {
 			return
 		}
 		if onBatch != nil {
-			onBatch(batch, reset || again)
+			onBatch(batch, fresh)
 		}
+		fresh = false
 		batch = batch[:0]
 		batchData = batchData[:0]
 	}
@@ -233,10 +239,11 @@ func (t *Tailer) read(path string, onBatch func([]adapters.Record, bool), again 
 		if end-pos < want {
 			want = end - pos
 		}
-		n, rerr := f.ReadAt(buf[:want], pos)
+		n, rerr := readAt(f, buf[:want], pos)
 		if n == 0 {
 			if rerr != nil && rerr != io.EOF {
-				break
+				// Not the end of the file (I/O error, a locked range on Windows): the caller forgets the file and retries.
+				return Result{}, rerr
 			}
 			break // file shrank under us; the next read detects truncation
 		}

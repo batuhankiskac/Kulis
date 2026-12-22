@@ -266,8 +266,12 @@ func (a *App) filterHidden(events []event.Event) ([]event.Event, []string) {
 
 func (a *App) purgeHidden(id string) {
 	defer func() { _ = recover() }()
-	if s := a.store.Get(id); s != nil && s.Project != "" {
-		a.x.tests.ForgetProject(s.Project)
+	if s := a.store.Get(id); s != nil {
+		if s.Project != "" {
+			a.x.tests.ForgetProject(s.Project)
+		}
+		// Edit conflicts and replay frames still name the session's files (only a session the store knew has any).
+		a.x.insights.Forget(id)
 	}
 	a.forgetSession(id)
 	if a.ready {

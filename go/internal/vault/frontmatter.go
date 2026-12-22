@@ -902,11 +902,23 @@ func isPrivate(raw *FM) bool {
 	if raw == nil {
 		return false
 	}
+	// A list counts by its items (an Obsidian list property writes `private:` + `- true`).
+	var flat func(out []any, v any) []any
+	flat = func(out []any, v any) []any {
+		l, ok := v.([]any)
+		if !ok {
+			return append(out, v)
+		}
+		for _, e := range l {
+			out = flat(out, e)
+		}
+		return out
+	}
 	all := func(name string) []any {
 		var out []any
 		for _, k := range raw.Keys() {
 			if foldCase(k) == name {
-				out = append(out, raw.vals[k])
+				out = flat(out, raw.vals[k])
 			}
 		}
 		return out

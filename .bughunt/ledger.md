@@ -28,6 +28,25 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 7 | src/core/day-feed.js, waste.js, waiting.js, limit-history.js | day windows, cost math | BND |
 | 8 | new app.js routes, bin/kulis.js, native/KulisWindow.swift | HTTP boundary, CLI | SEC, CONTRACT |
 
+## Targets (round 96+, the Go server in go/ against the Node server in src/)
+Method: differential runs of Node and Go on the same synthetic input (units and whole servers), then code reading. "both" = the Node server had the bug too and was fixed as well.
+| rank | unit | why | categories |
+|---|---|---|---|
+| 1 | go/internal/vault, hidden, redact, config + app wiring | privacy | SEC, CONTRACT, PERF |
+| 2 | go/internal/registry, tailer, watcher, server, app | goroutines, handles, live files | CONC, RES, STATE |
+| 3 | go/internal/adapters, kit, safe | hostile session files, sqlite | BND, ERR, RES |
+| 4 | go/internal/history, claudeauth, credentials, cmd, native/, setup/ | data loss, process lifecycle | ERR, RES, CONTRACT |
+| 5 | whole servers: rich random home, every route, SSE | what unit goldens cannot see | CONTRACT |
+
+### Still unreviewed after round 96 (the hunt was stopped by the owner after this round; the stop rule was NOT met)
+Start the next hunt here:
+1. The round 96 fixes themselves: no independent review yet. Riskiest: sse.go (hello/early frames, one encoding for all clients), registry.go locking, claudeauth/app Close (up to 5 s wait against the desktop apps' own quit), hidden purge + insights Forget, opencode paged streaming, foldKey.
+2. Real Windows: vault root below a junction and `realpath` in safe/paths.go (filepath.EvalSymlinks changes case and 8.3 names; credential reads may be refused, fails closed), path guards with `file:stream`, `\\?\` and short names, OneDrive vaults.
+3. Real desktops: KulisWindow.swift, KulisLauncher.cs, kulis.iss, AppImage: start, quit, force quit, upgrade while running. Read only so far.
+4. Go by reading only: net, livelimits, updatecheck, extras, notifier, setupstatus, desktop; races in the live network pollers (all stress runs had the network off).
+5. Analytics packages only covered by whole-server parity with claude, codex and omp data: budget, trends, waste, dayfeed, toolhealth, testhealth (live counts drift in both servers after heavy rewrites), repocommits, planning, limithistory, search. R95-02..06 are still unconfirmed.
+6. Known and open: perf.SanitizeError redacts before it clips (8 MB error text: about 3 s in Go); periodic setup status reads files under the app lock (a dead network folder in PATH could stall requests); Node readPaged still holds up to 8000 rows; a live WAL writer during a read and a full disk were not tested.
+
 ## Findings
 | id | file:line | cat | defect (one line) | trigger -> wrong result | status | test / fix ref |
 |---|---|---|---|---|---|---|
@@ -583,6 +602,38 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | R95-05 | src/core/budget.js:484 | STATE | project alert key slices name to 120 chars | two long names sharing 120 chars -> second alert suppressed | open, unconfirmed |
 | R95-06 | src/core/trends.js:56 | BND | tokenTotal prefers zero components over total | row with zero parts and total 100 -> 0 tokens | open, unconfirmed (reviewer: unreachable via current caller) |
 | R95-07 | src/core/hidden.js + app.js | SEC/STATE | omp/glm reviewer hit the 75 min limit twice, no report | - | not reviewed (round stopped by the user) |
+| R96-01 | go server.go parseQuery | CONTRACT | net/url drops a parameter with a malformed `%` or a `;` | `?q=100%` -> 400 | low, fixed | TestParseQueryLikeURLSearchParams |
+| R96-02 | safe walkFiles (both) | STATE | files with equal mtimes were read in directory order | copied home -> active time and other first-come values land on another project (the known difference) | medium, fixed: path order | TestWalkFilesTieOrder, bughunt-r96 |
+| R96-03 | go registry.go mtimeMs | BND | UnixNano()/1e6 loses the last bits | event at the exact end of a workflow run -> phase shows no cost | medium, fixed | rich parity run |
+| R96-04 | go store.go spawn hints | STATE | hint cap applied after every file of the initial scan | more than 300 started agents in 30 days -> older children shown without parent | medium, fixed: cap held until the scan is done | TestInitialScanAdoptsWhateverTheFileOrder |
+| R96-05 | go insights | STATE | child read before its spawner never got its replay edge | replay misses the handoff | medium, fixed (NoteParent) | same |
+| R96-06 | claude-auth, app close (both) | ERR | shutdown did not wait for a token refresh between POST and write-back | quit during the refresh -> rotated token lost, claude CLI logged out | high, fixed: bounded 5 s wait | TestCloseWaitsForTheRunningRefresh |
+| R96-07 | app close (both) | ERR | a second close() returned at once | window close + SIGTERM -> exit before the history save | medium, fixed | TestSecondCloseWaitsForTheFirst |
+| R96-08 | go history.go marshal | ERR | one NaN/Inf nulled the whole section | damaged number in stats -> archived days gone | medium, fixed | TestNonFiniteNumberKeepsTheSection |
+| R96-09 | go credentials | CONTRACT | in-place fallback compared POSIX codes | Windows, file held open -> refreshed login not stored | medium, fixed | TestWriteWhileAnotherProgramHoldsTheFileOpen (Windows CI) |
+| R96-10 | go cmd/kulis | CONTRACT | no home folder without HOME; port-in-use text match failed on Windows | service start, port taken | low, fixed | TestHomeDirWithoutHOME, TestAddrInUse |
+| R96-11 | setup/smoke.mjs | CONC | removed the home before the server had exited | release job fails now and then | low, fixed | - |
+| R96-12 | go tailer.go / registry.go | STATE | reset repeated for every 4 MiB sub-batch | rewritten transcript over 4 MiB -> parser state wiped mid-file, wrong totals | high, fixed | TestResetKeepsStateAcrossSubBatches |
+| R96-13 | go registry.go | CONC | scan and Health raced; the lock was held over the directory walk | data race; slow disk stalls every request | medium, fixed | TestHealthDuringScan |
+| R96-14 | go sse.go openStream | CONC | client registered after its snapshot was built | patch or tombstone in the gap lost | medium, fixed | TestPatchDuringHelloIsNotLost |
+| R96-15 | go sse.go | CONC | seq and queueing not atomic, patch flushes could overlap | an older patch overwrites a newer one | medium, fixed | TestConcurrentEmitsKeepSeqOrder |
+| R96-16 | go tailer.go | RES | read error taken for end of file | rest of the file unread until it changes | medium, fixed | TestReadErrorIsNotEOF |
+| R96-17 | go openRO on Windows | RES | no FILE_SHARE_DELETE | an agent's rename or delete fails while Kulis reads | medium, fixed | TestOpenFileCanBeRenamedAndDeleted (Windows CI) |
+| R96-18 | go server.go | SEC | absolute-form request bypassed the Host check | not reachable from a browser | low, fixed | TestHostGuardAbsoluteForm |
+| R96-19 | vault isPrivate (both) | SEC | private markers written as a list ignored | `private:` + `- true` -> note shown | high, fixed | TestHidePrivateFailsClosed, vault-guard |
+| R96-20 | hidden foldKey (both) | SEC | names compared without Unicode normalization | composed config, decomposed folder name -> hidden project shown | high, fixed | TestHiddenUnicodeSpelling |
+| R96-21 | purge of late-hidden sessions (both) | SEC | insights data stayed | conflicts/replay still name the session and its files | medium, fixed | TestLateHiddenSessionLeavesNoTrace |
+| R96-22 | go redact units.go | SEC | a 2 s regex timeout was read as "no match" | busy machine -> text left unredacted | medium, fixed: no timeout, patterns are linear | TestNoMatchTimeout |
+| R96-23 | go vault/norm.go, nfc.go | PERF | insertion sort over combining marks | 160k marks -> 30 s | medium, fixed | TestNormalizeMarksLinear |
+| R96-24 | go vault fs.go | CONTRACT | OneDrive files are irregular in Go on Windows | notes missing | medium, fixed by reading, no real check | TestCloudFileIsRegular |
+| R96-25 | go hidden parseJSON, vault tables, utf8Text | SEC/CONTRACT | 1e999 dropped the hidden config; newer NFKC letters missing; U+FFFD count | rare input | low, fixed | TestHiddenConfigHugeNumber, TestNFKCNewerLetters, TestUTF8TextMaximalSubpart |
+| R96-26 | registry sqlite, claude workflow script (both) | RES | opened without a regular-file check | FIFO at the path -> scan hangs for good | medium, fixed | TestScanSkipsAFifoDatabase, TestClaudeJournalFifoScript |
+| R96-27 | go opencode/paged.go | RES | up to 8 pages of part rows held | 180 MB of tool output -> +371 MB heap | medium, fixed: rows streamed | TestPartRowsNotHeld |
+| R96-28 | go jv.go JSString | PERF | quadratic in array nesting | 1 MB line -> 10-17 s | medium, fixed | TestJSStringNestedArrays |
+| R96-29 | go safe/sqlite.go | CONTRACT | a missing quoted column read as a string literal | other db schema -> made-up rows, broken cursor | medium, fixed | TestSafeSelect |
+| R96-30 | pi fork header (both) | CONTRACT | header known only in its own batch | fork over several batches -> copies counted for the fork | medium, fixed | TestForkHeaderSurvivesBatchSplit |
+| R96-31 | go ParseDate, ext, URIToPath, winRoot | BND | small differences from Node | rare forms | low, fixed | TestParseDateZoneForms, TestDotfileHasNoExtension, TestURIToPathForms, TestWindowsToolPaths |
+| R96-32 | rejected or left | - | `limit=0x10`; NBSP-only lines; V8 legacy date forms; children order in snapshot; BLOB cursors; NFC/NFD twin notes on Linux; SIGHUP exits without a save (same in Node) | - | rejected | - |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -691,3 +742,4 @@ Environment note: test/repo-guard AC16, demo AC14, demo-perf AC19 fail only when
 | 93 | 6 | 7 | 6 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R92 (4: privacy regression, still-quadratic parse, partial stats bound, escape over-hide), planning/perf (2), vault-search/watcher NONE; NOT low-yield |
 | 94 | 8 | 8 | 7 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R93 (4: a privacy regression, a suppressed live notice, partial stats bound, a quadratic regex), markdown renderer (2 PERF, SEC clean), tailer/context (1 of 2); NOT low-yield; last of the 3 rounds the user asked for |
 | 95 | 3 | 6 | 1 | 0 | 0 | 2 omp reviewers on NVIDIA NIM (minimax-m3.1-flash returned no tokens at all; glm-5.3-flash ~3 min per turn, both hit 75 min); R95-01 user-reported and fixed; budget report: 5 candidates unconfirmed; hidden review produced no report; stopped by the user mid-round |
+| 96 | 14 | 46 | 38 | 8 | 4 | 4 opus reviewers + root (rich whole-server parity); first round on the Go server: privacy (7), concurrency (7), adapters (10), persistence (7), whole-server (5); critical = 4 high (2 privacy, token loss, state wipe); NOT low-yield |

@@ -342,11 +342,20 @@ func TestLinear(t *testing.T) {
 		rep("--password ", 20000), rep("-u a:", 30000), rep("mysql -p", 20000), "mysql " + rep("-px ", 30000),
 		rep("sshpass -v", 20000), "sshpass" + rep(" -v", 40000), rep("\npassword: abcd", 15000), rep(" ", 100000) + "password: x",
 		"password:" + rep(" ", 100000) + "abcd", "--token" + rep(" ", 100000), "curl -u " + rep("a", 100000)}
-	for _, s := range inputs {
+	took := func(s string) time.Duration {
 		start := time.Now()
 		rz.StrN(s, 1e9)
-		if ms := time.Since(start).Milliseconds(); ms > 3000 {
-			t.Errorf("%q... took %d ms", s[:20], ms)
+		return time.Since(start)
+	}
+	for _, s := range inputs {
+		// An absolute limit fails on a busy machine under -race, so a slow input must also grow faster than its length:
+		// a quarter of it takes about a quarter of the time when linear, a sixteenth when quadratic.
+		d := took(s)
+		if d < 3*time.Second {
+			continue
+		}
+		if q := min(took(s[:len(s)/4]), took(s[len(s)-len(s)/4:])); d > 9*q {
+			t.Errorf("%q... took %v, a quarter of it %v", s[:20], d, q)
 		}
 	}
 }

@@ -173,3 +173,27 @@ func TestSSEHelloCarriesSnapshot(t *testing.T) {
 	}
 	t.Fatal("no hello event")
 }
+
+// The window closing and a signal can both call Close: the second caller must not return (and end the process) while
+// the first is still saving the history.
+func TestSecondCloseWaitsForTheFirst(t *testing.T) {
+	a, err := Start(Options{Home: t.TempDir(), RepoRoot: repoRoot(t), NoNetwork: true, History: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.timersDone.Add(1) // holds the first Close before its save
+	first, second := make(chan struct{}), make(chan struct{})
+	go func() { a.Close(); close(first) }()
+	for !a.isClosed() {
+		time.Sleep(time.Millisecond)
+	}
+	go func() { a.Close(); close(second) }()
+	select {
+	case <-second:
+		t.Error("the second Close returned before the shutdown finished")
+	case <-time.After(100 * time.Millisecond):
+	}
+	a.timersDone.Done()
+	<-first
+	<-second
+}

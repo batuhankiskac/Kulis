@@ -96,8 +96,8 @@ function canon(v, key = '') {
   if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v)) o[k] = canon(v[k], k); return o; }
   return v;
 }
-// Durations measured against "now" (waiting room) differ by the moment each server was asked.
-const CLOCK_RELATIVE = /(waited|longest|age|elapsed|idle)Ms\b/;
+// Durations measured against "now" (waiting room, a test suite that is still red) differ by the moment each server was asked.
+const CLOCK_RELATIVE = /((waited|longest|age|elapsed|idle)Ms|\.redMs)\b/
 function close(a, b, p = '') {
   if (a === b) return true;
   if (typeof a === 'number' && typeof b === 'number' && CLOCK_RELATIVE.test(p)) return Math.abs(a - b) <= 5000;

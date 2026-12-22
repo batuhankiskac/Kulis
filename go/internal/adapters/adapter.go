@@ -65,6 +65,13 @@ type FileState struct {
 	Unknown    int
 	Recognized int
 	X          any
+	Fork       *ForkHead // pi: the file's header when it names a parent session
+}
+
+// ForkHead is a forked session file's parent and fork time (ms, NaN when unknown).
+type ForkHead struct {
+	Parent string
+	Ts     float64
 }
 
 // ParseCtx is parse()'s context.

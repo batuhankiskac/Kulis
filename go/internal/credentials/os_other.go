@@ -5,6 +5,7 @@ package credentials
 import (
 	"errors"
 	"os"
+	"syscall"
 )
 
 const readFlags = 0
@@ -26,4 +27,15 @@ func openNoFollow(p string, flag int) (*os.File, error) {
 func canWriteCredentials(file string) bool {
 	st, err := os.Stat(file)
 	return err == nil && st.Mode().Perm()&0o200 != 0
+}
+
+// inPlaceOK: does a failed rename-replace leave an in-place write as the way out? Windows refuses to replace a file
+// another program has open with its own codes, which never equal syscall.EACCES and friends: access denied (5),
+// not same device (17), sharing violation (32), lock violation (33); Node reports them as EPERM, EXDEV and EBUSY.
+func inPlaceOK(err error) bool {
+	var n syscall.Errno
+	if !errors.As(err, &n) {
+		return false
+	}
+	return n == 5 || n == 17 || n == 32 || n == 33
 }

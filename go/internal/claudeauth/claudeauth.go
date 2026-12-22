@@ -273,6 +273,44 @@ type Auth struct {
 	mu       sync.Mutex
 	pub      pubState // what Status() shows; published after each resolution
 	inflight *flight
+	closing  bool          // no new refresh starts
+	exchange chan struct{} // open from the POST until the new login is stored; nil = none running
+}
+
+// beginExchange marks the start of POST -> store; nil once closing.
+func (a *Auth) beginExchange() chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing {
+		return nil
+	}
+	a.exchange = make(chan struct{})
+	return a.exchange
+}
+
+func (a *Auth) endExchange(ch chan struct{}) {
+	a.mu.Lock()
+	a.exchange = nil
+	a.mu.Unlock()
+	close(ch)
+}
+
+// Close stops new refreshes and waits, at most d, for a running one to store its login: the server has already
+// rotated the refresh token by then, so exiting before the write would log the claude CLI out.
+func (a *Auth) Close(d time.Duration) {
+	a.mu.Lock()
+	a.closing = true
+	ch := a.exchange
+	a.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ch:
+	case <-t.C:
+	}
 }
 
 // New is createClaudeAuth.
@@ -554,6 +592,11 @@ func (a *Auth) resolve() *credentials.Token {
 	if len(scopes) > 0 {
 		body["scope"] = strings.Join(scopes, " ")
 	}
+	ex := a.beginExchange()
+	if ex == nil {
+		return fallback() // shutting down
+	}
+	defer a.endExchange(ex)
 	res := a.post(body)
 	body = nil
 	t1 := a.now()

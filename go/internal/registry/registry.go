@@ -33,6 +33,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/safe"
 	"kulis/internal/tailer"
 )
 
@@ -169,7 +170,10 @@ func errMsg(v any) string {
 	return s
 }
 
+// degrade takes r.mu itself.
 func (r *Registry) degrade(a *adapterState, reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.failedNow[a] = true
 	t := r.o.Now()
 	if a.state != "degraded" {
@@ -194,12 +198,37 @@ func call(fn func()) (err error) {
 	return nil
 }
 
-func mtimeMs(fi fs.FileInfo) float64 { return float64(fi.ModTime().UnixNano()) / 1e6 }
+// mtimeMs is Node's stat.mtimeMs to the last bit: adapters use it as an event time that is compared with others.
+func mtimeMs(fi fs.FileInfo) float64 { return safe.MtimeMs(fi) }
 
 type workItem struct {
 	a   *adapterState
 	ref adapters.SourceRef
 	st  fs.FileInfo
+}
+
+// locked runs fn under r.mu. Only the scan writes adapter state; everything Health reads is written through this. It is
+// held for the assignment only, never during I/O, parsing or delivery (the app calls Health with its own lock held).
+func (r *Registry) locked(fn func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	fn()
+}
+
+func (r *Registry) noteSessions(a *adapterState, evs []event.Event) {
+	r.locked(func() {
+		for i := range evs {
+			if evs[i].SessionID != "" {
+				a.sessions[evs[i].SessionID] = struct{}{}
+			}
+		}
+	})
+}
+
+func (r *Registry) addBadLines(a *adapterState, n int) {
+	if n > 0 {
+		r.locked(func() { a.badLines += n })
+	}
 }
 
 func (r *Registry) forgetFile(a *adapterState, p string) {
@@ -219,13 +248,16 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 		det = adapters.Detect{State: "unknown-format", Reason: "detect returned nothing"}
 	}
 	wasDegraded := a.state == "degraded"
-	if !wasDegraded {
-		a.state, a.reason, a.reasonSet = det.State, det.Reason, true
-	}
+	r.locked(func() {
+		if !wasDegraded || det.State == "absent" {
+			a.state, a.reason, a.reasonSet = det.State, det.Reason, true
+		}
+		if det.State == "absent" {
+			a.sinceSet = false
+			a.failures = 0
+		}
+	})
 	if det.State == "absent" {
-		a.state, a.reason, a.reasonSet = "absent", det.Reason, true
-		a.sinceSet = false
-		a.failures = 0
 		for p := range a.files {
 			r.forgetFile(a, p)
 		}
@@ -239,8 +271,10 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 		return nil
 	}
 	if wasDegraded {
-		a.state, a.reason, a.reasonSet = det.State, det.Reason, true
-		a.sinceSet = false
+		r.locked(func() {
+			a.state, a.reason, a.reasonSet = det.State, det.Reason, true
+			a.sinceSet = false
+		})
 	}
 	if len(refs) > r.o.MaxFiles {
 		refs = refs[:r.o.MaxFiles]
@@ -342,14 +376,8 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 			r.degrade(a, "parse failed: "+err.Error())
 			return
 		}
-		if d := entry.fileState.Unknown - unknownBefore; d > 0 {
-			a.badLines += d
-		}
-		for i := range evs {
-			if evs[i].SessionID != "" {
-				a.sessions[evs[i].SessionID] = struct{}{}
-			}
-		}
+		r.addBadLines(a, entry.fileState.Unknown-unknownBefore)
+		r.noteSessions(a, evs)
 		if len(evs) > 0 {
 			deliver(evs)
 		}
@@ -380,7 +408,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 			if res.Reset {
 				entry.resetPending = entry.resetPending || !gotRecords
 			}
-			a.badLines += res.BadLines
+			r.addBadLines(a, res.BadLines)
 			if !gotRecords && entry.resetPending {
 				return // empty reset: keep the old state until the re-read brings lines
 			}
@@ -418,7 +446,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 				delete(a.files, it.ref.Path)
 				return
 			}
-			a.badLines++
+			r.addBadLines(a, 1)
 		}
 		if entry.resetPending {
 			if len(recs) == 0 {
@@ -485,6 +513,9 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 		if err != nil {
 			return errSkip
 		}
+		if !main.Mode().IsRegular() {
+			return errSkip // SQLite opens in blocking mode: a FIFO here would hang every later scan
+		}
 		walSig := ""
 		if wal, err := os.Stat(p + "-wal"); err == nil {
 			walSig = fmt.Sprintf("%v:%d", mtimeMs(wal), wal.Size())
@@ -524,11 +555,7 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 			ss.sig, ss.sigSet = sig, true
 		}
 		ss.busy = 0
-		for i := range evs {
-			if evs[i].SessionID != "" {
-				a.sessions[evs[i].SessionID] = struct{}{}
-			}
-		}
+		r.noteSessions(a, evs)
 		if len(evs) > 0 {
 			deliver(evs)
 		}
@@ -569,6 +596,7 @@ func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 	if isInitial {
 		r.progress = 0
 	}
+	r.mu.Unlock()
 	var plans []workItem
 	if hint == nil {
 		r.dirs = map[string]float64{}
@@ -580,7 +608,6 @@ func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 		ran[a] = true
 		plans = append(plans, r.plan(a, hint, cutoff)...)
 	}
-	r.mu.Unlock()
 
 	for i, it := range plans {
 		r.mu.Lock()
@@ -692,7 +719,7 @@ func (r *Registry) safeReadJSON(p string) []byte {
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 65536 {
 		return nil
 	}
-	b, err := os.ReadFile(p)
+	b, err := readJSONCapped(p) // re-checks the opened file, so a FIFO swapped in after the stat never blocks
 	if err != nil || !json.Valid(b) {
 		return nil
 	}
@@ -764,14 +791,15 @@ func (r *Registry) Health() []map[string]any {
 	defer r.mu.Unlock()
 	out := make([]map[string]any, 0, len(r.list))
 	for _, a := range r.list {
-		if !a.lastScanSet && a.state != "degraded" {
+		state, reason, reasonSet := a.state, a.reason, a.reasonSet // only the scan writes the adapter's own state
+		if !a.lastScanSet && state != "degraded" {
 			var d adapters.Detect
 			if call(func() { d = a.ad.Detect(r.env()) }) == nil && d.State != "" {
-				a.state, a.reason, a.reasonSet = d.State, d.Reason, true
+				state, reason, reasonSet = d.State, d.Reason, true
 			}
 		}
 		h := map[string]any{
-			"id": a.ad.ID(), "label": a.ad.Label(), "color": a.ad.Color(), "state": a.state,
+			"id": a.ad.ID(), "label": a.ad.Label(), "color": a.ad.Color(), "state": state,
 			"sessions": len(a.sessions), "badLines": a.badLines, "lastScanAt": nil,
 		}
 		if c := a.ad.Confidence(); c != "" {
@@ -780,8 +808,8 @@ func (r *Registry) Health() []map[string]any {
 		if a.lastScanSet {
 			h["lastScanAt"] = a.lastScanAt
 		}
-		if a.reasonSet {
-			h["reason"] = a.reason
+		if reasonSet {
+			h["reason"] = reason
 		}
 		if a.sinceSet {
 			h["since"] = a.since

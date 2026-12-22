@@ -34,13 +34,14 @@ func winSplitRoot(p string) (root, rest string) {
 		return p[:2], p[2:]
 	}
 	if strings.HasPrefix(p, `\\`) && len(p) > 2 && p[2] != '\\' {
-		parts := strings.SplitN(p[2:], `\`, 3)
-		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
-			root = `\\` + parts[0] + `\` + parts[1] + `\`
-			if len(parts) == 3 {
-				rest = parts[2]
+		server, tail, _ := strings.Cut(p[2:], `\`)
+		tail = strings.TrimLeft(tail, `\`) // \\server\\share: extra separators do not end the UNC root
+		if tail != "" {
+			if server == "." || server == "?" { // device path: \\?\C:\x has only the prefix as its root
+				return `\\` + server + `\`, tail
 			}
-			return root, rest
+			share, rest, _ := strings.Cut(tail, `\`)
+			return `\\` + server + `\` + share + `\`, rest
 		}
 	}
 	if strings.HasPrefix(p, `\`) {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"kulis/internal/credentials"
 	"kulis/internal/livelimits"
@@ -1025,5 +1026,37 @@ func TestNeverPanics(t *testing.T) {
 		Fetch: func(string, knet.Options) knet.Result { panic("z") }, Refresh: true, Now: func() float64 { return T }})
 	if b.GetToken() != nil || b.Status()["reason"] != "backoff" {
 		t.Fatal(status(b))
+	}
+}
+
+// Quitting while the refresh POST runs: the server has rotated the refresh token, so Close must wait until the new
+// login is stored, and no refresh may start afterwards.
+func TestCloseWaitsForTheRunningRefresh(t *testing.T) {
+	posted, answer := make(chan struct{}), make(chan struct{})
+	r := rig(rigOpts{onPost: func(int) { close(posted); <-answer }})
+	go r.auth.GetToken()
+	<-posted
+	go func() { time.Sleep(50 * time.Millisecond); close(answer) }()
+	r.auth.Close(10 * time.Second)
+	if c := r.k.doc()["claudeAiOauth"].(map[string]any); c["refreshToken"] != NEW_RT {
+		t.Fatal("the rotated login was not stored when Close returned")
+	}
+	r.k.set(doc(nil, nil))
+	r.auth.GetToken()
+	if len(r.n.posts) != 1 {
+		t.Fatalf("%d refreshes, want none after Close", len(r.n.posts)-1)
+	}
+}
+
+func TestCloseIsBounded(t *testing.T) {
+	posted, answer := make(chan struct{}), make(chan struct{})
+	r := rig(rigOpts{onPost: func(int) { close(posted); <-answer }})
+	go r.auth.GetToken()
+	<-posted
+	defer close(answer)
+	start := time.Now()
+	r.auth.Close(30 * time.Millisecond)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("Close took %v", d)
 	}
 }

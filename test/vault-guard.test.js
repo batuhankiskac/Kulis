@@ -327,3 +327,16 @@ test('R18-03 a note swapped for a FIFO after the path check does not block the r
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a private marker given as a list (Obsidian list property) hides the note', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kulis-vault-list-'));
+  try {
+    const notes = ['private:\n  - true', 'visibility: [team, Private]', 'kulis:\n- private', '{"private": [[1]]}'];
+    notes.forEach((fm, i) => writeFileSync(join(root, `l${i}.md`), `---\n${fm}\n---\nSECRET`));
+    writeFileSync(join(root, 'open.md'), '---\nprivate: [false]\nvisibility: [team]\n---\nhello');
+    const v = createVault({ root, hidePrivate: true });
+    assert.deepEqual((await v.index()).nodes.map((n) => n.id), ['open.md']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

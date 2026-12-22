@@ -1,6 +1,7 @@
 package history
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -69,5 +70,29 @@ func TestWrongVersion(t *testing.T) {
 	h.Load()
 	if h.Status()["reason"] != "unknown version" {
 		t.Fatal(h.Status())
+	}
+}
+
+// One infinite number in a section must become null like in JSON.stringify, not turn the whole section into null: that
+// wiped every archived day of the file.
+func TestNonFiniteNumberKeepsTheSection(t *testing.T) {
+	home := t.TempDir()
+	h := New(home, func() float64 { return 1000 })
+	h.Load()
+	d := Data{Stats: map[string]any{"days": map[string]any{"2026-01-01": map[string]any{"x": 1.0, "bad": []any{math.Inf(1), math.NaN(), 2.0}}}},
+		Limits: map[string]any{"a": []float64{1, math.Inf(-1)}}}
+	if !h.Save(d) {
+		t.Fatal("save")
+	}
+	b, _ := os.ReadFile(Path(home))
+	if !strings.Contains(string(b), `"stats":{"days":{"2026-01-01":{"bad":[null,null,2],"x":1}}},"limits":{"a":[1,null]}`) {
+		t.Fatalf("content: %s", b)
+	}
+	// A value that cannot be encoded at all keeps the last file.
+	if h.Save(Data{Stats: map[string]any{"c": make(chan int)}}) || h.Status()["savingFailed"] != true {
+		t.Fatalf("unencodable state: %v", h.Status())
+	}
+	if c, _ := os.ReadFile(Path(home)); string(c) != string(b) {
+		t.Fatal("the last file was replaced")
 	}
 }

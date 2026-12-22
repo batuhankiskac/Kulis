@@ -33,7 +33,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -455,8 +454,6 @@ func runSecurity(viaStdin bool, text, user string, spawn SpawnFunc) (ok bool) {
 	return spawn(security, args, stdin)
 }
 
-var inPlaceOK = []error{syscall.EBUSY, syscall.EXDEV, syscall.EACCES, syscall.EPERM}
-
 func credentialsFile(home string) string {
 	return filepath.Join(absHome(home), ".claude", ".credentials.json")
 }
@@ -524,10 +521,8 @@ func writeCredentialsFile(text, home string) (ok bool) {
 	tmp = ""
 	// A rename-replace can fail where an in-place write works (single-file bind mount, read-only folder). Never on
 	// ENOSPC/EDQUOT/EIO: an in-place write there would cut the file.
-	for _, e := range inPlaceOK {
-		if errors.Is(lastErr, e) {
-			return writeInPlace(file, text, st)
-		}
+	if inPlaceOK(lastErr) {
+		return writeInPlace(file, text, st)
 	}
 	return false
 }

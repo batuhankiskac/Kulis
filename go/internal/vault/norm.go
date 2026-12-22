@@ -2,12 +2,14 @@ package vault
 
 // Unicode normalization (NFC, NFD, NFKC) for String.prototype.normalize parity. The standard library has no
 // normalizer, so the decomposition, composition and combining-class data sit in normdata.txt (generated once from
-// Python's unicodedata: for every code point, its full canonical / compatibility decomposition when it has one,
+// Python's unicodedata, plus the letters and digits of newer Unicode versions whose NFKC form is ASCII: for every
+// code point, its full canonical / compatibility decomposition when it has one,
 // the primary composites, and the non-zero canonical combining classes). Hangul syllables are algorithmic.
 // The tables are parsed on first use only.
 
 import (
 	_ "embed"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -104,19 +106,20 @@ func (t *normTables) decompose(s string, compat bool) []rune {
 		}
 		out = append(out, r)
 	}
-	// Canonical ordering: a stable sort of each run of non-starters by combining class.
-	for i := 1; i < len(out); i++ {
-		c := t.ccc[out[i]]
-		if c == 0 {
+	// Canonical ordering: a stable sort of each run of non-starters by combining class (not an insertion sort: that
+	// took minutes on a note holding one long run of combining marks).
+	for i := 0; i < len(out); i++ {
+		if t.ccc[out[i]] == 0 {
 			continue
 		}
-		for j := i; j > 0; j-- {
-			p := t.ccc[out[j-1]]
-			if p == 0 || p <= c {
-				break
-			}
-			out[j-1], out[j] = out[j], out[j-1]
+		j, sorted := i+1, true
+		for ; j < len(out) && t.ccc[out[j]] != 0; j++ {
+			sorted = sorted && t.ccc[out[j-1]] <= t.ccc[out[j]]
 		}
+		if !sorted {
+			slices.SortStableFunc(out[i:j], func(a, b rune) int { return int(t.ccc[a]) - int(t.ccc[b]) })
+		}
+		i = j
 	}
 	return out
 }

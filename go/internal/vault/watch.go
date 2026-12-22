@@ -156,10 +156,10 @@ func (w *Watcher) scan() map[string]uint64 {
 				if kindOf(name) == "" {
 					continue
 				}
-				if fi, err = os.Stat(abs); err != nil || !fi.Mode().IsRegular() {
+				if fi, err = os.Stat(abs); err != nil || !regular(fi.Mode()) {
 					continue
 				}
-			case !m.IsRegular() || kindOf(name) == "":
+			case !regular(m) || kindOf(name) == "":
 				continue
 			}
 			h.Write([]byte("f\x00" + name + "\x00" + strconv.FormatInt(fi.Size(), 10) + "\x00" + strconv.FormatInt(fi.ModTime().UnixNano(), 10) + "\x00"))

@@ -37,7 +37,10 @@ try {
 } catch (e) {
   failed = e;
 } finally {
+  // Wait for the exit: the server saves its history on the way out, which would race the removal of its home.
+  const gone = child.exitCode !== null || child.signalCode !== null ? null : new Promise((r) => child.once('exit', r));
   child.kill();
+  await gone;
   await fake.cleanup();
 }
 if (failed) { console.error(log); console.error(`smoke failed: ${failed.message}`); process.exit(1); }

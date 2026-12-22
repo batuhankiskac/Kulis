@@ -20,7 +20,7 @@ func readChecked(p string, want FileInfo, maxBytes int64) ([]byte, error) {
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
+	if err != nil || !regular(fi.Mode()) {
 		return nil, errNotRegular
 	}
 	if fi.Size() > maxBytes {

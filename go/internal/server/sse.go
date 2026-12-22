@@ -49,9 +49,16 @@ type Patch struct {
 }
 
 type client struct {
-	s       *Server
-	mu      sync.Mutex
+	s *Server
+
+	// omu orders the frames: seq is assigned and the frame queued under it. Until the hello is out, broadcast frames
+	// wait in early (a change made while the snapshot was built must follow it, not get lost).
+	omu     sync.Mutex
 	seq     int
+	holding bool
+	early   []frameData
+
+	mu      sync.Mutex
 	queue   [][]byte
 	queued  int
 	allow   int
@@ -84,24 +91,47 @@ func (c *client) enqueue(frame []byte, counts bool) {
 	}
 }
 
-func (c *client) writeFrame(typ string, data any) {
-	c.mu.Lock()
-	if c.dropped {
-		c.mu.Unlock()
+// frameData is a frame before it gets its seq: the type and the encoded data.
+type frameData struct {
+	typ  string
+	json []byte
+}
+
+// writeFrame sends one broadcast frame, or holds it back until the hello is out.
+func (c *client) writeFrame(f frameData) {
+	c.omu.Lock()
+	defer c.omu.Unlock()
+	if c.holding {
+		c.early = append(c.early, f)
 		return
 	}
+	c.send(f)
+}
+
+// send queues a frame with the next seq (c.omu held).
+func (c *client) send(f frameData) {
 	c.seq++
-	seq := c.seq
-	c.mu.Unlock()
-	b, err := JSON(map[string]any{"v": APIVersion, "type": typ, "seq": seq, "data": data})
-	if err != nil {
-		return
-	}
-	frame := make([]byte, 0, len(b)+8)
-	frame = append(frame, "data: "...)
-	frame = append(frame, b...)
-	frame = append(frame, "\n\n"...)
+	frame := make([]byte, 0, len(f.json)+64)
+	frame = append(frame, `data: {"v":`+itoa(APIVersion)+`,"type":"`+f.typ+`","seq":`+itoa(c.seq)+`,"data":`...)
+	frame = append(frame, f.json...)
+	frame = append(frame, "}\n\n"...)
 	c.enqueue(frame, true)
+}
+
+// greet sends the hello (and the limits), then everything that was broadcast meanwhile.
+func (c *client) greet(first ...frameData) {
+	c.omu.Lock()
+	defer c.omu.Unlock()
+	for _, f := range first {
+		c.send(f)
+	}
+	c.mu.Lock()
+	c.initial = false
+	c.mu.Unlock()
+	for _, f := range c.early {
+		c.send(f)
+	}
+	c.early, c.holding = nil, false
 }
 
 func (c *client) drop() {
@@ -126,8 +156,15 @@ func (s *Server) broadcast(typ string, data any) {
 		cs = append(cs, c)
 	}
 	s.mu.Unlock()
+	if len(cs) == 0 {
+		return
+	}
+	b, err := JSON(data) // encoded once: the payload is shared by all clients
+	if err != nil {
+		return
+	}
 	for _, c := range cs {
-		c.writeFrame(typ, data)
+		c.writeFrame(frameData{typ, b})
 	}
 }
 
@@ -211,6 +248,8 @@ func itoa(n int) string {
 }
 
 func (s *Server) flushPatch() {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
 	s.pmu.Lock()
 	s.pendingTimer = nil
 	if s.pending == nil {
@@ -243,8 +282,8 @@ func (s *Server) openStream(w http.ResponseWriter, r *http.Request) {
 	if flusher != nil {
 		flusher.Flush()
 	}
-	snapshot := s.o.API.Snapshot()
-	c := &client{s: s, initial: true, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	// Subscribe before the snapshot is taken: a patch flushed in between would otherwise never reach this client.
+	c := &client{s: s, initial: true, holding: true, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -252,23 +291,27 @@ func (s *Server) openStream(w http.ResponseWriter, r *http.Request) {
 	}
 	s.clients[c] = struct{}{}
 	s.mu.Unlock()
-	c.writeFrame("hello", map[string]any{"apiVersion": APIVersion, "snapshot": snapshot})
+	defer c.drop()
+	hello, err := JSON(map[string]any{"apiVersion": APIVersion, "snapshot": s.o.API.Snapshot()})
+	if err != nil {
+		return
+	}
+	first := []frameData{{"hello", hello}}
 	// Limits change slowly: give a new client the current state now.
 	if s.o.API.Limits != nil {
 		func() {
 			defer func() { _ = recover() }()
 			if l := s.o.API.Limits(); l != nil {
-				c.writeFrame("limits", l)
+				if b, err := JSON(l); err == nil {
+					first = append(first, frameData{"limits", b})
+				}
 			}
 		}()
 	}
-	c.mu.Lock()
-	c.initial = false
-	c.mu.Unlock()
+	c.greet(first...)
 
 	hb := time.NewTicker(time.Duration(s.o.HeartbeatMs) * time.Millisecond)
 	defer hb.Stop()
-	defer c.drop()
 	for {
 		// Write everything queued.
 		for {

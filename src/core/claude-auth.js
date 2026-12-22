@@ -112,6 +112,10 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
   /** A refreshed login that could not be written back: {fields..., storeFp, failures, nextWriteAt}. Memory only. */
   let mem = null;
   let inflight = null;
+  /** close() was called: no new refresh starts. */
+  let closing = false;
+  /** Resolution that is between its POST and the write-back, or null. */
+  let exchange = null;
   /** When the Keychain last answered. A file answer soon after is a Keychain read failure falling back to an old
    * credentials file (locked Keychain, timeout), not a newer login: it is treated as an unreadable store, so a
    * rotated or unpersisted login is never dropped in favour of the stale file. */
@@ -258,6 +262,8 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     const scopes = eff.scopes ?? cur.f.scopes;
     const body = { grant_type: 'refresh_token', refresh_token: eff.refreshToken, client_id: CLIENT_ID };
     if (Array.isArray(scopes) && scopes.length) body.scope = scopes.join(' ');
+    if (closing) return fallback();
+    exchange = inflight;
     let res;
     try {
       res = await fetchJson(TOKEN_URL, { json: body, timeoutMs: REFRESH_TIMEOUT_MS, maxBytes: 64 * 1024 });
@@ -328,6 +334,7 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
       .catch(() => null)
       .finally(() => {
         inflight = null;
+        exchange = null;
       });
     return inflight;
   }
@@ -340,5 +347,17 @@ export function createClaudeAuth({ now = Date.now, store, fetchJson, refresh = f
     return out;
   }
 
-  return { getToken, status };
+  /**
+   * Stops new refreshes and waits, at most `ms`, for a running one to store its login: the server has already rotated
+   * the refresh token by then, so exiting before the write would log the claude CLI out. Never rejects.
+   */
+  async function close(ms = 5000) {
+    closing = true;
+    if (!exchange) return;
+    let timer;
+    await Promise.race([exchange, new Promise((r) => { timer = setTimeout(r, ms); })]);
+    clearTimeout(timer);
+  }
+
+  return { getToken, status, close };
 }

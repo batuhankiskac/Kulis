@@ -87,3 +87,43 @@ func TestToolSigStable(t *testing.T) {
 		t.Error("different args, same sig")
 	}
 }
+
+// Expected values are what the JS uriToPath returns.
+func TestURIToPathForms(t *testing.T) {
+	for in, want := range map[string]string{
+		"file://C:/w/x":       "C:/w/x",
+		`file:///C:\w\x`:      "C:/w/x",
+		`file://C:\w\x`:       "C:/w/x",
+		"file:///c%3A/w/x":    "c:/w/x",
+		"file:///a/../b":      "/b",
+		"file:///x/%2e%2e/y/": "/y/",
+		"file:///a%20b#frag":  "/a b",
+		"file://localhost/x":  "/x",
+		"file:///x%ff":        "",
+		"file:///100%":        "",
+		`C:\w`:                `C:\w`,
+		"/plain/../kept":      "/plain/../kept",
+		"relative":            "",
+	} {
+		if got, _ := URIToPath(in); got != want {
+			t.Errorf("URIToPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Expected values are what the JS filesFromToolInput (path.win32) returns.
+func TestWindowsToolPaths(t *testing.T) {
+	for _, c := range [][3]string{
+		{`\\srv\\share\\dir\f.js`, "", `\\srv\share\dir\f.js`}, // doubled separators keep the UNC root
+		{`x.js`, `\\srv\\share`, `\\srv\share\x.js`},
+		{`..\..\x.js`, `\\srv\share\a`, `\\srv\share\x.js`},
+		{`\\?\C:\w\..\f.js`, "", `\\?\C:\f.js`},
+		{`\\wsl$\Ubuntu\w\f.js`, "", `\\wsl$\Ubuntu\w\f.js`},
+		{`\w\f.js`, `C:\p`, `C:\w\f.js`},
+		{`c:/w/./x/../f.js`, "", `c:\w\f.js`},
+	} {
+		if got := absolutize(c[0], c[1]); got != c[2] {
+			t.Errorf("absolutize(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}

@@ -86,7 +86,8 @@ function readRunPhases(journalPath, runId, home) {
     for (const n of names) {
       const p = path.join(dir, n);
       assertReadable(ID, p, { home });
-      if (fs.statSync(p).size > SCRIPT_MAX) continue;
+      const st = fs.statSync(p);
+      if (!st.isFile() || st.size > SCRIPT_MAX) continue; // reading a FIFO would block forever
       const titles = parseWorkflowMeta(fs.readFileSync(p, 'utf8'));
       if (titles) return titles;
     }

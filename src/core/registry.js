@@ -307,7 +307,7 @@ export function createRegistry(
       try {
         if (guard) guard(p);
         const main = await statOrNull(p);
-        if (!main) continue;
+        if (!main || !main.isFile()) continue; // sqlite opens in blocking mode: a FIFO here would hang the server
         const wal = await statOrNull(p + '-wal');
         const sig = `${main.mtimeMs}:${main.size}:${wal ? wal.mtimeMs + ':' + wal.size : ''}`;
         if (sig === ss.sig) continue;
