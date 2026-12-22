@@ -19,7 +19,6 @@ package opencode
 import (
 	"database/sql"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -89,7 +88,7 @@ func (a *Adapter) dbFiles(env adapters.Env) (out []string) {
 		if !safe.DirExists(root) {
 			continue
 		}
-		ents, err := os.ReadDir(root)
+		ents, err := safe.ReadDir(root)
 		if err != nil {
 			continue
 		}

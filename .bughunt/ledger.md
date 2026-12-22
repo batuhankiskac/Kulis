@@ -634,6 +634,7 @@ Start the next hunt here:
 | R96-30 | pi fork header (both) | CONTRACT | header known only in its own batch | fork over several batches -> copies counted for the fork | medium, fixed | TestForkHeaderSurvivesBatchSplit |
 | R96-31 | go ParseDate, ext, URIToPath, winRoot | BND | small differences from Node | rare forms | low, fixed | TestParseDateZoneForms, TestDotfileHasNoExtension, TestURIToPathForms, TestWindowsToolPaths |
 | R96-32 | rejected or left | - | `limit=0x10`; NBSP-only lines; V8 legacy date forms; children order in snapshot; BLOB cursors; NFC/NFD twin notes on Linux; SIGHUP exits without a save (same in Node) | - | rejected | - |
+| R96-33 | go os.ReadDir on Windows (vault watcher and index, walkFiles, claude, omp, agy, opencode), vault note reads | RES | the R96-17 class for folders: opened without FILE_SHARE_DELETE | renaming the vault or an agent folder while it is being listed fails with a sharing violation | medium, fixed: safe.ReadDir / safe.OpenShared; found by the Windows CI of this round | TestWatcherRootRecreated, TestSharedOpenLetsOthersRename (Windows CI) |
 
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
@@ -742,4 +743,4 @@ Start the next hunt here:
 | 93 | 6 | 7 | 6 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R92 (4: privacy regression, still-quadratic parse, partial stats bound, escape over-hide), planning/perf (2), vault-search/watcher NONE; NOT low-yield |
 | 94 | 8 | 8 | 7 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R93 (4: a privacy regression, a suppressed live notice, partial stats bound, a quadratic regex), markdown renderer (2 PERF, SEC clean), tailer/context (1 of 2); NOT low-yield; last of the 3 rounds the user asked for |
 | 95 | 3 | 6 | 1 | 0 | 0 | 2 omp reviewers on NVIDIA NIM (minimax-m3.1-flash returned no tokens at all; glm-5.3-flash ~3 min per turn, both hit 75 min); R95-01 user-reported and fixed; budget report: 5 candidates unconfirmed; hidden review produced no report; stopped by the user mid-round |
-| 96 | 14 | 46 | 38 | 8 | 4 | 4 opus reviewers + root (rich whole-server parity); first round on the Go server: privacy (7), concurrency (7), adapters (10), persistence (7), whole-server (5); critical = 4 high (2 privacy, token loss, state wipe); NOT low-yield |
+| 96 | 14 | 47 | 39 | 8 | 4 | 4 opus reviewers + root (rich whole-server parity); first round on the Go server: privacy (7), concurrency (7), adapters (10), persistence (7), whole-server (5), Windows CI (1); critical = 4 high (2 privacy, token loss, state wipe); NOT low-yield |

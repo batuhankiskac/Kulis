@@ -48,7 +48,7 @@ type OSFS struct{}
 func (OSFS) ReadFile(p string) ([]byte, error) { return os.ReadFile(p) }
 
 func (OSFS) ReadDir(p string) ([]DirEntry, error) {
-	ents, err := os.ReadDir(p)
+	ents, err := safe.ReadDir(p)
 	out := make([]DirEntry, 0, len(ents))
 	for _, e := range ents {
 		t := e.Type()

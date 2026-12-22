@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kulis/internal/safe"
 )
 
 // Invalidator is the part of *Vault the watcher needs.
@@ -128,12 +130,12 @@ func (w *Watcher) scan() map[string]uint64 {
 		}
 		d := queue[0]
 		queue = queue[1:]
-		ents, err := os.ReadDir(d.abs)
+		ents, err := safe.ReadDir(d.abs)
 		if err != nil {
 			continue
 		}
 		listed += len(ents)
-		h := fnv.New64a() // os.ReadDir lists in name order, so the hash is stable
+		h := fnv.New64a() // ReadDir lists in name order, so the hash is stable
 		for _, e := range ents {
 			name := e.Name()
 			if strings.HasPrefix(name, ".") || name == "node_modules" {

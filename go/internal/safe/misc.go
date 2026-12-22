@@ -262,7 +262,7 @@ func WalkFiles(root string, o WalkOpts) []WalkedFile {
 	for len(stack) > 0 && len(out) < capN {
 		it := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		entries, err := os.ReadDir(it.dir)
+		entries, err := ReadDir(it.dir)
 		if err != nil {
 			continue
 		}

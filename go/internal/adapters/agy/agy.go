@@ -136,7 +136,7 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 	}
 	conv := filepath.Join(b, "conversations")
 	if safe.DirExists(conv) {
-		if entries, err := os.ReadDir(conv); err == nil {
+		if entries, err := safe.ReadDir(conv); err == nil {
 			for _, e := range entries {
 				if m := convFile.FindStringSubmatch(e.Name()); m != nil {
 					offer(m[1], filepath.Join(conv, e.Name()))
@@ -146,14 +146,14 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 	}
 	brain := filepath.Join(b, "brain")
 	if safe.DirExists(brain) {
-		if entries, err := os.ReadDir(brain); err == nil {
+		if entries, err := safe.ReadDir(brain); err == nil {
 			for _, e := range entries {
 				if !e.IsDir() || e.Type()&os.ModeSymlink != 0 || !uuidRe.MatchString(e.Name()) {
 					continue
 				}
 				dir := filepath.Join(brain, e.Name())
 				offer(e.Name(), dir)
-				if kids, err := os.ReadDir(dir); err == nil {
+				if kids, err := safe.ReadDir(dir); err == nil {
 					if len(kids) > 200 {
 						kids = kids[:200]
 					}
@@ -226,7 +226,7 @@ func (adapter) SQLitePaths(env adapters.Env, cutoff float64) (out []string) {
 	if !safe.DirExists(conv) {
 		return nil
 	}
-	entries, err := os.ReadDir(conv)
+	entries, err := safe.ReadDir(conv)
 	if err != nil {
 		return nil
 	}
