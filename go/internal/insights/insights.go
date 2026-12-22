@@ -399,13 +399,21 @@ func (in *Insights) removeFrame(f *frame) {
 
 func (in *Insights) stateOf(sid string) *sessState {
 	if st, ok := in.sess.get(sid); ok {
-		in.sess.toBack(sid) // recency order: the cap evicts the least recently active
+		in.sess.toBack(sid) // recency order decides between sessions with equal times
 		return st
 	}
 	st := &sessState{minTs: math.Inf(1), spawnKind: "spawn"}
 	in.sess.set(sid, st)
 	if in.sess.len() > maxSessions {
-		in.sess.dropOldest()
+		// The least recently active one by its events: the first scan reads the newest files first.
+		drop, oldest := "", math.Inf(1)
+		in.sess.each(func(id string, s *sessState) bool {
+			if s != st && s.lastTs < oldest {
+				drop, oldest = id, s.lastTs
+			}
+			return true
+		})
+		in.sess.del(drop)
 	}
 	return st
 }

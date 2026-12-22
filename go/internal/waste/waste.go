@@ -11,7 +11,7 @@
 //     session remembers reason/since until a later observation arrives without stuck.
 //   - Unpriced usage still adds calls/tokens but USD sums stay null when nothing in that bucket was priced.
 //   - Windows use local calendar days: today, d7 = today + 6 previous days, d30 = today + 29; future-dated
-//     observations are excluded. Entity rows cover d30, capped at 50 each.
+//     observations are excluded. Entity rows cover d30, capped at 50 each. The newest MaxRows observations count.
 package waste
 
 import (
@@ -141,6 +141,7 @@ func localDayNum(ts float64) (int64, bool) {
 }
 
 type record struct {
+	key                     string // "" = none
 	ts                      float64
 	sid                     string // "" = null
 	harness, model, project string
@@ -178,6 +179,7 @@ type Tracker struct {
 	retryMs                   float64
 	records                   []record
 	seen                      map[string]struct{}
+	held                      map[string]struct{} // keys of records: never counted again, also when gone from seen
 	seenRing                  []string
 	seenHead                  int
 	sessions                  map[string]*sessState
@@ -203,7 +205,7 @@ func New(o Options) *Tracker {
 	}
 	rows := capInt(o.MaxRows, defaultMaxRows)
 	return &Tracker{now: now, rowsCap: rows, sessCap: capInt(o.MaxSessions, defaultMaxSess), keysCap: max(1000, rows*4),
-		retryMs: retry, seen: map[string]struct{}{}, sessions: map[string]*sessState{}}
+		retryMs: retry, seen: map[string]struct{}{}, held: map[string]struct{}{}, sessions: map[string]*sessState{}}
 }
 
 func (w *Tracker) unlink(s *sessState) {
@@ -252,8 +254,12 @@ func (w *Tracker) Observe(info Obs) {
 	if !fin(ts) {
 		return
 	}
-	if info.Key != "" && !w.rememberKey(jsx.Head(info.Key, maxKey)) {
-		return
+	key := jsx.Head(info.Key, maxKey)
+	if key != "" {
+		if _, ok := w.held[key]; ok || !w.rememberKey(key) {
+			return
+		}
+		w.held[key] = struct{}{}
 	}
 	sid := jsx.Head(info.Sid, maxSid)
 	tokens := 0.0
@@ -332,11 +338,37 @@ func (w *Tracker) Observe(info Obs) {
 		}
 	}
 
-	w.records = append(w.records, record{ts: ts, sid: sid, harness: label(info.Harness), model: label(info.Model), project: label(info.Project),
+	w.records = append(w.records, record{key: key, ts: ts, sid: sid, harness: label(info.Harness), model: label(info.Model), project: label(info.Project),
 		tokens: tokens, api: api, billed: billed, failed: failed, kind: kind, retry: retry, stuck: reason})
-	if n := len(w.records); n > w.rowsCap {
-		w.records = append([]record(nil), w.records[n-w.rowsCap:]...)
+	if len(w.records) > w.rowsCap+w.rowsCap/4 {
+		w.trimRecords()
 	}
+}
+
+// trimRecords keeps the rowsCap newest calls by their time. The first scan reads the newest files first, so dropping
+// the first observed ones would lose the calls of today to the old sessions that are read later. Observe lets the list
+// grow by a quarter between two trims; Snapshot trims first, so the slack never shows.
+func (w *Tracker) trimRecords() {
+	n := len(w.records)
+	if n <= w.rowsCap {
+		return
+	}
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return w.records[order[i]].ts < w.records[order[j]].ts })
+	keep := order[n-w.rowsCap:]
+	sort.Ints(keep) // observation order decides ties in the rows
+	kept := make([]record, len(keep), w.rowsCap+w.rowsCap/4+1)
+	clear(w.held)
+	for i, k := range keep {
+		kept[i] = w.records[k]
+		if kept[i].key != "" {
+			w.held[kept[i].key] = struct{}{}
+		}
+	}
+	w.records = kept
 }
 
 func usd(sum float64, priced int) any {
@@ -531,6 +563,7 @@ func (w *Tracker) Snapshot(at float64) map[string]any {
 	if !fin(ref) {
 		ref = jsx.NowMs()
 	}
+	w.trimRecords()
 	r30, r7, rToday := []*record{}, []*record{}, []*record{}
 	if today, ok := localDayNum(ref); ok {
 		for i := range w.records {

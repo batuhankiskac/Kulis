@@ -206,6 +206,38 @@ type Archive struct {
 	capSessions, capDay int
 	capDays             int
 	m                   map[string]*record
+	loadedNewest        float64                      // ts of the newest record LoadState took, NaN when none
+	days                map[int64]map[string]*record // m by dayKey
+	oldest              float64                      // no record is older than this
+}
+
+func (a *Archive) clear() {
+	a.m, a.days, a.oldest = map[string]*record{}, map[int64]map[string]*record{}, math.Inf(1)
+}
+
+func (a *Archive) put(r *record) {
+	a.del(r.h)
+	a.m[r.h] = r
+	d := a.days[r.dayKey]
+	if d == nil {
+		d = map[string]*record{}
+		a.days[r.dayKey] = d
+	}
+	d[r.h] = r
+	a.oldest = math.Min(a.oldest, r.ts)
+}
+
+func (a *Archive) del(h string) {
+	r := a.m[h]
+	if r == nil {
+		return
+	}
+	delete(a.m, h)
+	d := a.days[r.dayKey]
+	delete(d, h)
+	if len(d) == 0 {
+		delete(a.days, r.dayKey)
+	}
 }
 
 func clampInt(v, dflt, lo, hi int) int {
@@ -223,7 +255,8 @@ func clampInt(v, dflt, lo, hi int) int {
 
 // New is createSessionArchive({now, maxSessions, maxPerDay, keepDays}).
 func New(o Options) *Archive {
-	a := &Archive{now: o.Now, capSessions: clampInt(o.MaxSessions, 4000, 1, 100000), capDay: clampInt(o.MaxPerDay, 80, 1, 10000), capDays: 400, m: map[string]*record{}}
+	a := &Archive{now: o.Now, capSessions: clampInt(o.MaxSessions, 4000, 1, 100000), capDay: clampInt(o.MaxPerDay, 80, 1, 10000), capDays: 400, loadedNewest: math.NaN()}
+	a.clear()
 	if o.KeepDays != nil {
 		a.capDays = min(10000, max(0, *o.KeepDays))
 	}
@@ -254,16 +287,8 @@ func newestFirst(list []*record) {
 	})
 }
 
-// prune applies the days/day/session caps. ageNow NaN skips the age prune (used for loaded state).
-func (a *Archive) prune(ageNow float64) {
-	if finite(ageNow) {
-		cutoff := ageNow - float64(float64(a.capDays)*day)
-		for h, r := range a.m {
-			if r.ts < cutoff {
-				delete(a.m, h)
-			}
-		}
-	}
+// prune applies the day and session caps to loaded state.
+func (a *Archive) prune() {
 	if len(a.m) <= a.capDay && len(a.m) <= a.capSessions {
 		return
 	}
@@ -278,7 +303,7 @@ func (a *Archive) prune(ageNow float64) {
 		for _, r := range all {
 			n := perDay[r.dayKey] + 1
 			if n > a.capDay {
-				delete(a.m, r.h)
+				a.del(r.h)
 				continue
 			}
 			perDay[r.dayKey] = n
@@ -287,26 +312,47 @@ func (a *Archive) prune(ageNow float64) {
 		all = kept
 	}
 	for _, r := range all[min(len(all), a.capSessions):] {
-		delete(a.m, r.h)
+		a.del(r.h)
 	}
 }
 
-// needsCapPrune reports whether the caps are exceeded after inserting r (the caps held before the insert, so only
-// r's day and the total can be over).
-func (a *Archive) needsCapPrune(r *record) bool {
-	if len(a.m) > a.capSessions {
-		return true
+// older reports whether x goes before y when a cap is exceeded (the reverse of newestFirst).
+func older(x, y *record) bool { return x.ts < y.ts || x.ts == y.ts && x.h > y.h }
+
+// pruneAge drops the records older than the archive keeps.
+func (a *Archive) pruneAge(now float64) {
+	cutoff := now - float64(float64(a.capDays)*day)
+	if a.oldest >= cutoff {
+		return
 	}
-	if len(a.m) <= a.capDay {
-		return false
-	}
-	n := 0
-	for _, x := range a.m {
-		if x.dayKey == r.dayKey {
-			n++
+	a.oldest = math.Inf(1)
+	for h, x := range a.m {
+		if x.ts < cutoff {
+			a.del(h)
+		} else {
+			a.oldest = math.Min(a.oldest, x.ts)
 		}
 	}
-	return n > a.capDay
+}
+
+// capAfter applies the caps after r was put. They held before, so only r's day and the total can be over, by one record:
+// the oldest one goes. No sort over all records: with more sessions than the caps keep, every update of a session that is
+// not kept comes here.
+func (a *Archive) capAfter(r *record) {
+	from := a.days[r.dayKey]
+	if len(from) <= a.capDay {
+		if len(a.m) <= a.capSessions {
+			return
+		}
+		from = a.m
+	}
+	var last *record
+	for _, x := range from {
+		if last == nil || older(x, last) {
+			last = x
+		}
+	}
+	a.del(last.h)
 }
 
 // Input is the session summary app.js hands to upsert(). StartedAt/LastActivityAt are epoch ms (NaN = missing;
@@ -346,16 +392,16 @@ func (a *Archive) Upsert(in Input) (ok bool) {
 		r.api = nonNegF(in.ApiEquivalentUsd)
 	}
 	r.dayKey = localDay(r.ts)
-	a.m[r.h] = r
+	a.put(r)
+	// The age is counted from the newest loaded record when that is before now: a clock that is far ahead must not
+	// make every saved session "too old" and lose them with the next save.
 	now := a.clock()
-	cutoff := now - float64(float64(a.capDays)*day)
-	for h, x := range a.m {
-		if x.ts < cutoff {
-			delete(a.m, h)
-		}
+	if a.loadedNewest < now {
+		now = a.loadedNewest
 	}
-	if _, kept := a.m[r.h]; kept && a.needsCapPrune(r) {
-		a.prune(math.NaN())
+	a.pruneAge(now)
+	if a.m[r.h] != nil {
+		a.capAfter(r)
 	}
 	_, ok = a.m[r.h]
 	return ok
@@ -430,9 +476,10 @@ func (a *Archive) ExportState() []any {
 func (a *Archive) LoadState(state any) {
 	defer func() {
 		if recover() != nil {
-			a.m = map[string]*record{}
+			a.clear()
 		}
 	}()
+	a.loadedNewest = math.NaN()
 	next := map[string]*record{}
 	rows, _ := state.([]any)
 	for _, item := range rows {
@@ -443,9 +490,15 @@ func (a *Archive) LoadState(state any) {
 		if prev, ok := next[r.h]; !ok || r.ts >= prev.ts {
 			next[r.h] = r
 		}
+		if !(a.loadedNewest >= r.ts) {
+			a.loadedNewest = r.ts
+		}
 	}
-	a.m = next
-	a.prune(math.NaN())
+	a.clear()
+	for _, r := range next {
+		a.put(r)
+	}
+	a.prune()
 }
 
 // Count is count(): the number of archived records.
@@ -461,6 +514,6 @@ func (a *Archive) Forget(id string) bool {
 	if _, ok := a.m[h]; !ok {
 		return false
 	}
-	delete(a.m, h)
+	a.del(h)
 	return true
 }

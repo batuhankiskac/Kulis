@@ -706,7 +706,9 @@ func (a *App) flushDirty() {
 	sort.Strings(ids)
 	for _, id := range ids {
 		if s := a.store.Get(id); s != nil {
-			sessions = append(sessions, a.sessionView(s))
+			if a.ready { // nothing is sent before that: the first scan would build every view many times
+				sessions = append(sessions, a.sessionView(s))
+			}
 			a.noteArchive(s)
 		}
 	}
@@ -768,7 +770,10 @@ func (a *App) forgetSession(id string) {
 	a.x.archive.Forget(id)
 	a.x.feed.ForgetSession(id)
 	a.x.waste.ForgetSession(id)
-	delete(a.x.branchHints, id)
+	if _, ok := a.x.branchHints[id]; ok {
+		delete(a.x.branchHints, id)
+		a.x.branchOrder = slices.DeleteFunc(a.x.branchOrder, func(k string) bool { return k == id })
+	}
 	delete(a.x.projectBySid, id)
 }
 

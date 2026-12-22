@@ -188,7 +188,9 @@ func resolveStatusPort(port *int) int {
 
 // getJSON is one bounded loopback GET: (status, body); status 0 = no answer.
 func getJSON(port int, path string) (int, any) {
-	c := &http.Client{Timeout: 1500 * time.Millisecond, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	// A redirect is an answer, never followed: whatever holds the port must not send this request anywhere else.
+	c := &http.Client{Timeout: 1500 * time.Millisecond, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d%s", port, path), nil)
 	if err != nil {
 		return 0, nil

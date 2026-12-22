@@ -46,6 +46,14 @@ Method: differential runs of Node and Go on the same synthetic input (units and 
 | 3 | all adapters, safe, jv through the real registry and tailer | hostile files, incremental reads | BND, CONTRACT |
 | 4 | net, livelimits, claudeauth, credentials, extras, updatecheck, pricewatch, notifier, setupstatus | only read so far | SEC, ERR, CONC |
 
+## Targets (round 98, Go server)
+| rank | unit | why | categories |
+|---|---|---|---|
+| 1 | round 97 diff; blocking work under the app lock; growth over long runs | fixes breed bugs, residual 6 | CONC, RES |
+| 2 | server.go, vault routes, CLI client; 12,000 sessions, 138 MB transcripts, 10,000 notes | local web boundary, large folders | SEC, PERF |
+| 3 | history, stats archive, session archive, config files | upgrade from Node state, data loss | STATE, ERR |
+| 4 | budget, trends, waste, dayfeed, toolhealth, testhealth, planning, limithistory, search, insights, stats, limits | only covered by whole-server parity so far | BND, STATE |
+
 ### Still unreviewed after round 96 (the hunt was stopped by the owner after this round; the stop rule was NOT met)
 Start the next hunt here:
 1. The round 96 fixes themselves: no independent review yet. Riskiest: sse.go (hello/early frames, one encoding for all clients), registry.go locking, claudeauth/app Close (up to 5 s wait against the desktop apps' own quit), hidden purge + insights Forget, opencode paged streaming, foldKey.
@@ -656,6 +664,23 @@ Start the next hunt here:
 | R97-C1 | go safe/paths.go (omp rule) | CONTRACT | the app's path guard refused omp's start markers (R95-01 had no effect in the Go server) | omp process without a transcript yet -> never listed | medium, fixed: only the marker files are readable | TestPendingOmpStartIsListedThroughTheAppGuard, TestOmpDebugFolderStaysClosedExceptStartMarkers |
 | R97-D2 | go api2.go setupFresh, app.go healthView (R96 residual 6; also Node by reading) | RES/CONC | setup status files were read under the app lock | a PATH folder that does not answer -> every request stalls | medium, fixed: one background read, last known rows meanwhile | TestStuckSetupReadDoesNotStallRequests |
 | R97-E1 | rejected or left | - | adapters: dot-dot folder names, one-digit months with `T`, sqlite integers of 2^53 and more, sub-batch border effects over 4 MiB; privacy: JSON frontmatter numbers beyond float64 hide the note (fails closed); network: `Retry-After: -1`, BOM before API JSON, notification text starting with `-` (not reachable) | - | rejected | - |
+| R98-A1 | go waste.go Observe (found by two reviewers) | PERF | with the row list full (2500), every further usage event copied the whole list | long history -> first scan several times slower (100k calls: 24 s, now 3 s) | medium, fixed | TestObserveWithAFullListStaysCheap |
+| R98-A2 | go wire.go cwdIsHidden (also Node, not changed there) | SEC | a hidden project was recognised only through its repository on disk | session folder deleted, moved or on an absent disk -> its session is shown | high, fixed: such a folder is matched by the names on its path | TestHiddenProjectWhoseFolderIsGone |
+| R98-A3 | go project.go, wire.go (also Node by reading, not changed there) | RES/CONC | project, branch and reflog lookups in session folders ran under the app lock without a time limit | folder on a share that does not answer -> every request stalls | medium, fixed: a read is given up after 2 s and asked again later | TestReadsThatDoNotAnswerAreGivenUp, TestDeadSessionFolderDoesNotStallRequests |
+| R98-A4 | go app.go forgetSession | RES | the eviction order of branch hints kept forgotten sessions | sessions that come and go for weeks -> list only grows | low, fixed | TestForgottenSessionsLeaveNoBranchOrder |
+| R98-B2 | go sessionarchive.go Upsert, app.go flushDirty (also Node by reading, not changed there) | PERF | every update of a session beyond the archive caps sorted all records; session views were built and thrown away before the app was ready | large home (12,000 sessions) -> requests stall up to 16 s at the end of the first scan, now 2.4 s | medium, fixed | TestCapAfterInsertMatchesPrune, TestUpdatesBeyondTheCapsAreCheap, TestNoSessionViewsBeforeReady |
+| R98-B3 | go cmd/kulis main.go getJSON | CONTRACT | the status probe followed redirects | another program on the port redirects -> its target's answer is taken as Kulis | low, fixed | TestStatusDoesNotFollowARedirect |
+| R98-C1 | go stats/archive.go ExportArchive, sessionarchive.go Upsert (also Node, not changed there) | STATE | what stays in the saved archive was decided from the wall clock alone | one start with a clock years off -> the first save drops archived days and sessions for good | high, fixed: loaded days after today stay; age counts from the newest loaded record when that is before now | TestWrongClockKeepsTheArchive, TestClockFarAheadKeepsLoadedSessions, TestArchiveWindowWithARightClock |
+| R98-C2 | go stats/jsutil.go decodeOrdered, history.go normNumbers | ERR | one number beyond float64 failed the whole section | damaged number in history.json -> all archived days gone | low, fixed: only that value is skipped | TestHugeNumberKeepsTheArchive, TestHugeNumberIsNull |
+| R98-C3 | go limits/config.go, budget.go, pricing.go, config.go, hidden.go (class of R96-25, 5 callers) | CONTRACT | same number class rejected a whole user config file | such a number in limits.json -> its network switches ignored | low, fixed: shared jsx.ParseJSON | TestHugeNumberKeepsNetworkSwitches, TestHugeNumberKeepsTheConfig |
+| R98-D1 | go search.go ForgetSession (also Node, not changed there) | SEC | the session list was compacted while it was being walked | late-hidden session with many indexed snippets -> part of them stay searchable | high, fixed: unlinked first | TestForgetSessionDropsLongSessions |
+| R98-D2 | go dayfeed.go, budget.go | BND | the start of a day was one hour early where the clock change skips midnight | America/Santiago, spring change day -> day window one hour off | low, fixed (jsx.LocalMidnight) | TestLocalMidnightInDSTGap, TestDayStartWhereMidnightIsSkipped |
+| R98-D3 | go waste.go (also Node, not changed there) | STATE | the row cap dropped the calls observed first, but the first scan reads the newest files first | more than 2500 calls in 30 days, then a start -> waste report loses today | medium, fixed: cap by time | TestRowCapKeepsNewestCalls |
+| R98-D4 | go testhealth.go (also Node, not changed there) | STATE | same class as D3: run timeline | more than 100 test runs in a project, then a start -> only old runs shown | medium, fixed | TestTimelineKeepsNewestRuns |
+| R98-D5 | go search.go (also Node, not changed there) | STATE | same class as D3: global snippet cap | more than 50,000 snippets, then a start -> recent sessions missing from search | medium, fixed | TestGlobalCapKeepsNewest, TestReplayAfterManyOthers |
+| R98-D6 | go testhealth.go (also Node, not changed there) | STATE | every tool call used up the bounded replay-key set | transcript read again after 20,000 other tool events -> its runs count twice (the drift noted after round 96) | low, fixed | TestReplayedRunCountsOnce |
+| R98-D7 | go insights.go stateOf (also Node, not changed there) | STATE | same class as D3: session cap | more than 2000 sessions in one scan -> state of the newest lost | low, fixed | TestSessionCapKeepsNewest |
+| R98-E1 | rejected or left | - | R95-02 is a Node-only defect (Go is correct); R95-06 unreachable; R95-05 real in both, very rare, left; repocommits starts no process; web boundary: 242 raw requests, no fail-open, Go is stricter on odd targets; unknown top-level keys of history.json are dropped by both; ties at caps ordered differently | - | rejected | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -668,6 +693,9 @@ Start the next hunt here:
 | rowid cursor defaulting to 0 where rowid 0 is a real row | 1 (agy); goose/omp use autoincrement rowids from 1 | - |
 | wall-clock deadline/stamp trusted after a clock step back | 11 (live-limits, OpenRouter x2, status x2, notifier, registry x2, project lru, claude-auth x2); deadlines now carry set-at | tests R12-07, R12-04, R13-01..03, R13-10 |
 | blocking open of an agent-writable path before the type check (FIFO swapped in) | 3 (vault readChecked, tailer, registry json refs) | tests R18-03, R19-01; remaining sync reads are the user's own config files (config, pricing, context, limits, history) |
+| a cap that drops what was observed first, while the first scan reads the newest files first | 5 (waste, testhealth, search global and per session, insights) | caps evict by event time; tests R98-D3..D7 |
+| a waiting list or index that outlives a purged session | 5 (unpriced events, orphan usage, wait tracker, search snippets, branch order) | tests R97-A3, R97-B3, R98-D1, R98-A4 |
+| file read on a session or PATH folder under the app lock | 2 (setup status, project lookups) | bounded reads; tests R97-D2, R98-A3 |
 
 ## Yield
 | round | units | findings | confirmed | rejected | critical | approx cost |
@@ -765,3 +793,4 @@ Start the next hunt here:
 | 95 | 3 | 6 | 1 | 0 | 0 | 2 omp reviewers on NVIDIA NIM (minimax-m3.1-flash returned no tokens at all; glm-5.3-flash ~3 min per turn, both hit 75 min); R95-01 user-reported and fixed; budget report: 5 candidates unconfirmed; hidden review produced no report; stopped by the user mid-round |
 | 96 | 14 | 47 | 39 | 8 | 4 | 4 opus reviewers + root (rich whole-server parity); first round on the Go server: privacy (7), concurrency (7), adapters (10), persistence (7), whole-server (5), Windows CI (1); critical = 4 high (2 privacy, token loss, state wipe); NOT low-yield |
 | 97 | 24 | 24 | 11 | 13 | 1 | 4 reviewers + root; R96 regression review (2 regressions/gaps: A2, A4), privacy (1 high), adapters (about 45,000 differential scenarios, 1), network with fake transports (15,000 scenarios, 1); NOT low-yield |
+| 98 | 25 | 30 | 16 | 14 | 3 | 4 reviewers + root; R97 regression review (no regression), web boundary (1 low) and large folders (2), persistence (1 data loss), analytics (7, one privacy; about 28,000 differential cases); 5 of 16 are one class: a cap by arrival order while the first scan reads newest first; NOT low-yield |

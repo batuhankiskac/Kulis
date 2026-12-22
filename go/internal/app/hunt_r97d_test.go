@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -66,6 +67,7 @@ func TestRepriceLeavesPurgedSessionsOut(t *testing.T) {
 		}
 		return 500, nil, ""
 	}}
+	t.Setenv("KULIS_LIVE_LIMITS", "0") // prices only; never the login of whoever runs the test (macOS Keychain)
 	a, err := Start(Options{Home: home, RepoRoot: repoRoot(t), NetDoer: fake, History: true, Adapters: []adapters.Adapter{}})
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +150,13 @@ func TestStuckSetupReadDoesNotStallRequests(t *testing.T) {
 // The network features end to end over a fake transport, polled while requests run and while the app closes: no token
 // in any answer, a renewed login stored with every other key kept, failures shown as such.
 func TestNetworkFeaturesOverFakeTransport(t *testing.T) {
-	home := t.TempDir()
+	if runtime.GOOS == "darwin" {
+		t.Skip("the login would come from the Keychain of whoever runs the test")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir()) // the credentials guard refuses 8.3 names like a symlink
+	if err != nil {
+		t.Fatal(err)
+	}
 	put := func(rel, text string) {
 		p := filepath.Join(home, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

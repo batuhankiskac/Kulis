@@ -19,7 +19,6 @@
 package budget
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"math"
@@ -90,7 +89,7 @@ func parseJSONText(b []byte) (any, error) {
 		b = b[3:]
 	}
 	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
+	if err := jsx.ParseJSON(b, &v); err != nil {
 		return nil, err
 	}
 	return v, nil
@@ -288,8 +287,8 @@ func localDayFraction(t float64) float64 {
 	}
 	t = math.Trunc(t) // new Date(t) keeps whole milliseconds
 	d := time.UnixMilli(int64(t)).In(time.Local)
-	start := float64(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.Local).UnixMilli())
-	end := float64(time.Date(d.Year(), d.Month(), d.Day()+1, 0, 0, 0, 0, time.Local).UnixMilli())
+	start := jsx.LocalMidnight(d.Year(), d.Month(), d.Day())
+	end := jsx.LocalMidnight(d.Year(), d.Month(), d.Day()+1)
 	if !(end > start) {
 		return 0
 	}

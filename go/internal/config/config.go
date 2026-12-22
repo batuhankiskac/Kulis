@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"unicode"
 
+	"kulis/internal/jsx"
 	"kulis/internal/safe"
 )
 
@@ -145,7 +146,7 @@ func readFile(file string) (map[string]any, string) {
 		b = b[3:]
 	}
 	var v any
-	if json.Unmarshal(b, &v) != nil {
+	if jsx.ParseJSON(b, &v) != nil {
 		return nil, ReasonBadJSON
 	}
 	m, ok := v.(map[string]any)

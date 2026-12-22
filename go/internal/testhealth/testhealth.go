@@ -329,8 +329,15 @@ func (h *Health) recordRun(project string, ts float64, kind, command string, ok 
 	}
 	if h.capRuns > 0 {
 		ps.timeline = append(ps.timeline, known)
-		if n := len(ps.timeline); n > h.capRuns {
-			ps.timeline = append([]knownRun(nil), ps.timeline[n-h.capRuns:]...)
+		if len(ps.timeline) > h.capRuns {
+			// Drop the oldest run by its start: the first scan reads the newest files first.
+			oldest := 0
+			for i, r := range ps.timeline {
+				if r.ts < ps.timeline[oldest].ts {
+					oldest = i
+				}
+			}
+			ps.timeline = append(ps.timeline[:oldest], ps.timeline[oldest+1:]...)
 		}
 	}
 }
@@ -344,9 +351,9 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 	if ev.Type != "tool" && ev.Type != "tool_result" && ev.Type != "tool_error" {
 		return
 	}
-	if ev.Key != "" && !h.seen.remember(jsx.Head(ev.Key, keyMax)) {
-		return
-	}
+	// Only events that start, fail or finish a recognised run are remembered: other tool calls would push the keys of
+	// the runs out of the bounded set, and a transcript that is read again would count them twice.
+	first := func() bool { return h.seen.remember(jsx.Head(ev.Key, keyMax)) }
 	ts := ev.Ts
 	if fin(ts) {
 		h.prunePending(ts)
@@ -364,7 +371,7 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 			return
 		}
 		ck := callKeyOf(ev)
-		if ck == "" || h.capPen <= 0 {
+		if ck == "" || h.capPen <= 0 || !first() {
 			return
 		}
 		start := ts
@@ -378,7 +385,7 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 			return
 		}
 		p := h.pending.m[ck]
-		if p == nil {
+		if p == nil || !first() {
 			return
 		}
 		if fin(ts) && ts-p.startTs > pendingTTLMs {
@@ -393,7 +400,7 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 			return
 		}
 		p := h.pending.m[ck]
-		if p == nil {
+		if p == nil || !first() {
 			return
 		}
 		h.pending.del(ck)

@@ -15,7 +15,6 @@
 package hidden
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -158,9 +157,7 @@ func parseJSON(b []byte) (any, error) {
 		b = b[3:]
 	}
 	var v any
-	// A number beyond float64 (1e999, Infinity in JS) is only a type error: the rest is still parsed, and must be used.
-	var te *json.UnmarshalTypeError
-	if err := json.Unmarshal(b, &v); err != nil && !errors.As(err, &te) {
+	if err := jsx.ParseJSON(b, &v); err != nil {
 		return nil, err
 	}
 	return v, nil

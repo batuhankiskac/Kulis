@@ -415,7 +415,10 @@ func packProjectDay(list []*pcell) map[string]any {
 }
 
 // ExportArchive returns the merged (effective) cells and best-ever records in LoadArchive's format (the newest
-// 1100 days). The value holds only JSON-native types (map[string]any, []any, float64, string, bool, nil).
+// 1100 days). The clock alone never drops a loaded day: started with a clock that is behind, those days are "after
+// today", with one that is far ahead they are all "too old", and the next save would lose them for good. So an archived
+// day after today stays in the file (every view skips it), and the oldest day kept is counted from the newest archived
+// day when that is before today. The value holds only JSON-native types (map[string]any, []any, float64, string, bool, nil).
 // at NaN = now.
 func (s *Stats) ExportArchive(at float64) map[string]any {
 	s.mu.Lock()
@@ -425,7 +428,17 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 	s.settleProjects()
 	eff := s.effective()
 	today := s.dayOf(at)
-	inside := func(day int32) bool { return int64(day) <= today && int64(day) > today-maxDays }
+	newest := today
+	if s.archive.size() > 0 {
+		last := int64(math.MinInt64)
+		for k := range s.archive.all() {
+			last = max(last, int64(k.day))
+		}
+		newest = min(today, last)
+	}
+	inside := func(day int32, harness string) bool {
+		return int64(day) > newest-maxDays && (int64(day) <= today || s.archive.has(akey{day, harness}))
+	}
 	type cellOut struct {
 		o        map[string]any
 		rows     []any
@@ -451,14 +464,14 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 		return c
 	}
 	for _, c := range eff.counts.all() {
-		if !inside(c.day) {
+		if !inside(c.day, c.harness) {
 			continue
 		}
 		o := cellOf(c.day, c.harness)
 		o.o["calls"], o.o["tokens"], o.o["roots"], o.o["agents"] = c.calls, c.tokens, c.roots, c.agents
 	}
 	for _, b := range eff.buckets {
-		if !inside(b.day) {
+		if !inside(b.day, b.harness) {
 			continue
 		}
 		c := cellOf(b.day, b.harness)
@@ -481,7 +494,7 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 	models := map[string]any{}
 	perDay := newOmap[int32, []*mcell]()
 	for _, c := range eff.models {
-		if !inside(c.day) {
+		if !inside(c.day, c.harness) {
 			continue
 		}
 		l, _ := perDay.get(c.day)
@@ -509,7 +522,7 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 	projects := map[string]any{}
 	pDay := newOmap[int32, []*pcell]()
 	for _, c := range eff.projects {
-		if !inside(c.day) {
+		if !inside(c.day, c.harness) {
 			continue
 		}
 		l, _ := pDay.get(c.day)

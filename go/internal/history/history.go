@@ -141,11 +141,15 @@ func decode(b []byte) (any, error) {
 	return normNumbers(v), nil
 }
 
-// normNumbers turns json.Number into float64 (the JS number model).
+// normNumbers turns json.Number into float64 (the JS number model). A number beyond float64 is null, as JSON.stringify
+// writes it: no reader uses an infinite value, and one would make the sections that go through encoding/json fail whole.
 func normNumbers(v any) any {
 	switch x := v.(type) {
 	case json.Number:
 		f, _ := x.Float64()
+		if math.IsInf(f, 0) {
+			return nil
+		}
 		return f
 	case map[string]any:
 		for k, e := range x {

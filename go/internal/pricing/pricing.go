@@ -13,7 +13,6 @@ package pricing
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -166,7 +165,7 @@ func readJSON(p string) (any, *readErr) {
 	}
 	b = bytes.TrimPrefix(b, []byte("\xEF\xBB\xBF"))
 	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
+	if err := jsx.ParseJSON(b, &v); err != nil {
 		return nil, &readErr{msg: err.Error()}
 	}
 	return v, nil

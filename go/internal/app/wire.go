@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -167,6 +168,9 @@ func (a *App) projectOfX(sid string, s *store.Session) *project.Project {
 		return c.proj
 	}
 	p := a.resolveProject(s.Cwd)
+	if p != nil && p.Unsure {
+		return p // the resolver asks again in a few minutes
+	}
 	a.x.projectBySid[sid] = projCache{cwd: s.Cwd, proj: p}
 	return p
 }
@@ -201,7 +205,10 @@ func (a *App) cwdIsHidden(cwd string) bool {
 			return true
 		}
 		p := a.resolveProject(cwd)
-		return p != nil && a.x.hidden.IsHiddenProject(p.Name)
+		if p != nil && a.x.hidden.IsHiddenProject(p.Name) {
+			return true
+		}
+		return !a.o.Demo && !a.x.resolver.Reachable(cwd) && a.underHiddenName(cwd)
 	}()
 	if len(a.x.hiddenCwdMemo) >= 2000 {
 		for k := range a.x.hiddenCwdMemo {
@@ -211,6 +218,20 @@ func (a *App) cwdIsHidden(cwd string) bool {
 	}
 	a.x.hiddenCwdMemo[cwd] = hit
 	return hit
+}
+
+// underHiddenName reports whether a folder on the way to cwd has the name of a hidden project. It decides for a cwd that
+// is gone or does not answer: the repository above it cannot be found then, so its name alone must be enough (R98-A2).
+// The home folder and what is above it do not count.
+func (a *App) underHiddenName(cwd string) bool {
+	parts := func(p string) []string {
+		return strings.FieldsFunc(filepath.Clean(p), func(r rune) bool { return r == '/' || r == '\\' })
+	}
+	segs, home := parts(cwd), parts(a.o.Home)
+	if len(home) > 0 && len(segs) >= len(home) && slices.Equal(segs[:len(home)], home) {
+		segs = segs[len(home):]
+	}
+	return slices.ContainsFunc(segs, a.x.hidden.IsHiddenProject)
 }
 
 func (a *App) filterHidden(events []event.Event) ([]event.Event, []string) {

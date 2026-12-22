@@ -1,7 +1,9 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"runtime"
 	"strings"
 	"testing"
@@ -87,15 +89,20 @@ func (l *labelAdapter) Roots(adapters.Env) []string                             
 func (l *labelAdapter) Detect(adapters.Env) adapters.Detect                               { return adapters.Detect{State: "ok"} }
 func (l *labelAdapter) Discover(adapters.Env, adapters.DiscoverOpts) []adapters.SourceRef { return nil }
 
+type offline struct{}
+
+func (offline) Do(*http.Request) (*http.Response, error) { return nil, errors.New("offline") }
+
 // R97-A4: a quit while Start still runs exits at once, without Close and so without waiting for a token refresh. The
 // network must therefore not be used before Start is through.
 func TestNoNetworkBeforeStartIsDone(t *testing.T) {
+	t.Setenv("KULIS_LIVE_LIMITS", "0") // on macOS the Keychain would be asked for the login of whoever runs the test
 	early := false
 	ad := &labelAdapter{hook: func() {
 		buf := make([]byte, 1<<20)
 		early = early || strings.Contains(string(buf[:runtime.Stack(buf, true)]), "networkTick")
 	}}
-	a, err := Start(Options{Home: t.TempDir(), RepoRoot: repoRoot(t), Adapters: []adapters.Adapter{ad}}) // no login here: nothing is sent
+	a, err := Start(Options{Home: t.TempDir(), RepoRoot: repoRoot(t), NetDoer: offline{}, Adapters: []adapters.Adapter{ad}})
 	if err != nil {
 		t.Fatal(err)
 	}
