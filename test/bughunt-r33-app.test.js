@@ -2,57 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { startApp } from '../src/app.js';
-import { makeFakeHome } from './fixtures/make.js';
 
 const get = (port, p) => new Promise((res, rej) => http.get({ host: '127.0.0.1', port, path: p, headers: { Host: `127.0.0.1:${port}` }, setHost: false }, (r) => { let b = ''; r.on('data', (d) => (b += d)); r.on('end', () => res(b)); }).on('error', rej));
-
-test('R33-01 stats keep the newest snapshot of a message when an older one is replayed', async () => {
-  const S = 'aaaaaaaa-1111-2222-3333-444444444444';
-  const now = Date.now();
-  const iso = (o) => new Date(now - 3600_000 + o).toISOString();
-  const mk = (t, out) => JSON.stringify({ type: 'assistant', sessionId: S, uuid: `u${t}`, timestamp: iso(t), cwd: '/work/demo', message: { id: 'm1', model: 'claude-sonnet-4-5', usage: { input_tokens: 1000, output_tokens: out }, content: [{ type: 'text', text: 'x' }] } });
-  const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-work-demo/${S}.jsonl`]: [] } } });
-  const f = join(home, `.claude/projects/-work-demo/${S}.jsonl`);
-  writeFileSync(f, `${mk(60000, 500)}\n`);
-  const app = await startApp({ home, port: 0, notify: false });
-  try {
-    const out = async () => JSON.parse(await get(app.port, '/api/stats')).windows.d7.tokens.out;
-    for (let i = 0; i < 40 && (await out()) !== 500; i++) await new Promise((r) => setTimeout(r, 100));
-    assert.equal(await out(), 500);
-    writeFileSync(f, `${mk(60000, 500)}\n${mk(0, 100)}\n`);
-    await new Promise((r) => setTimeout(r, 3500));
-    assert.equal(await out(), 500);
-  } finally {
-    await app.close();
-    await cleanup();
-  }
-});
-
-test('R36-02 a far-future replay the store clamps and drops does not reprice the session', async () => {
-  const S = 'bbbbbbbb-1111-2222-3333-444444444444';
-  const now = Date.now();
-  const iso = (o) => new Date(now + o).toISOString();
-  const mk = (t, out, u) => JSON.stringify({ type: 'assistant', sessionId: S, uuid: u, timestamp: iso(t), cwd: '/work/demo', message: { id: 'm2', model: 'claude-sonnet-4-5', usage: { input_tokens: 1000, output_tokens: out }, content: [{ type: 'text', text: 'x' }] } });
-  const { home, cleanup } = await makeFakeHome({ claude: { files: { [`projects/-work-demo/${S}.jsonl`]: [] } } });
-  const f = join(home, `.claude/projects/-work-demo/${S}.jsonl`);
-  writeFileSync(f, `${mk(5 * 60000, 500, 'a')}\n`);
-  const app = await startApp({ home, port: 0, notify: false });
-  try {
-    const cost = async () => JSON.parse(await get(app.port, '/api/snapshot')).sessions.find((x) => x.id === S)?.cost?.apiEquivalentUsd;
-    for (let i = 0; i < 40 && !(await cost()); i++) await new Promise((r) => setTimeout(r, 100));
-    const before = await cost();
-    assert.ok(before > 0);
-    writeFileSync(f, `${mk(5 * 60000, 500, 'a')}\n${mk(20 * 60000, 100, 'b')}\n`);
-    await new Promise((r) => setTimeout(r, 3500));
-    assert.equal(await cost(), before);
-  } finally {
-    await app.close();
-    await cleanup();
-  }
-});
 
 test('R40-01 a burst of toasts evicts the oldest non-permission toast, not an unread permission request', async () => {
   const el = () => {
@@ -179,33 +131,6 @@ test('R43-01 heatmap: switching range after a failed refresh shows Loading, not 
     const msg = root.all((x) => x.className === 'empty').map((x) => x.textContent);
     assert.deepEqual(msg, ['Loading…']);
   } finally { globalThis.document = saved; }
-});
-
-test('R43-02 demo limits: every reset time stays in the future however long the demo runs', async () => {
-  const { createDemo } = await import('../src/demo.js');
-  const t0 = Date.UTC(2026, 0, 31, 12);
-  const d = createDemo({ now: () => t0 });
-  for (const dt of [0, 4 * 3600e3, 6 * 86400e3, 40 * 86400e3]) {
-    const at = t0 + dt;
-    for (const p of d.limits(at).providers) for (const w of p.windows) {
-      if (Number.isFinite(w.resetsAt)) assert.ok(w.resetsAt > at, `${p.id}/${w.id} resets ${(w.resetsAt - at) / 3600e3}h from now at +${dt / 3600e3}h`);
-    }
-  }
-});
-
-test('R43-03 demo history: no calendar day of the always-active stretch is skipped across a DST change', async () => {
-  const { createDemo } = await import('../src/demo.js');
-  const savedTZ = process.env.TZ;
-  process.env.TZ = 'America/New_York';
-  try {
-    const t0 = new Date(2026, 2, 10, 0, 30).getTime(); // just after midnight; spring forward was Sun Mar 8
-    const h = createDemo({ now: () => t0 }).history();
-    const days = new Set(h.filter((e) => e.type === 'session' && !e.parentSessionId).map((e) => new Date(e.ts).toDateString()));
-    for (let i = 1; i <= 8; i++) {
-      const d = new Date(2026, 2, 10 - i).toDateString();
-      assert.ok(days.has(d), `${d} has no demo sessions`);
-    }
-  } finally { if (savedTZ === undefined) delete process.env.TZ; else process.env.TZ = savedTZ; }
 });
 
 const scoreHarness = async () => {

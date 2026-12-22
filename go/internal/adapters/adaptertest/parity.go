@@ -1,14 +1,10 @@
 package adaptertest
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"sort"
 	"strings"
 
@@ -88,32 +84,6 @@ func RunGo(ad adapters.Adapter, c Case) Result {
 		res.Events = []any{}
 	}
 	return res
-}
-
-// ScriptPath is the absolute path of testdata/run.mjs.
-func ScriptPath() string {
-	_, f, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(f), "testdata", "run.mjs")
-}
-
-// RunNode runs the cases through the JS adapters (needs node on PATH).
-func RunNode(cases []Case) ([]Result, error) {
-	in, err := json.Marshal(map[string]any{"cases": cases})
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.Command("node", ScriptPath())
-	cmd.Stdin = bytes.NewReader(in)
-	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("node: %v: %s", err, stderr.String())
-	}
-	var res []Result
-	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
-		return nil, err
-	}
-	return res, nil
 }
 
 // FileCase reads a JSONL file into a case with batches of n lines.

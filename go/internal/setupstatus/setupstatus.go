@@ -31,7 +31,6 @@ import (
 const (
 	pluginPrefix = "my-skills@"
 	maxJSON      = 256 * 1024
-	minNode      = 24
 )
 
 var helpers = [][2]string{{"agy", "agy (Antigravity CLI)"}, {"omp", "omp (oh-my-pi CLI)"}, {"ffmpeg", "ffmpeg"}}
@@ -288,24 +287,6 @@ func found(f FS, file string, win bool) (ok bool) {
 	return true
 }
 
-var nodeMajor = regexp.MustCompile(`^v?([0-9]+)`)
-
-func nodeRow(version string) map[string]any {
-	major := 0
-	if m := nodeMajor.FindStringSubmatch(version); m != nil {
-		major, _ = strconv.Atoi(m[1])
-	}
-	shown := jsx.Head(strings.TrimPrefix(version, "v"), 24)
-	if major >= minNode {
-		return row("node", "Node.js", "ok", shown+" (needs >= "+strconv.Itoa(minNode)+")", "")
-	}
-	if shown == "" {
-		shown = "unknown"
-	}
-	return row("node", "Node.js", "missing", shown+", needs >= "+strconv.Itoa(minNode),
-		"Kulis needs Node "+strconv.Itoa(minNode)+" or newer; run doctor.sh in a terminal to check.")
-}
-
 // Platform is runtime.GOOS in the JS process.platform naming (win32 for windows).
 func Platform() string {
 	if runtime.GOOS == "windows" {
@@ -314,10 +295,10 @@ func Platform() string {
 	return runtime.GOOS
 }
 
-// Options are readSetup's. Platform "" = this OS (JS names: linux, darwin, win32). NodeVersion is the version string
-// the Node row reports (the JS passes process.versions.node). FS nil = OSFS.
+// Options are readSetup's. Platform "" = this OS (JS names: linux, darwin, win32).
+// FS nil = OSFS.
 type Options struct {
-	Home, PathEnv, PathExt, Platform, NodeVersion string
+	Home, PathEnv, PathExt, Platform string
 	VaultConnected                                bool
 	FS                                            FS
 }
@@ -341,7 +322,6 @@ func ReadSetup(o Options) map[string]any {
 			rows = append(rows, row(id, label, "optional-missing", "not found on PATH", "Optional helper. Run doctor.sh in a terminal to see how to install "+id+"."))
 		}
 	}
-	rows = append(rows, nodeRow(o.NodeVersion))
 	if o.VaultConnected {
 		rows = append(rows, row("vault", "Notes vault", "ok", "connected", ""))
 	} else {
@@ -367,7 +347,6 @@ func DemoSetup() map[string]any {
 		row("agy", "agy (Antigravity CLI)", "ok", "found on PATH", ""),
 		row("omp", "omp (oh-my-pi CLI)", "optional-missing", "not found on PATH", "Optional helper. Run doctor.sh in a terminal to see how to install omp."),
 		row("ffmpeg", "ffmpeg", "ok", "found on PATH", ""),
-		row("node", "Node.js", "ok", "24.0.0 (needs >= 24)", ""),
 		row("vault", "Notes vault", "ok", "connected", ""),
 	}}
 }

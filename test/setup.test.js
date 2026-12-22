@@ -17,9 +17,9 @@ test('setup/test.sh: installer scenarios pass against fake claude and git', { sk
   assert.doesNotMatch(out, /^FAIL/m);
 });
 
-test('the dashboard never reaches into setup/: no file under src, bin or web mentions it', () => {
+test('the dashboard never reaches into setup/: no file under web mentions it', () => {
   const walk = (d) => readdirSync(d).flatMap((e) => { const p = join(d, e); return statSync(p).isDirectory() ? walk(p) : [p]; });
-  const bad = ['src', 'bin', 'web'].flatMap((d) => walk(join(repo, d)))
+  const bad = walk(join(repo, 'web'))
     .filter((f) => /\.(m?js|html|css)$/.test(f) && /setup\/(install|doctor|test)\.sh/.test(readFileSync(f, 'utf8')));
   assert.deepEqual(bad, []);
 });

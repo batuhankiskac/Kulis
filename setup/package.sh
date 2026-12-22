@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # setup/package.sh - builds a self-contained Kulis download for one platform: the Go server (one static binary),
 # the web files and a launcher, so the user needs nothing installed. Used by the release workflow.
-# Needs Go and Node (Node only for the build helpers) on the building machine; Go cross-compiles every target.
+# Needs Go on the building machine (plus Node when KULIS_ICONS is set, for setup/ico.mjs); Go cross-compiles every target.
 #
 # Usage: setup/package.sh <target> [out dir]     target: win-x64 | linux-x64 | linux-arm64 | darwin-arm64 | darwin-x64
 # Output:
@@ -28,7 +28,8 @@ case "$TARGET" in
 esac
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="$(node -p "require('$ROOT/package.json').version")"
+VERSION="$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' "$ROOT/package.json")"
+[ -n "$VERSION" ] || { echo "no version in package.json" >&2; exit 1; }
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
@@ -64,7 +65,7 @@ if [ "${TARGET%%-*}" = darwin ]; then
     node "$ROOT/setup/ico.mjs" "$KULIS_ICONS/Kulis.ico" "$I/icon_16x16.png" "$I/icon_32x32.png" "$I/icon_32x32@2x.png" "$I/icon_256x256.png"
     cp "$I/icon_256x256.png" "$KULIS_ICONS/kulis.png"
   fi
-  (cd "$ROOT" && node --input-type=module -e "import { infoPlist } from './src/desktop.js'; process.stdout.write(infoPlist('$VERSION'))") > "$APP/Contents/Info.plist"
+  sed "s/@VERSION@/$VERSION/g" "$ROOT/native/Info.plist" > "$APP/Contents/Info.plist"
   printf '{\n  "server": "app/kulis-server",\n  "port": 4317,\n  "version": "%s"\n}\n' "$VERSION" > "$APP/Contents/Resources/launch.json"
   # Ad-hoc signature: Apple Silicon refuses unsigned code. Not notarized, so the first open needs a confirmation.
   codesign --force --sign - "$APP"

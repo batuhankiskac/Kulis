@@ -1,5 +1,5 @@
-// Package desktop opens the Kulis window off macOS: a Chromium-family browser in --app mode (port of the window
-// parts of src/desktop.js). The macOS bundle (install-app, KulisWindow.swift) is still built by the Node CLI.
+// Package desktop opens the Kulis window off macOS: a Chromium-family browser in --app mode . The macOS app is
+// native/KulisWindow.swift, built by setup/package.sh.
 //
 // Invariant: the only process started here is a Chromium-family browser, with an argument array, never a shell.
 package desktop

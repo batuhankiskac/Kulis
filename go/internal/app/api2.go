@@ -4,7 +4,6 @@ import (
 	"math"
 	"net/url"
 	"os"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -108,16 +107,7 @@ func (a *App) readSetup() map[string]any {
 	if pathEnv == "" {
 		pathEnv = os.Getenv("Path")
 	}
-	res := setupstatus.ReadSetup(setupstatus.Options{Home: a.o.Home, PathEnv: pathEnv, PathExt: os.Getenv("PATHEXT"), NodeVersion: "", VaultConnected: vc.Connected})
-	// The Go build needs no Node.js: report the runtime instead of a missing Node.
-	if rows, ok := res["rows"].([]any); ok {
-		for i, r := range rows {
-			if m, ok := r.(map[string]any); ok && m["id"] == "node" {
-				rows[i] = map[string]any{"id": "node", "label": "Runtime", "state": "ok", "detail": "Go build (" + runtime.Version() + "), no Node.js needed", "hint": ""}
-			}
-		}
-	}
-	return res
+	return setupstatus.ReadSetup(setupstatus.Options{Home: a.o.Home, PathEnv: pathEnv, PathExt: os.Getenv("PATHEXT"), VaultConnected: vc.Connected})
 }
 
 // setupWait bounds how long a request waits for a running setup read.

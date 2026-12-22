@@ -18,8 +18,8 @@ jobs:
           node-version: 24
       - name: Shell syntax
         shell: bash
-        run: bash -n setup/install.sh && bash -n setup/doctor.sh && bash -n setup/test.sh && bash -n setup/package.sh
-      - name: Tests (dashboard and setup scenarios)
+        run: bash -n setup/install.sh && bash -n setup/doctor.sh && bash -n setup/test.sh && bash -n setup/package.sh && bash -n setup/install-app.sh
+      - name: Tests (web UI, docs and setup scenarios)
         shell: bash
         run: npm test
   go:
@@ -37,16 +37,9 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
       - name: Build
         shell: bash
         run: go vet ./... && go build -o kulis-go ./cmd/kulis
       - name: Tests
         shell: bash
         run: go test ./...
-      - name: API parity against the Node server
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: node parity/compare.mjs ./kulis-go --core

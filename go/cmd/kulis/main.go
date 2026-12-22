@@ -38,7 +38,6 @@ Commands:
   window            standalone window for the Windows and Linux downloads: start the server, open an app window
                     in its own browser profile, stop when that window closes
   status            ask the running Kulis server what it reports (never starts one)
-  install-app       build or refresh ~/Applications/Kulis.app (macOS)
   uninstall-app     remove ~/Applications/Kulis.app
 
 Options:
@@ -53,7 +52,7 @@ Options:
   -h, --help        show this help
 `
 
-var commands = map[string]bool{"app": true, "serve": true, "window": true, "status": true, "install-app": true, "uninstall-app": true}
+var commands = map[string]bool{"app": true, "serve": true, "window": true, "status": true, "uninstall-app": true}
 
 type opts struct {
 	command   string
@@ -463,9 +462,6 @@ func main() {
 			desktop.WaitProfileFree(homeDir())
 			a.Close()
 		}
-	case "install-app":
-		fmt.Fprintln(os.Stderr, "kulis: install-app is not available in the Go build yet; use the Node CLI (node bin/kulis.js install-app)")
-		os.Exit(1)
 	case "uninstall-app":
 		bundle := filepath.Join(homeDir(), "Applications", "Kulis.app")
 		if _, err := os.Stat(bundle); err != nil {

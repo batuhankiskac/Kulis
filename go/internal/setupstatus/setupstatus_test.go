@@ -19,7 +19,7 @@ const home = "/home/demo"
 const secretPath = "/opt/fixture-plugin-cache/skills/9.9.9"
 
 var states = map[string]bool{"ok": true, "missing": true, "optional-missing": true}
-var ids = []string{"skills", "team", "agy", "omp", "ffmpeg", "node", "vault"}
+var ids = []string{"skills", "team", "agy", "omp", "ffmpeg", "vault"}
 
 type fakeInfo struct {
 	mode fs.FileMode
@@ -111,7 +111,7 @@ func run(fsys *fakeFS, mod func(*Options)) map[string]map[string]any {
 	if fsys.team == "" {
 		fsys.team = "missing"
 	}
-	o := Options{Home: home, PathEnv: "/fx/bin:/fx/local/bin", Platform: "linux", NodeVersion: "v24.1.0", FS: fsys}
+	o := Options{Home: home, PathEnv: "/fx/bin:/fx/local/bin", Platform: "linux", FS: fsys}
 	if mod != nil {
 		mod(&o)
 	}
@@ -135,7 +135,7 @@ func eq(t *testing.T, got, want any, msg ...any) {
 }
 
 func TestShape(t *testing.T) {
-	res := ReadSetup(Options{Home: home, Platform: "linux", NodeVersion: "v24.1.0", FS: &fakeFS{team: "missing"}})
+	res := ReadSetup(Options{Home: home, Platform: "linux", FS: &fakeFS{team: "missing"}})
 	var got []string
 	for _, r := range res["rows"].([]any) {
 		m := r.(map[string]any)
@@ -206,12 +206,7 @@ func TestHelpersOnPath(t *testing.T) {
 	}
 }
 
-func TestNodeAndVault(t *testing.T) {
-	for v, want := range map[string]string{"v24.0.0": "ok", "v25.3.1": "ok", "v22.12.0": "missing", "v9.9.9": "missing", "": "missing"} {
-		eq(t, run(&fakeFS{}, func(o *Options) { o.NodeVersion = v })["node"]["state"], want, v)
-	}
-	eq(t, run(&fakeFS{}, func(o *Options) { o.NodeVersion = "v24.1.0" })["node"]["detail"], "24.1.0 (needs >= 24)")
-	eq(t, run(&fakeFS{}, func(o *Options) { o.NodeVersion = "" })["node"]["detail"], "unknown, needs >= 24")
+func TestVault(t *testing.T) {
 	eq(t, run(&fakeFS{}, func(o *Options) { o.VaultConnected = true })["vault"]["state"], "ok")
 	if s := run(&fakeFS{}, nil)["vault"]["state"]; s == "ok" || !states[s.(string)] {
 		t.Fatal(s)

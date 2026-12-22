@@ -94,7 +94,6 @@ const byTag = (n, t) => walkEls(n).filter((e) => e.localName === t);
 const attr = (e, k) => e.getAttribute(k);
 const flush = async (n = 30) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
-const edge = (a, b) => Object.assign([a, b], { from: a, to: b, source: a, target: b });
 const FOLDERS = ['Projects', 'Çalışma', '🔥 Hot'];
 
 function makeIndex({ extra = 0, truncated = false, rev = 1 } = {}) {
@@ -388,15 +387,6 @@ test('forces panel, timeline and expand open and close without touching the note
     button('Collapse').dispatch('click');
     assert.equal(byClass(s.root, 'wide').length, 0);
   } finally { s.restore(); }
-});
-
-test('the page routes vault frames from the unnamed SSE stream (the server never sends named events)', async () => {
-  const { readFileSync } = await import('node:fs');
-  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-  const server = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(server, /['"`]event: /, 'frames carry their type in the JSON body');
-  assert.match(app, /case 'vault':\s*views\.brain\.onVaultEvent\(d\)/);
-  assert.doesNotMatch(app, /addEventListener\('vault'/);
 });
 
 // ---- content search and "edited by agents"
