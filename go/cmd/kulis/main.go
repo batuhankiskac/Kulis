@@ -314,6 +314,27 @@ func portTaken(port int) bool {
 	return false
 }
 
+// handleSignals ends the process: at once while Start still runs (nothing new to save, and the saved state, written
+// atomically, stays as it was), afterwards through closeApp. A second signal quits without waiting for closeApp, which can
+// take seconds (a running token refresh, a slow disk).
+func handleSignals(sig <-chan os.Signal, ready <-chan struct{}, closeApp func(), exit func(int)) {
+	<-sig
+	select {
+	case <-ready:
+	default:
+		exit(0)
+		return
+	}
+	closed := make(chan struct{})
+	go func() { closeApp(); close(closed) }()
+	select {
+	case <-closed:
+		exit(0)
+	case <-sig:
+		exit(130)
+	}
+}
+
 func serve(o *opts, announce bool) (*app.App, int) {
 	ao := app.Options{
 		Home:      homeDir(),
@@ -335,24 +356,11 @@ func serve(o *opts, announce bool) (*app.App, int) {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	var a *app.App
 	ready := make(chan struct{})
-	go func() {
-		stopping := false
-		for range sig {
-			if stopping {
-				os.Exit(130)
-			}
-			stopping = true
-			select {
-			case <-ready:
-				if a != nil {
-					a.Close()
-				}
-				os.Exit(0)
-			default:
-				os.Exit(0) // still indexing: nothing new to save, and the saved state (written atomically) stays as it was
-			}
+	go handleSignals(sig, ready, func() {
+		if a != nil {
+			a.Close()
 		}
-	}()
+	}, os.Exit)
 	port := 0
 	ao.OnListening = func(p int) {
 		port = p

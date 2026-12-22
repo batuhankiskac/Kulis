@@ -57,6 +57,7 @@ type extras struct {
 	branchOrder   []string
 	projectBySid  map[string]projCache
 	hiddenSess    map[string]bool
+	hold          *placeHold // only during the first scan, while hidden.json is in use
 	hiddenCwdMemo map[string]bool
 	flagMemo      map[string]string
 	lastPriceAt   float64
@@ -240,6 +241,9 @@ func (a *App) filterHidden(events []event.Event) ([]event.Event, []string) {
 	}
 	for qi := 0; qi < len(queue) && qi < 2000; qi++ {
 		sid := queue[qi]
+		if a.store.Get(sid) != nil {
+			a.noteSessions(sortedKeys(a.store.SettleAdoption())) // its children must be known before it goes
+		}
 		if k := a.store.Get(sid); k != nil {
 			for _, c := range k.Children {
 				mark(c)
@@ -266,15 +270,19 @@ func (a *App) filterHidden(events []event.Event) ([]event.Event, []string) {
 
 func (a *App) purgeHidden(id string) {
 	defer func() { _ = recover() }()
-	if s := a.store.Get(id); s != nil {
+	s := a.store.Get(id)
+	if s != nil {
 		if s.Project != "" {
 			a.x.tests.ForgetProject(s.Project)
 		}
 		// Edit conflicts and replay frames still name the session's files (only a session the store knew has any).
 		a.x.insights.Forget(id)
 	}
+	a.x.wait.Forget(id)
 	a.forgetSession(id)
-	if a.ready {
+	// During the first scan too when it was listed: a client that connected meanwhile shows it already, and the full
+	// list sent at the end only adds sessions.
+	if a.ready || s != nil {
 		a.bus.Emit("patch", server.Patch{Removed: []string{id}})
 	}
 }

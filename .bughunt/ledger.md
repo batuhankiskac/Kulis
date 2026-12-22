@@ -38,6 +38,14 @@ Method: differential runs of Node and Go on the same synthetic input (units and 
 | 4 | go/internal/history, claudeauth, credentials, cmd, native/, setup/ | data loss, process lifecycle | ERR, RES, CONTRACT |
 | 5 | whole servers: rich random home, every route, SSE | what unit goldens cannot see | CONTRACT |
 
+## Targets (round 97, Go server)
+| rank | unit | why | categories |
+|---|---|---|---|
+| 1 | round 96 diff: sse, server, registry, tailer, app Start/Close, store hints, claudeauth, main | fixes breed bugs | CONC, STATE, RES |
+| 2 | hidden, vault, redact, insights and every route | privacy, against Node | SEC |
+| 3 | all adapters, safe, jv through the real registry and tailer | hostile files, incremental reads | BND, CONTRACT |
+| 4 | net, livelimits, claudeauth, credentials, extras, updatecheck, pricewatch, notifier, setupstatus | only read so far | SEC, ERR, CONC |
+
 ### Still unreviewed after round 96 (the hunt was stopped by the owner after this round; the stop rule was NOT met)
 Start the next hunt here:
 1. The round 96 fixes themselves: no independent review yet. Riskiest: sse.go (hello/early frames, one encoding for all clients), registry.go locking, claudeauth/app Close (up to 5 s wait against the desktop apps' own quit), hidden purge + insights Forget, opencode paged streaming, foldKey.
@@ -636,6 +644,18 @@ Start the next hunt here:
 | R96-32 | rejected or left | - | `limit=0x10`; NBSP-only lines; V8 legacy date forms; children order in snapshot; BLOB cursors; NFC/NFD twin notes on Linux; SIGHUP exits without a save (same in Node) | - | rejected | - |
 | R96-33 | go os.ReadDir on Windows (vault watcher and index, walkFiles, claude, omp, agy, opencode), vault note reads | RES | the R96-17 class for folders: opened without FILE_SHARE_DELETE | renaming the vault or an agent folder while it is being listed fails with a sharing violation | medium, fixed: safe.ReadDir / safe.OpenShared; found by the Windows CI of this round | TestWatcherRootRecreated, TestSharedOpenLetsOthersRename (Windows CI) |
 
+| R97-A1 | go registry.go processItem / tailer.go Forget | CONC | after a parser failure the file was forgotten from inside the tailer's read callback, which holds the tailer lock | an adapter's Parse fails on a jsonl batch -> the scan hangs instead of the adapter becoming degraded | medium, fixed: forgotten after Read returns | TestParsePanicDuringTailerReadDoesNotHang |
+| R97-A2 | go store.go Apply / HoldSpawnCap (regression of R96-04) | PERF | with the hint cap held, a full matching pass ran for every file of the initial scan | thousands of started agents in 30 days -> start-up time quadratic (6000: 40 s, now 0.2 s) | medium, fixed: passes spaced out, one final pass on release and before a purge | TestHeldSpawnCapStaysFast, TestLateHiddenSpawnerTakesDeferredChildren |
+| R97-A3 | go app.go forgetSession (also Node, not changed there) | SEC/STATE | usage waiting for a price or a model outlived its forgotten session (found by three reviewers) | late-hidden session with an unpriced model, then a price refresh -> its tokens and cost are back in the totals | medium, fixed | TestRepriceSkipsForgottenSession, TestRepriceLeavesPurgedSessionsOut, TestRepriceSkipsHiddenSessions |
+| R97-A4 | go app.go Start / limits_hooks.go startNetwork (gap of R96-06) | ERR | the first network poll started before Start was through, while a quit in that window exits without Close | quit just after indexing during a token refresh -> renewed login not stored | medium, fixed: polling starts last | TestNoNetworkBeforeStartIsDone |
+| R97-A5 | go sse.go enqueue (also Node, not changed there) | BND | the slow-client cap counted the new frame itself | first full session list over the cap (about 700 sessions) -> a client that reads normally is dropped and reconnects | low, fixed: only the backlog counts | TestLargePatchReachesAReadingClient |
+| R97-A6 | go cmd/kulis main.go | CONC | the signal loop ran Close itself | second Ctrl+C during a slow shutdown ignored | low, fixed | TestSecondSignalQuitsAtOnce, TestOneSignalClosesTheApp |
+| R97-B1 | go wire.go purgeHidden | STATE | no removal message for a session found to be hidden before the server is ready | client connected during the first scan -> session stays on screen until reload | medium, fixed | TestHiddenDuringFirstScanIsTakenBack |
+| R97-B3 | go waiting.go, wire.go (also Node, not changed there) | STATE | the wait tracker kept a purged hidden session | session was waiting when found hidden -> its id stays in the resolved waits | low, fixed | TestHiddenSessionLeavesNoResolvedWait |
+| R97-B4 | go app.go, hold.go | SEC | the streamed first scan listed sessions before they could be matched against hidden.json | hidden.json in use, folder or parent read later in the scan -> session visible until then | high, fixed: such sessions wait until they can be matched | TestFirstScanHoldsSessionsNotYetMatched |
+| R97-C1 | go safe/paths.go (omp rule) | CONTRACT | the app's path guard refused omp's start markers (R95-01 had no effect in the Go server) | omp process without a transcript yet -> never listed | medium, fixed: only the marker files are readable | TestPendingOmpStartIsListedThroughTheAppGuard, TestOmpDebugFolderStaysClosedExceptStartMarkers |
+| R97-D2 | go api2.go setupFresh, app.go healthView (R96 residual 6; also Node by reading) | RES/CONC | setup status files were read under the app lock | a PATH folder that does not answer -> every request stalls | medium, fixed: one background read, last known rows meanwhile | TestStuckSetupReadDoesNotStallRequests |
+| R97-E1 | rejected or left | - | adapters: dot-dot folder names, one-digit months with `T`, sqlite integers of 2^53 and more, sub-batch border effects over 4 MiB; privacy: JSON frontmatter numbers beyond float64 hide the note (fails closed); network: `Retry-After: -1`, BOM before API JSON, notification text starting with `-` (not reachable) | - | rejected | - |
 ## Eliminated bug classes
 | pattern | instances fixed | rule file |
 |---|---|---|
@@ -744,3 +764,4 @@ Start the next hunt here:
 | 94 | 8 | 8 | 7 | 1 | 2 | 3 reviewers (1 opus, 2 sonnet); regression of R93 (4: a privacy regression, a suppressed live notice, partial stats bound, a quadratic regex), markdown renderer (2 PERF, SEC clean), tailer/context (1 of 2); NOT low-yield; last of the 3 rounds the user asked for |
 | 95 | 3 | 6 | 1 | 0 | 0 | 2 omp reviewers on NVIDIA NIM (minimax-m3.1-flash returned no tokens at all; glm-5.3-flash ~3 min per turn, both hit 75 min); R95-01 user-reported and fixed; budget report: 5 candidates unconfirmed; hidden review produced no report; stopped by the user mid-round |
 | 96 | 14 | 47 | 39 | 8 | 4 | 4 opus reviewers + root (rich whole-server parity); first round on the Go server: privacy (7), concurrency (7), adapters (10), persistence (7), whole-server (5), Windows CI (1); critical = 4 high (2 privacy, token loss, state wipe); NOT low-yield |
+| 97 | 24 | 24 | 11 | 13 | 1 | 4 reviewers + root; R96 regression review (2 regressions/gaps: A2, A4), privacy (1 high), adapters (about 45,000 differential scenarios, 1), network with fake transports (15,000 scenarios, 1); NOT low-yield |

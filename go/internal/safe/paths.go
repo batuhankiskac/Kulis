@@ -212,6 +212,7 @@ func ext(p string) string {
 type rule func(p, home string, env adapters.Env) bool
 
 var nameDigitsJSON = regexp.MustCompile(`^\d+\.json$`)
+var ompReadyName = regexp.MustCompile(`^\d{1,10}\.ready$`)
 
 var rules map[string]rule
 
@@ -237,6 +238,9 @@ func init() {
 			db := filepath.Join(home, ".omp", "agent", "agent.db")
 			if IsInside(sessions, p) {
 				return ext(p) == ".jsonl"
+			}
+			if dir(p) == filepath.Join(home, ".omp", "debug") { // start markers: {pid, startedAt}
+				return ompReadyName.MatchString(base(p))
 			}
 			return p == db || p == db+"-wal" || p == db+"-shm"
 		},
@@ -487,7 +491,7 @@ var AdapterSpecs = map[string]Spec{
 // rootDirs: directories (relative to home) each legacy RULES entry reads from; used by the symlink re-check.
 var rootDirs = map[string][][]string{
 	"claude":         {{".claude", "projects"}, {".claude", "sessions"}},
-	"omp":            {{".omp", "agent", "sessions"}, {".omp", "agent"}},
+	"omp":            {{".omp", "agent", "sessions"}, {".omp", "agent"}, {".omp", "debug"}},
 	"codex":          {{".codex", "sessions"}, {".codex", "archived_sessions"}},
 	"vibe":           {{".vibe", "logs", "session"}},
 	"agy":            {{".gemini", "antigravity", "conversations"}, {".gemini", "antigravity", "brain"}},

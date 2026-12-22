@@ -371,8 +371,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 			evs = ad.Parse(it.ref, recs, &adapters.ParseCtx{Now: r.o.Now(), MtimeMs: mtimeMs(it.st), Size: it.st.Size(), FileState: entry.fileState})
 		})
 		if err != nil {
-			failed = true
-			r.forgetFile(a, it.ref.Path)
+			failed = true // the file is forgotten below: here the tailer may still be inside Read, holding its lock
 			r.degrade(a, "parse failed: "+err.Error())
 			return
 		}
@@ -403,6 +402,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 				return
 			}
 			if failed {
+				r.forgetFile(a, it.ref.Path)
 				return
 			}
 			if res.Reset {
@@ -460,6 +460,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 		parse(nil)
 	}
 	if failed {
+		r.forgetFile(a, it.ref.Path)
 		return
 	}
 	entry.mtimeMs = mtimeMs(it.st)

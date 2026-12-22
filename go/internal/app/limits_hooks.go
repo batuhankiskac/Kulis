@@ -111,7 +111,7 @@ func (a *App) initLimits(saved *history.State) {
 		l.sw = limits.Switches{}
 		return
 	}
-	l.net = knet.New(knet.Config{Now: nowMs, Env: env})
+	l.net = knet.New(knet.Config{Doer: a.o.NetDoer, Now: nowMs, Env: env})
 	fetch := l.net.Fetch
 	if l.sw.Prices {
 		var cached any
@@ -473,9 +473,8 @@ func (a *App) providerStatusView() any {
 
 // network -----------------------------------------------------------------------------------------------------
 
-// startNetwork builds the live poller (after the initial scan, as app.js does) and starts the 60 s network tick.
-// Called with a.mu held.
-func (a *App) startNetwork() {
+// buildNetwork builds the live poller (after the initial scan, as app.js does). Called with a.mu held.
+func (a *App) buildNetwork() {
 	l := a.lw
 	if a.o.Demo || l == nil || l.net == nil {
 		return
@@ -510,6 +509,14 @@ func (a *App) startNetwork() {
 				}()
 			},
 		})
+	}
+}
+
+// startNetwork starts the first poll and the 60 s network tick. Start calls it last: a quit before Start has returned
+// ends the process without Close, which would cut off a token refresh between its request and the write-back.
+func (a *App) startNetwork() {
+	if a.o.Demo || a.lw == nil || a.lw.net == nil {
+		return
 	}
 	go a.networkTick()
 	a.timersDone.Add(1)

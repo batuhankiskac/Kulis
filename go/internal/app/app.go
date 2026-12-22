@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	"kulis/internal/hidden"
 	"kulis/internal/history"
 	"kulis/internal/jsx"
+	knet "kulis/internal/net"
 	"kulis/internal/notifier"
 	"kulis/internal/perf"
 	"kulis/internal/pricing"
@@ -61,17 +63,19 @@ type Options struct {
 	// LimitsOverridePath replaces ~/.config/kulis/limits.json; NoNetwork keeps every network feature off (tests).
 	LimitsOverridePath string
 	NoNetwork          bool
-	Home               string
-	Demo               bool
-	Notify             bool
-	ShowPaths          bool
-	IdleMs             *float64
-	FinishMs           *float64
-	VaultPath          *string
-	Port               int
-	History            bool
-	Seed               *int
-	OnListening        func(port int)
+	// NetDoer replaces the HTTP client of every network feature (tests; nil = the real one).
+	NetDoer     knet.Doer
+	Home        string
+	Demo        bool
+	Notify      bool
+	ShowPaths   bool
+	IdleMs      *float64
+	FinishMs    *float64
+	VaultPath   *string
+	Port        int
+	History     bool
+	Seed        *int
+	OnListening func(port int)
 	// Adapters replaces the adapter list (tests). Nil = the built-in list.
 	Adapters []adapters.Adapter
 	// RepoRoot is where web/ and pricing/ live. "" = found next to the executable or the working directory.
@@ -113,6 +117,8 @@ type App struct {
 	setupMu     sync.Mutex
 	setupCache  map[string]any
 	setupAt     time.Time
+	setupRun    chan struct{} // open while a setup read runs; nil = none
+	setupStart  time.Time
 
 	costByKey      map[string]costRec
 	costBySession  map[string]*sessCost
@@ -319,10 +325,14 @@ func Start(o Options) (*App, error) {
 		}()
 		a.mu.Lock()
 		a.store.HoldSpawnCap(true)
+		a.holdUnplaced()
 		a.mu.Unlock()
 		a.runScan(true)
 		a.mu.Lock()
-		a.store.HoldSpawnCap(false)
+		a.releaseUnplaced()
+		linked := a.store.HoldSpawnCap(false)
+		a.noteSessions(sortedKeys(linked))
+		a.flushDirty()
 		a.mu.Unlock()
 		close(stop)
 		debug.FreeOSMemory() // hand the scan's transient buffers back to the OS
@@ -338,7 +348,7 @@ func Start(o Options) (*App, error) {
 		a.lw.lim.MarkReady() // calibration needs the full initial scan in the ledger
 	}
 	a.saveHistory()
-	a.startNetwork()
+	a.buildNetwork()
 	if !a.o.Demo {
 		a.checkPrices(nowMs())
 		func() {
@@ -371,6 +381,7 @@ func Start(o Options) (*App, error) {
 	a.mu.Unlock()
 	a.bus.Emit("health", a.lockedHealth())
 	a.startTimers()
+	a.startNetwork()
 	return a, nil
 }
 
@@ -499,6 +510,9 @@ func (a *App) ingest(events []event.Event) {
 	if len(events) == 0 {
 		return
 	}
+	if a.x.hold != nil {
+		events = a.x.hold.pass(events, a.x.hiddenSess)
+	}
 	events, newly := a.filterHidden(events)
 	for _, id := range newly {
 		a.purgeHidden(id)
@@ -560,8 +574,13 @@ func (a *App) ingest(events []event.Event) {
 		}
 	}
 	sort.Strings(rest)
-	order = append(order, rest...)
-	for _, id := range order {
+	a.noteSessions(append(order, rest...))
+	a.flushDirty()
+}
+
+// noteSessions passes changed sessions on to the parts that keep their own copy of the parent link and the times.
+func (a *App) noteSessions(ids []string) {
+	for _, id := range ids {
 		s := a.store.Get(id)
 		if s == nil {
 			continue
@@ -570,7 +589,6 @@ func (a *App) ingest(events []event.Event) {
 		proj := s.Project
 		a.stats.UpsertSession(stats.SessionInfo{ID: s.ID, Harness: s.Harness, ParentID: s.ParentID, StartedAt: s.StartedAt, LastActivityAt: s.LastActivityAt, Project: &proj})
 	}
-	a.flushDirty()
 }
 
 const orphanMax = 2000
@@ -745,12 +763,27 @@ func (a *App) forgetSession(id string) {
 	delete(a.cacheBySession, id)
 	delete(a.dirty, id)
 	a.statsMemo = nil
+	a.forgetWaitingUsage(id)
 	a.x.search.ForgetSession(id)
 	a.x.archive.Forget(id)
 	a.x.feed.ForgetSession(id)
 	a.x.waste.ForgetSession(id)
 	delete(a.x.branchHints, id)
 	delete(a.x.projectBySid, id)
+}
+
+// forgetWaitingUsage drops the usage events of a forgotten session that wait for a price or for the parent's model:
+// applied later, they would bring its cost back into every view (R97-A3).
+func (a *App) forgetWaitingUsage(id string) {
+	for k, ev := range a.orphanUsage {
+		if ev.SessionID == id {
+			delete(a.orphanUsage, k) // retryOrphans compacts orphanOrder
+		}
+	}
+	if a.lw == nil {
+		return
+	}
+	a.lw.unpricedEvents = slices.DeleteFunc(a.lw.unpricedEvents, func(ev event.Event) bool { return ev.SessionID == id })
 }
 
 func (a *App) tickOnce(silent bool, offsetMs float64) {
@@ -843,7 +876,7 @@ func (a *App) healthView() map[string]any {
 		hist = a.history.Status()
 	}
 	t := nowMs()
-	return a.out(map[string]any{
+	view := map[string]any{
 		"adapters": ads, "progress": progress, "ready": a.ready, "demo": a.o.Demo, "version": Version,
 		"history":        hist,
 		"live":           a.liveHealth(),
@@ -852,9 +885,12 @@ func (a *App) healthView() map[string]any {
 		"claudeAuth":     a.claudeAuthHealth(),
 		"providerHealth": a.stats.ProviderHealth("d7", t),
 		"uptimeMs":       t - a.started, "showPaths": a.o.ShowPaths, "serverTime": t,
-		"setup":  a.setupFresh(15 * time.Second),
 		"hidden": map[string]any{"configured": a.x.hidden.HiddenCount, "warnings": hiddenWarnings(a.x.hiddenCfg.Warnings)},
-	}).(map[string]any)
+	}
+	if s := a.setupForHealth(); s != nil {
+		view["setup"] = s
+	}
+	return a.out(view).(map[string]any)
 }
 
 func (a *App) lockedHealth() any {

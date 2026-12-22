@@ -77,9 +77,11 @@ func (c *client) enqueue(frame []byte, counts bool) {
 	if c.initial && counts {
 		c.allow += len(frame)
 	}
+	// The backlog counts, not the new frame: one patch with every session can be larger than the cap by itself, which
+	// says nothing about how fast the client reads.
+	over := c.queued > c.s.o.MaxClientBuffer+c.allow
 	c.queue = append(c.queue, frame)
 	c.queued += len(frame)
-	over := c.queued > c.s.o.MaxClientBuffer+c.allow
 	c.mu.Unlock()
 	if over {
 		c.drop()

@@ -14,6 +14,7 @@ package waiting
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -153,6 +154,19 @@ func (w *Tracker) resolveEntry(ep episode, t float64) {
 	if n := len(w.resolved); n > w.capResolved {
 		w.resolved = append([]resolvedEp(nil), w.resolved[n-w.capResolved:]...)
 	}
+}
+
+// Forget drops every episode of one session, e.g. when a hidden project is learned late.
+func (w *Tracker) Forget(id string) {
+	id = capStr(id, 200)
+	w.activeOrder = slices.DeleteFunc(w.activeOrder, func(k string) bool {
+		if w.active[k].id != id {
+			return false
+		}
+		delete(w.active, k)
+		return true
+	})
+	w.resolved = slices.DeleteFunc(w.resolved, func(r resolvedEp) bool { return r.id == id })
 }
 
 func epKey(r *row) string {
