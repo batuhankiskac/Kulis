@@ -20,6 +20,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -37,13 +38,6 @@ var (
 	shortRe     = regexp.MustCompile(`(?i)_([0-9a-f]{8})$`)
 	extRe       = regexp.MustCompile(`\.jsonl?$`)
 )
-
-func sessionDir(env adapters.Env) string {
-	if env.Home == "" {
-		return ""
-	}
-	return filepath.Join(env.Home, ".vibe", "logs", "session")
-}
 
 // isUnifiedFile: unified/<id>/{listing-summary.json, meta.json} and unified/<id>/journal/<seq>.jsonl only.
 func isUnifiedFile(rel []string) bool {
@@ -96,25 +90,15 @@ func nullish(vs ...jv.Raw) jv.Raw {
 	return nil
 }
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the vibe adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string         { return ID }
-func (adapter) Label() string      { return "Mistral Vibe" }
-func (adapter) Color() string      { return "#fa520f" }
-func (adapter) Confidence() string { return "verified" }
-
-func (adapter) Roots(env adapters.Env) []string {
-	if p := sessionDir(env); p != "" {
-		return []string{p}
-	}
-	return []string{}
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID, "", "")}
 }
 
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	p := sessionDir(env)
+func (a adapter) Detect(env harness.Env) adapters.Detect {
+	p := a.Root(env)
 	if p == "" || !safe.DirExists(p) {
 		return adapters.Detect{State: "absent", Reason: "no ~/.vibe/logs/session directory"}
 	}
@@ -124,13 +108,13 @@ func (adapter) Detect(env adapters.Env) adapters.Detect {
 	return adapters.Detect{State: "ok", Reason: "session log directory present (older per-session layout, from source) [from docs]"}
 }
 
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
+func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	root := sessionDir(env)
+	root := a.Root(env)
 	if root == "" || !safe.DirExists(root) {
 		return nil
 	}
@@ -171,7 +155,7 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 			if strings.HasSuffix(f.Rel[len(f.Rel)-1], ".jsonl") {
 				kind = "jsonl"
 			}
-			out = append(out, adapters.SourceRef{AdapterID: ID, Path: f.Path, Kind: kind, SessionHint: f.Rel[1], Extra: map[string]string{"layout": unified}})
+			out = append(out, adapters.SourceRef{Path: f.Path, Kind: kind, SessionHint: f.Rel[1], Extra: map[string]string{"layout": unified}})
 			continue
 		}
 		b := extRe.ReplaceAllString(filepath.Base(f.Path), "")
@@ -190,7 +174,7 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 		} else if filepath.Base(f.Path) == "meta.json" {
 			kind = "json"
 		}
-		out = append(out, adapters.SourceRef{AdapterID: ID, Path: f.Path, Kind: kind, SessionHint: hint})
+		out = append(out, adapters.SourceRef{Path: f.Path, Kind: kind, SessionHint: hint})
 	}
 	return out
 }
@@ -202,29 +186,6 @@ type state struct {
 	sessionEmitted bool
 	cwd            string
 	firstTs        float64 // 0 = unset (JS !st.firstTs)
-}
-
-func stateOf(ctx *adapters.ParseCtx) (*adapters.FileState, *state) {
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
-	return fs, st
-}
-
-func stampOf(ctx *adapters.ParseCtx) float64 {
-	if ctx.MtimeMs != 0 {
-		return ctx.MtimeMs
-	}
-	if ctx.Now != 0 {
-		return ctx.Now
-	}
-	return jsx.NowMs()
 }
 
 func isUnifiedRef(ref adapters.SourceRef) bool {
@@ -243,11 +204,8 @@ func isUnifiedRef(ref adapters.SourceRef) bool {
 }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs, st := stateOf(ctx)
-	stamp := stampOf(ctx)
+	fs, st := adapters.State[state](ctx)
+	stamp := ctx.Stamp()
 	hint := ref.SessionHint
 	if hint == "" {
 		if ref.Path != "" {
@@ -257,20 +215,10 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 		}
 	}
 	p := &parser{ref: ref, fs: fs, st: st, stamp: stamp, hint: hint, unified: isUnifiedRef(ref)}
-	func() {
-		defer func() {
-			if recover() != nil {
-				fs.Unknown++
-			}
-		}()
-		for _, rec := range records {
-			p.record(rec)
-		}
-	}()
-	if fs.Recognized == 0 || ref.Kind == "mtime" {
-		p.events = append(p.events, event.Event{Harness: ID, SessionID: hint, Ts: stamp, Key: ID + ":" + hint + ":mtime", Type: "session"})
-	}
-	return p.events
+	kit.EachRecord(fs, records, func(rec adapters.Record) {
+		p.record(rec)
+	})
+	return kit.FallbackMtime(p.events, fs, ref, ID, hint, stamp)
 }
 
 type parser struct {

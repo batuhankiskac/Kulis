@@ -7,6 +7,7 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 )
 
@@ -26,7 +27,7 @@ func TestThread(t *testing.T) {
 		},
 	}
 	adaptertest.WriteFixture(t, filepath.Join(home, ".local", "share", "amp", "threads", tid+".json"), thread)
-	evs := adaptertest.NewHomeScanner(New(), home).Scan(t)
+	evs := adaptertest.NewHomeScanner(New(), home).Scan()
 	u := adaptertest.LastUsage(evs)
 	if len(u) != 1 || *u[0].Tokens != (event.Tokens{In: 10, Out: 4, CacheRead: 6, CacheWrite: 2}) || u[0].StopReason != "end_turn" {
 		t.Fatalf("usage %+v", u)
@@ -50,10 +51,10 @@ func TestThread(t *testing.T) {
 func TestCorruptDocument(t *testing.T) {
 	home := t.TempDir()
 	adaptertest.WriteFixture(t, filepath.Join(home, ".local", "share", "amp", "threads", "T-bad-1.json"), "{not json")
-	if d := New().Detect(adapters.Env{Home: home}); d.State != "ok" {
+	if d := New().Detect(harness.Env{Home: home}); d.State != "ok" {
 		t.Fatalf("detect %+v", d)
 	}
-	evs := adaptertest.NewHomeScanner(New(), home).Scan(t)
+	evs := adaptertest.NewHomeScanner(New(), home).Scan()
 	if len(evs) != 1 || evs[0].Key != "amp:T-bad-1:mtime" {
 		t.Fatalf("%+v", evs)
 	}
@@ -61,7 +62,7 @@ func TestCorruptDocument(t *testing.T) {
 
 // R68-02: usage without timestamps keeps its first-seen time across rewrites.
 func TestFirstSeenTimeAcrossRewrites(t *testing.T) {
-	ref := adapters.SourceRef{AdapterID: ID, Kind: "json", SessionHint: "T-1", Path: "/x/T-1.json"}
+	ref := adapters.SourceRef{Kind: "json", SessionHint: "T-1", Path: "/x/T-1.json"}
 	obj := map[string]any{"messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "hi"}}}, map[string]any{"role": "assistant", "messageId": 1, "usage": map[string]any{"inputTokens": 10, "outputTokens": 2}, "content": []any{}}}}
 	fs := &adapters.FileState{}
 	ts := func(mtime float64) []float64 {
@@ -101,7 +102,7 @@ func TestSameNameToolsDistinctStableKeys(t *testing.T) {
 }
 
 func TestMissingHomeAndXDG(t *testing.T) {
-	env := adapters.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux"}
+	env := harness.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux"}
 	a := New()
 	if a.Detect(env).State != "absent" || len(a.Discover(env, adapters.DiscoverOpts{})) != 0 {
 		t.Fatal("missing home")

@@ -13,6 +13,7 @@ import (
 	"kulis/internal/adapters/cline"
 	"kulis/internal/adapters/opencode"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/kit"
 )
 
@@ -28,12 +29,10 @@ var (
 
 // New returns the Kilo Code adapter.
 func New() adapters.Adapter {
-	return adapter{opencode.NewAdapter(opencode.Config{
-		ID: ID, Label: "Kilo Code", Color: "#facc15", DBStem: "kilo",
-		ExtraDetect: func(env adapters.Env) (adapters.Detect, bool) {
-			return kit.DetectRoots(ID, env, kit.DetectOpts{Present: "Kilo legacy task storage present (Cline-style files, parser written from source)", Absent: "no Kilo storage", Confidence: "from docs"}), true
-		},
-		ExtraDiscover: func(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	legacy := kit.NewBase(ID, "Kilo legacy task storage present (Cline-style files, parser written from source)", "no Kilo storage")
+	return adapter{opencode.NewAdapter(ID, opencode.Config{
+		ExtraDetect: legacy.Detect,
+		ExtraDiscover: func(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
 			var out []adapters.SourceRef
 			for _, r := range cline.DiscoverTasks(ID, env, opts) {
 				if strings.HasSuffix(r.Path, ".json") {

@@ -12,6 +12,7 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 )
 
@@ -44,7 +45,7 @@ func fill(n int, t any) string {
 
 func read(t *testing.T, db *sql.DB, cur any) ([]event.Event, any) {
 	t.Helper()
-	evs, next, err := New().(adapters.SQLite).SQLiteRead(db, cur, "", 0)
+	evs, next, err := New().(adapters.SQLite).SQLiteRead(db, cur, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestV1Schema(t *testing.T) {
 		fmt.Sprintf(`INSERT INTO part VALUES ('prt_1', 'msg_1', 'ses_root', %d, %d, '{"type":"tool","tool":"bash","callID":"call_1","state":{"status":"completed","input":{"command":"ls"}}}')`, tt, tt+3),
 	)
 	sc := adaptertest.NewHomeScanner(New(), home)
-	e1 := sc.Scan(t)
+	e1 := sc.Scan()
 	u := adaptertest.LastUsage(e1)
 	if len(u) != 1 || *u[0].Tokens != (event.Tokens{In: 10, Out: 6, CacheRead: 7, CacheWrite: 1}) || *u[0].ReportedCost != 0.5 || u[0].Model != "m-1" {
 		t.Fatalf("usage %+v", u)
@@ -104,7 +105,7 @@ func TestV1Schema(t *testing.T) {
 	// streaming update: the same message row finalised later with more tokens -> same key, new values
 	adaptertest.ExecDB(t, dbp, fmt.Sprintf("UPDATE message SET time_updated = %d, data = '%s' WHERE id = 'msg_1'", tt+9000, asst(40)))
 	var u2 *event.Event
-	for _, e := range adaptertest.LastUsage(sc.Scan(t)) {
+	for _, e := range adaptertest.LastUsage(sc.Scan()) {
 		if e.Key == u[0].Key {
 			e := e
 			u2 = &e
@@ -124,7 +125,7 @@ func TestV2Schema(t *testing.T) {
 		"CREATE TABLE message (id TEXT, session_id TEXT, time_updated INTEGER, data TEXT)",
 		fmt.Sprintf(`INSERT INTO message VALUES ('m', 'ses_2', %d, '{"role":"assistant","tokens":{"input":999,"output":999}}')`, now),
 		fmt.Sprintf(`INSERT INTO session_v2 VALUES ('ses_2', NULL, '/home/demo/o2', 'T', '{"id":"model-v2","providerID":"pv"}', 1.25, 100, 10, 5, 50, 7, %d, %d)`, now-20000, now-19900))
-	u := adaptertest.LastUsage(adaptertest.NewHomeScanner(New(), home).Scan(t))
+	u := adaptertest.LastUsage(adaptertest.NewHomeScanner(New(), home).Scan())
 	if len(u) != 1 || *u[0].Tokens != (event.Tokens{In: 100, Out: 15, CacheRead: 50, CacheWrite: 7}) || u[0].Model != "model-v2" || u[0].Provider != "pv" {
 		t.Fatalf("usage %+v", u)
 	}
@@ -245,7 +246,7 @@ func TestBrokenDatabases(t *testing.T) {
 	}
 	home := t.TempDir()
 	adaptertest.WriteFixture(t, filepath.Join(home, ".local", "share", "opencode", "opencode.db"), "not a sqlite file at all")
-	if got := adaptertest.NewHomeScanner(New(), home).Scan(t); len(got) != 0 {
+	if got := adaptertest.NewHomeScanner(New(), home).Scan(); len(got) != 0 {
 		t.Fatalf("%v", got)
 	}
 }
@@ -253,7 +254,7 @@ func TestBrokenDatabases(t *testing.T) {
 func TestRootsAndDetect(t *testing.T) {
 	home := t.TempDir()
 	a := New()
-	env := adapters.Env{Home: home, Platform: "linux"}
+	env := harness.Env{Home: home, Platform: "linux"}
 	if d := a.Detect(env); d.State != "absent" {
 		t.Fatalf("%+v", d)
 	}
@@ -270,7 +271,7 @@ func TestRootsAndDetect(t *testing.T) {
 		t.Fatalf("paths %v", p)
 	}
 	xdg := filepath.Join(home, "xdg")
-	if r := a.Roots(adapters.Env{Home: home, Vars: map[string]string{"XDG_DATA_HOME": xdg}}); len(r) != 1 || r[0] != filepath.Join(xdg, "opencode") {
+	if r := a.Roots(harness.Env{Home: home, Vars: map[string]string{"XDG_DATA_HOME": xdg}}); len(r) != 1 || r[0] != filepath.Join(xdg, "opencode") {
 		t.Fatalf("roots %v", r)
 	}
 	if d := a.Discover(env, adapters.DiscoverOpts{}); len(d) != 0 || len(a.Parse(adapters.SourceRef{}, nil, nil)) != 0 {

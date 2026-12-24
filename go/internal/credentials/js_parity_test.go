@@ -3,7 +3,7 @@ package credentials
 import (
 	"testing"
 
-	"kulis/internal/adapters"
+	"kulis/internal/harness"
 )
 
 // A failing dependency carrying token text must neither escape as a panic nor change the answer to nil (JS: "neither
@@ -26,7 +26,7 @@ func TestReadersSwallowFailuresThatMentionTheToken(t *testing.T) {
 	// Every dependency of the Codex reader failing at once.
 	boom := func() { panic("boom") }
 	if tk := ReadCodexToken(Options{ReadFile: func(string) (string, error) { boom(); return "", nil },
-		Guard: func(string, string, adapters.Env) error { boom(); return nil }, Home: home, Now: func() float64 { boom(); return 0 }}); tk != nil {
+		Guard: func(string, string, harness.Env) error { boom(); return nil }, Home: home, Now: func() float64 { boom(); return 0 }}); tk != nil {
 		t.Fatalf("codex (all failing): %v", tk)
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"kulis/internal/jsx"
 )
 
 const maxLinks = 255
@@ -65,7 +67,7 @@ func FollowLinks(p string) (real string, err error) {
 		}
 		if tv := filepath.VolumeName(target); tv != "" {
 			cur, target = tv+sep, target[len(tv):]
-		} else if IsAbs(target) {
+		} else if jsx.IsAbs(target) {
 			cur = filepath.VolumeName(cur) + sep
 		}
 		rest = append(split(target), rest...)

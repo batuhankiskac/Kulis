@@ -11,73 +11,45 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
+	"kulis/internal/registry"
+	"kulis/internal/safe"
+	"kulis/internal/tailer"
 )
 
-// HomeScanner is a small stand-in for the registry in adapter behaviour tests: it discovers and parses files (a json
-// document is one record, jsonl lines are records; invalid JSON is dropped like the tailer does) with one
-// FileState per path, and reads every sqlite source read-only with a cursor kept per database between scans.
-type HomeScanner struct {
-	Ad      adapters.Adapter
-	Env     adapters.Env
-	states  map[string]*adapters.FileState
-	cursors map[string]any
+// Scanner reads a synthetic home with one adapter through the real registry, tailer and read allowlist, as the app
+// does. The caller registers the sqlite driver when the adapter reads databases.
+type Scanner struct{ reg *registry.Registry }
+
+// NewScanner returns a scanner for ad. A zero env.Now means the real clock.
+func NewScanner(ad adapters.Adapter, env harness.Env) *Scanner {
+	guard := func(id, p string) error { return safe.AssertReadable(id, p, env) }
+	now := jsx.NowMs
+	if env.Now != 0 {
+		now = func() float64 { return env.Now }
+	}
+	return &Scanner{registry.New([]adapters.Adapter{ad}, registry.Options{
+		Env: env, Now: now, Guard: guard, Tailer: tailer.New(tailer.Options{Guard: guard}),
+		SinceMs: 1e12, // everything since 2001
+		OpenSQLite: func(p string) (*sql.DB, error) {
+			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(p)+"?mode=ro")
+			if err == nil {
+				db.SetMaxOpenConns(1)
+			}
+			return db, err
+		},
+	})}
 }
 
 // NewHomeScanner returns a scanner for ad over a home directory (linux platform, real clock).
-func NewHomeScanner(ad adapters.Adapter, home string) *HomeScanner {
-	return &HomeScanner{Ad: ad, Env: adapters.Env{Home: home, Platform: "linux", Vars: map[string]string{}}, states: map[string]*adapters.FileState{}, cursors: map[string]any{}}
+func NewHomeScanner(ad adapters.Adapter, home string) *Scanner {
+	return NewScanner(ad, harness.Env{Home: home, Platform: "linux"})
 }
 
-// Scan runs one full pass and returns the events of this pass.
-func (s *HomeScanner) Scan(t *testing.T) []event.Event {
-	t.Helper()
-	var out []event.Event
-	for _, ref := range s.Ad.Discover(s.Env, adapters.DiscoverOpts{}) {
-		st, err := os.Stat(ref.Path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, err := os.ReadFile(ref.Path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var recs []adapters.Record
-		if ref.Kind == "jsonl" {
-			off := int64(0)
-			for _, l := range bytes.SplitAfter(b, []byte("\n")) {
-				line := bytes.TrimRight(l, "\r\n")
-				if len(bytes.TrimSpace(line)) > 0 && json.Valid(line) {
-					recs = append(recs, adapters.Record{Raw: line, Offset: off})
-				}
-				off += int64(len(l))
-			}
-		} else if json.Valid(b) {
-			recs = append(recs, adapters.Record{Raw: b})
-		}
-		fs := s.states[ref.Path]
-		if fs == nil {
-			fs = &adapters.FileState{}
-			s.states[ref.Path] = fs
-		}
-		out = append(out, s.Ad.Parse(ref, recs, &adapters.ParseCtx{Now: jsx.NowMs(), MtimeMs: float64(st.ModTime().UnixNano()) / 1e6, Size: st.Size(), FileState: fs})...)
-	}
-	if sq, ok := s.Ad.(adapters.SQLite); ok {
-		for _, p := range sq.SQLitePaths(s.Env, 0) {
-			db, err := sql.Open("sqlite", "file:"+p+"?mode=ro")
-			if err != nil {
-				t.Fatal(err)
-			}
-			db.SetMaxOpenConns(1)
-			evs, next, err := sq.SQLiteRead(db, s.cursors[p], p, 0)
-			db.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.cursors[p] = next
-			out = append(out, evs...)
-		}
-	}
+// Scan runs one full pass and returns the events of what is new since the last one.
+func (s *Scanner) Scan() (out []event.Event) {
+	s.reg.Scan(nil, func(evs []event.Event) { out = append(out, evs...) })
 	return out
 }
 
@@ -97,6 +69,27 @@ func LastUsage(evs []event.Event) []event.Event {
 		out = append(out, e)
 	}
 	return out
+}
+
+// Sum adds one token field ("in", "out", "cacheRead", "cacheWrite") over LastUsage(evs).
+func Sum(evs []event.Event, field string) int64 {
+	var n int64
+	for _, e := range LastUsage(evs) {
+		if e.Tokens == nil {
+			continue
+		}
+		switch field {
+		case "in":
+			n += e.Tokens.In
+		case "out":
+			n += e.Tokens.Out
+		case "cacheRead":
+			n += e.Tokens.CacheRead
+		case "cacheWrite":
+			n += e.Tokens.CacheWrite
+		}
+	}
+	return n
 }
 
 // WriteFixture writes a fixture file (strings and byte slices as-is, anything else as JSON), creating directories.

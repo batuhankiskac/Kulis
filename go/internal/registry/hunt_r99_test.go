@@ -9,18 +9,19 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/tailer"
 )
 
 // pairAdapter has two files per session, <id>.a.jsonl and <id>.b.jsonl, and lists the newest first.
 type pairAdapter struct{ dirAdapter }
 
-func (d *pairAdapter) Discover(adapters.Env, adapters.DiscoverOpts) []adapters.SourceRef {
+func (d *pairAdapter) Discover(harness.Env, adapters.DiscoverOpts) []adapters.SourceRef {
 	names, _ := filepath.Glob(filepath.Join(d.root, "*.jsonl"))
 	out := make([]adapters.SourceRef, len(names))
 	for i, n := range names {
 		id, _, _ := strings.Cut(filepath.Base(n), ".")
-		out[len(names)-1-i] = adapters.SourceRef{AdapterID: "dir", Path: n, Kind: "jsonl", SessionHint: id}
+		out[len(names)-1-i] = adapters.SourceRef{Path: n, Kind: "jsonl", SessionHint: id}
 	}
 	return out
 }

@@ -7,7 +7,7 @@
 //   - Usage events feed store tokens, stats buckets and cost bookkeeping with the same key, replace-by-key.
 //   - No notification fires before the first full scan finished (notifier.MarkReady), and only finishes of
 //     sessions this process saw active (from != "idle").
-//   - Demo mode loads no adapters, touches no home file, starts no watcher and keeps no history.
+//   - Demo mode loads no adapters, touches no home file, scans nothing and keeps no history.
 //
 // Concurrency: one mutex (a.mu) guards all app state. The scan goroutine, the demo ticker, the timers and the HTTP
 // handlers each take it around their work. Bus emits never block (SSE clients have bounded queues).
@@ -36,6 +36,7 @@ import (
 	"kulis/internal/ctxwin"
 	"kulis/internal/demo"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/hidden"
 	"kulis/internal/history"
 	"kulis/internal/insights"
@@ -54,13 +55,10 @@ import (
 	"kulis/internal/tailer"
 	"kulis/internal/vault"
 	"kulis/internal/waste"
-	"kulis/internal/watcher"
 )
 
 // Version is the reported version. Release builds set it with -ldflags "-X kulis/internal/app.Version=<v>".
 var Version = "0.1.0"
-
-const pseudoSession = store.PseudoSession
 
 // Options of Start (the subset of startApp options the CLI uses, plus test seams).
 type Options struct {
@@ -109,7 +107,6 @@ type App struct {
 	history     *history.History
 	usage       *sessusage.Usage
 	registry    *registry.Registry
-	watcher     *watcher.Watcher
 	demoRun     *demo.Demo
 	demoHint    *hintMap
 	srv         *server.Server
@@ -369,7 +366,7 @@ func Start(o Options) (*App, error) {
 		a.mu.Unlock()
 		close(stop)
 		debug.FreeOSMemory() // hand the scan's transient buffers back to the OS
-		a.watcher.Start()
+		a.every(scanEvery, func() { a.runScan(false) })
 	}
 
 	a.mu.Lock()
@@ -410,7 +407,7 @@ func Start(o Options) (*App, error) {
 	for _, s := range a.store.List() {
 		all = append(all, a.sessionView(s))
 	}
-	a.bus.Emit("patch", server.Patch{Sessions: all}) // under the lock: the watcher runs already and may send a newer one
+	a.bus.Emit("patch", server.Patch{Sessions: all}) // under the lock: rescans run already and may send a newer one
 	a.mu.Unlock()
 	a.bus.Emit("health", a.lockedHealth())
 	a.startTimers()
@@ -420,47 +417,30 @@ func Start(o Options) (*App, error) {
 
 func (a *App) setupRegistry() {
 	vars := map[string]string{}
-	for _, k := range []string{"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "APPDATA", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "QWEN_HOME", "QWEN_RUNTIME_DIR", "GEMINI_CLI_HOME", "COPILOT_HOME", "FACTORY_DIR", "GOOSE_PATH_ROOT", "CLINE_DIR", "CLINE_DATA_DIR"} {
+	for _, k := range harness.EnvVarNames() {
 		if v := os.Getenv(k); v != "" {
 			vars[k] = v
 		}
 	}
-	env := adapters.Env{Home: a.o.Home, Platform: platform(), Vars: vars, Now: jsx.NowMs()}
+	env := harness.Env{Home: a.o.Home, Platform: platform(), Vars: vars, Now: jsx.NowMs()}
 	list := a.o.Adapters
 	if list == nil {
 		list = builtinAdapters()
 	}
-	guard := func(p string) error {
-		var last error
-		for _, ad := range list {
-			if err := safe.AssertReadable(ad.ID(), p, env); err == nil {
-				return nil
-			} else {
-				last = err
-			}
-		}
-		if last == nil {
-			last = safe.ErrDenied
-		}
-		return safe.ErrDenied
-	}
-	tl := tailer.New(tailer.Options{Guard: guard})
+	guard := func(adapterID, p string) error { return safe.AssertReadable(adapterID, p, env) }
 	open := a.o.OpenSQLite
 	if open == nil {
 		open = defaultOpenSQLite
 	}
 	a.registry = registry.New(list, registry.Options{
-		Env: env, Tailer: tl, Guard: guard,
-		OpenSQLite: func(p string) (*sql.DB, error) {
-			if err := guard(p); err != nil {
-				return nil, err
-			}
-			return open(p)
-		},
-		IsBusy: safe.IsBusyError, IsDenied: safe.IsDenied,
+		Env: env, Tailer: tailer.New(tailer.Options{Guard: guard}), Guard: guard, OpenSQLite: open,
 	})
-	a.watcher = watcher.New(watcher.Options{OnHint: func() { go a.runScan(false) }})
 }
+
+// scanEvery is the pace of the periodic rescan. There is no file watching: discovery only stats and the tailer reads only
+// appended bytes, so a short interval is as live without OS-specific watch APIs or another dependency. A tick that comes
+// while a scan runs merges into one follow-up scan.
+const scanEvery = 1500 * time.Millisecond
 
 // runScan runs one registry scan at a time; requests that arrive meanwhile merge into one follow-up scan.
 // wait=true blocks until a scan that started after the call has finished.
@@ -556,7 +536,7 @@ func (a *App) ingest(events []event.Event) {
 	}
 	kept := events[:0:0]
 	for _, ev := range events {
-		if ev.SessionID != pseudoSession {
+		if ev.SessionID != event.PseudoSession {
 			kept = append(kept, ev)
 		}
 	}
@@ -985,7 +965,7 @@ func (a *App) healthView() map[string]any {
 		for _, s := range a.store.List() {
 			counts[s.Harness]++
 		}
-		for _, id := range harnessMetaOrder {
+		for _, id := range []string{"claude", "omp", "codex", "vibe", "agy"} { // the harnesses of the demo
 			l, c := harnessMeta(id)
 			ads = append(ads, map[string]any{"id": id, "label": l, "color": c, "state": "ok", "reason": "demo data",
 				"sessions": counts[id], "badLines": 0, "lastScanAt": jsx.NowMs()})
@@ -1043,36 +1023,38 @@ func (a *App) saveHistory() {
 
 // ---- timers ------------------------------------------------------------------------------------------------
 
-func (a *App) startTimers() {
-	every := func(d time.Duration, fn func()) {
-		a.timersDone.Add(1)
-		go func() {
-			defer a.timersDone.Done()
-			t := time.NewTicker(d)
-			defer t.Stop()
-			for {
-				select {
-				case <-a.stopTimers:
-					return
-				case <-t.C:
-					func() {
-						defer func() { _ = recover() }()
-						fn()
-					}()
-				}
+// every runs fn each d until Close, which waits for a running one. A panic in fn does not end the timer.
+func (a *App) every(d time.Duration, fn func()) {
+	a.timersDone.Add(1)
+	go func() {
+		defer a.timersDone.Done()
+		t := time.NewTicker(d)
+		defer t.Stop()
+		for {
+			select {
+			case <-a.stopTimers:
+				return
+			case <-t.C:
+				func() {
+					defer func() { _ = recover() }()
+					fn()
+				}()
 			}
-		}()
-	}
-	every(time.Second, func() {
+		}
+	}()
+}
+
+func (a *App) startTimers() {
+	a.every(time.Second, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if !a.closed {
 			a.tickOnce(false, 0)
 		}
 	})
-	every(5*time.Second, a.slowTick)
+	a.every(5*time.Second, a.slowTick)
 	if a.history != nil {
-		every(10*time.Minute, func() {
+		a.every(10*time.Minute, func() {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			if !a.closed {
@@ -1144,7 +1126,7 @@ func (a *App) statsPayload() any {
 	return a.out(m)
 }
 
-// Close stops timers, the watcher, the demo and the server, and saves the history once more.
+// Close stops the timers and rescans, the demo and the server, and saves the history once more.
 //
 // A second caller waits for the first: the window closing and a signal can come together, and whichever returns first
 // ends the process, history save included.
@@ -1162,9 +1144,6 @@ func (a *App) Close() {
 	a.timersDone.Wait()
 	if a.demoRun != nil {
 		a.demoRun.Stop()
-	}
-	if a.watcher != nil {
-		a.watcher.Stop()
 	}
 	if a.vaultWatch != nil {
 		a.vaultWatch.Stop()

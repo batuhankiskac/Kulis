@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"kulis/internal/adapters"
+	"kulis/internal/harness"
 	"kulis/internal/safe"
 )
 
@@ -88,7 +88,7 @@ func (f *fakeFS) readFile(p string) (string, error) {
 	return v, nil
 }
 
-func (f *fakeFS) guard(id, p string, _ adapters.Env) error {
+func (f *fakeFS) guard(id, p string, _ harness.Env) error {
 	f.guards = append(f.guards, [2]string{id, p})
 	return nil
 }
@@ -134,9 +134,9 @@ func TestOtherPlatformsReadFile(t *testing.T) {
 }
 
 func TestReadClaudeTokenNulls(t *testing.T) {
-	run := func(text string, guard func(string, string, adapters.Env) error) *Token {
+	run := func(text string, guard func(string, string, harness.Env) error) *Token {
 		if guard == nil {
-			guard = func(string, string, adapters.Env) error { return nil }
+			guard = func(string, string, harness.Env) error { return nil }
 		}
 		var calls []execCall
 		return ReadClaudeToken(Options{Platform: "linux", Exec: execFail(&calls), ReadFile: func(string) (string, error) { return text, nil }, Guard: guard, Home: home, Now: nowF})
@@ -152,7 +152,7 @@ func TestReadClaudeTokenNulls(t *testing.T) {
 	if run(claudeJSON(map[string]any{"expiresAt": NOW + 30_001}), nil) == nil {
 		t.Fatal("30_001")
 	}
-	if run(claudeJSON(nil), func(string, string, adapters.Env) error { return errors.New("denied") }) != nil {
+	if run(claudeJSON(nil), func(string, string, harness.Env) error { return errors.New("denied") }) != nil {
 		t.Fatal("denied")
 	}
 	// a Keychain payload that is bad json
@@ -164,7 +164,7 @@ func TestReadClaudeTokenNulls(t *testing.T) {
 	// every dependency panics
 	boom := func() { panic("boom") }
 	if ReadClaudeToken(Options{Platform: "darwin", Exec: func(string, []string, int, int) (string, error) { boom(); return "", nil },
-		ReadFile: func(string) (string, error) { boom(); return "", nil }, Guard: func(string, string, adapters.Env) error { boom(); return nil }, Home: home,
+		ReadFile: func(string) (string, error) { boom(); return "", nil }, Guard: func(string, string, harness.Env) error { boom(); return nil }, Home: home,
 		Now: func() float64 { boom(); return 0 }}) != nil {
 		t.Fatal("boom")
 	}
@@ -203,7 +203,7 @@ func TestReadCodexToken(t *testing.T) {
 			o.ReadFile = func(string) (string, error) { return text, nil }
 		}
 		if o.Guard == nil {
-			o.Guard = func(string, string, adapters.Env) error { return nil }
+			o.Guard = func(string, string, harness.Env) error { return nil }
 		}
 		o.Home, o.Now = home, nowF
 		return ReadCodexToken(o)
@@ -222,7 +222,7 @@ func TestReadCodexToken(t *testing.T) {
 		}
 	}
 	good := js(map[string]any{"tokens": map[string]any{"access_token": expTok(NOW + 9e6)}})
-	if run(good, Options{Guard: func(string, string, adapters.Env) error { return errors.New("denied") }}) != nil ||
+	if run(good, Options{Guard: func(string, string, harness.Env) error { return errors.New("denied") }}) != nil ||
 		run(good, Options{ReadFile: func(string) (string, error) { return "", errors.New("EACCES") }}) != nil {
 		t.Fatal()
 	}
@@ -250,7 +250,7 @@ func TestR26_03LargeKeychainDoc(t *testing.T) {
 		}
 		return string(doc) + "\n", nil
 	}
-	r := ReadClaudeCredentials(Options{Platform: "darwin", Exec: ex, ReadFile: func(string) (string, error) { return "", nil }, Guard: func(string, string, adapters.Env) error { return nil }, Home: "/nonexistent"})
+	r := ReadClaudeCredentials(Options{Platform: "darwin", Exec: ex, ReadFile: func(string) (string, error) { return "", nil }, Guard: func(string, string, harness.Env) error { return nil }, Home: "/nonexistent"})
 	if r == nil || r.Source != "keychain" || r.Doc == nil {
 		t.Fatal(r)
 	}
@@ -589,7 +589,7 @@ func TestOpencodeGoKeyGuard(t *testing.T) {
 			t.Fatal("symlink followed")
 		}
 	}
-	env := adapters.Env{Home: "/home/demo"}
+	env := harness.Env{Home: "/home/demo"}
 	if safe.AssertReadable("omp-auth-db", "/home/demo/.omp/agent/agent.db", env) != nil {
 		t.Fatal("allowed path")
 	}

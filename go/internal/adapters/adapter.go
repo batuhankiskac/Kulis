@@ -7,23 +7,9 @@ import (
 	"database/sql"
 
 	"kulis/internal/event"
+	"kulis/internal/harness"
+	"kulis/internal/jsx"
 )
-
-// Env is the adapter environment. Platform uses these names: darwin | linux | win32.
-type Env struct {
-	Home     string
-	Platform string
-	Vars     map[string]string // only the path-related variables adapters honour (XDG_*, APPDATA, ...)
-	Now      float64           // epoch ms at the time of the call
-}
-
-// Var returns a non-empty path variable or "".
-func (e Env) Var(name string) string {
-	if e.Vars == nil {
-		return ""
-	}
-	return e.Vars[name]
-}
 
 // Detect is the result of detect(): state ok | absent | unknown-format (| degraded, set by the registry).
 type Detect struct {
@@ -40,7 +26,6 @@ type DiscoverOpts struct {
 
 // SourceRef is one file an adapter wants read.
 type SourceRef struct {
-	AdapterID   string
 	Path        string
 	Kind        string // jsonl | json | mtime
 	SessionHint string
@@ -48,7 +33,6 @@ type SourceRef struct {
 	RunHint     string
 	Home        string            // claude journals: the home discover() resolved the root from
 	Extra       map[string]string // adapter-specific hints (stamp, task ids, ...)
-	MtimeMs     float64           // set by adapters that need the discovered mtime (mtime refs)
 }
 
 // Record is one parsed-later record: a JSONL line or a whole JSON document. Raw is valid JSON (the reader
@@ -77,8 +61,35 @@ type ForkHead struct {
 type ParseCtx struct {
 	Now       float64
 	MtimeMs   float64
-	Size      int64
 	FileState *FileState
+}
+
+// State is a file's parse state and the adapter's own part of it (a fresh *T on the first read, or when ctx has none).
+func State[T any](c *ParseCtx) (*FileState, *T) {
+	var fs *FileState
+	if c != nil {
+		fs = c.FileState
+	}
+	if fs == nil {
+		fs = &FileState{}
+	}
+	st, ok := fs.X.(*T)
+	if !ok {
+		st = new(T)
+		fs.X = st
+	}
+	return fs, st
+}
+
+// Stamp is the time of records that carry none: the file's mtime, else now.
+func (c *ParseCtx) Stamp() float64 {
+	switch {
+	case c != nil && c.MtimeMs != 0:
+		return c.MtimeMs
+	case c != nil && c.Now != 0:
+		return c.Now
+	}
+	return jsx.NowMs()
 }
 
 // Adapter is implemented by every harness parser.
@@ -87,9 +98,9 @@ type Adapter interface {
 	Label() string
 	Color() string
 	Confidence() string // "verified" | "from docs" | ""
-	Roots(env Env) []string
-	Detect(env Env) Detect
-	Discover(env Env, opts DiscoverOpts) []SourceRef
+	Roots(env harness.Env) []string
+	Detect(env harness.Env) Detect
+	Discover(env harness.Env, opts DiscoverOpts) []SourceRef
 	Parse(ref SourceRef, records []Record, ctx *ParseCtx) []event.Event
 }
 
@@ -106,7 +117,7 @@ type ReadJSON func(path string) []byte
 
 // LiveHinter is optional.
 type LiveHinter interface {
-	LiveHints(env Env, readJSON ReadJSON) []LiveHint
+	LiveHints(env harness.Env, readJSON ReadJSON) []LiveHint
 }
 
 // PendingStart is an agent process that runs but has written no transcript yet.
@@ -119,13 +130,13 @@ type PendingStart struct {
 
 // PendingStarter is optional (omp).
 type PendingStarter interface {
-	PendingStarts(env Env, readJSON ReadJSON) []PendingStart
+	PendingStarts(env harness.Env, readJSON ReadJSON) []PendingStart
 }
 
 // SQLite is optional: read-only database sources. Paths lists the databases; Read reads one bounded batch
 // after cursor and returns the next cursor (any JSON-comparable value; nil = start). Busy/locked errors must
 // be returned as errors so the registry retries (safe.IsBusyError); any other error disables that database.
 type SQLite interface {
-	SQLitePaths(env Env, cutoff float64) []string
-	SQLiteRead(db *sql.DB, cursor any, path string, gen int) (events []event.Event, next any, err error)
+	SQLitePaths(env harness.Env, cutoff float64) []string
+	SQLiteRead(db *sql.DB, cursor any, path string) (events []event.Event, next any, err error)
 }

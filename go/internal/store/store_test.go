@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"testing"
 
+	"kulis/internal/event"
 	"kulis/internal/jsx"
 )
 
@@ -289,7 +290,7 @@ func TestToolErrorIgnored(t *testing.T) {
 
 func TestPseudoSessionIgnored(t *testing.T) {
 	st := mkAt(T0, Config{})
-	ch := ap(st, ev(PseudoSession, T0, "model", h("omp"), model("x")))
+	ch := ap(st, ev(event.PseudoSession, T0, "model", h("omp"), model("x")))
 	eq(t, len(st.List()), 0)
 	eq(t, len(ch), 0)
 }

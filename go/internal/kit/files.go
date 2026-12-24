@@ -172,8 +172,8 @@ var (
 	pathKeys   = []string{"file_path", "path", "notebook_path", "filePath", "filepath", "file"}
 )
 
-// joinArr is Array.prototype.join(sep) of a JSON array.
-func joinArr(r jv.Raw, sep string) string {
+// JoinArr is Array.prototype.join(sep) of a JSON array.
+func JoinArr(r jv.Raw, sep string) string {
 	var sb strings.Builder
 	r.Each(func(i int, v jv.Raw) bool {
 		if i > 0 {
@@ -186,9 +186,6 @@ func joinArr(r jv.Raw, sep string) string {
 	})
 	return sb.String()
 }
-
-// JoinArr is Array.prototype.join(sep) of a JSON array value.
-func JoinArr(r jv.Raw, sep string) string { return joinArr(r, sep) }
 
 // FilesFromToolInput returns the absolute paths a file-editing tool call touches ([] for other tools).
 func FilesFromToolInput(name string, input jv.Raw, cwd string) (out []string) {
@@ -222,7 +219,7 @@ func FilesFromToolInput(name string, input jv.Raw, cwd string) (out []string) {
 		for _, k := range []string{"input", "patch", "command", "cmd"} {
 			v := o.Get(k)
 			if v.IsArr() {
-				return ParseApplyPatchFiles(joinArr(v, "\n"), cwd)
+				return ParseApplyPatchFiles(JoinArr(v, "\n"), cwd)
 			}
 			if s, ok := v.Str(); ok {
 				return ParseApplyPatchFiles(s, cwd)

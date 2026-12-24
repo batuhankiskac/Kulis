@@ -241,7 +241,7 @@ func TestGoldenAgyReads(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		evs, next, err := sq.SQLiteRead(db, fixNums(r.Cursor), p, 0)
+		evs, next, err := sq.SQLiteRead(db, fixNums(r.Cursor), p)
 		db.Close()
 		if err != nil {
 			t.Errorf("read %d (%s): %v", i, r.Name, err)

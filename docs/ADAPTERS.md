@@ -2,8 +2,8 @@
 
 An adapter teaches Kulis how to read one agent harness (Claude Code, omp, Codex, ...). Adapters
 are **pure parsers**: they list files and turn records into normalised events. They own no
-timers, watchers, file handles or notification logic. The core does all reading, tailing,
-watching, liveness, pricing and notifying.
+timers, file handles or notification logic. The core does all reading, tailing,
+rescanning, liveness, pricing and notifying.
 
 The contract is the Go interface `adapters.Adapter` in `go/internal/adapters/adapter.go`; the shipped adapters in
 `go/internal/adapters/<id>/` are the best examples (`pi` and `vibe` are short ones). A full minimal adapter is in the
@@ -17,24 +17,27 @@ type Adapter interface {
 	Label() string
 	Color() string      // "#ff8800"
 	Confidence() string // "verified" | "from docs" (shown in health; see "Confidence" below)
-	Roots(env Env) []string                                       // directories to watch
-	Detect(env Env) Detect                                        // {State: "ok" | "absent" | "unknown-format", Reason}
-	Discover(env Env, opts DiscoverOpts) []SourceRef              // opts: {SinceMs, MaxDepth, MaxFiles}
+	Roots(env harness.Env) []string                               // directories that hold sessions
+	Detect(env harness.Env) Detect                                // {State: "ok" | "absent" | "unknown-format", Reason}
+	Discover(env harness.Env, opts DiscoverOpts) []SourceRef      // opts: {SinceMs, MaxDepth, MaxFiles}
 	Parse(ref SourceRef, records []Record, ctx *ParseCtx) []event.Event
 }
 ```
 
+The first five come from embedding `kit.Base`, which reads the harness's entry in `harness.All` (see "Adding a harness").
+An adapter writes its own `Detect` only when it can say more than "the directory exists".
+
 Optional parts, found by interface assertion: `LiveHinter` (liveness registry files), `PendingStarter` (agent
 processes that run but have written nothing yet; omp) and `SQLite` (read-only databases, see Safety rules).
 
-* `env` is `{Home, Platform, Vars, Now}`. Never call `os.UserHomeDir()` or `os.Getenv()` yourself: tests and demo
+* `env` is a `harness.Env`, `{Home, Platform, Vars, Now}`. Never call `os.UserHomeDir()` or `os.Getenv()` yourself: tests and demo
   mode inject a fake home, and `env.Var(name)` reads the app's snapshot of the path-related variables (`XDG_*_HOME`,
   `APPDATA`, `PI_CODING_AGENT_DIR`, `GEMINI_CLI_HOME`, ...). Without `Vars` everything resolves under `env.Home`.
   `Platform` is `darwin`, `linux` or `win32`.
 * `Detect` must be cheap and never panic. Return `absent` when the directory does not exist and
   `unknown-format` when files exist that you cannot understand.
 * `Discover` only lists directories and stats files. It **never reads file contents**. Return
-  `SourceRef{AdapterID, Path, Kind: "jsonl" | "json" | "mtime", SessionHint, ParentHint, ...}`. Respect `MaxDepth` and
+  `SourceRef{Path, Kind: "jsonl" | "json" | "mtime", SessionHint, ParentHint, ...}`. Respect `MaxDepth` and
   `MaxFiles`, and skip files whose mtime is older than `SinceMs` ago (`kit.DiscoverRoots` does all of this).
 * `Parse(ref, records, ctx)` receives the raw JSON of each record, `[]Record{Raw []byte, Offset int64}` (the core's
   tailer reads only appended bytes and buffers partial lines; a `json` ref arrives as one record). Decode only the
@@ -72,7 +75,7 @@ Optional event types that sharpen the live view (emit them only when the format 
 * `progress`: a tool result or progress line. It clears the "quiet on a tool call" state. Set
   `toolStarted: true` only when the record proves the tool began executing (not hook progress that runs
   before an approval prompt); a harness that emits these can show "waiting for approval" (the store only
-  derives `permission` for harnesses whose start markers it trusts: omp). `heartbeat: true` is life only: it
+  derives `permission` for harnesses with `StartMarkers` in the harness table: omp). `heartbeat: true` is life only: it
   keeps the pending call. Put the call id in `callId` on `tool` and on `progress` events so parallel calls are
   tracked one by one; without it the store falls back to one slot holding the newest call.
 * `exit`: the harness wrote its own process-exit marker. The session finishes after the 20 s grace
@@ -157,19 +160,21 @@ This is what makes rescans, file truncation and streaming duplicates safe. Rules
   `safe.AssertReadable(adapterID, path, env)` (`go/internal/safe`). A path outside your adapter's allowlist,
   or matching the global denylist (`*.key`, `auth*`, `*credential*`, `*oauth*`, `*cache.json`,
   `whoami*`, `config*.toml/json`, `.env*`), returns a `*safe.DeniedError` (`safe.IsDenied(err)`).
-* SQLite is opened read-only by the core, and only through `safe.GuardTable(name, adapterID)` plus `safe.SafeSelect` /
-  `safe.SafeSelectSince(db, table, columns, ...)` with an explicit column list (never `SELECT *`). Only the global tables
-  (`model_usage`, `usage_history`) and the per-adapter `safe.AdapterTables` entries are reachable; credential-looking
-  tables and columns are refused. Use `SafeSelectSince` (a `time_updated >= cursor` read) for tables that are updated
-  in place; a rowid cursor would miss those updates.
+* SQLite is opened read-only by the core, and only through `safe.GuardTable(name, adapterID)` plus
+  `safe.SafeSelect(db, table, columns, ...)` with an explicit column list (never `SELECT *`). Only the global tables
+  (`model_usage`, `usage_history`) and the `Tables` of the harness entry are reachable; credential-looking tables and
+  columns are refused whatever the entry says. Use `kit.ReadPaged` (a compound `(updated, rowid)` cursor) for tables
+  that are updated in place; a rowid cursor would miss those updates.
 * An adapter that reads sqlite implements `SQLite`: `SQLitePaths(env, cutoff)` lists the databases (Antigravity has
-  one per conversation; each has its own signature, cursor and backoff) and `SQLiteRead(db, cursor, path, gen)` reads
+  one per conversation; each has its own signature, cursor and backoff) and `SQLiteRead(db, cursor, path)` reads
   one bounded batch after the cursor and returns the events and the next cursor. Return busy or locked errors
   as errors (`safe.IsBusyError`) so the registry retries; any other error disables that database.
-* New file-based adapters declare their roots and an `Accept(relParts)` filter in `safe.AdapterSpecs`
-  (`go/internal/safe/paths.go`), and build `Roots()`, `Detect()` and `Discover()` from the same table via
-  `safe.AdapterRoots`, `kit.DetectRoots` and `kit.DiscoverRoots`, so the reader allowlist and discovery cannot
-  drift apart.
+* The read allowlist is the `Areas` of the harness table (`go/internal/harness/table.go`): folders plus an
+  `Accept(rel)` filter over the path below the folder. `Roots()`, `Detect()` and `Discover()` use the same entry, so
+  the reader and discovery cannot drift apart. The table only opens paths. The denied names, the check of what a
+  symlink leads to and the few ids that may read one credential file are code in `go/internal/safe`, and no table entry
+  can loosen them. `go/internal/safe/testdata/allowlist.txt` records what each id may read; a change to an existing
+  line needs a security review.
 * Adapters never panic from `Detect`, `Discover` or `Parse`. The registry additionally wraps every call with
   `recover()`: a failing adapter becomes `degraded {reason, since}` and backs off, while the other adapters keep running.
 
@@ -196,9 +201,9 @@ Each adapter reports a `Confidence()`, the health panel / `/api/health` repeat i
 | `claude` | verified | tokens, model, cwd, subagent tree, liveness | real `~/.claude` files |
 | `omp` | verified | tokens, cost, model, nested-file parents (inferred), agent.db models | real `~/.omp` files |
 | `codex` | verified | tokens (per call), model, cwd, tools, turn end, explicit parent (`parent_thread_id`) | real rollout jsonl (Codex Desktop) |
-| `agy` | verified structure; field meaning inferred | tokens (in/out/cache), model, per-step timestamps, inferred parent (`root_cascade_id`) | real `conversations/*.db` protobuf blobs |
-| `gemini` | partly verified | envelope verified on real files (metadata line, `$set.messages`); assistant tokens/model/tool calls from docs | gemini-cli `chatRecordingService.ts` / `chatRecordingTypes.ts` |
-| `vibe` | from docs | titles, cwd, model, parent (short id), tool calls; tokens only when `meta.json` carries `stats` | mistral-vibe `session_loader.py`, `session_index.py`, `types.py` |
+| `agy` | verified (structure); field meaning inferred | tokens (in/out/cache), model, per-step timestamps, inferred parent (`root_cascade_id`) | real `conversations/*.db` protobuf blobs |
+| `gemini` | partly verified (envelope real, token fields from docs) | envelope verified on real files (metadata line, `$set.messages`); assistant tokens/model/tool calls from docs | gemini-cli `chatRecordingService.ts` / `chatRecordingTypes.ts` |
+| `vibe` | verified | titles, cwd, model, parent (short id), tool calls; tokens only when `meta.json` carries `stats` | mistral-vibe `session_loader.py`, `session_index.py`, `types.py` |
 | `pi` | from docs | tokens, cost, model, fork parent | pi-mono `session-format.md` (omp is a fork: shared parser) |
 | `qwen` | from docs | tokens, model, cwd, tools, title, parent | qwen-code `chatRecordingService.ts`, `storage.ts` |
 | `copilot` | from docs | output tokens live, exact tokens at shutdown, model, cwd, tools | GitHub SDK streaming-events docs + community parsers |
@@ -230,7 +235,7 @@ Antigravity step types other than 15 (tool calls) and its sub-cascade layout; Co
 ids for Roo; Goose `toolRequest` shapes. Contributions that document real schemas are very welcome.
 
 Antigravity detail: `agy` keeps one mtime ref per conversation (liveness, `brain/` activity) and decodes
-`steps`/`gen_metadata` through `ADAPTER_TABLES.agy` (never `step_payload`, the content). A model-response step
+`steps`/`gen_metadata` (the `Tables` of its harness entry; never `step_payload`, the content). A model-response step
 (`step_type` 15) carries a usage message; `gen_metadata` row k belongs to the k-th such step. Which protobuf field
 means what is inferred from the values (input = field 2, output = 3, cache write = 4, cache read = 5) because
 Google publishes no schema.
@@ -238,7 +243,8 @@ Google publishes no schema.
 ## Testing an adapter
 
 Use a synthetic home (a temp directory), never real transcripts. The helpers in `go/internal/adapters/adaptertest`
-build records (`Records`, `Objs`) and turn events into their JSON view (`Views`) for comparisons. Cover:
+build records (`Records`, `Objs`), turn events into their JSON view (`Views`) for comparisons and read a synthetic home
+through the real registry, tailer and allowlist (`NewScanner`). Cover:
 
 1. Missing directory: `Detect` returns `absent`, `Discover` returns nothing, nothing panics.
 2. Garbage (random bytes, invalid JSON, wrong shapes): `Parse` never panics and the unknown counter grows.
@@ -250,5 +256,15 @@ The `*_test.go` files next to each adapter show the pattern, including sqlite (s
 protobuf blobs (encoded in the test). Golden files under `testdata/` were recorded from the original JS
 implementation and are frozen.
 
-Register the adapter by adding `<id>.New()` to `builtinAdapters` in `go/internal/app/sources.go`, and its roots and
-file filter to `safe.AdapterSpecs`.
+## Adding a harness
+
+1. The adapter package, `go/internal/adapters/<id>/`.
+2. One entry in `harness.All` (`go/internal/harness/table.go`). It holds what every other part of Kulis needs to know:
+   label, colour, confidence, readable files (`Areas`), the environment variables those depend on (`EnvVars`), the
+   agent's own folders that Kulis must never write to (`HomeDirs`), sqlite tables (`Tables`), command names for spawn
+   detection (`Commands`) and whether its start markers can be trusted (`StartMarkers`).
+3. One line in `builtinAdapters` (`go/internal/app/sources.go`), in the order of the table.
+4. The rows in the table above and in the README. Tests compare both with `harness.All`.
+
+The UI takes label and colour from `/api/health`. `HARNESS` in `web/lib/format.js` only covers the moment before the
+first health payload; a harness listed there must match the table.

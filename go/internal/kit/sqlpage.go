@@ -1,4 +1,4 @@
-package opencode
+package kit
 
 import (
 	"database/sql"
@@ -142,14 +142,14 @@ func query(db *sql.DB, q string, each func(safe.Row), args ...any) (n int, last 
 	return n, last, rs.Err()
 }
 
-// RowStr is kit.js str() of a database value: a non-empty string.
+// RowStr is a database value as a non-empty string.
 func RowStr(v any) (string, bool) {
 	s, ok := v.(string)
 	return s, ok && s != ""
 }
 
-// JSString is String(v) / a template literal of a database value; present=false is JS undefined.
-func JSString(v any, present bool) string {
+// DBString is String(v) / a template literal of a database value; present=false is JS undefined.
+func DBString(v any, present bool) string {
 	if !present {
 		return "undefined"
 	}

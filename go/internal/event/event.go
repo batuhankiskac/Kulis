@@ -2,7 +2,7 @@
 //
 // Optional fields of the JSON shape map to Go like this:
 //   - optional strings: "" means absent;
-//   - optional numbers whose absence matters (durationMs, ttftMs, errorStatus, reportedCost, rawTs): pointers;
+//   - optional numbers whose absence matters (durationMs, ttftMs, errorStatus, reportedCost): pointers;
 //   - Ts: float64 epoch ms; math.NaN() means "no valid timestamp" (JS undefined/NaN).
 //
 // Events are short-lived values: adapters build them per batch, app.Ingest applies them and drops them.
@@ -80,8 +80,6 @@ type LimitsReading struct {
 	PlanType  *string      `json:"planType"`
 	Primary   *LimitWindow `json:"primary"`
 	Secondary *LimitWindow `json:"secondary"`
-	// Extra holds any further fields the adapter reports (credits etc.), kept as-is.
-	Extra map[string]any `json:"-"`
 }
 
 // Event is a NormalizedEvent.
@@ -93,8 +91,7 @@ type Event struct {
 	InferredParent  bool
 	AgentID         string
 	Ts              float64 // epoch ms, NaN = no valid time
-	RawTs           *float64
-	Type            string // session|usage|tool|message|title|model|end|progress|exit|spawn|limits|tool_error|tool_result
+	Type            string  // session|usage|tool|message|title|model|end|progress|exit|spawn|limits|tool_error|tool_result
 	Cwd             string
 	Branch          string
 	Sig             string // tool_error fingerprint
@@ -122,6 +119,9 @@ type Event struct {
 	Plan            *Plan
 	Limits          *LimitsReading
 }
+
+// PseudoSession is the session id of usage that belongs to no session (omp's agent.db rows); never a real session.
+const PseudoSession = "@omp-db"
 
 // NaN is the "no timestamp" value.
 var NaN = math.NaN()

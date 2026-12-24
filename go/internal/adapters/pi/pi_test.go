@@ -10,8 +10,8 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
-	"kulis/internal/adapters/vibe/vibetest"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/safe"
 )
@@ -25,7 +25,7 @@ func iso(d float64) string {
 }
 
 func TestMissingHomeAndEnvRoots(t *testing.T) {
-	env := adapters.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: now}
+	env := harness.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: now}
 	if New().Detect(env).State != "absent" || len(New().Discover(env, adapters.DiscoverOpts{})) != 0 {
 		t.Fatal("missing home must be absent")
 	}
@@ -40,28 +40,25 @@ func TestTranslationAndExplicitForkParent(t *testing.T) {
 	dir := filepath.Join(home, ".pi", "agent", "sessions", "--home-demo-p--")
 	sid := "22222222-2222-4222-8222-222222222222"
 	parentFile := "/elsewhere/2026-01-01T00-00-00-000Z_33333333-3333-4333-8333-333333333333.jsonl"
-	err := vibetest.Put(filepath.Join(dir, "2026-01-01T00-00-00-000Z_"+sid+".jsonl"), []any{
+	adaptertest.WriteFixture(t, filepath.Join(dir, "2026-01-01T00-00-00-000Z_"+sid+".jsonl"), adaptertest.JSONLines([]any{
 		m{"type": "session", "version": 3, "id": sid, "timestamp": iso(0), "cwd": "/home/demo/p", "parentSession": parentFile},
 		m{"type": "model_change", "id": "m1", "parentId": nil, "timestamp": iso(1), "provider": "anthropic", "modelId": "claude-x"},
 		m{"type": "message", "id": "a1", "parentId": "m1", "timestamp": iso(2), "message": m{"role": "assistant", "provider": "anthropic", "model": "claude-x", "stopReason": "stop",
 			"content": []any{m{"type": "text", "text": "hi"}}, "usage": m{"input": 10, "output": 5, "cacheRead": 2, "cacheWrite": 1, "cost": m{"total": 0.01}}}},
 		m{"type": "usage", "id": "u1", "parentId": "a1", "timestamp": iso(3), "kind": "cache_warm", "provider": "anthropic", "model": "claude-x", "usage": m{"input": 4, "output": 0, "cacheRead": 0, "cacheWrite": 0}},
 		m{"type": "session_info", "id": "s1", "parentId": "u1", "timestamp": iso(4), "name": "My pi session"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	env := adapters.Env{Home: home, Platform: "linux", Now: now}
+	}...))
+	env := harness.Env{Home: home, Platform: "linux", Now: now}
 	if d := New().Detect(env); d.State != "ok" || !strings.Contains(d.Reason, "from docs") {
 		t.Fatalf("detect %+v", d)
 	}
-	evs := (&vibetest.Scanner{Ad: New(), Env: env}).Scan()
+	evs := adaptertest.NewScanner(New(), env).Scan()
 	for _, e := range evs {
 		if e.Harness != ID || !strings.HasPrefix(e.Key, "pi:") {
 			t.Errorf("event %s/%s", e.Harness, e.Key)
 		}
 	}
-	if got := vibetest.Sum(evs, "in"); got != 14 {
+	if got := adaptertest.Sum(evs, "in"); got != 14 {
 		t.Errorf("in = %d, want 14", got)
 	}
 	var s *event.Event
@@ -155,7 +152,7 @@ func TestGarbageNeverPanics(t *testing.T) {
 	junk := adaptertest.Records(`null`, `42`, `"x"`, `[]`, `{"type":7}`, `{"type":"session","parentSession":5}`, `{"type":"session_info","name":""}`,
 		`{"type":"model_change","modelId":null}`, `{"type":"compaction","usage":[]}`, `{ }`)
 	for _, kind := range []string{"jsonl", "json", "mtime"} {
-		ref := adapters.SourceRef{AdapterID: ID, Path: "/tmp/x/y.jsonl", Kind: kind, SessionHint: "h"}
+		ref := adapters.SourceRef{Path: "/tmp/x/y.jsonl", Kind: kind, SessionHint: "h"}
 		New().Parse(ref, junk, &adapters.ParseCtx{Now: now, MtimeMs: now, FileState: &adapters.FileState{}})
 		New().Parse(ref, nil, nil)
 	}

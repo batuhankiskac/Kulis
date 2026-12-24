@@ -92,11 +92,10 @@ func sources(t *testing.T) []srcFile {
 	if len(out) < 100 {
 		t.Fatalf("only %d source files found: the scan is not looking at the module", len(out))
 	}
-	// Test-support packages are compiled into no shipped binary: they import "testing" or are listed here.
-	support := map[string]bool{"internal/adapters/vibe/vibetest": true}
+	// Test-support packages are compiled into no shipped binary: they import "testing".
 	var kept []srcFile
 	for _, s := range out {
-		if _, ok := s.imports["testing"]; ok || support[s.pkg] {
+		if _, ok := s.imports["testing"]; ok {
 			continue
 		}
 		kept = append(kept, s)
@@ -466,16 +465,15 @@ var writers = map[string]writer{
 	"internal/credentials/credentials.go": {[]string{"OpenFile", "Remove", "Rename", "Chmod"}, "token-refresh write-back to ~/.claude/.credentials.json: guarded, exclusive 0600 temp file, fsync, atomic rename"},
 	"internal/credentials/os_unix.go":     {[]string{"OpenFile"}, "in-place rewrite fallback of the same credentials file (O_NOFOLLOW) when rename is impossible"},
 	"internal/credentials/os_other.go":    {[]string{"OpenFile"}, "same in-place fallback on platforms without O_NOFOLLOW"},
-	"internal/tailer/open_unix.go":        {[]string{"OpenFile"}, "read-only open (O_RDONLY|O_NONBLOCK) of a transcript"},
+	"internal/safe/shared_other.go":       {[]string{"OpenFile"}, "read-only open (O_RDONLY|O_NONBLOCK) of an agent's file"},
 	"internal/project/readfile_unix.go":   {[]string{"OpenFile"}, "read-only open (O_RDONLY|O_NONBLOCK|O_NOFOLLOW) by handle"},
-	"internal/registry/os_unix.go":        {[]string{"OpenFile"}, "read-only open (O_RDONLY|O_NONBLOCK) of a session file"},
 	"internal/desktop/desktop.go":         {[]string{"OpenFile"}, "Windows only: probes whether the browser profile lockfile is held (opens it, writes nothing, closes)"},
 	"cmd/kulis/main.go":                   {[]string{"Create", "RemoveAll"}, "KULIS_CPUPROFILE/KULIS_HEAPPROFILE output files the user names, and `uninstall-app` removing ~/Applications/Kulis.app"},
 }
 
 // readOnlyOpeners must open with read flags only: the flag text may not contain any write flag.
 var readOnlyOpeners = map[string]bool{
-	"internal/tailer/open_unix.go": true, "internal/project/readfile_unix.go": true, "internal/registry/os_unix.go": true,
+	"internal/safe/shared_other.go": true, "internal/project/readfile_unix.go": true,
 }
 
 var writeFuncs = map[string]bool{

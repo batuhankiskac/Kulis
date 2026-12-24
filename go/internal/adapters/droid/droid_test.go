@@ -7,6 +7,7 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 )
 
@@ -25,7 +26,7 @@ func TestJSONLAndSettings(t *testing.T) {
 	))
 	adaptertest.WriteFixture(t, filepath.Join(dir, sid+".settings.json"), map[string]any{"model": "auto", "effectiveFactoryRouterModel": map[string]any{"modelId": "claude-y"},
 		"tokenUsage": map[string]any{"inputTokens": 50, "outputTokens": 20, "cacheCreationTokens": 5, "cacheReadTokens": 9, "thinkingTokens": 4}})
-	evs := adaptertest.NewHomeScanner(New(), home).Scan(t)
+	evs := adaptertest.NewHomeScanner(New(), home).Scan()
 	u := adaptertest.LastUsage(evs)
 	if len(u) != 1 || *u[0].Tokens != (event.Tokens{In: 50, Out: 24, CacheRead: 9, CacheWrite: 5}) || u[0].Model != "claude-y" {
 		t.Fatalf("usage %+v", u)
@@ -91,7 +92,7 @@ func TestSameNameToolsDistinctStableKeys(t *testing.T) {
 }
 
 func TestMissingHome(t *testing.T) {
-	env := adapters.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux"}
+	env := harness.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux"}
 	a := New()
 	if a.ID() != ID || a.Label() == "" || a.Confidence() != "from docs" || len(a.Color()) != 7 {
 		t.Fatal("metadata")

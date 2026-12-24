@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"kulis/internal/adapters"
+	"kulis/internal/harness"
 	"kulis/internal/jv"
 	"kulis/internal/safe"
 )
@@ -21,8 +22,8 @@ func TestNameMapCap(t *testing.T) {
 	}
 	m.Set("a", "A") // updating keeps the position (JS Map.set)
 	m.Set("d", "d!")
-	if m.Len() != 3 || m.Get("a") != "" || m.Get("b") != "b!" || m.Get("d") != "d!" {
-		t.Errorf("len=%d a=%q b=%q d=%q", m.Len(), m.Get("a"), m.Get("b"), m.Get("d"))
+	if m.m.Len() != 3 || m.Get("a") != "" || m.Get("b") != "b!" || m.Get("d") != "d!" {
+		t.Errorf("len=%d a=%q b=%q d=%q", m.m.Len(), m.Get("a"), m.Get("b"), m.Get("d"))
 	}
 }
 
@@ -30,15 +31,15 @@ func TestSinceAndNow(t *testing.T) {
 	if SinceOf(adapters.DiscoverOpts{}) != DefaultSinceMs || SinceOf(adapters.DiscoverOpts{SinceMs: 5}) != 5 {
 		t.Error("SinceOf")
 	}
-	if NowOf(adapters.Env{Now: 42}) != 42 || NowOf(adapters.Env{}) <= 0 {
+	if NowOf(harness.Env{Now: 42}) != 42 || NowOf(harness.Env{}) <= 0 {
 		t.Error("NowOf")
 	}
 }
 
 func TestDetectAndDiscoverRoots(t *testing.T) {
 	home := t.TempDir()
-	env := adapters.Env{Home: home, Platform: "darwin"}
-	if d := DetectRoots("pi", env, DetectOpts{}); d.State != "absent" {
+	env := harness.Env{Home: home, Platform: "darwin"}
+	if d := NewBase("pi", "", "").Detect(env); d.State != "absent" {
 		t.Errorf("empty home: %+v", d)
 	}
 	p := filepath.Join(home, ".pi", "agent", "sessions", "p", "a.jsonl")
@@ -51,13 +52,13 @@ func TestDetectAndDiscoverRoots(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".pi", "agent", "sessions", "p", "x.key"), []byte("k"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if d := DetectRoots("pi", env, DetectOpts{}); d.State != "ok" {
+	if d := NewBase("pi", "", "").Detect(env); d.State != "ok" {
 		t.Errorf("populated home: %+v", d)
 	}
-	refs := DiscoverRoots("pi", env, adapters.DiscoverOpts{SinceMs: 1e12}, func(f safe.WalkedFile, root string) *adapters.SourceRef {
+	refs := DiscoverRoots("pi", env, adapters.DiscoverOpts{SinceMs: 1e12}, func(f safe.WalkedFile) *adapters.SourceRef {
 		return &adapters.SourceRef{Path: f.Path, Kind: "jsonl"}
-	}, 4)
-	if len(refs) != 1 || refs[0].Path != p || refs[0].AdapterID != "pi" {
+	})
+	if len(refs) != 1 || refs[0].Path != p {
 		t.Errorf("refs = %+v", refs)
 	}
 	if e := MtimeEvent("codex", "s1", 1000); e.Harness != "codex" || e.SessionID != "s1" || e.Ts != 1000 || e.Type != "session" {

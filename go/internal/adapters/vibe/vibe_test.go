@@ -13,8 +13,8 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
-	"kulis/internal/adapters/vibe/vibetest"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/safe"
 )
 
@@ -34,11 +34,11 @@ func must(t *testing.T, err error) {
 }
 
 func TestMissingHome(t *testing.T) {
-	env := adapters.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: now}
+	env := harness.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: now}
 	if New().Detect(env).State != "absent" || len(New().Discover(env, adapters.DiscoverOpts{})) != 0 {
 		t.Fatal("missing home must be absent")
 	}
-	if New().Roots(adapters.Env{}) == nil {
+	if New().Roots(harness.Env{}) == nil {
 		t.Fatal("roots must be a list")
 	}
 }
@@ -46,19 +46,19 @@ func TestMissingHome(t *testing.T) {
 func TestOldLayoutShortIDMetaAndMessages(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".vibe", "logs", "session", "session_20260115_100000_abcdef12")
-	must(t, vibetest.Put(filepath.Join(dir, "messages.jsonl"), []any{
+	adaptertest.WriteFixture(t, filepath.Join(dir, "messages.jsonl"), adaptertest.JSONLines([]any{
 		m{"role": "user", "content": "hello", "message_id": "m1"},
 		m{"role": "assistant", "content": "hi", "message_id": "m2", "tool_calls": []any{m{"id": "tc1", "function": m{"name": "read_file", "arguments": `{"path":"a.py"}`}}}},
-	}))
-	must(t, vibetest.Put(filepath.Join(dir, "meta.json"), m{"session_id": "abcdef12-0000-4000-8000-000000000000", "parent_session_id": "12345678-0000-4000-8000-000000000000",
+	}...))
+	adaptertest.WriteFixture(t, filepath.Join(dir, "meta.json"), m{"session_id": "abcdef12-0000-4000-8000-000000000000", "parent_session_id": "12345678-0000-4000-8000-000000000000",
 		"start_time": iso(0), "end_time": iso(9000), "title": "Vibe session", "environment": m{"working_directory": "/home/demo/v"},
-		"config": m{"active_model": "alias", "model_name": "devstral-x"}, "stats": m{"session_prompt_tokens": 500, "session_completion_tokens": 40, "session_cached_tokens": 100}}))
-	must(t, vibetest.Put(filepath.Join(home, ".vibe", "logs", "session", "active", "lock.json"), "{}"))
-	env := adapters.Env{Home: home, Platform: "linux", Now: now}
+		"config": m{"active_model": "alias", "model_name": "devstral-x"}, "stats": m{"session_prompt_tokens": 500, "session_completion_tokens": 40, "session_cached_tokens": 100}})
+	adaptertest.WriteFixture(t, filepath.Join(home, ".vibe", "logs", "session", "active", "lock.json"), "{}")
+	env := harness.Env{Home: home, Platform: "linux", Now: now}
 	if d := New().Detect(env); d.State != "ok" || !strings.Contains(d.Reason, "from docs") {
 		t.Fatalf("detect %+v", d)
 	}
-	evs := (&vibetest.Scanner{Ad: New(), Env: env}).Scan()
+	evs := adaptertest.NewScanner(New(), env).Scan()
 	var meta *event.Event
 	tool := false
 	for i, e := range evs {
@@ -73,7 +73,7 @@ func TestOldLayoutShortIDMetaAndMessages(t *testing.T) {
 	if meta == nil || meta.ParentSessionID != "12345678" || meta.Cwd != "/home/demo/v" || meta.Title != "Vibe session" {
 		t.Fatalf("meta %+v", meta)
 	}
-	u := vibetest.Usage(evs)
+	u := adaptertest.LastUsage(evs)
 	if len(u) != 1 || *u[0].Tokens != (event.Tokens{In: 400, Out: 40, CacheRead: 100}) || u[0].Model != "devstral-x" {
 		t.Fatalf("usage %+v", u)
 	}
@@ -92,25 +92,25 @@ func TestUnifiedLayout(t *testing.T) {
 		return m{"id": sid, "parentSessionId": nil, "title": "Paraya Bak project", "status": m{"type": status}, "createdAt": tm, "updatedAt": upd,
 			"tokenUsage": m{"inputTokens": in, "outputTokens": out, "cachedInputTokens": cached}}
 	}
-	must(t, vibetest.Put(filepath.Join(dir, "listing-summary.json"), m{"summary_version": 1, "entry": m{"session": sess(1000, 50, 800, "idle", tm+1000), "metadata": m{"cwd": "/home/demo/v", "active_model": "mistral-x-flash"}}}))
-	must(t, vibetest.Put(filepath.Join(dir, "meta.json"), m{"session_id": sid, "start_time": iso(0), "config": m{"model_name": "mistral-x-flash"}, "environment": m{"working_directory": "/home/demo/v"}}))
+	adaptertest.WriteFixture(t, filepath.Join(dir, "listing-summary.json"), m{"summary_version": 1, "entry": m{"session": sess(1000, 50, 800, "idle", tm+1000), "metadata": m{"cwd": "/home/demo/v", "active_model": "mistral-x-flash"}}})
+	adaptertest.WriteFixture(t, filepath.Join(dir, "meta.json"), m{"session_id": sid, "start_time": iso(0), "config": m{"model_name": "mistral-x-flash"}, "environment": m{"working_directory": "/home/demo/v"}})
 	fx := func(op, st string, upd float64) m {
 		return m{"op": op, "entry": m{"id": "effect-a1", "type": "effect", "title": "file_system.bash", "toolCallId": "c1", "generationStatus": st, "createdAt": tm + 10, "updatedAt": upd, "detail": m{"input": m{"command": "ls -la"}}}}
 	}
-	must(t, vibetest.Put(filepath.Join(dir, "journal", "0000000000000001.jsonl"), []any{
+	adaptertest.WriteFixture(t, filepath.Join(dir, "journal", "0000000000000001.jsonl"), adaptertest.JSONLines([]any{
 		m{"type": "core_input", "payload": m{}},
 		m{"type": "projection_delta", "payload": m{"delta": []any{fx("append_entry", "in_progress", tm+10)}}},
 		m{"type": "projection_delta", "payload": m{"delta": []any{fx("replace_entry", "completed", tm+20)}}},
 		m{"type": "projection_delta", "payload": m{"delta": []any{m{"op": "append_entry", "entry": m{"id": "assistant-1", "type": "message", "role": "assistant", "content": []any{m{"text": "done"}}, "createdAt": tm + 30}}}}},
 		m{"type": "projection_delta", "payload": m{"delta": []any{m{"op": "set_envelope", "state": m{"session": sess(2000, 90, 1500, "running", tm+2000)}}}}},
-	}))
+	}...))
 	child := filepath.Join(root, "unified", "child-0d4f05aeae6166d3ed4d2585")
-	must(t, vibetest.Put(filepath.Join(child, "listing-summary.json"), m{"entry": m{"session": m{"id": "child-0d4f05aeae6166d3ed4d2585", "parentSessionId": sid, "title": "lane",
-		"status": m{"type": "idle"}, "createdAt": tm, "updatedAt": tm, "tokenUsage": m{"inputTokens": 10, "outputTokens": 2, "cachedInputTokens": 0}}, "metadata": m{}}}))
+	adaptertest.WriteFixture(t, filepath.Join(child, "listing-summary.json"), m{"entry": m{"session": m{"id": "child-0d4f05aeae6166d3ed4d2585", "parentSessionId": sid, "title": "lane",
+		"status": m{"type": "idle"}, "createdAt": tm, "updatedAt": tm, "tokenUsage": m{"inputTokens": 10, "outputTokens": 2, "cachedInputTokens": 0}}, "metadata": m{}}})
 	for _, f := range []string{"chunks/ab.json", "generations/0001/manifest.json", "history-index/x.json", "context-breakdown.json", "owner.json"} {
-		must(t, vibetest.Put(filepath.Join(dir, filepath.FromSlash(f)), m{}))
+		adaptertest.WriteFixture(t, filepath.Join(dir, filepath.FromSlash(f)), m{})
 	}
-	must(t, vibetest.Put(filepath.Join(root, "plugins", "packages", "d3", "abc", "plugin.json"), m{}))
+	adaptertest.WriteFixture(t, filepath.Join(root, "plugins", "packages", "d3", "abc", "plugin.json"), m{})
 	// Discovery is newest-first by mtime: give the files distinct mtimes in write order, since a coarse clock
 	// (Windows) can stamp files written back to back alike.
 	stamp := time.Now().Add(-time.Hour)
@@ -119,11 +119,11 @@ func TestUnifiedLayout(t *testing.T) {
 		stamp = stamp.Add(time.Second)
 		must(t, os.Chtimes(f, stamp, stamp))
 	}
-	env := adapters.Env{Home: home, Platform: "linux", Now: now}
+	env := harness.Env{Home: home, Platform: "linux", Now: now}
 	if d := New().Detect(env); !strings.Contains(d.Reason, "unified") {
 		t.Fatalf("detect %+v", d)
 	}
-	evs := (&vibetest.Scanner{Ad: New(), Env: env}).Scan()
+	evs := adaptertest.NewScanner(New(), env).Scan()
 	ids := map[string]bool{}
 	for _, e := range evs {
 		ids[e.SessionID] = true
@@ -171,7 +171,7 @@ func TestUnifiedLayout(t *testing.T) {
 	}
 }
 
-var ref = adapters.SourceRef{AdapterID: ID, Path: "/x/messages.jsonl", Kind: "jsonl", SessionHint: "abcd1234"}
+var ref = adapters.SourceRef{Path: "/x/messages.jsonl", Kind: "jsonl", SessionHint: "abcd1234"}
 
 func parse(r adapters.SourceRef, fs *adapters.FileState, mtime float64, objs ...any) []event.Event {
 	return New().Parse(r, adaptertest.Objs(objs...), &adapters.ParseCtx{MtimeMs: mtime, Now: mtime, FileState: fs})
@@ -215,7 +215,7 @@ func TestCachedTokensSubtracted(t *testing.T) {
 // F1: non-finite and negative counts are sanitised.
 func TestTokensSanitised(t *testing.T) {
 	recs := adaptertest.Records(`{"role":"assistant","usage":{"input_tokens":1e999,"output_tokens":-9,"cached_tokens":5}}`)
-	evs := New().Parse(adapters.SourceRef{AdapterID: ID, Path: "/x/v.jsonl", Kind: "jsonl", SessionHint: "v1"}, recs, &adapters.ParseCtx{Now: 1, FileState: &adapters.FileState{}})
+	evs := New().Parse(adapters.SourceRef{Path: "/x/v.jsonl", Kind: "jsonl", SessionHint: "v1"}, recs, &adapters.ParseCtx{Now: 1, FileState: &adapters.FileState{}})
 	for _, e := range evs {
 		if e.Type == "usage" {
 			tk := e.Tokens
@@ -288,7 +288,7 @@ func TestLaterScanTakesNewMtime(t *testing.T) {
 
 // R67-04: junk counts emit no phantom usage and cached never exceeds the prompt.
 func TestMetaUsageJunkCounts(t *testing.T) {
-	r := adapters.SourceRef{AdapterID: ID, Kind: "json", SessionHint: "abcd1234", Path: "/x/meta.json"}
+	r := adapters.SourceRef{Kind: "json", SessionHint: "abcd1234", Path: "/x/meta.json"}
 	usage := func(stats m) []event.Event {
 		var out []event.Event
 		for _, e := range parse(r, &adapters.FileState{}, 1.7e12, m{"session_id": "abcd1234xx", "stats": stats}) {
@@ -310,8 +310,8 @@ func TestMetaUsageJunkCounts(t *testing.T) {
 // AC1: an mtime ref yields a session from the mtime and no usage; garbage never panics.
 func TestMtimeFallbackAndGarbage(t *testing.T) {
 	n := 1772366400000.0 // 2026-03-01T12:00:00Z
-	evs := New().Parse(adapters.SourceRef{AdapterID: ID, Path: "/tmp/nowhere/sess-abc", Kind: "mtime", SessionHint: "sess-abc"}, nil,
-		&adapters.ParseCtx{Now: n, MtimeMs: n - 5000, Size: 1234, FileState: &adapters.FileState{}})
+	evs := New().Parse(adapters.SourceRef{Path: "/tmp/nowhere/sess-abc", Kind: "mtime", SessionHint: "sess-abc"}, nil,
+		&adapters.ParseCtx{Now: n, MtimeMs: n - 5000, FileState: &adapters.FileState{}})
 	if len(evs) == 0 {
 		t.Fatal("no mtime session")
 	}
@@ -324,7 +324,7 @@ func TestMtimeFallbackAndGarbage(t *testing.T) {
 		`{"type":"projection_delta","payload":{"delta":[null,{"op":"set_envelope","state":{"session":[]}},{"entry":{"id":"e","type":"effect","title":"a."}}]}}`)
 	for _, kind := range []string{"jsonl", "json", "mtime"} {
 		for _, p := range []string{"/tmp/x/y.jsonl", "/tmp/unified/s/journal/1.jsonl", "/tmp/unified/s/listing-summary.json", "/tmp/unified/s/meta.json"} {
-			r := adapters.SourceRef{AdapterID: ID, Path: p, Kind: kind, SessionHint: "h"}
+			r := adapters.SourceRef{Path: p, Kind: kind, SessionHint: "h"}
 			New().Parse(r, junk, &adapters.ParseCtx{Now: n, MtimeMs: n, FileState: &adapters.FileState{}})
 			New().Parse(r, nil, nil)
 		}

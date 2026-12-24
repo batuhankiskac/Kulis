@@ -20,7 +20,7 @@ type rec struct {
 func readAll(t *testing.T, tl *Tailer, p string) ([]rec, Result) {
 	t.Helper()
 	var out []rec
-	res, err := tl.Read(p, func(rs []adapters.Record, _ bool) {
+	res, err := tl.Read("t", p, func(rs []adapters.Record, _ bool) {
 		for _, r := range rs {
 			out = append(out, rec{string(r.Raw), r.Offset})
 		}
@@ -111,7 +111,7 @@ func TestBadLinesAndMaxLine(t *testing.T) {
 
 func TestMissingAndGuardAndForget(t *testing.T) {
 	dir := t.TempDir()
-	tl := New(Options{Guard: func(p string) error {
+	tl := New(Options{Guard: func(_, p string) error {
 		if strings.HasSuffix(p, ".key") {
 			return errors.New("denied")
 		}
@@ -121,7 +121,7 @@ func TestMissingAndGuardAndForget(t *testing.T) {
 	if len(r) != 0 || res.Reset {
 		t.Fatal("missing")
 	}
-	if _, err := tl.Read(filepath.Join(dir, "x.key"), nil); err == nil {
+	if _, err := tl.Read("t", filepath.Join(dir, "x.key"), nil); err == nil {
 		t.Fatal("guard error swallowed")
 	}
 	p := filepath.Join(dir, "a.jsonl")
@@ -208,7 +208,7 @@ func TestReadErrorIsNotEOF(t *testing.T) {
 		return f.ReadAt(b, off)
 	}
 	tl := New(Options{MaxChunk: 128})
-	if _, err := tl.Read(p, nil); err == nil {
+	if _, err := tl.Read("t", p, nil); err == nil {
 		t.Fatal("the read error was swallowed: the rest of the file would never be read")
 	}
 }

@@ -18,7 +18,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
-	"kulis/internal/jsx"
+	"kulis/internal/harness"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
 	"kulis/internal/safe"
@@ -27,11 +27,6 @@ import (
 // ID is the adapter id.
 const ID = "droid"
 
-func str(r jv.Raw) (string, bool) {
-	s, ok := r.Str()
-	return s, ok && s != ""
-}
-
 // stemOf is basename(p) minus a trailing .settings.json, then minus a trailing .jsonl.
 func stemOf(p string) string {
 	b := kit.Basename(p)
@@ -39,33 +34,23 @@ func stemOf(p string) string {
 	return strings.TrimSuffix(b, ".jsonl")
 }
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the Factory Droid adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string                      { return ID }
-func (adapter) Label() string                   { return "Factory Droid" }
-func (adapter) Color() string                   { return "#fb923c" }
-func (adapter) Confidence() string              { return "from docs" }
-func (adapter) Roots(env adapters.Env) []string { return safe.AdapterRoots(ID, env) }
-
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	return kit.DetectRoots(ID, env, kit.DetectOpts{
-		Present:    "Factory sessions directory present (layout from community parsers, not run against real files)",
-		Absent:     "no ~/.factory/sessions directory",
-		Confidence: "from docs",
-	})
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID,
+		"Factory sessions directory present (layout from community parsers, not run against real files)",
+		"no ~/.factory/sessions directory")}
 }
 
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
-	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile, _ string) *adapters.SourceRef {
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
 		kind := "json"
 		if strings.HasSuffix(f.Path, ".jsonl") {
 			kind = "jsonl"
 		}
 		return &adapters.SourceRef{Kind: kind, SessionHint: stemOf(f.Path)}
-	}, 0)
+	})
 }
 
 type state struct {
@@ -78,25 +63,8 @@ type state struct {
 var toolArgKeys = []string{"command", "file_path", "path", "pattern", "query", "url", "description"}
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
-	stamp := ctx.MtimeMs
-	if stamp == 0 {
-		stamp = ctx.Now
-	}
-	if stamp == 0 {
-		stamp = jsx.NowMs()
-	}
+	fs, st := adapters.State[state](ctx)
+	stamp := ctx.Stamp()
 	sid := ref.SessionHint
 	if sid == "" {
 		p := ref.Path
@@ -106,42 +74,32 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 		sid = stemOf(p)
 	}
 	isSettings := strings.HasSuffix(ref.Path, ".settings.json")
-	func() {
-		defer func() {
-			if recover() != nil {
-				fs.Unknown++
-			}
-		}()
-		for _, rec := range records {
-			o := jv.Of(rec.Raw).Obj()
-			if !o.OK() {
-				fs.Unknown++
-				continue
-			}
-			if isSettings {
-				events = settings(events, fs, o, sid, stamp)
-				continue
-			}
-			events = record(events, fs, st, o, rec, sid, stamp)
+	kit.EachRecord(fs, records, func(rec adapters.Record) {
+		o := jv.Of(rec.Raw).Obj()
+		if !o.OK() {
+			fs.Unknown++
+			return
 		}
-	}()
-	if fs.Recognized == 0 || ref.Kind == "mtime" {
-		events = append(events, kit.MtimeEvent(ID, sid, stamp))
-	}
-	return events
+		if isSettings {
+			events = settings(events, fs, o, sid, stamp)
+			return
+		}
+		events = record(events, fs, st, o, rec, sid, stamp)
+	})
+	return kit.FallbackMtime(events, fs, ref, ID, sid, stamp)
 }
 
 func settings(events []event.Event, fs *adapters.FileState, o jv.Map, sid string, stamp float64) []event.Event {
 	tu := o.Get("tokenUsage").Obj()
 	routed := ""
 	if r := o.Get("effectiveFactoryRouterModel"); r.IsObj() {
-		routed, _ = str(r.Get("modelId"))
+		routed, _ = r.Get("modelId").NonEmpty()
 	}
 	var model string
 	if o.Get("model").S() == "auto" {
 		model = routed
 	} else {
-		model, _ = str(o.Get("model"))
+		model, _ = o.Get("model").NonEmpty()
 	}
 	if !tu.OK() && model == "" {
 		fs.Unknown++
@@ -181,7 +139,7 @@ func record(events []event.Event, fs *adapters.FileState, st *state, o jv.Map, r
 	switch {
 	case typ == "session_start":
 		fs.Recognized++
-		if c, ok := str(o.Get("callingSessionId")); ok && c != sid {
+		if c, ok := o.Get("callingSessionId").NonEmpty(); ok && c != sid {
 			st.parent = c
 		}
 		if st.firstTs == 0 {
@@ -190,10 +148,10 @@ func record(events []event.Event, fs *adapters.FileState, st *state, o jv.Map, r
 		e := ev("session", "session")
 		e.ParentSessionID = st.parent
 		e.Ts = st.firstTs
-		e.Cwd, _ = str(o.Get("cwd"))
-		title, ok := str(o.Get("title"))
+		e.Cwd, _ = o.Get("cwd").NonEmpty()
+		title, ok := o.Get("title").NonEmpty()
 		if !ok {
-			title, _ = str(o.Get("sessionTitle"))
+			title, _ = o.Get("sessionTitle").NonEmpty()
 		}
 		if title != "" {
 			e.Title = safe.Clip(title, 120)
@@ -202,7 +160,7 @@ func record(events []event.Event, fs *adapters.FileState, st *state, o jv.Map, r
 	case typ == "message" && msg.IsObj():
 		fs.Recognized++
 		m := msg.Obj()
-		idk, ok := str(o.Get("id"))
+		idk, ok := o.Get("id").NonEmpty()
 		if !ok {
 			idk = "o" + strconv.FormatInt(rec.Offset, 10)
 		}
@@ -223,27 +181,16 @@ func record(events []event.Event, fs *adapters.FileState, st *state, o jv.Map, r
 					}
 				}
 			case "tool_use":
-				name, ok := str(bm.Get("name"))
+				name, ok := bm.Get("name").NonEmpty()
 				if !ok {
 					return
 				}
-				in := bm.Get("input")
-				sum := ""
-				if in.IsObj() {
-					im := in.Obj()
-					for _, k := range toolArgKeys {
-						if s, ok := str(im.Get(k)); ok {
-							sum = s
-							break
-						}
-					}
-				}
-				k, ok := str(bm.Get("id"))
+				k, ok := bm.Get("id").NonEmpty()
 				if !ok {
 					k = idk + ":" + strconv.Itoa(bi) + ":" + name
 				}
 				e := ev("tool", "tool:"+k)
-				e.Tool = &event.Tool{Name: name, Summary: safe.Clip(sum, 100)}
+				e.Tool = &event.Tool{Name: name, Summary: kit.ArgSummary(bm.Get("input"), toolArgKeys)}
 				events = append(events, e)
 			}
 		}

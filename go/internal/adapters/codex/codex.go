@@ -8,12 +8,12 @@ package codex
 
 import (
 	"math"
-	"path/filepath"
 	"regexp"
 	"strings"
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -83,45 +83,28 @@ type state struct {
 	answered bool
 }
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the Codex adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string         { return ID }
-func (adapter) Label() string      { return "Codex" }
-func (adapter) Color() string      { return "#10a37f" }
-func (adapter) Confidence() string { return "verified" }
-
-func sessionsDir(env adapters.Env) string {
-	if env.Home == "" {
-		return ""
-	}
-	return filepath.Join(env.Home, ".codex", "sessions")
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID, "", "")}
 }
 
-func (adapter) Roots(env adapters.Env) []string {
-	if p := sessionsDir(env); p != "" {
-		return []string{p}
-	}
-	return []string{}
-}
-
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	p := sessionsDir(env)
+func (a adapter) Detect(env harness.Env) adapters.Detect {
+	p := a.Root(env)
 	if p == "" || !safe.DirExists(p) {
 		return adapters.Detect{State: "absent", Reason: "no ~/.codex/sessions directory"}
 	}
 	return adapters.Detect{State: "ok", Reason: "sessions directory present (record types verified against real rollouts)"}
 }
 
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
+func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	root := sessionsDir(env)
+	root := a.Root(env)
 	if root == "" || !safe.DirExists(root) {
 		return nil
 	}
@@ -137,7 +120,7 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 		if m := uuidTail.FindStringSubmatch(b); m != nil {
 			b = m[1]
 		}
-		out = append(out, adapters.SourceRef{AdapterID: ID, Path: f.Path, Kind: "jsonl", SessionHint: b})
+		out = append(out, adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: b})
 	}
 	return out
 }
@@ -378,31 +361,9 @@ func failureText(p jv.Map) (string, bool) {
 	return "", false
 }
 
-func stateOf(ctx *adapters.ParseCtx) (*adapters.FileState, *state) {
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
-	return fs, st
-}
-
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs, st := stateOf(ctx)
-	stamp := ctx.MtimeMs
-	if stamp == 0 {
-		stamp = ctx.Now
-	}
-	if stamp == 0 {
-		stamp = jsx.NowMs()
-	}
+	fs, st := adapters.State[state](ctx)
+	stamp := ctx.Stamp()
 	hint := ref.SessionHint
 	if hint == "" && ref.Path != "" {
 		hint = kit.BasenameExt(ref.Path, ".jsonl")
@@ -410,20 +371,10 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 	if hint == "" {
 		hint = "unknown"
 	}
-	func() {
-		defer func() {
-			if recover() != nil {
-				fs.Unknown++
-			}
-		}()
-		for _, rec := range records {
-			events = parseRecord(events, fs, st, rec, hint, stamp)
-		}
-	}()
-	if fs.Recognized == 0 || ref.Kind == "mtime" {
-		events = append(events, event.Event{Harness: ID, SessionID: hint, Ts: stamp, Key: ID + ":" + hint + ":mtime", Type: "session"})
-	}
-	return events
+	kit.EachRecord(fs, records, func(rec adapters.Record) {
+		events = parseRecord(events, fs, st, rec, hint, stamp)
+	})
+	return kit.FallbackMtime(events, fs, ref, ID, hint, stamp)
 }
 
 func parseRecord(events []event.Event, fs *adapters.FileState, st *state, rec adapters.Record, sid string, stamp float64) []event.Event {

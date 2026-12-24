@@ -14,8 +14,9 @@ import (
 	"testing"
 
 	"kulis/internal/adapters"
-	"kulis/internal/adapters/vibe/vibetest"
+	"kulis/internal/adapters/adaptertest"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 
 	// Registers the "sqlite" database/sql driver (the core opens conversation databases through it).
 	_ "modernc.org/sqlite"
@@ -78,10 +79,8 @@ func exec(t *testing.T, db *sql.DB, q string, args ...any) {
 	}
 }
 
-func readOnly(p string) (*sql.DB, error) { return sql.Open("sqlite", "file:"+p+"?mode=ro") }
-
 func TestMissingHome(t *testing.T) {
-	env := adapters.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: float64(nowMs)}
+	env := harness.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: float64(nowMs)}
 	if New().Detect(env).State != "absent" || len(New().Discover(env, adapters.DiscoverOpts{})) != 0 || len(New().(adapters.SQLite).SQLitePaths(env, 0)) != 0 {
 		t.Fatal("missing home must be absent")
 	}
@@ -108,16 +107,14 @@ func TestUsageModelTimestampsParentAndInFlight(t *testing.T) {
 	exec(t, db, `INSERT INTO gen_metadata (idx, data) VALUES (?,?)`, 0, genMd("model-a", root))
 	exec(t, db, `INSERT INTO gen_metadata (idx, data) VALUES (?,?)`, 1, genMd("model-b", root))
 	db.Close()
-	if err := vibetest.Put(filepath.Join(home, ".gemini", "antigravity", "brain", cid, "x.md"), "n"); err != nil {
-		t.Fatal(err)
-	}
-	env := adapters.Env{Home: home, Platform: "linux", Now: float64(nowMs) + 3600e3}
+	adaptertest.WriteFixture(t, filepath.Join(home, ".gemini", "antigravity", "brain", cid, "x.md"), "n")
+	env := harness.Env{Home: home, Platform: "linux", Now: float64(nowMs) + 3600e3}
 	if New().Detect(env).State != "ok" {
 		t.Fatal("detect")
 	}
-	s := &vibetest.Scanner{Ad: New(), Env: env, Open: readOnly}
+	s := adaptertest.NewScanner(New(), env)
 	e1 := s.Scan()
-	u := vibetest.Usage(e1)
+	u := adaptertest.LastUsage(e1)
 	if len(u) != 2 {
 		t.Fatalf("usage %d", len(u))
 	}
@@ -147,7 +144,7 @@ func TestUsageModelTimestampsParentAndInFlight(t *testing.T) {
 	exec(t, w, `INSERT INTO gen_metadata (idx, data) VALUES (?,?)`, 2, genMd("model-b", root))
 	w.Close()
 	var u2 []event.Event
-	for _, e := range vibetest.Usage(s.Scan()) {
+	for _, e := range adaptertest.LastUsage(s.Scan()) {
 		if strings.Contains(e.Key, ":step:") {
 			u2 = append(u2, e)
 		}
@@ -160,15 +157,13 @@ func TestUsageModelTimestampsParentAndInFlight(t *testing.T) {
 func TestUnknownSchemaOrRandomBytes(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".gemini", "antigravity", "conversations")
-	if err := vibetest.Put(filepath.Join(dir, "88888888-8888-4888-8888-888888888888.db"), "not a sqlite file at all"); err != nil {
-		t.Fatal(err)
-	}
+	adaptertest.WriteFixture(t, filepath.Join(dir, "88888888-8888-4888-8888-888888888888.db"), "not a sqlite file at all")
 	db := open(t, filepath.Join(dir, "99999999-9999-4999-8999-999999999999.db"))
 	exec(t, db, `CREATE TABLE other (a)`)
 	db.Close()
-	s := &vibetest.Scanner{Ad: New(), Env: adapters.Env{Home: home, Platform: "linux", Now: float64(nowMs)}, Open: readOnly}
+	s := adaptertest.NewScanner(New(), harness.Env{Home: home, Platform: "linux", Now: float64(nowMs)})
 	evs := s.Scan()
-	if len(vibetest.Usage(evs)) != 0 {
+	if len(adaptertest.LastUsage(evs)) != 0 {
 		t.Fatal("usage from junk")
 	}
 	n := 0
@@ -191,8 +186,8 @@ func TestResponseAtIdxZeroCompletesLater(t *testing.T) {
 	exec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, PRIMARY KEY (idx))`)
 	exec(t, db, `INSERT INTO steps VALUES (?,?,?,?)`, 0, 15, 0, fb(9, cat(fv(2, 100), fv(3, 50))))
 	sq := New().(adapters.SQLite)
-	e1, c1, err := sq.SQLiteRead(db, nil, dbp, 0)
-	if err != nil || len(vibetest.Usage(e1)) != 0 {
+	e1, c1, err := sq.SQLiteRead(db, nil, dbp)
+	if err != nil || len(adaptertest.LastUsage(e1)) != 0 {
 		t.Fatalf("in flight read: %v %v", e1, err)
 	}
 	// The cursor survives a JSON round trip (the registry persists it).
@@ -200,8 +195,8 @@ func TestResponseAtIdxZeroCompletesLater(t *testing.T) {
 	var back any
 	_ = json.Unmarshal(b, &back)
 	exec(t, db, `UPDATE steps SET status = 3 WHERE idx = 0`)
-	e2, _, err := sq.SQLiteRead(db, back, dbp, 0)
-	u := vibetest.Usage(e2)
+	e2, _, err := sq.SQLiteRead(db, back, dbp)
+	u := adaptertest.LastUsage(e2)
 	if err != nil || len(u) != 1 || u[0].Tokens.In != 100 {
 		t.Fatalf("second read %+v %v (cursor %s)", e2, err, b)
 	}
@@ -222,7 +217,7 @@ func TestResponseWithoutMetadataKeepsOrdinal(t *testing.T) {
 	exec(t, db, `insert into steps values(?,?,?,?,?)`, 1, 15, 3, msg(10, 20), nil)
 	exec(t, db, `insert into gen_metadata values(?,?)`, 0, gen("model-A"))
 	exec(t, db, `insert into gen_metadata values(?,?)`, 1, gen("model-B"))
-	evs, next, err := New().(adapters.SQLite).SQLiteRead(db, nil, "/nonexistent/11111111-1111-1111-1111-111111111111.db", 0)
+	evs, next, err := New().(adapters.SQLite).SQLiteRead(db, nil, "/nonexistent/11111111-1111-1111-1111-111111111111.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,11 +241,11 @@ func TestResponseWithoutMetadataKeepsOrdinal(t *testing.T) {
 func TestParseMtimeOnly(t *testing.T) {
 	n := 1772366400000.0
 	fs := &adapters.FileState{}
-	evs := New().Parse(adapters.SourceRef{AdapterID: ID, Path: "/tmp/nowhere/sess-abc", Kind: "mtime", SessionHint: "sess-abc"}, nil, &adapters.ParseCtx{Now: n, MtimeMs: n - 5000, FileState: fs})
+	evs := New().Parse(adapters.SourceRef{Path: "/tmp/nowhere/sess-abc", Kind: "mtime", SessionHint: "sess-abc"}, nil, &adapters.ParseCtx{Now: n, MtimeMs: n - 5000, FileState: fs})
 	if len(evs) != 1 || evs[0].Ts != n-5000 || evs[0].Type != "session" || evs[0].Key != "agy:sess-abc:mtime" {
 		t.Fatalf("events %+v", evs)
 	}
-	evs = New().Parse(adapters.SourceRef{AdapterID: ID, Path: "/nowhere/x.db-wal", Kind: "jsonl"}, []adapters.Record{{Raw: []byte(`{}`)}, {Raw: []byte(`7`)}}, &adapters.ParseCtx{Now: n, FileState: fs})
+	evs = New().Parse(adapters.SourceRef{Path: "/nowhere/x.db-wal", Kind: "jsonl"}, []adapters.Record{{Raw: []byte(`{}`)}, {Raw: []byte(`7`)}}, &adapters.ParseCtx{Now: n, FileState: fs})
 	if fs.Unknown != 2 || evs[0].SessionID != "x" {
 		t.Fatalf("unknown %d events %+v", fs.Unknown, evs)
 	}

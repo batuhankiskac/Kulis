@@ -690,7 +690,7 @@ func (in *Insights) NoteParent(sid, parent string) {
 // Observe feeds one event (with the optional store session context). Never panics.
 func (in *Insights) Observe(ev *event.Event, meta *Meta) {
 	defer func() { _ = recover() }() // observe must never throw into ingest
-	if ev == nil || ev.SessionID == "" || ev.SessionID == "@omp-db" || !jsx.IsFinite(ev.Ts) {
+	if ev == nil || ev.SessionID == "" || ev.SessionID == event.PseudoSession || !jsx.IsFinite(ev.Ts) {
 		return
 	}
 	sid := ev.SessionID

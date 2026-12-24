@@ -8,6 +8,7 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/kit"
 )
@@ -35,7 +36,7 @@ func TestTaskFiles(t *testing.T) {
 		map[string]any{"ts": now - 49500, "model_id": "claude-old", "model_provider_id": "anthropic", "mode": "act"},
 		map[string]any{"ts": now - 49400, "model_id": "claude-new", "model_provider_id": "anthropic"},
 	}})
-	evs := adaptertest.NewHomeScanner(New(), home).Scan(t)
+	evs := adaptertest.NewHomeScanner(New(), home).Scan()
 	u := adaptertest.LastUsage(evs)
 	if len(u) != 1 || *u[0].Tokens != (event.Tokens{In: 100, Out: 30, CacheRead: 60, CacheWrite: 5}) || u[0].ReportedCost == nil || *u[0].ReportedCost != 0.02 {
 		t.Fatalf("usage %+v", u)
@@ -140,11 +141,11 @@ func TestFirstSeenTimeAcrossRewrites(t *testing.T) {
 func TestPlatformRootsAndMissingHome(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "nope")
 	a := New()
-	env := adapters.Env{Home: home, Platform: "linux"}
+	env := harness.Env{Home: home, Platform: "linux"}
 	if a.Detect(env).State != "absent" || len(a.Discover(env, adapters.DiscoverOpts{})) != 0 {
 		t.Fatal("missing home")
 	}
-	mac := a.Roots(adapters.Env{Home: home, Platform: "darwin"})
+	mac := a.Roots(harness.Env{Home: home, Platform: "darwin"})
 	want := filepath.Join(home, "Library", "Application Support", "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "tasks")
 	if len(mac) == 0 || mac[0] != want {
 		t.Fatalf("darwin roots %v", mac)

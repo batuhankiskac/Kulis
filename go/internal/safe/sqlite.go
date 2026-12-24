@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 )
 
@@ -16,15 +18,8 @@ var (
 	ident        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
+// allowedTables may be read by every adapter; harness.Spec.Tables adds the ones of a single harness.
 var allowedTables = map[string]bool{"model_usage": true, "usage_history": true}
-
-// AdapterTables are the extra tables per adapter id (credential tables are never listed).
-var AdapterTables = map[string][]string{
-	"opencode": {"session", "session_v2", "message", "part"},
-	"kilo":     {"session", "session_v2", "message", "part"},
-	"goose":    {"sessions", "usage_ledger"},
-	"agy":      {"gen_metadata", "steps"},
-}
 
 // Querier is what the guards need from a database handle (*sql.DB, *sql.Tx).
 type Querier interface {
@@ -34,12 +29,9 @@ type Querier interface {
 // GuardTable returns nil when the table may be read by adapterID ("" = global allowlist only).
 func GuardTable(name, adapterID string) error {
 	ok := allowedTables[name]
-	if !ok && adapterID != "" {
-		for _, t := range AdapterTables[adapterID] {
-			if t == name {
-				ok = true
-			}
-		}
+	if !ok {
+		h, _ := harness.Get(adapterID)
+		ok = slices.Contains(h.Tables, name)
 	}
 	if deniedTable.MatchString(name) || !ok {
 		return denied("kulis: sqlite table denied: " + jsx.Head(name, 40))
@@ -173,28 +165,6 @@ func SafeSelect(db Querier, table string, columns []string, o SelectOpts) ([]Row
 	}
 	q := `SELECT rowid AS _rowid, ` + colList(table, columns) + ` FROM "` + table + `" WHERE rowid > ? ORDER BY rowid LIMIT ?`
 	rows, err := db.Query(q, o.AfterRowid, clampLimit(o.Limit))
-	if err != nil {
-		return nil, err
-	}
-	return scanRows(rows)
-}
-
-// SafeSelectSince returns rows whose sinceColumn >= since, oldest first (tables updated in place).
-func SafeSelectSince(db Querier, table string, columns []string, sinceColumn string, since any, o SelectOpts) ([]Row, error) {
-	if err := GuardTable(table, o.AdapterID); err != nil {
-		return nil, err
-	}
-	if err := checkColumns(append(append([]string{}, columns...), sinceColumn)); err != nil {
-		return nil, err
-	}
-	if len(columns) == 0 {
-		return nil, denied("kulis: safeSelectSince needs an explicit column list")
-	}
-	if since == nil {
-		since = 0
-	}
-	q := `SELECT rowid AS _rowid, ` + colList(table, columns) + ` FROM "` + table + `" WHERE "` + table + `"."` + sinceColumn + `" >= ? ORDER BY "` + table + `"."` + sinceColumn + `", rowid LIMIT ?`
-	rows, err := db.Query(q, since, clampLimit(o.Limit))
 	if err != nil {
 		return nil, err
 	}

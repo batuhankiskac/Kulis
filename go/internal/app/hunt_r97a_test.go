@@ -11,6 +11,7 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/event"
 	kextras "kulis/internal/extras"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	knet "kulis/internal/net"
 )
@@ -82,13 +83,13 @@ type labelAdapter struct {
 	hook func()
 }
 
-func (l *labelAdapter) ID() string                                                        { return "claude" }
-func (l *labelAdapter) Label() string                                                     { l.hook(); return "x" }
-func (l *labelAdapter) Color() string                                                     { return "" }
-func (l *labelAdapter) Confidence() string                                                { return "" }
-func (l *labelAdapter) Roots(adapters.Env) []string                                       { return nil }
-func (l *labelAdapter) Detect(adapters.Env) adapters.Detect                               { return adapters.Detect{State: "ok"} }
-func (l *labelAdapter) Discover(adapters.Env, adapters.DiscoverOpts) []adapters.SourceRef { return nil }
+func (l *labelAdapter) ID() string                                                       { return "claude" }
+func (l *labelAdapter) Label() string                                                    { l.hook(); return "x" }
+func (l *labelAdapter) Color() string                                                    { return "" }
+func (l *labelAdapter) Confidence() string                                               { return "" }
+func (l *labelAdapter) Roots(harness.Env) []string                                       { return nil }
+func (l *labelAdapter) Detect(harness.Env) adapters.Detect                               { return adapters.Detect{State: "ok"} }
+func (l *labelAdapter) Discover(harness.Env, adapters.DiscoverOpts) []adapters.SourceRef { return nil }
 
 type offline struct{}
 

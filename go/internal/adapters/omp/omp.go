@@ -22,6 +22,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -52,27 +53,12 @@ var (
 	threeDigit = regexp.MustCompile(`^\d{3}$`)
 )
 
-func homeOf(env adapters.Env) string { return env.Home }
-
-func sessionsDir(env adapters.Env) string {
-	if env.Home == "" {
-		return ""
+// agentDir is ~/.omp/agent, "" without a home folder.
+func (a adapter) agentDir(env harness.Env) string {
+	if r := a.Root(env); r != "" {
+		return filepath.Dir(r)
 	}
-	return filepath.Join(env.Home, ".omp", "agent", "sessions")
-}
-
-func debugDir(env adapters.Env) string {
-	if env.Home == "" {
-		return ""
-	}
-	return filepath.Join(env.Home, ".omp", "debug")
-}
-
-func dbPath(env adapters.Env) string {
-	if env.Home == "" {
-		return ""
-	}
-	return filepath.Join(env.Home, ".omp", "agent", "agent.db")
+	return ""
 }
 
 // nameTs is the creation time encoded in a session file name, ok=false when absent.
@@ -227,22 +213,15 @@ func argSummary(args jv.Raw) string {
 		}
 		a = jv.Of([]byte(s))
 	}
-	if !a.IsObjLike() {
-		return ""
-	}
-	o := a.Obj()
-	for _, k := range argKeys {
-		if s, ok := o.Get(k).Str(); ok && s != "" {
-			return safe.Clip(s, 100)
-		}
-	}
-	return ""
+	return kit.ArgSummary(a, argKeys)
 }
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the omp adapter.
-func New() adapters.Adapter { return adapter{} }
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID, "", "")}
+}
 
 // Interface checks for the optional parts.
 var (
@@ -250,20 +229,8 @@ var (
 	_ adapters.SQLite         = adapter{}
 )
 
-func (adapter) ID() string         { return ID }
-func (adapter) Label() string      { return "omp" }
-func (adapter) Color() string      { return "#8b7cf6" }
-func (adapter) Confidence() string { return "verified" }
-
-func (adapter) Roots(env adapters.Env) []string {
-	if p := sessionsDir(env); p != "" {
-		return []string{p}
-	}
-	return []string{}
-}
-
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	p := sessionsDir(env)
+func (a adapter) Detect(env harness.Env) adapters.Detect {
+	p := a.Root(env)
 	if p == "" || !safe.DirExists(p) {
 		return adapters.Detect{State: "absent", Reason: "no ~/.omp/agent/sessions directory"}
 	}
@@ -278,13 +245,13 @@ func idOfName(n string) string {
 	return b
 }
 
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
+func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	root := sessionsDir(env)
+	root := a.Root(env)
 	if root == "" || !safe.DirExists(root) {
 		return nil
 	}
@@ -298,7 +265,7 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 	})
 	out = make([]adapters.SourceRef, 0, len(files))
 	for _, f := range files {
-		ref := adapters.SourceRef{AdapterID: ID, Path: f.Path, Kind: "jsonl", SessionHint: idOfName(f.Rel[len(f.Rel)-1])}
+		ref := adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: idOfName(f.Rel[len(f.Rel)-1])}
 		if len(f.Rel) >= 3 {
 			ref.ParentHint = idOfName(f.Rel[1])
 			ref.SessionHint = ref.ParentHint + ":" + strings.TrimSuffix(strings.Join(f.Rel[2:], "/"), ".jsonl")
@@ -320,14 +287,15 @@ type walked struct {
 }
 
 // PendingStarts lists omp processes that run but have no session file yet (see the JS notes).
-func (adapter) PendingStarts(env adapters.Env, readJSON adapters.ReadJSON) (out []adapters.PendingStart) {
+func (a adapter) PendingStarts(env harness.Env, readJSON adapters.ReadJSON) (out []adapters.PendingStart) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	d := debugDir(env)
-	if d == "" || !safe.DirExists(d) || readJSON == nil {
+	agent := a.agentDir(env)
+	d := filepath.Join(filepath.Dir(agent), "debug")
+	if agent == "" || !safe.DirExists(d) || readJSON == nil {
 		return nil
 	}
 	entries, err := safe.ReadDir(d)
@@ -363,7 +331,7 @@ func (adapter) PendingStarts(env adapters.Env, readJSON adapters.ReadJSON) (out 
 		}
 		return rs[i].pid < rs[j].pid
 	})
-	root := sessionsDir(env)
+	root := a.Root(env)
 	var files []walked
 	if root != "" && safe.DirExists(root) {
 		for _, f := range safe.WalkFiles(root, safe.WalkOpts{MaxDepth: 2, MaxFiles: 2000, MinMtimeMs: rs[0].startedAt - startMatchBeforeMs,
@@ -407,7 +375,7 @@ func (adapter) PendingStarts(env adapters.Env, readJSON adapters.ReadJSON) (out 
 		}
 		item := adapters.PendingStart{Harness: ID, Pid: r.pid, StartedAt: r.startedAt}
 		if root != "" {
-			item.Cwd = startCwd(root, r.startedAt, homeOf(env))
+			item.Cwd = startCwd(root, r.startedAt, env.Home)
 		}
 		out = append(out, item)
 	}
@@ -423,43 +391,21 @@ type state struct {
 	callNames *kit.NameMap
 }
 
-func stateOf(ctx *adapters.ParseCtx) (*adapters.FileState, *state) {
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
-	return fs, st
+func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) []event.Event {
+	return ParseAs(ID, ref, records, ctx)
 }
 
-func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs, st := stateOf(ctx)
-	defer func() {
-		if recover() != nil {
-			fs.Unknown++
-		}
-	}()
-	fb := ctx.MtimeMs
-	if fb == 0 {
-		fb = ctx.Now
-	}
-	if fb == 0 {
-		fb = jsx.NowMs()
-	}
-	for _, rec := range records {
-		events = parseRecord(events, ref, fs, st, rec, fb)
-	}
+// ParseAs parses records of omp's format for the harness id (pi shares the format).
+func ParseAs(id string, ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
+	fs, st := adapters.State[state](ctx)
+	stamp := ctx.Stamp()
+	kit.EachRecord(fs, records, func(rec adapters.Record) {
+		events = parseRecord(events, id, ref, fs, st, rec, stamp)
+	})
 	return events
 }
 
-func parseRecord(events []event.Event, ref adapters.SourceRef, fs *adapters.FileState, st *state, rec adapters.Record, fb float64) []event.Event {
+func parseRecord(events []event.Event, id string, ref adapters.SourceRef, fs *adapters.FileState, st *state, rec adapters.Record, fb float64) []event.Event {
 	o := jv.Of(rec.Raw).Obj()
 	if !o.OK() {
 		fs.Unknown++
@@ -505,7 +451,7 @@ func parseRecord(events []event.Event, ref adapters.SourceRef, fs *adapters.File
 		}
 	}
 	st.lastTs, st.hasLastTs = ts, true
-	base := event.Event{Harness: ID, SessionID: sid, Ts: ts}
+	base := event.Event{Harness: id, SessionID: sid, Ts: ts}
 	explicit := ""
 	if s, ok := o.Get("parentSession").Str(); ok {
 		explicit = s
@@ -523,7 +469,7 @@ func parseRecord(events []event.Event, ref adapters.SourceRef, fs *adapters.File
 	if idk == "" {
 		idk = "o" + jsx.NumString(float64(rec.Offset))
 	}
-	pre := ID + ":" + sid + ":"
+	pre := id + ":" + sid + ":"
 	ev := func(key, typ string) event.Event {
 		e := base
 		e.Key = key
@@ -749,9 +695,9 @@ func parseAssistant(events []event.Event, st *state, m jv.Map, ev func(string, s
 // ---------------------------------------------------------------- agent.db (read-only, model_usage only)
 
 // SQLitePaths lists the one database (the core opens it read-only and owns the handle).
-func (adapter) SQLitePaths(env adapters.Env, _ float64) []string {
-	if p := dbPath(env); p != "" {
-		return []string{p}
+func (a adapter) SQLitePaths(env harness.Env, _ float64) []string {
+	if d := a.agentDir(env); d != "" {
+		return []string{filepath.Join(d, "agent.db")}
 	}
 	return nil
 }
@@ -819,7 +765,7 @@ func anyRaw(v any) jv.Raw {
 
 // SQLiteRead reads one bounded batch of model_usage after the cursor. Busy/locked errors are returned so the
 // registry retries; any other failure (missing table, denied, corrupt) leaves the adapter JSONL-only.
-func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []event.Event, next any, err error) {
+func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string) (events []event.Event, next any, err error) {
 	rowid := cursorRowid(cursor)
 	defer func() {
 		next = map[string]any{"rowid": rowid}
@@ -885,7 +831,7 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []eve
 			if !ok {
 				ts = jsx.NowMs()
 			}
-			e := event.Event{Key: ID + ":db:usage:" + rid + ":" + stamp, Harness: ID, SessionID: "@omp-db", Ts: ts, Type: "usage", Model: model, Provider: provider}
+			e := event.Event{Key: ID + ":db:usage:" + rid + ":" + stamp, Harness: ID, SessionID: event.PseudoSession, Ts: ts, Type: "usage", Model: model, Provider: provider}
 			e.Tokens = &event.Tokens{In: safe.CountAny(r["input_tokens"]), Out: safe.CountAny(r["output_tokens"]), CacheRead: safe.CountAny(r["cache_read_tokens"]), CacheWrite: safe.CountAny(r["cache_write_tokens"])}
 			e.ReportedCost = safe.CostAny(r["cost"])
 			applyPerf(&e, perfInput{duration: anyRaw(r["duration"]), ttft: anyRaw(r["ttft"])})
@@ -900,7 +846,7 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []eve
 		if !ok {
 			ts = jsx.NowMs()
 		}
-		events = append(events, event.Event{Key: ID + ":db:model:" + key, Harness: ID, SessionID: "@omp-db", Ts: ts, Type: "model", Model: model, Provider: provider})
+		events = append(events, event.Event{Key: ID + ":db:model:" + key, Harness: ID, SessionID: event.PseudoSession, Ts: ts, Type: "model", Model: model, Provider: provider})
 	}
 	return events, nil, nil
 }

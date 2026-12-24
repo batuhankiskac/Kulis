@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"kulis/internal/adapters"
+	"kulis/internal/harness"
 	"kulis/internal/safe"
 )
 
@@ -35,7 +35,7 @@ func TestProjectBelowAJunction(t *testing.T) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", j, filepath.Join(w, "work")).CombinedOutput(); err != nil {
 		t.Skipf("no junctions here: %v %s", err, out)
 	}
-	r := New(Options{Env: adapters.Env{Home: w}})
+	r := New(Options{Env: harness.Env{Home: w}})
 	p := r.ResolveProject(filepath.Join(j, "alpha", "src"))
 	if p == nil || p.Name != "alpha" {
 		t.Fatalf("project: %+v", p)
@@ -48,7 +48,7 @@ func TestProjectBelowAJunction(t *testing.T) {
 // R100-D3, D8, Windows: one folder in the forms agents report it is one project.
 func TestProjectPathForms(t *testing.T) {
 	w, dir := repo(t)
-	r := New(Options{Env: adapters.Env{Home: w}})
+	r := New(Options{Env: harness.Env{Home: w}})
 	want := r.ResolveProject(dir)
 	if want == nil || want.Name != "alpha" {
 		t.Fatalf("project: %+v", want)

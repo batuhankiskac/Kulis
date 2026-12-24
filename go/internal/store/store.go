@@ -20,7 +20,7 @@ package store
 //     were already old at startup never look like fresh finishes.
 //   - Parent/child: Children is maintained on the parent; links to a parent not yet seen are parked and
 //     attached when the parent appears. A definite (non-inferred) parent overrides an inferred one.
-//   - Events for the pseudo-session '@omp-db' are ignored (no phantom session, no double counted db usage).
+//   - Events for the pseudo-session '@omp-db' (event.PseudoSession) are ignored (no phantom session, no double counted db usage).
 //   - A live-pid session (never 'finished') still yields one finish transition per lastActivityAt after finishMs quiet.
 //   - Spawn adoption: a `spawn` event (an agent started another agent CLI from its shell tool) is matched to a
 //     parentless session of that harness that started within [-2 s, spawnWindowMs] of it; the link is marked
@@ -42,7 +42,7 @@ package store
 //     held at 'idle' instead of 'finished' for up to cfg.PendingHoldMs.
 //   - Pending tool calls are tracked per call id (event.CallID on tool/progress events; parallel calls resolve one
 //     by one). Events without an id use one shared slot (newest call). 'permission' needs a harness whose start
-//     markers are trusted (startMarkerHarnesses) and a call that is not a long tool.
+//     markers are trusted (harness.Spec.StartMarkers) and a call that is not a long tool.
 //   - Timelines (the /api/session ring) are bounded: dropped for sessions quiet for timelineKeepMs (unless a
 //     live process is attached), and capped to timelineTotalMax entries overall (least recently active first).
 //     A dropped timeline ignores replays of older events (tlFloor).
@@ -69,6 +69,7 @@ import (
 	"strings"
 
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/ordmap"
 	"kulis/internal/perf"
@@ -108,12 +109,6 @@ const (
 	micro            = 1e6
 	internMax        = 4096
 )
-
-// PseudoSession is the internal marker session id used by the omp sqlite reader; never a real session.
-const PseudoSession = "@omp-db"
-
-// Harnesses whose "tool started" markers prove a call began, so an unstarted call means "awaiting approval".
-var startMarkerHarnesses = map[string]bool{"omp": true}
 
 // Tools that legitimately stay silent for a long time: never flagged as "quiet on a tool call".
 var longTools = map[string]bool{"task": true, "agent": true, "wait": true, "workflow": true, "subagent": true, "sleep": true}
@@ -1356,7 +1351,7 @@ func (st *Store) applyOne(ev *event.Event, changed *changeSet) {
 	if ev == nil || ev.SessionID == "" {
 		return
 	}
-	if ev.SessionID == PseudoSession {
+	if ev.SessionID == event.PseudoSession {
 		return // omp agent.db marker, not a real session
 	}
 	if ev.Type == "tool_error" {
@@ -1374,15 +1369,8 @@ func (st *Store) applyOne(ev *event.Event, changed *changeSet) {
 		}
 	}
 	// raw: the stamp as written (usage replay/copy checks compare it).
-	var raw float64
-	if validTs && ts == rawTs {
-		raw = ts
-		if ev.RawTs != nil && !math.IsNaN(*ev.RawTs) && !math.IsInf(*ev.RawTs, 0) {
-			raw = *ev.RawTs
-		}
-	} else if validTs {
-		raw = rawTs
-	} else {
+	raw := rawTs
+	if !validTs {
 		raw = ts
 	}
 	_, existed := st.sessions[ev.SessionID]
@@ -1520,7 +1508,7 @@ func (st *Store) applyOne(ev *event.Event, changed *changeSet) {
 		if ev.Heartbeat {
 			// life only
 		} else if ev.ToolStarted {
-			if startMarkerHarnesses[s.Harness] {
+			if h, _ := harness.Get(s.Harness); h.StartMarkers {
 				m.startMarkers = true
 			}
 			var tgt *pendCall

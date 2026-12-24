@@ -19,6 +19,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -36,19 +37,6 @@ var (
 	nameRe = regexp.MustCompile(`^session-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-(?:\d+-)?([A-Za-z0-9]{1,8})$`)
 	extRe  = regexp.MustCompile(`\.jsonl?$`)
 )
-
-func argSummary(a jv.Raw) string {
-	if !a.IsObj() {
-		return ""
-	}
-	o := a.Obj()
-	for _, k := range argKeys {
-		if s, ok := o.Get(k).Str(); ok && s != "" {
-			return safe.Clip(s, 100)
-		}
-	}
-	return ""
-}
 
 func textOf(c jv.Raw) string {
 	if s, ok := c.Str(); ok {
@@ -72,36 +60,17 @@ func textOf(c jv.Raw) string {
 	return ""
 }
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the gemini adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string    { return ID }
-func (adapter) Label() string { return "Gemini CLI" }
-func (adapter) Color() string { return "#60a5fa" }
-func (adapter) Confidence() string {
-	return "partly verified (envelope real, token fields from docs)"
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID,
+		"Gemini CLI tmp directory present (JSONL envelope verified on real files; assistant token fields from docs)",
+		"no ~/.gemini/tmp directory")}
 }
 
-func (adapter) Roots(env adapters.Env) []string {
-	r := safe.AdapterRoots(ID, env)
-	if r == nil {
-		return []string{}
-	}
-	return r
-}
-
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	return kit.DetectRoots(ID, env, kit.DetectOpts{
-		Present:    "Gemini CLI tmp directory present (JSONL envelope verified on real files; assistant token fields from docs)",
-		Absent:     "no ~/.gemini/tmp directory",
-		Confidence: "partly verified",
-	})
-}
-
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
-	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile, _ string) *adapters.SourceRef {
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
 		name := f.Rel[len(f.Rel)-1]
 		stem := extRe.ReplaceAllString(name, "")
 		nested := len(f.Rel) == 4 // <slug>/chats/<parent>/<sub>.jsonl
@@ -115,7 +84,7 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters
 			ref.SessionHint = m[1]
 		}
 		return ref
-	}, 0)
+	})
 }
 
 type state struct {
@@ -126,29 +95,6 @@ type state struct {
 	firstTs        float64
 	sessionEmitted bool
 	model          string
-}
-
-func stateOf(ctx *adapters.ParseCtx) (*adapters.FileState, *state) {
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
-	return fs, st
-}
-
-func stampOf(ctx *adapters.ParseCtx) float64 {
-	if ctx.MtimeMs != 0 {
-		return ctx.MtimeMs
-	}
-	if ctx.Now != 0 {
-		return ctx.Now
-	}
-	return jsx.NowMs()
 }
 
 type parser struct {
@@ -270,7 +216,7 @@ func (p *parser) message(o jv.Map, offset string) {
 				id = idk + ":" + jsx.NumString(float64(i))
 			}
 			e := ev(pre+"tool:"+id, "tool")
-			e.Tool = &event.Tool{Name: name, Summary: argSummary(cm.Get("args"))}
+			e.Tool = &event.Tool{Name: name, Summary: kit.ArgSummary(cm.Get("args"), argKeys)}
 			p.events = append(p.events, e)
 			return true
 		})
@@ -348,11 +294,8 @@ func (p *parser) record(rec adapters.Record) {
 }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) []event.Event {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs, st := stateOf(ctx)
-	p := &parser{ref: ref, fs: fs, st: st, stamp: stampOf(ctx), hint: ref.SessionHint}
+	fs, st := adapters.State[state](ctx)
+	p := &parser{ref: ref, fs: fs, st: st, stamp: ctx.Stamp(), hint: ref.SessionHint}
 	if p.hint == "" {
 		path := ref.Path
 		if path == "" {
@@ -360,16 +303,9 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 		}
 		p.hint = extRe.ReplaceAllString(kit.Basename(path), "")
 	}
-	func() {
-		defer func() {
-			if recover() != nil {
-				fs.Unknown++
-			}
-		}()
-		for _, rec := range records {
-			p.record(rec)
-		}
-	}()
+	kit.EachRecord(fs, records, func(rec adapters.Record) {
+		p.record(rec)
+	})
 	if fs.Recognized == 0 || ref.Kind == "mtime" {
 		e := kit.MtimeEvent(ID, p.sidNow(), p.stamp)
 		e.ParentSessionID = ref.ParentHint

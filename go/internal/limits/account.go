@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"kulis/internal/adapters"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/safe"
 )
@@ -208,7 +208,7 @@ func ParseClaudeAccount(j any) *Account {
 // AccountReaderOptions configure NewClaudeAccountReader.
 type AccountReaderOptions struct {
 	Home          string
-	Env           *adapters.Env  // nil: {Home}
+	Env           *harness.Env   // nil: {Home}
 	MinIntervalMs *float64       // nil: 30000
 	Now           func() float64 // nil: wall clock
 }
@@ -221,7 +221,7 @@ const maxAccountBytes = 16 * 1024 * 1024
 func NewClaudeAccountReader(o AccountReaderOptions) func() *Account {
 	home, _ := filepath.Abs(o.Home)
 	file := filepath.Join(home, ".claude.json")
-	env := adapters.Env{Home: o.Home}
+	env := harness.Env{Home: o.Home}
 	if o.Env != nil {
 		env = *o.Env
 	}

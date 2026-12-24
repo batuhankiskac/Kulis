@@ -1,8 +1,8 @@
 // Package tailer is the SOLE reader of transcript (jsonl) content.
 //
 // Maintainer notes:
-//   - Read-only: opens files O_RDONLY (|O_NONBLOCK on unix, so a FIFO swapped in never blocks). Never writes or locks.
-//   - Every read first calls the injected guard(path); a guard error is returned to the caller, never swallowed.
+//   - Read-only: opens files with safe.OpenShared (a FIFO swapped in never blocks, an agent can still rename the file). Never writes or locks.
+//   - Every read first calls the injected guard(adapterID, path); a guard error is returned to the caller, never swallowed.
 //   - Incremental: per file {ino, size, offset, carry, badLines, tail}. A read fetches bytes [offset, EOF) in chunks.
 //   - offset counts the bytes consumed INCLUDING the bytes held in carry (the trailing partial line); carry is kept
 //     as bytes so a multibyte character split across reads is never corrupted.
@@ -29,7 +29,6 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/jv"
-
 	"kulis/internal/safe"
 )
 
@@ -37,11 +36,11 @@ const tailLen = 32
 
 // Options configure a Tailer.
 type Options struct {
-	MaxChunk   int   // read size (default 1 MiB)
-	MaxLine    int   // longest accepted line (default 8 MiB)
-	MaxBytes   int64 // bytes consumed per Read call (default 32 MiB)
-	BatchBytes int   // raw line bytes per onBatch call (default 4 MiB)
-	Guard      func(path string) error
+	MaxChunk   int                                // read size (default 1 MiB)
+	MaxLine    int                                // longest accepted line (default 8 MiB)
+	MaxBytes   int64                              // bytes consumed per Read call (default 32 MiB)
+	BatchBytes int                                // raw line bytes per onBatch call (default 4 MiB)
+	Guard      func(adapterID, path string) error // may this adapter read this file
 }
 
 // Result of one Read.
@@ -108,23 +107,23 @@ func sameTail(f *os.File, s *state) bool {
 	return got == n && bytes.Equal(b, s.tail)
 }
 
-// Read reads the new complete lines of path and hands them to onBatch in order (possibly several calls).
+// Read reads the new complete lines of path for an adapter and hands them to onBatch in order (possibly several calls).
 // onBatch must not retain the records' Raw slices.
 // reset is true for the first batch only, when the file was reset (re-read from 0) before these records: a caller that
 // starts a fresh parser state on it must not do so again for the later batches of the same read.
-func (t *Tailer) Read(path string, onBatch func(recs []adapters.Record, reset bool)) (Result, error) {
+func (t *Tailer) Read(adapterID, path string, onBatch func(recs []adapters.Record, reset bool)) (Result, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.read(path, onBatch, false)
+	return t.read(adapterID, path, onBatch, false)
 }
 
-func (t *Tailer) read(path string, onBatch func([]adapters.Record, bool), again bool) (Result, error) {
+func (t *Tailer) read(adapterID, path string, onBatch func([]adapters.Record, bool), again bool) (Result, error) {
 	if t.o.Guard != nil {
-		if err := t.o.Guard(path); err != nil {
+		if err := t.o.Guard(adapterID, path); err != nil {
 			return Result{}, err
 		}
 	}
-	f, err := openRO(path)
+	f, err := safe.OpenShared(path)
 	if err != nil {
 		if isMissing(err) {
 			_, had := t.states[path]
@@ -309,7 +308,7 @@ func (t *Tailer) read(path string, onBatch func([]adapters.Record, bool), again 
 			if again {
 				return Result{Reset: true}, nil
 			}
-			r, err := t.read(path, onBatch, true)
+			r, err := t.read(adapterID, path, onBatch, true)
 			r.Reset = true
 			return r, err
 		}

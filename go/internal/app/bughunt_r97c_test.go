@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"kulis/internal/adapters"
+	"kulis/internal/harness"
 	"kulis/internal/safe"
 )
 
@@ -58,7 +58,7 @@ func TestPendingOmpStartIsListedThroughTheAppGuard(t *testing.T) {
 // R97-C1: only the start markers of that folder are readable, not the logs next to them.
 func TestOmpDebugFolderStaysClosedExceptStartMarkers(t *testing.T) {
 	home := t.TempDir()
-	env := adapters.Env{Home: home}
+	env := harness.Env{Home: home}
 	for name, want := range map[string]bool{"12.ready": true, "12.log": false, "x.ready": false, "12.ready.bak": false, "sub/12.ready": false} {
 		if got := safe.IsAllowedPath("omp", filepath.Join(home, ".omp", "debug", filepath.FromSlash(name)), env); got != want {
 			t.Errorf("%s: allowed %v, want %v", name, got, want)

@@ -15,7 +15,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
-	"kulis/internal/jsx"
+	"kulis/internal/harness"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
 	"kulis/internal/safe"
@@ -24,34 +24,19 @@ import (
 // ID is the adapter id.
 const ID = "amp"
 
-func str(r jv.Raw) (string, bool) {
-	s, ok := r.Str()
-	return s, ok && s != ""
-}
-
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the Amp adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string                      { return ID }
-func (adapter) Label() string                   { return "Amp" }
-func (adapter) Color() string                   { return "#f472b6" }
-func (adapter) Confidence() string              { return "from docs" }
-func (adapter) Roots(env adapters.Env) []string { return safe.AdapterRoots(ID, env) }
-
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	return kit.DetectRoots(ID, env, kit.DetectOpts{
-		Present:    "Amp threads directory present (shape from third-party adapters, never run against real data)",
-		Absent:     "no amp/threads directory under the XDG data dir",
-		Confidence: "from docs",
-	})
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID,
+		"Amp threads directory present (shape from third-party adapters, never run against real data)",
+		"no amp/threads directory under the XDG data dir")}
 }
 
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
-	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile, _ string) *adapters.SourceRef {
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
 		return &adapters.SourceRef{Kind: "json", SessionHint: strings.TrimSuffix(f.Rel[0], ".json")}
-	}, 0)
+	})
 }
 
 type state struct {
@@ -62,49 +47,22 @@ type state struct {
 var toolArgKeys = []string{"cmd", "command", "path", "filePath", "pattern", "query", "url", "prompt", "description"}
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
-	stamp := ctx.MtimeMs
-	if stamp == 0 {
-		stamp = ctx.Now
-	}
-	if stamp == 0 {
-		stamp = jsx.NowMs()
-	}
+	fs, st := adapters.State[state](ctx)
+	stamp := ctx.Stamp()
 	sid := ref.SessionHint
 	if sid == "" {
 		sid = "unknown"
 	}
-	func() {
-		defer func() {
-			if recover() != nil {
-				fs.Unknown++
-			}
-		}()
-		for _, rec := range records {
-			o := jv.Of(rec.Raw).Obj()
-			if !o.OK() || !o.Get("messages").IsArr() {
-				fs.Unknown++
-				continue
-			}
-			fs.Recognized++
-			events = thread(events, st, o, sid, stamp)
+	kit.EachRecord(fs, records, func(rec adapters.Record) {
+		o := jv.Of(rec.Raw).Obj()
+		if !o.OK() || !o.Get("messages").IsArr() {
+			fs.Unknown++
+			return
 		}
-	}()
-	if fs.Recognized == 0 || ref.Kind == "mtime" {
-		events = append(events, kit.MtimeEvent(ID, sid, stamp))
-	}
-	return events
+		fs.Recognized++
+		events = thread(events, st, o, sid, stamp)
+	})
+	return kit.FallbackMtime(events, fs, ref, ID, sid, stamp)
 }
 
 func thread(events []event.Event, st *state, o jv.Map, sid string, stamp float64) []event.Event {
@@ -132,7 +90,7 @@ func thread(events []event.Event, st *state, o jv.Map, sid string, stamp float64
 		}
 	}
 	events = append(events, event.Event{Harness: ID, SessionID: sid, Ts: created, Key: ID + ":" + sid + ":session", Type: "session", Cwd: cwd})
-	if t, ok := str(o.Get("title")); ok {
+	if t, ok := o.Get("title").NonEmpty(); ok {
 		events = append(events, event.Event{Harness: ID, SessionID: sid, Ts: created, Key: ID + ":" + sid + ":title", Type: "title", Title: safe.Clip(t, 120)})
 	}
 	o.Get("messages").Each(func(i int, raw jv.Raw) bool {
@@ -163,9 +121,9 @@ func thread(events []event.Event, st *state, o jv.Map, sid string, stamp float64
 		role := m.Get("role").S()
 		if role == "assistant" && u.OK() {
 			e := ev("usage", "msg:"+mid)
-			e.Model, _ = str(u.Get("model"))
+			e.Model, _ = u.Get("model").NonEmpty()
 			if s := m.Get("state"); s.IsObj() {
-				e.StopReason, _ = str(s.Get("stopReason"))
+				e.StopReason, _ = s.Get("stopReason").NonEmpty()
 			}
 			e.Tokens = &event.Tokens{In: safe.CountRaw(u.Get("inputTokens")), Out: safe.CountRaw(u.Get("outputTokens")), CacheRead: safe.CountRaw(u.Get("cacheReadInputTokens")), CacheWrite: safe.CountRaw(u.Get("cacheCreationInputTokens"))}
 			events = append(events, e)
@@ -183,26 +141,16 @@ func thread(events []event.Event, st *state, o jv.Map, sid string, stamp float64
 					sb.WriteString(t)
 				}
 			case "tool_use":
-				name, ok := str(bm.Get("name"))
+				name, ok := bm.Get("name").NonEmpty()
 				if !ok {
 					return true
 				}
-				sum := ""
-				if in := bm.Get("input"); in.IsObj() {
-					im := in.Obj()
-					for _, k := range toolArgKeys {
-						if s, ok := str(im.Get(k)); ok {
-							sum = s
-							break
-						}
-					}
-				}
-				k, ok := str(bm.Get("id"))
+				k, ok := bm.Get("id").NonEmpty()
 				if !ok {
 					k = mid + ":" + strconv.Itoa(bi) + ":" + name
 				}
 				e := ev("tool", "tool:"+k)
-				e.Tool = &event.Tool{Name: name, Summary: safe.Clip(sum, 100)}
+				e.Tool = &event.Tool{Name: name, Summary: kit.ArgSummary(bm.Get("input"), toolArgKeys)}
 				events = append(events, e)
 			}
 			return true

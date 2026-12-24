@@ -220,12 +220,6 @@ func ToolSig(name string, args jv.Raw) (sig string) {
 	return fnv8(append(units, body...))
 }
 
-// ToolSigString is toolSig(name, s) for arguments that are a JS string.
-func ToolSigString(name, s string) string {
-	b, _ := json.Marshal(s)
-	return ToolSig(name, jv.Raw(b))
-}
-
 func isWordByte(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }

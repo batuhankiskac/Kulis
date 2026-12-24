@@ -147,7 +147,7 @@ func runDBCase(ad adapters.SQLite, c DBCase) string {
 		}
 		for ri, want := range s.Reads {
 			t0 := jsx.NowMs()
-			evs, next, err := ad.SQLiteRead(db, cursor, "", 0)
+			evs, next, err := ad.SQLiteRead(db, cursor, "")
 			t1 := jsx.NowMs()
 			if want.Throws != (err != nil) {
 				return fmt.Sprintf("step %d read %d: want throws=%v, got err=%v", si, ri, want.Throws, err)

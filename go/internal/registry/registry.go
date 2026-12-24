@@ -32,6 +32,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/safe"
 	"kulis/internal/tailer"
@@ -45,17 +46,15 @@ const (
 
 // Options configure the registry.
 type Options struct {
-	Env        adapters.Env
+	Env        harness.Env
 	Tailer     *tailer.Tailer
 	OpenSQLite func(path string) (*sql.DB, error)
-	Guard      func(path string) error
-	SinceMs    float64 // default 30 days
-	MaxDepth   int     // default 8
-	MaxFiles   int     // default 20000
-	BackoffMs  float64 // default 30000
+	Guard      func(adapterID, path string) error // may this adapter read this file; nil = no check (tests)
+	SinceMs    float64                            // default 30 days
+	MaxDepth   int                                // default 8
+	MaxFiles   int                                // default 20000
+	BackoffMs  float64                            // default 30000
 	Now        func() float64
-	IsBusy     func(error) bool
-	IsDenied   func(error) bool
 }
 
 type fileEntry struct {
@@ -75,7 +74,6 @@ type sqliteState struct {
 	ino     string
 	inoSet  bool
 	birth   float64
-	gen     int
 }
 
 type adapterState struct {
@@ -144,7 +142,7 @@ func New(list []adapters.Adapter, o Options) *Registry {
 	return r
 }
 
-func (r *Registry) env() adapters.Env {
+func (r *Registry) env() harness.Env {
 	e := r.o.Env
 	e.Now = r.o.Now()
 	return e
@@ -370,7 +368,7 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 }
 
 func readJSONCapped(p string) ([]byte, error) {
-	f, err := openRO(p)
+	f, err := safe.OpenShared(p)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +403,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 		unknownBefore := entry.fileState.Unknown
 		var evs []event.Event
 		err := call(func() {
-			evs = ad.Parse(it.ref, recs, &adapters.ParseCtx{Now: r.o.Now(), MtimeMs: safe.MtimeMs(it.st), Size: it.st.Size(), FileState: entry.fileState})
+			evs = ad.Parse(it.ref, recs, &adapters.ParseCtx{Now: r.o.Now(), MtimeMs: safe.MtimeMs(it.st), FileState: entry.fileState})
 		})
 		if err != nil {
 			failed = true // the file is forgotten below: here the tailer may still be inside Read, holding its lock
@@ -422,7 +420,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 	case "jsonl":
 		for n := 0; ; n++ {
 			gotRecords := false
-			res, err := r.o.Tailer.Read(it.ref.Path, func(recs []adapters.Record, reset bool) {
+			res, err := r.o.Tailer.Read(ad.ID(), it.ref.Path, func(recs []adapters.Record, reset bool) {
 				if reset {
 					entry.resetPending = true
 				}
@@ -460,10 +458,8 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 	case "json":
 		var recs []adapters.Record
 		err := func() error {
-			if r.o.Guard != nil {
-				if err := r.o.Guard(it.ref.Path); err != nil {
-					return err
-				}
+			if err := r.guard(ad, it.ref.Path); err != nil {
+				return err
 			}
 			if it.st.Size() > maxJSONBytes {
 				return errors.New("too large")
@@ -479,7 +475,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 			return nil
 		}()
 		if err != nil {
-			if r.o.IsDenied != nil && r.o.IsDenied(err) {
+			if safe.IsDenied(err) {
 				delete(a.files, it.ref.Path)
 				return
 			}
@@ -542,10 +538,8 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 				err = errors.New(errMsg(v))
 			}
 		}()
-		if r.o.Guard != nil {
-			if err := r.o.Guard(p); err != nil {
-				return err
-			}
+		if err := r.guard(a.ad, p); err != nil {
+			return err
 		}
 		main, err := os.Stat(p)
 		if err != nil {
@@ -566,7 +560,6 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 		id, birth := fileIdentity(p, main)
 		if ss.inoSet && id != "" && (id != ss.ino || (birth != 0 && ss.birth != 0 && birth != ss.birth)) {
 			ss.cursor = nil
-			ss.gen++
 		}
 		if id != "" {
 			ss.ino, ss.inoSet = id, true
@@ -574,11 +567,14 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 		if birth != 0 {
 			ss.birth = birth
 		}
+		if err := r.guard(a.ad, p); err != nil { // again: the file may have been swapped since the first look
+			return err
+		}
 		db, err = r.o.OpenSQLite(p)
 		if err != nil {
 			return err
 		}
-		evs, next, err := src.SQLiteRead(db, ss.cursor, p, ss.gen)
+		evs, next, err := src.SQLiteRead(db, ss.cursor, p)
 		if err != nil {
 			return err
 		}
@@ -604,7 +600,7 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 	if err == nil || err == errSkip {
 		return
 	}
-	if r.o.IsBusy != nil && r.o.IsBusy(err) {
+	if safe.IsBusyError(err) {
 		ss.busy++
 		ss.retryAt = r.o.Now() + float64(r.o.BackoffMs*math.Min(8, math.Pow(2, float64(ss.busy-1))))
 	} else {
@@ -784,12 +780,24 @@ func (r *Registry) Progress() float64 {
 	return r.progress
 }
 
-func (r *Registry) safeReadJSON(p string) []byte {
-	if r.o.Guard != nil {
-		if err := r.o.Guard(p); err != nil {
+func (r *Registry) guard(ad adapters.Adapter, p string) error {
+	if r.o.Guard == nil {
+		return nil
+	}
+	return r.o.Guard(ad.ID(), p)
+}
+
+// jsonReader is the reader handed to one adapter: only files that adapter may read, at most 64 KiB.
+func (r *Registry) jsonReader(ad adapters.Adapter) adapters.ReadJSON {
+	return func(p string) []byte {
+		if r.guard(ad, p) != nil {
 			return nil
 		}
+		return readSmallJSON(p)
 	}
+}
+
+func readSmallJSON(p string) []byte {
 	st, err := os.Stat(p)
 	if err != nil || !safe.IsRegular(st) || st.Size() > 65536 {
 		return nil
@@ -819,7 +827,7 @@ func (r *Registry) LiveHints() []adapters.LiveHint {
 			continue
 		}
 		_ = call(func() {
-			for _, h := range lh.LiveHints(r.env(), r.safeReadJSON) {
+			for _, h := range lh.LiveHints(r.env(), r.jsonReader(a.ad)) {
 				if h.SessionID != "" {
 					out = append(out, h)
 				}
@@ -848,7 +856,7 @@ func (r *Registry) PendingStarts() []adapters.PendingStart {
 			continue
 		}
 		_ = call(func() {
-			for _, p := range ps.PendingStarts(r.env(), r.safeReadJSON) {
+			for _, p := range ps.PendingStarts(r.env(), r.jsonReader(a.ad)) {
 				if p.Pid > 0 && !math.IsNaN(p.StartedAt) && !math.IsInf(p.StartedAt, 0) {
 					p.Harness = a.ad.ID()
 					out = append(out, p)
@@ -891,23 +899,5 @@ func (r *Registry) Health() []map[string]any {
 		}
 		out = append(out, h)
 	}
-	return out
-}
-
-// Roots lists the directories to watch.
-func (r *Registry) Roots() []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, a := range r.list {
-		_ = call(func() {
-			for _, p := range a.ad.Roots(r.env()) {
-				if !seen[p] {
-					seen[p] = true
-					out = append(out, p)
-				}
-			}
-		})
-	}
-	sort.Strings(out)
 	return out
 }

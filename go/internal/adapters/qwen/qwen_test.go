@@ -11,7 +11,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
-	"kulis/internal/adapters/vibe/vibetest"
+	"kulis/internal/harness"
 )
 
 const now = 1768471200000.0
@@ -21,7 +21,7 @@ type m = map[string]any
 func iso() string { return time.UnixMilli(int64(now - 60000)).UTC().Format("2006-01-02T15:04:05.000Z") }
 
 func TestMissingHome(t *testing.T) {
-	env := adapters.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: now}
+	env := harness.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: now}
 	if New().Detect(env).State != "absent" || len(New().Discover(env, adapters.DiscoverOpts{})) != 0 {
 		t.Fatal("missing home must be absent")
 	}
@@ -46,12 +46,10 @@ func TestUsageToolsTitleParent(t *testing.T) {
 	}
 	lines = append(lines, lines[1]) // replayed record
 	f := filepath.Join(home, ".qwen", "projects", "-home-demo-q", "chats", sid+".jsonl")
-	if err := vibetest.Put(f, lines); err != nil {
-		t.Fatal(err)
-	}
-	s := &vibetest.Scanner{Ad: New(), Env: adapters.Env{Home: home, Platform: "linux", Now: now}}
-	evs := s.Scan()
-	u := vibetest.Usage(evs)
+	adaptertest.WriteFixture(t, f, adaptertest.JSONLines(lines...))
+	env := harness.Env{Home: home, Platform: "linux", Now: now}
+	evs := adaptertest.NewScanner(New(), env).Scan()
+	u := adaptertest.LastUsage(evs)
 	if len(u) != 1 {
 		t.Fatalf("usage events %d", len(u))
 	}
@@ -75,8 +73,8 @@ func TestUsageToolsTitleParent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".qwen", "projects", "-home-demo-q", "chats", "archive"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_ = vibetest.Put(filepath.Join(home, ".qwen", "projects", "-home-demo-q", "chats", "archive", "x.jsonl"), "{}\n")
-	for _, r := range New().Discover(s.Env, adapters.DiscoverOpts{SinceMs: 1e12}) {
+	adaptertest.WriteFixture(t, filepath.Join(home, ".qwen", "projects", "-home-demo-q", "chats", "archive", "x.jsonl"), "{}\n")
+	for _, r := range New().Discover(env, adapters.DiscoverOpts{SinceMs: 1e12}) {
 		if r.SessionHint != sid {
 			t.Errorf("unexpected ref %+v", r)
 		}
@@ -87,7 +85,7 @@ func TestGarbageNeverPanics(t *testing.T) {
 	junk := adaptertest.Records(`null`, `42`, `"x"`, `[]`, `{"type":7}`, `{"type":"assistant","message":{"parts":[null,{"functionCall":5}]},"usageMetadata":[]}`,
 		`{"type":"system","systemPayload":"x"}`)
 	for _, kind := range []string{"jsonl", "json", "mtime"} {
-		ref := adapters.SourceRef{AdapterID: ID, Path: "/tmp/x/y.jsonl", Kind: kind}
+		ref := adapters.SourceRef{Path: "/tmp/x/y.jsonl", Kind: kind}
 		fs := &adapters.FileState{}
 		evs := New().Parse(ref, junk, &adapters.ParseCtx{Now: now, MtimeMs: now, FileState: fs})
 		if len(evs) == 0 || evs[0].SessionID != "y" {

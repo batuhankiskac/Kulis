@@ -36,7 +36,7 @@ import (
 	"strings"
 	"time"
 
-	"kulis/internal/adapters"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/safe"
 )
@@ -87,16 +87,16 @@ type SpawnFunc func(name string, args []string, stdin []byte) bool
 
 // Options are the shared options of the readers and the writer (all injectable).
 type Options struct {
-	Platform string                                     // "": runtime.GOOS
-	Exec     ExecFunc                                   // nil: run /usr/bin/security
-	Spawn    SpawnFunc                                  // nil: run /usr/bin/security
-	ReadFile func(p string) (string, error)             // nil: regular files only, no symlink, <= 256 KiB
-	Guard    func(id, p string, env adapters.Env) error // nil: safe.AssertReadable
-	Env      *adapters.Env                              // guard env; nil: {Home}
-	Home     string                                     // "": Env.Home, else the OS home
-	User     string                                     // Keychain account; "": $USER
-	Now      func() float64                             // epoch ms; nil: wall clock
-	OpenDB   func(p string) (DB, error)                 // nil: read-only SQLite open
+	Platform string                                    // "": runtime.GOOS
+	Exec     ExecFunc                                  // nil: run /usr/bin/security
+	Spawn    SpawnFunc                                 // nil: run /usr/bin/security
+	ReadFile func(p string) (string, error)            // nil: regular files only, no symlink, <= 256 KiB
+	Guard    func(id, p string, env harness.Env) error // nil: safe.AssertReadable
+	Env      *harness.Env                              // guard env; nil: {Home}
+	Home     string                                    // "": Env.Home, else the OS home
+	User     string                                    // Keychain account; "": $USER
+	Now      func() float64                            // epoch ms; nil: wall clock
+	OpenDB   func(p string) (DB, error)                // nil: read-only SQLite open
 }
 
 func (o Options) home() string {
@@ -110,11 +110,11 @@ func (o Options) home() string {
 	return h
 }
 
-func (o Options) env(h string) adapters.Env {
+func (o Options) env(h string) harness.Env {
 	if o.Env != nil {
 		return *o.Env
 	}
-	return adapters.Env{Home: h}
+	return harness.Env{Home: h}
 }
 
 func (o Options) guard(id, p, h string) error {

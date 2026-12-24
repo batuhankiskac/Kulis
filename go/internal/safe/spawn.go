@@ -4,13 +4,20 @@ import (
 	"regexp"
 	"strings"
 
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 )
 
-var agentCLIs = map[string]string{
-	"omp": "omp", "agy": "agy", "codex": "codex", "claude": "claude", "gemini": "gemini", "vibe": "vibe", "opencode": "opencode",
-	"goose": "goose", "amp": "amp", "qwen": "qwen", "droid": "droid", "pi": "pi", "kit": "kit", "copilot": "copilot",
-}
+// agentCLIs maps a command name to the harness it starts.
+var agentCLIs = func() map[string]string {
+	m := map[string]string{}
+	for _, h := range harness.All {
+		for _, c := range h.Commands {
+			m[c] = h.ID
+		}
+	}
+	return m
+}()
 
 // SPAWN_RE / RUN_STYLE of the spawn policy (lookarounds: regexp2 through jsx).
 var (

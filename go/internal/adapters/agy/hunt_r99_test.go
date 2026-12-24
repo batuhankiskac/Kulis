@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"kulis/internal/adapters"
+	"kulis/internal/harness"
 )
 
 // R99-C1: reading a conversation database leaves an empty -wal file next to it, stamped with the time of the read. It
@@ -28,8 +29,8 @@ func TestEmptyWalIsNoActivity(t *testing.T) {
 	if err := os.Chtimes(db, old, old); err != nil {
 		t.Fatal(err)
 	}
-	env := adapters.Env{Home: home, Now: float64(now.UnixMilli())}
-	ad := adapter{}
+	env := harness.Env{Home: home, Now: float64(now.UnixMilli())}
+	ad := New().(adapter)
 	refs := ad.Discover(env, adapters.DiscoverOpts{})
 	if len(refs) != 1 || refs[0].Path != db {
 		t.Fatalf("refs = %+v, want the database itself", refs)

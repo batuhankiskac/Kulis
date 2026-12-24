@@ -4,7 +4,7 @@
 // Confidence: FROM DOCS (read from the Drizzle schema files; no real database was opened).
 // Source (read-only, opened read-only by the core): <XDG_DATA_HOME | ~/.local/share>/opencode/opencode.db
 // (channel builds: opencode-<channel>.db). The pre-sqlite JSON tree (storage/...) is NOT read: such an install is
-// reported as 'unknown-format'. Tables touched (safe.AdapterTables): session | session_v2, message, part.
+// reported as 'unknown-format'. Tables touched (harness.Spec.Tables): session | session_v2, message, part.
 //
 // Two schema eras, chosen at runtime by looking for session_v2:
 //   - v1 (session/message/part): usage from assistant message rows (key <id>:<sid>:msg:<messageId>), tool
@@ -12,7 +12,7 @@
 //   - v2 (session_v2): the session row carries cumulative token columns and cost plus model JSON; one
 //     replace-by-key usage event <id>:<sid>:agg. Never both for one db, so nothing double counts.
 //
-// Rows are updated in place, so reads use the compound (time_updated, rowid) cursor of ReadPaged; event keys make
+// Rows are updated in place, so reads use the compound (time_updated, rowid) cursor of kit.ReadPaged; event keys make
 // re-delivery idempotent. session.parent_id is OpenCode's own child-session link. Reasoning tokens count as output.
 package opencode
 
@@ -24,25 +24,27 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
+	"kulis/internal/kit"
 	"kulis/internal/safe"
 )
 
 // ID is the adapter id.
 const ID = "opencode"
 
-// Config is the JS createOpenCodeAdapter options.
+// Config is what a fork of OpenCode adds.
 type Config struct {
-	ID, Label, Color, DBStem string
-	// ExtraDetect is consulted when no database exists; ok=false is JS undefined.
-	ExtraDetect func(env adapters.Env) (adapters.Detect, bool)
+	// ExtraDetect is consulted when no database exists; nil = none.
+	ExtraDetect func(env harness.Env) adapters.Detect
 	// ExtraDiscover lists legacy file refs (kilo task files); nil = none.
-	ExtraDiscover func(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef
+	ExtraDiscover func(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef
 }
 
 // Adapter is an OpenCode-schema adapter (implements adapters.Adapter and adapters.SQLite).
 type Adapter struct {
+	kit.Base
 	c    Config
 	dbRe *regexp.Regexp
 }
@@ -64,23 +66,22 @@ func asciiFold(s string) string {
 	return sb.String()
 }
 
-// NewAdapter builds an OpenCode-schema adapter (JS createOpenCodeAdapter).
-func NewAdapter(c Config) *Adapter {
-	return &Adapter{c: c, dbRe: regexp.MustCompile(`^` + asciiFold(c.DBStem) + `(-[a-zA-Z0-9]+)?\.[dD][bB]$`)}
+// NewAdapter builds an OpenCode-schema adapter.
+// Its databases are named after the harness id.
+func NewAdapter(id string, c Config) *Adapter {
+	return &Adapter{Base: kit.NewBase(id, "", ""), c: c, dbRe: regexp.MustCompile(`^` + asciiFold(id) + `(-[a-zA-Z0-9]+)?\.[dD][bB]$`)}
 }
 
 // New returns the OpenCode adapter.
-func New() adapters.Adapter {
-	return NewAdapter(Config{ID: ID, Label: "OpenCode", Color: "#38bdf8", DBStem: "opencode"})
-}
+func New() adapters.Adapter { return NewAdapter(ID, Config{}) }
 
-func (a *Adapter) dbFiles(env adapters.Env) (out []string) {
+func (a *Adapter) dbFiles(env harness.Env) (out []string) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	for _, root := range safe.AdapterRoots(a.c.ID, env) {
+	for _, root := range a.Roots(env) {
 		if !safe.DirExists(root) {
 			continue
 		}
@@ -97,41 +98,35 @@ func (a *Adapter) dbFiles(env adapters.Env) (out []string) {
 	return out
 }
 
-func (a *Adapter) ID() string                      { return a.c.ID }
-func (a *Adapter) Label() string                   { return a.c.Label }
-func (a *Adapter) Color() string                   { return a.c.Color }
-func (a *Adapter) Confidence() string              { return "from docs" }
-func (a *Adapter) Roots(env adapters.Env) []string { return safe.AdapterRoots(a.c.ID, env) }
-
-func (a *Adapter) Detect(env adapters.Env) (d adapters.Detect) {
+func (a *Adapter) Detect(env harness.Env) (d adapters.Detect) {
 	defer func() {
 		if r := recover(); r != nil {
 			d = adapters.Detect{State: "absent", Reason: "detect failed"}
 		}
 	}()
 	if len(a.dbFiles(env)) > 0 {
-		return adapters.Detect{State: "ok", Reason: a.c.DBStem + ".db present (schema read from source, not run against a real database) [from docs]"}
+		return adapters.Detect{State: "ok", Reason: a.ID() + ".db present (schema read from source, not run against a real database) [from docs]"}
 	}
 	legacy := false
-	for _, r := range safe.AdapterRoots(a.c.ID, env) {
+	for _, r := range a.Roots(env) {
 		if safe.DirExists(filepath.Join(r, "storage")) {
 			legacy = true
 			break
 		}
 	}
 	if a.c.ExtraDetect != nil {
-		if x, ok := a.c.ExtraDetect(env); ok && x.State != "absent" {
+		if x := a.c.ExtraDetect(env); x.State != "absent" {
 			return x
 		}
 	}
 	if legacy {
 		return adapters.Detect{State: "unknown-format", Reason: "pre-sqlite JSON storage found; only the sqlite database is read [from docs]"}
 	}
-	return adapters.Detect{State: "absent", Reason: "no " + a.c.DBStem + ".db under the XDG data directory"}
+	return adapters.Detect{State: "absent", Reason: "no " + a.ID() + ".db under the XDG data directory"}
 }
 
 // Discover lists only legacy extras (kilo task files); sessions come from sqlite.
-func (a *Adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+func (a *Adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
 	if a.c.ExtraDiscover != nil {
 		return a.c.ExtraDiscover(env, opts)
 	}
@@ -144,27 +139,9 @@ func (a *Adapter) Parse(adapters.SourceRef, []adapters.Record, *adapters.ParseCt
 }
 
 // SQLitePaths lists the databases.
-func (a *Adapter) SQLitePaths(env adapters.Env, _ float64) []string { return a.dbFiles(env) }
+func (a *Adapter) SQLitePaths(env harness.Env, _ float64) []string { return a.dbFiles(env) }
 
 var argKeys = []string{"command", "filePath", "path", "pattern", "query", "url", "description", "prompt"}
-
-func argSummary(i jv.Raw) string {
-	if !i.IsObj() {
-		return ""
-	}
-	m := i.Obj()
-	for _, k := range argKeys {
-		if s, ok := m.Get(k).Str(); ok && s != "" {
-			return safe.Clip(s, 100)
-		}
-	}
-	return ""
-}
-
-func str(r jv.Raw) (string, bool) {
-	s, ok := r.Str()
-	return s, ok && s != ""
-}
 
 func cursorField(c any, k string) any {
 	switch x := c.(type) {
@@ -178,7 +155,7 @@ func cursorField(c any, k string) any {
 	return nil
 }
 
-func recentMs(t any) bool { return jsx.Number(t) > jsx.NowMs()-GraceMs }
+func recentMs(t any) bool { return jsx.Number(t) > jsx.NowMs()-kit.GraceMs }
 
 func columnSet(db *sql.DB, table, id string) (map[string]bool, error) {
 	cols, err := safe.SafeColumns(db, table, id)
@@ -205,10 +182,10 @@ func filter(want []string, have map[string]bool) []string {
 // SQLiteRead reads one bounded batch per table after the cursor {s,m,p,sq,mq,pq} (time + rowid per table).
 // Busy/locked errors are returned (the registry retries); anything else (schema drift, a denied table) keeps
 // what was collected so far.
-func (a *Adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []event.Event, next any, err error) {
+func (a *Adapter) SQLiteRead(db *sql.DB, cursor any, _ string) (events []event.Event, next any, err error) {
 	cur := map[string]float64{}
 	for _, k := range []string{"s", "m", "p", "sq", "mq", "pq"} {
-		cur[k] = NumOr0(cursorField(cursor, k))
+		cur[k] = kit.NumOr0(cursorField(cursor, k))
 	}
 	out := func() map[string]any {
 		m := make(map[string]any, len(cur))
@@ -226,7 +203,7 @@ func (a *Adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []
 			err = nil
 		}
 	}()
-	id := a.c.ID
+	id := a.ID()
 	v2cols, err := safe.SafeColumns(db, "session_v2", id)
 	if err != nil {
 		return events, nil, err
@@ -244,13 +221,13 @@ func (a *Adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []
 		return events, nil, nil
 	}
 	cols := filter([]string{"id", "parent_id", "directory", "title", "time_created", "time_updated", "model", "cost", "tokens_input", "tokens_output", "tokens_reasoning", "tokens_cache_read", "tokens_cache_write"}, have)
-	t, r, err := ReadPaged(db, stable, cols, "time_updated", cur["s"], cur["sq"], id, recentMs, func(row safe.Row) {
+	t, r, err := kit.ReadPaged(db, stable, cols, "time_updated", cur["s"], cur["sq"], id, recentMs, func(row safe.Row) {
 		events = sessionRow(events, id, row, v2)
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	cur["s"], cur["sq"] = NumOr0(t), r
+	cur["s"], cur["sq"] = kit.NumOr0(t), r
 	if v2 {
 		return events, nil, nil
 	}
@@ -261,13 +238,13 @@ func (a *Adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []
 	mcols := filter([]string{"id", "session_id", "time_created", "time_updated", "data"}, mhave)
 	if mhave["data"] && mhave["session_id"] {
 		done := len(events)
-		t, r, err := ReadPaged(db, "message", mcols, "time_updated", cur["m"], cur["mq"], id, recentMs, func(row safe.Row) {
+		t, r, err := kit.ReadPaged(db, "message", mcols, "time_updated", cur["m"], cur["mq"], id, recentMs, func(row safe.Row) {
 			events = messageRow(events, id, row)
 		})
 		if err != nil {
 			return events[:done], nil, err
 		}
-		cur["m"], cur["mq"] = NumOr0(t), r
+		cur["m"], cur["mq"] = kit.NumOr0(t), r
 	}
 	phave, err := columnSet(db, "part", id)
 	if err != nil {
@@ -276,19 +253,19 @@ func (a *Adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []
 	pcols := filter([]string{"id", "session_id", "time_updated", "data"}, phave)
 	if phave["data"] && phave["session_id"] {
 		done := len(events)
-		t, r, err := ReadPaged(db, "part", pcols, "time_updated", cur["p"], cur["pq"], id, recentMs, func(row safe.Row) {
+		t, r, err := kit.ReadPaged(db, "part", pcols, "time_updated", cur["p"], cur["pq"], id, recentMs, func(row safe.Row) {
 			events = partRow(events, id, row)
 		})
 		if err != nil {
 			return events[:done], nil, err
 		}
-		cur["p"], cur["pq"] = NumOr0(t), r
+		cur["p"], cur["pq"] = kit.NumOr0(t), r
 	}
 	return events, nil, nil
 }
 
 func sessionRow(events []event.Event, id string, r safe.Row, v2 bool) []event.Event {
-	sid, ok := RowStr(r["id"])
+	sid, ok := kit.RowStr(r["id"])
 	if !ok {
 		return events
 	}
@@ -305,11 +282,11 @@ func sessionRow(events []event.Event, id string, r safe.Row, v2 bool) []event.Ev
 		updated = created
 	}
 	s := event.Event{Harness: id, SessionID: sid, Ts: created, Key: id + ":" + sid + ":session", Type: "session"}
-	if p, ok := RowStr(r["parent_id"]); ok && p != sid {
+	if p, ok := kit.RowStr(r["parent_id"]); ok && p != sid {
 		s.ParentSessionID = p
 	}
-	s.Cwd, _ = RowStr(r["directory"])
-	if t, ok := RowStr(r["title"]); ok {
+	s.Cwd, _ = kit.RowStr(r["directory"])
+	if t, ok := kit.RowStr(r["title"]); ok {
 		s.Title = safe.Clip(t, 120)
 	}
 	events = append(events, s, event.Event{Harness: id, SessionID: sid, Ts: updated, Key: id + ":" + sid + ":touch", Type: "session"})
@@ -317,9 +294,9 @@ func sessionRow(events []event.Event, id string, r safe.Row, v2 bool) []event.Ev
 		return events
 	}
 	var model, provider string
-	if mj := JSONText(r["model"]); mj.IsObj() {
-		model, _ = str(mj.Get("id"))
-		provider, _ = str(mj.Get("providerID"))
+	if mj := kit.JSONText(r["model"]); mj.IsObj() {
+		model, _ = mj.Get("id").NonEmpty()
+		provider, _ = mj.Get("providerID").NonEmpty()
 	}
 	if model != "" {
 		events = append(events, event.Event{Harness: id, SessionID: sid, Ts: updated, Key: id + ":" + sid + ":model", Type: "model", Model: model, Provider: provider})
@@ -335,7 +312,7 @@ func sessionRow(events []event.Event, id string, r safe.Row, v2 bool) []event.Ev
 }
 
 func messageRow(events []event.Event, id string, r safe.Row) []event.Event {
-	d := JSONText(r["data"])
+	d := kit.JSONText(r["data"])
 	if !d.IsObj() {
 		return events
 	}
@@ -357,23 +334,23 @@ func messageRow(events []event.Event, id string, r safe.Row) []event.Event {
 	}
 	sv, sok := r["session_id"]
 	iv, iok := r["id"]
-	sid := JSString(sv, sok)
-	e := event.Event{Harness: id, SessionID: sid, Ts: ts, Key: id + ":" + sid + ":msg:" + JSString(iv, iok), Type: "usage"}
-	e.Model, _ = str(m.Get("modelID"))
-	e.Provider, _ = str(m.Get("providerID"))
-	e.StopReason, _ = str(m.Get("finish"))
+	sid := kit.DBString(sv, sok)
+	e := event.Event{Harness: id, SessionID: sid, Ts: ts, Key: id + ":" + sid + ":msg:" + kit.DBString(iv, iok), Type: "usage"}
+	e.Model, _ = m.Get("modelID").NonEmpty()
+	e.Provider, _ = m.Get("providerID").NonEmpty()
+	e.StopReason, _ = m.Get("finish").NonEmpty()
 	e.Tokens = &event.Tokens{In: safe.CountRaw(t.Get("input")), Out: safe.CountRaw(t.Get("output")) + safe.CountRaw(t.Get("reasoning")), CacheRead: safe.CountRaw(c.Get("read")), CacheWrite: safe.CountRaw(c.Get("write"))}
 	e.ReportedCost = safe.CostRaw(m.Get("cost"))
 	return append(events, e)
 }
 
 func partRow(events []event.Event, id string, r safe.Row) []event.Event {
-	d := JSONText(r["data"])
+	d := kit.JSONText(r["data"])
 	if !d.IsObj() {
 		return events
 	}
 	m := d.Obj()
-	tool, ok := str(m.Get("tool"))
+	tool, ok := m.Get("tool").NonEmpty()
 	if m.Get("type").S() != "tool" || !ok {
 		return events
 	}
@@ -382,16 +359,16 @@ func partRow(events []event.Event, id string, r safe.Row) []event.Event {
 		ts = jsx.NowMs()
 	}
 	sv, sok := r["session_id"]
-	sid := JSString(sv, sok)
-	k, ok := str(m.Get("callID"))
+	sid := kit.DBString(sv, sok)
+	k, ok := m.Get("callID").NonEmpty()
 	if !ok {
 		iv, iok := r["id"]
-		k = JSString(iv, iok)
+		k = kit.DBString(iv, iok)
 	}
 	var input jv.Raw
 	if s := m.Get("state"); s.IsObj() {
 		input = s.Get("input")
 	}
 	return append(events, event.Event{Harness: id, SessionID: sid, Ts: ts, Key: id + ":" + sid + ":tool:" + k, Type: "tool",
-		Tool: &event.Tool{Name: tool, Summary: argSummary(input)}})
+		Tool: &event.Tool{Name: tool, Summary: kit.ArgSummary(input, argKeys)}})
 }

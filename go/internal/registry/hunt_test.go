@@ -10,6 +10,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/tailer"
 )
 
@@ -22,7 +23,7 @@ type countAdapter struct {
 func (c *countAdapter) Color() string      { return "" }
 func (c *countAdapter) Confidence() string { return "" }
 
-func (c *countAdapter) Discover(e adapters.Env, o adapters.DiscoverOpts) []adapters.SourceRef {
+func (c *countAdapter) Discover(e harness.Env, o adapters.DiscoverOpts) []adapters.SourceRef {
 	refs := c.dirAdapter.Discover(e, o)
 	for i := range refs {
 		refs[i].Kind = "jsonl"

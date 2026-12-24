@@ -21,7 +21,7 @@ func TestHistoryItemParent(t *testing.T) {
 		map[string]any{"ts": now - 49000, "type": "say", "say": "api_req_started", "text": js(map[string]any{"tokensIn": 100, "tokensOut": 30})},
 	})
 	adaptertest.WriteFixture(t, filepath.Join(dir, "history_item.json"), map[string]any{"id": "roo-task-0002", "ts": now - 50000, "task": "Child task", "workspace": "/home/demo/r", "parentTaskId": "roo-task-0001"})
-	evs := adaptertest.NewHomeScanner(New(), home).Scan(t)
+	evs := adaptertest.NewHomeScanner(New(), home).Scan()
 	if len(adaptertest.LastUsage(evs)) != 1 {
 		t.Fatalf("usage %+v", evs)
 	}

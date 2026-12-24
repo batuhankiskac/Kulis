@@ -11,6 +11,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -22,52 +23,19 @@ const ID = "copilot"
 
 var argKeys = []string{"command", "path", "file_path", "pattern", "query", "url", "prompt", "description"}
 
-func argSummary(a jv.Raw) string {
-	if !a.IsObj() {
-		return ""
-	}
-	o := a.Obj()
-	for _, k := range argKeys {
-		if s, ok := o.Get(k).Str(); ok && s != "" {
-			return safe.Clip(s, 100)
-		}
-	}
-	return ""
-}
-
-// str is kit.js str(): a non-empty string or "".
-func str(r jv.Raw) string { return r.S() }
-
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the copilot adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string         { return ID }
-func (adapter) Label() string      { return "Copilot CLI" }
-func (adapter) Color() string      { return "#8b949e" }
-func (adapter) Confidence() string { return "from docs" }
-
-func (adapter) Roots(env adapters.Env) []string {
-	r := safe.AdapterRoots(ID, env)
-	if r == nil {
-		return []string{}
-	}
-	return r
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID,
+		"Copilot session-state directory present (schema from docs, never run against real data)",
+		"no ~/.copilot/session-state directory")}
 }
 
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	return kit.DetectRoots(ID, env, kit.DetectOpts{
-		Present:    "Copilot session-state directory present (schema from docs, never run against real data)",
-		Absent:     "no ~/.copilot/session-state directory",
-		Confidence: "from docs",
-	})
-}
-
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
-	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile, _ string) *adapters.SourceRef {
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
 		return &adapters.SourceRef{Kind: "jsonl", SessionHint: f.Rel[0]}
-	}, 0)
+	})
 }
 
 // outModels is the JS st.outByModel object: streamed output per model, in insertion order.
@@ -93,53 +61,17 @@ type state struct {
 	out       outModels
 }
 
-func stateOf(ctx *adapters.ParseCtx) (*adapters.FileState, *state) {
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
-	return fs, st
-}
-
-func stampOf(ctx *adapters.ParseCtx) float64 {
-	if ctx.MtimeMs != 0 {
-		return ctx.MtimeMs
-	}
-	if ctx.Now != 0 {
-		return ctx.Now
-	}
-	return jsx.NowMs()
-}
-
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs, st := stateOf(ctx)
-	stamp := stampOf(ctx)
+	fs, st := adapters.State[state](ctx)
+	stamp := ctx.Stamp()
 	sid := ref.SessionHint
 	if sid == "" {
 		sid = "unknown"
 	}
-	func() {
-		defer func() {
-			if recover() != nil {
-				fs.Unknown++
-			}
-		}()
-		for _, rec := range records {
-			events = parseRecord(events, sid, fs, st, rec, stamp)
-		}
-	}()
-	if fs.Recognized == 0 || ref.Kind == "mtime" {
-		events = append(events, kit.MtimeEvent(ID, sid, stamp))
-	}
-	return events
+	kit.EachRecord(fs, records, func(rec adapters.Record) {
+		events = parseRecord(events, sid, fs, st, rec, stamp)
+	})
+	return kit.FallbackMtime(events, fs, ref, ID, sid, stamp)
 }
 
 func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *state, rec adapters.Record, stamp float64) []event.Event {
@@ -168,7 +100,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 		}
 	}
 	st.lastTs, st.hasLastTs = ts, true
-	idk := str(o.Get("id"))
+	idk := o.Get("id").S()
 	if idk == "" {
 		idk = "o" + jsx.NumString(float64(rec.Offset))
 	}
@@ -181,9 +113,9 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 	case "session.start":
 		cwd := ""
 		if c := d.Get("context"); c.IsObj() {
-			cwd = str(c.Get("cwd"))
+			cwd = c.Get("cwd").S()
 		}
-		if s := str(d.Get("selectedModel")); s != "" {
+		if s := d.Get("selectedModel").S(); s != "" {
 			st.model = s
 		}
 		e := ev(pre+"session", "session")
@@ -195,7 +127,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 			events = append(events, e)
 		}
 	case "session.model_change":
-		if s := str(d.Get("newModel")); s != "" {
+		if s := d.Get("newModel").S(); s != "" {
 			st.model = s
 			e := ev(pre+"model:"+idk, "model")
 			e.Model = s
@@ -209,7 +141,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 			events = append(events, e)
 		}
 	case "assistant.message":
-		mid := str(d.Get("messageId"))
+		mid := d.Get("messageId").S()
 		if mid == "" {
 			mid = idk
 		}
@@ -231,21 +163,21 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 			events = append(events, e)
 		}
 	case "tool.execution_start":
-		if name := str(d.Get("toolName")); name != "" {
-			id := str(d.Get("toolCallId"))
+		if name := d.Get("toolName").S(); name != "" {
+			id := d.Get("toolCallId").S()
 			if id == "" {
 				id = idk
 			}
 			e := ev(pre+"tool:"+id, "tool")
-			e.Tool = &event.Tool{Name: name, Summary: argSummary(d.Get("arguments"))}
+			e.Tool = &event.Tool{Name: name, Summary: kit.ArgSummary(d.Get("arguments"), argKeys)}
 			events = append(events, e)
 		}
 	case "subagent.started":
-		id := str(d.Get("toolCallId"))
+		id := d.Get("toolCallId").S()
 		if id == "" {
 			id = idk
 		}
-		an := str(d.Get("agentName"))
+		an := d.Get("agentName").S()
 		if an == "" {
 			an = "agent"
 		}

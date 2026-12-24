@@ -77,7 +77,7 @@ func resolveRoot(raw any, home string) (root, reason string) {
 		return "", ReasonNone
 	}
 	p := expandHome(jsx.Trim(s), home)
-	if !safe.IsAbs(p) {
+	if !jsx.IsAbs(p) {
 		return "", ReasonNotAbsolute
 	}
 	real, err := safe.CanonicalPath(p)

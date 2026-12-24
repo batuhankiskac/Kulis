@@ -22,6 +22,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -90,39 +91,15 @@ type state struct {
 	phasesTries int
 }
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the Claude Code adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string         { return ID }
-func (adapter) Label() string      { return "Claude Code" }
-func (adapter) Color() string      { return "#d97757" }
-func (adapter) Confidence() string { return "verified" }
-
-func projectsDir(env adapters.Env) string {
-	if env.Home == "" {
-		return ""
-	}
-	return filepath.Join(env.Home, ".claude", "projects")
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID, "", "")}
 }
 
-func sessionsDir(env adapters.Env) string {
-	if env.Home == "" {
-		return ""
-	}
-	return filepath.Join(env.Home, ".claude", "sessions")
-}
-
-func (adapter) Roots(env adapters.Env) []string {
-	if p := projectsDir(env); p != "" {
-		return []string{p}
-	}
-	return []string{}
-}
-
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	p := projectsDir(env)
+func (a adapter) Detect(env harness.Env) adapters.Detect {
+	p := a.Root(env)
 	if p == "" || !safe.DirExists(p) {
 		return adapters.Detect{State: "absent", Reason: "no ~/.claude/projects directory"}
 	}
@@ -133,13 +110,13 @@ func isJournalRel(rel []string) bool {
 	return len(rel) == 6 && rel[2] == "subagents" && rel[3] == "workflows" && rel[5] == "journal.jsonl"
 }
 
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
+func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	root := projectsDir(env)
+	root := a.Root(env)
 	if root == "" || !safe.DirExists(root) {
 		return nil
 	}
@@ -162,21 +139,22 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 		b := kit.BasenameExt(f.Path, ".jsonl")
 		switch {
 		case len(f.Rel) == 2:
-			out = append(out, adapters.SourceRef{AdapterID: ID, Path: f.Path, Kind: "jsonl", SessionHint: b})
+			out = append(out, adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: b})
 		case isJournalRel(f.Rel):
-			out = append(out, adapters.SourceRef{AdapterID: ID, Path: f.Path, Kind: "jsonl", SessionHint: f.Rel[1], RunHint: f.Rel[4], Home: env.Home})
+			out = append(out, adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: f.Rel[1], RunHint: f.Rel[4], Home: env.Home})
 		default:
-			out = append(out, adapters.SourceRef{AdapterID: ID, Path: f.Path, Kind: "jsonl", SessionHint: b, ParentHint: f.Rel[1]})
+			out = append(out, adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: b, ParentHint: f.Rel[1]})
 		}
 	}
 	return out
 }
 
 // LiveHints reads only ^\d+\.json$ files of ~/.claude/sessions through the core's guarded reader.
-func (adapter) LiveHints(env adapters.Env, readJSON adapters.ReadJSON) (out []adapters.LiveHint) {
+func (a adapter) LiveHints(env harness.Env, readJSON adapters.ReadJSON) (out []adapters.LiveHint) {
 	defer func() { recover() }()
-	d := sessionsDir(env)
-	if d == "" || !safe.DirExists(d) || readJSON == nil {
+	root := a.Root(env)
+	d := filepath.Join(filepath.Dir(root), "sessions")
+	if root == "" || !safe.DirExists(d) || readJSON == nil {
 		return nil
 	}
 	entries, err := safe.ReadDir(d)
@@ -216,19 +194,6 @@ func (adapter) LiveHints(env adapters.Env, readJSON adapters.ReadJSON) (out []ad
 		out = append(out, h)
 	}
 	return out
-}
-
-func toolSummary(input jv.Raw) string {
-	if !input.IsObjLike() {
-		return ""
-	}
-	o := input.Obj()
-	for _, k := range argKeys {
-		if s, ok := o.Get(k).Str(); ok && s != "" {
-			return safe.Clip(s, 100)
-		}
-	}
-	return ""
 }
 
 // textOf joins the text blocks of a message content (or returns a string content as is).
@@ -301,29 +266,6 @@ func truthyStr(r jv.Raw, fallback string) string {
 	return fallback
 }
 
-func stateOf(ctx *adapters.ParseCtx) (*adapters.FileState, *state) {
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
-	return fs, st
-}
-
-func fallbackTs(ctx *adapters.ParseCtx) float64 {
-	if ctx.MtimeMs != 0 {
-		return ctx.MtimeMs
-	}
-	if ctx.Now != 0 {
-		return ctx.Now
-	}
-	return jsx.NowMs()
-}
-
 // readRunPhases reads the phase titles of one workflow run from <sid>/workflows/scripts/*-<runId>.js (text only,
 // guard-checked, size-capped); nil when none.
 func readRunPhases(jp, runID, home string) (titles []string) {
@@ -351,7 +293,7 @@ func readRunPhases(jp, runID, home string) (titles []string) {
 	sort.Strings(names)
 	for _, n := range names {
 		p := filepath.Join(d, n)
-		if safe.AssertReadable(ID, p, adapters.Env{Home: home}) != nil {
+		if safe.AssertReadable(ID, p, harness.Env{Home: home}) != nil {
 			return nil
 		}
 		fi, err := os.Stat(p)
@@ -379,7 +321,7 @@ func parseJournal(ref adapters.SourceRef, records []adapters.Record, ctx *adapte
 		return events
 	}
 	sid, runID := m[1], m[2]
-	ts := fallbackTs(ctx)
+	ts := ctx.Stamp()
 	base := func() event.Event { return event.Event{Harness: ID, SessionID: sid, Ts: ts} }
 	if !st.phasesDone && st.phasesTries < scriptTries {
 		st.phasesTries++
@@ -426,10 +368,7 @@ func parseJournal(ref adapters.SourceRef, records []adapters.Record, ctx *adapte
 }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs, st := stateOf(ctx)
+	fs, st := adapters.State[state](ctx)
 	defer func() {
 		if recover() != nil {
 			fs.Unknown++
@@ -443,7 +382,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 	if hint == "" && ref.Path != "" {
 		hint = kit.BasenameExt(ref.Path, ".jsonl")
 	}
-	fb := fallbackTs(ctx)
+	fb := ctx.Stamp()
 	for _, rec := range records {
 		o := jv.Of(rec.Raw).Obj()
 		if !o.OK() {
@@ -741,7 +680,7 @@ func parseAssistant(events []event.Event, st *state, o jv.Map, msg jv.Raw, base 
 			}
 			e := ev(pre+"tool:"+tid, "tool")
 			e.CallID = id
-			t := &event.Tool{Name: name, Summary: toolSummary(input), Sig: kit.ToolSig(name, input)}
+			t := &event.Tool{Name: name, Summary: kit.ArgSummary(input, argKeys), Sig: kit.ToolSig(name, input)}
 			if len(files) > 0 {
 				t.Files = files
 			}

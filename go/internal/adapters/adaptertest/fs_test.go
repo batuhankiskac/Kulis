@@ -21,6 +21,7 @@ import (
 	"kulis/internal/adapters/claude"
 	"kulis/internal/adapters/codex"
 	"kulis/internal/adapters/omp"
+	"kulis/internal/harness"
 	"kulis/internal/safe"
 
 	// Registers the "sqlite" database/sql driver (the product reads omp's agent.db through it).
@@ -80,8 +81,8 @@ func iso(ms float64) string {
 	return time.UnixMilli(int64(ms)).UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
-func mkenv(home string) adapters.Env {
-	return adapters.Env{Home: home, Platform: "darwin", Now: t0 + 3_600_000}
+func mkenv(home string) harness.Env {
+	return harness.Env{Home: home, Platform: "darwin", Now: t0 + 3_600_000}
 }
 
 var discoverAll = adapters.DiscoverOpts{SinceMs: 1e12, MaxDepth: 12, MaxFiles: 1000}
@@ -388,7 +389,7 @@ func TestClaudeJournalOversizedAndMalformed(t *testing.T) {
 func TestEmptyAndMissingHomes(t *testing.T) {
 	empty := t.TempDir()
 	for _, home := range []string{empty, filepath.Join(empty, "kulis-no-such-home")} {
-		env := adapters.Env{Home: home, Platform: "darwin", Now: t0}
+		env := harness.Env{Home: home, Platform: "darwin", Now: t0}
 		for _, a := range all {
 			if d := a.Detect(env); d.State != "absent" {
 				t.Errorf("%s detect on %s = %+v", a.ID(), home, d)
@@ -423,7 +424,7 @@ func TestGarbageTrees(t *testing.T) {
 			t.Errorf("%s detect = %+v", a.ID(), d)
 		}
 		for _, r := range a.Discover(env, adapters.DiscoverOpts{SinceMs: 1e12, MaxDepth: 8, MaxFiles: 500}) {
-			if r.AdapterID != a.ID() || (r.Kind != "jsonl" && r.Kind != "sqlite" && r.Kind != "mtime" && r.Kind != "json") || r.Path == "" {
+			if (r.Kind != "jsonl" && r.Kind != "sqlite" && r.Kind != "mtime" && r.Kind != "json") || r.Path == "" {
 				t.Errorf("%s ref %+v", a.ID(), r)
 			}
 			_ = parseFile(a, r, t0) // never panics
@@ -490,7 +491,7 @@ func TestOmpAgentDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	evs, cursor, err := src.SQLiteRead(db, nil, dbPath, 0)
+	evs, cursor, err := src.SQLiteRead(db, nil, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +511,7 @@ func TestOmpAgentDB(t *testing.T) {
 	if strings.Contains(fmt.Sprintf("%v", Views(evs)), "SENTINEL") {
 		t.Error("auth table read")
 	}
-	again, _, err := src.SQLiteRead(db, cursor, dbPath, 0)
+	again, _, err := src.SQLiteRead(db, cursor, dbPath)
 	if err != nil || len(again) != 0 {
 		t.Errorf("second read from cursor: %d events, %v", len(again), err)
 	}
@@ -546,7 +547,7 @@ func TestOmpCorruptOrMissingDB(t *testing.T) {
 		if corrupt {
 			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(home, ".omp", "agent", "agent.db"))+"?mode=ro")
 			if err == nil {
-				_, _, _ = a.(adapters.SQLite).SQLiteRead(db, nil, "", 0) // an error or nothing; never a panic
+				_, _, _ = a.(adapters.SQLite).SQLiteRead(db, nil, "") // an error or nothing; never a panic
 				db.Close()
 			}
 		}
@@ -578,7 +579,7 @@ func ompSessionFile(t *testing.T, home, slug string, bornMs float64) string {
 }
 
 func pending(home string) []adapters.PendingStart {
-	return omp.New().(adapters.PendingStarter).PendingStarts(adapters.Env{Home: home}, readJSON)
+	return omp.New().(adapters.PendingStarter).PendingStarts(harness.Env{Home: home}, readJSON)
 }
 
 func TestOmpPendingStartCwd(t *testing.T) {
@@ -637,7 +638,7 @@ func TestOmpPendingStartMalformed(t *testing.T) {
 	if got := pending(""); len(got) != 0 {
 		t.Errorf("no home: %+v", got)
 	}
-	if got := omp.New().(adapters.PendingStarter).PendingStarts(adapters.Env{Home: home}, nil); len(got) != 0 {
+	if got := omp.New().(adapters.PendingStarter).PendingStarts(harness.Env{Home: home}, nil); len(got) != 0 {
 		t.Errorf("nil reader: %+v", got)
 	}
 }

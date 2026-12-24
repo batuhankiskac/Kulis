@@ -68,7 +68,7 @@ func (h *placeHold) pass(events []event.Event, hidden map[string]bool) []event.E
 		h.order = rest
 	}
 	for _, ev := range events {
-		if ev.SessionID == "" || ev.SessionID == pseudoSession || h.known(ev.SessionID, hidden) {
+		if ev.SessionID == "" || ev.SessionID == event.PseudoSession || h.known(ev.SessionID, hidden) {
 			out = append(out, ev)
 			continue
 		}

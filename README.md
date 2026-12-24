@@ -456,7 +456,7 @@ If banners do not show up, allow notifications for your terminal (or Script Edit
 ## Architecture
 
 ```
-adapters (pure parsers)  ->  core (tailer, watcher, registry, store, pricing, notifier, stats, redact)
+adapters (pure parsers)  ->  core (tailer, registry, store, pricing, notifier, stats, redact)
                          ->  server (HTTP + SSE)  ->  web (no framework, ES modules, canvas)
 ```
 
@@ -464,9 +464,12 @@ All server code is Go, in `go/` (module `kulis`, one package per concern under `
 [go/CONVENTIONS.md](go/CONVENTIONS.md).
 
 * `go/internal/adapters/<harness>/`: one package per harness. They list and parse; they own no I/O handles or timers.
-* `go/internal/tailer`, `registry`, `watcher`, `store`, `stats`, `pricing`, `notifier`: the tailer is the only
-  transcript reader (byte-offset tailing, partial-line carry, truncation handling); the watcher is a periodic
-  stat-only rescan, and the registry turns files into events through the adapters.
+* `go/internal/harness`: the one table of harnesses: name, colour, the files that may be read, command names.
+* `go/internal/safe`: the security boundary. It enforces that table and holds everything the table cannot open: denied
+  names, symlink targets, denied database tables and columns.
+* `go/internal/tailer`, `registry`, `store`, `stats`, `pricing`, `notifier`: the tailer is the only transcript reader
+  (byte-offset tailing, partial-line carry, truncation handling), and the registry turns files into events through the
+  adapters. Files are found by a periodic stat-only rescan (`app.scanEvery`), not by file watching.
 * `go/internal/server`, `go/internal/app`, `go/internal/redact`: wiring, redaction, SSE protocol v1. See
   [docs/PROTOCOL.md](docs/PROTOCOL.md).
 * `go/cmd/kulis`: the command line.
@@ -474,9 +477,24 @@ All server code is Go, in `go/` (module `kulis`, one package per concern under `
 
 ## Writing an adapter
 
-Adding a harness means writing one small package that implements the `adapters.Adapter` interface
-(`go/internal/adapters/adapter.go`) and listing it in two places. The full contract, event shape and safety rules are
-in [docs/ADAPTERS.md](docs/ADAPTERS.md). A minimal adapter, `go/internal/adapters/myagent/myagent.go`:
+Adding a harness takes one small package that implements the `adapters.Adapter` interface
+(`go/internal/adapters/adapter.go`), one entry in the harness table, one line in `builtinAdapters` and its row in the
+docs. The full contract, event shape and safety rules are in [docs/ADAPTERS.md](docs/ADAPTERS.md).
+
+First the entry in `harness.All` (`go/internal/harness/table.go`). It is the read allowlist too: without it nothing
+can be read.
+
+```go
+{
+	ID: "myagent", Label: "My Agent", Color: "#ff8800", Confidence: "from docs",
+	Areas:    []Area{{Dirs: home(".myagent", "sessions"), Accept: jsonl}},
+	HomeDirs: []string{".myagent"}, // Kulis never writes there
+	Commands: []string{"myagent"},  // "myagent -p ..." in a shell call links the new session as a child
+},
+```
+
+Then the package, `go/internal/adapters/myagent/myagent.go`. `kit.Base` supplies the name, colour, folders and
+`Detect` from the table entry:
 
 ```go
 // Package myagent: the My Agent adapter (pure parser).
@@ -490,6 +508,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/kit"
 	"kulis/internal/safe"
 )
@@ -497,71 +516,48 @@ import (
 // ID is the adapter id.
 const ID = "myagent"
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string         { return ID }
-func (adapter) Label() string      { return "My Agent" }
-func (adapter) Color() string      { return "#ff8800" }
-func (adapter) Confidence() string { return "from docs" }
-
-// Roots come from the allowlist in safe.AdapterSpecs, so the two never disagree.
-func (adapter) Roots(env adapters.Env) []string {
-	if r := safe.AdapterRoots(ID, env); r != nil {
-		return r
-	}
-	return []string{}
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID, "found sessions dir", "no ~/.myagent")}
 }
 
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	return kit.DetectRoots(ID, env, kit.DetectOpts{
-		Present:    "found sessions dir",
-		Absent:     "no ~/.myagent",
-		Confidence: "from docs",
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
+		name := f.Rel[len(f.Rel)-1]
+		return &adapters.SourceRef{Kind: "jsonl", SessionHint: strings.TrimSuffix(name, ".jsonl")}
 	})
 }
 
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
-	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile, _ string) *adapters.SourceRef {
-		name := f.Rel[len(f.Rel)-1]
-		return &adapters.SourceRef{Kind: "jsonl", SessionHint: strings.TrimSuffix(name, ".jsonl")}
-	}, 0)
-}
-
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (out []event.Event) {
-	defer func() { // an adapter never panics out
-		if recover() != nil {
-			out = nil
-		}
-	}()
-	for _, rec := range records {
+	fs := ctx.FileState
+	kit.EachRecord(fs, records, func(rec adapters.Record) { // a panic is counted, it never leaves the adapter
 		var o struct {
 			Type, Model, At string
 			In, Out         int64
 		}
 		if json.Unmarshal(rec.Raw, &o) != nil || o.Type != "usage" {
-			ctx.FileState.Unknown++ // counted, never an error
-			continue
+			fs.Unknown++ // counted, never an error
+			return
 		}
+		fs.Recognized++
 		ts := safe.ParseDate(o.At)
 		if math.IsNaN(ts) {
-			ts = ctx.Now
+			ts = ctx.Stamp()
 		}
 		out = append(out, event.Event{
 			Key: fmt.Sprintf("myagent:%s:usage:%d", ref.SessionHint, rec.Offset), Harness: ID,
 			SessionID: ref.SessionHint, Ts: ts, Type: "usage", Model: o.Model,
 			Tokens: &event.Tokens{In: o.In, Out: o.Out},
 		})
-	}
-	return out
+	})
+	return kit.FallbackMtime(out, fs, ref, ID, ref.SessionHint, ctx.Stamp())
 }
 ```
 
-Then add `myagent.New()` to `builtinAdapters` in `go/internal/app/sources.go`, add its roots and file filter to
-`AdapterSpecs` in `go/internal/safe/paths.go` (the read allowlist; without it nothing can be read), and write a test
-with a synthetic fixture.
+Last, add `myagent.New()` to `builtinAdapters` in `go/internal/app/sources.go` (same order as the table), a row to the
+tables below and in docs/ADAPTERS.md (tests compare them with the table), and a test with a synthetic fixture.
 
 ## Supported harnesses
 
@@ -572,22 +568,22 @@ against real data: it should work, but treat it as unproven and please report mi
 
 | Harness | Confidence | Reads | Tokens | Model | Parent tree |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | verified | `~/.claude/projects`, `~/.claude/sessions` | yes | yes | subagents |
-| omp (oh-my-pi) | verified | `~/.omp/agent/sessions`, `agent.db` usage tables | yes | yes | inferred from nesting |
-| Codex | verified | `~/.codex/sessions` | yes | yes | yes (`parent_thread_id`) |
-| Antigravity (agy) | verified structure, inferred field meaning | `~/.gemini/antigravity/conversations/*.db` | yes (inferred) | yes | inferred |
-| Gemini CLI | partly verified | `~/.gemini/tmp/*/chats` | yes (docs) | yes (docs) | subagent files |
-| Mistral Vibe | from docs | `~/.vibe/logs/session` | only if `meta.json` has stats | yes | yes |
-| pi | from docs | `~/.pi/agent/sessions` | yes | yes | forks |
-| Qwen Code | from docs | `~/.qwen/projects/*/chats` | yes | yes | yes |
-| GitHub Copilot CLI | from docs | `~/.copilot/session-state` | output live, full at exit | yes | no |
-| Factory Droid | from docs | `~/.factory/sessions` | per-session totals | latest only | yes |
-| Amp | from docs | `~/.local/share/amp/threads` | yes | yes | no |
-| OpenCode | from docs | `~/.local/share/opencode/opencode.db` | yes | yes | yes |
-| Kilo Code | from docs | `~/.local/share/kilo/kilo.db`, legacy task files | yes | yes (v7) | yes (v7) |
-| Goose | from docs | `~/.local/share/goose/sessions/sessions.db` | yes | yes | sub-agents |
-| Cline | from docs | VS Code `globalStorage/saoudrizwan.claude-dev`, `~/.cline/data/sessions` | yes | partly | SDK only |
-| Roo Code | from docs | VS Code `globalStorage/rooveterinaryinc.roo-cline` | yes | no | yes |
+| Claude Code (`claude`) | verified | `~/.claude/projects`, `~/.claude/sessions` | yes | yes | subagents |
+| oh-my-pi (`omp`) | verified | `~/.omp/agent/sessions`, `agent.db` usage tables | yes | yes | inferred from nesting |
+| Codex (`codex`) | verified | `~/.codex/sessions` | yes | yes | yes (`parent_thread_id`) |
+| Antigravity (`agy`) | verified (structure); field meaning inferred | `~/.gemini/antigravity/conversations/*.db` | yes (inferred) | yes | inferred |
+| Gemini CLI (`gemini`) | partly verified (envelope real, token fields from docs) | `~/.gemini/tmp/*/chats` | yes (docs) | yes (docs) | subagent files |
+| Mistral Vibe (`vibe`) | verified | `~/.vibe/logs/session` | only if `meta.json` has stats | yes | yes |
+| pi (`pi`) | from docs | `~/.pi/agent/sessions` | yes | yes | forks |
+| Qwen Code (`qwen`) | from docs | `~/.qwen/projects/*/chats` | yes | yes | yes |
+| Copilot CLI (`copilot`) | from docs | `~/.copilot/session-state` | output live, full at exit | yes | no |
+| Factory Droid (`droid`) | from docs | `~/.factory/sessions` | per-session totals | latest only | yes |
+| Amp (`amp`) | from docs | `~/.local/share/amp/threads` | yes | yes | no |
+| OpenCode (`opencode`) | from docs | `~/.local/share/opencode/opencode.db` | yes | yes | yes |
+| Kilo Code (`kilo`) | from docs | `~/.local/share/kilo/kilo.db`, legacy task files | yes | yes (v7) | yes (v7) |
+| Goose (`goose`) | from docs | `~/.local/share/goose/sessions/sessions.db` | yes | yes | sub-agents |
+| Cline (`cline`) | from docs | VS Code `globalStorage/saoudrizwan.claude-dev`, `~/.cline/data/sessions` | yes | partly | SDK only |
+| Roo Code (`roo`) | from docs | VS Code `globalStorage/rooveterinaryinc.roo-cline` | yes | no | yes |
 
 Not supported, because there is nothing honest to read: **Aider** (history lives in each project folder, no central
 location), **Cursor CLI/agent** (opaque per-chat sqlite blobs, no token or model data), **Continue** (sessions carry

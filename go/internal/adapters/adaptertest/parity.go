@@ -30,12 +30,12 @@ type Ref struct {
 
 // SourceRef converts to the Go type.
 func (r Ref) SourceRef() adapters.SourceRef {
-	return adapters.SourceRef{AdapterID: r.AdapterID, Path: r.Path, Kind: r.Kind, SessionHint: r.SessionHint, ParentHint: r.ParentHint, RunHint: r.RunHint, Home: r.Home}
+	return adapters.SourceRef{Path: r.Path, Kind: r.Kind, SessionHint: r.SessionHint, ParentHint: r.ParentHint, RunHint: r.RunHint, Home: r.Home}
 }
 
-// RefOf converts a SourceRef.
-func RefOf(s adapters.SourceRef) Ref {
-	return Ref{AdapterID: s.AdapterID, Path: s.Path, Kind: s.Kind, SessionHint: s.SessionHint, ParentHint: s.ParentHint, RunHint: s.RunHint, Home: s.Home}
+// RefOf converts a SourceRef of an adapter.
+func RefOf(adapterID string, s adapters.SourceRef) Ref {
+	return Ref{AdapterID: adapterID, Path: s.Path, Kind: s.Kind, SessionHint: s.SessionHint, ParentHint: s.ParentHint, RunHint: s.RunHint, Home: s.Home}
 }
 
 // Ctx is the parse context of a case.
@@ -92,7 +92,7 @@ func FileCase(adapter string, ref adapters.SourceRef, n int, ctx Ctx) (Case, err
 	if err != nil {
 		return Case{}, err
 	}
-	c := Case{Name: ref.Path, Adapter: adapter, Ref: RefOf(ref)}
+	c := Case{Name: ref.Path, Adapter: adapter, Ref: RefOf(adapter, ref)}
 	var batch []Line
 	off := int64(0)
 	for _, l := range strings.SplitAfter(string(b), "\n") {

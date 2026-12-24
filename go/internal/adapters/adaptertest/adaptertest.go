@@ -65,9 +65,6 @@ func View(e event.Event) map[string]any {
 		m["inferredParent"] = true
 	}
 	s("agentId", e.AgentID)
-	if e.RawTs != nil {
-		m["rawTs"] = *e.RawTs
-	}
 	s("cwd", e.Cwd)
 	s("branch", e.Branch)
 	s("sig", e.Sig)

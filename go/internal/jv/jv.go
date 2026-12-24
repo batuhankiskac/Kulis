@@ -111,6 +111,12 @@ func (r Raw) Str() (string, bool) {
 // S is the string value, or "" when r is not a string.
 func (r Raw) S() string { s, _ := r.Str(); return s }
 
+// NonEmpty is the value of a non-empty JSON string.
+func (r Raw) NonEmpty() (string, bool) {
+	s := r.S()
+	return s, s != ""
+}
+
 // IsStr is typeof r === 'string'.
 func (r Raw) IsStr() bool { return r.Kind() == Str }
 

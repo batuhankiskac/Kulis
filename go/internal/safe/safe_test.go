@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"kulis/internal/adapters"
+	"kulis/internal/harness"
 
 	// Registers the "sqlite" database/sql driver used by the guard tests (the product reads omp's agent.db through it).
 	_ "modernc.org/sqlite"
@@ -31,7 +31,7 @@ func abs(p string) string {
 
 var (
 	home = abs("/home/demo")
-	env  = adapters.Env{Home: home, Platform: "darwin"}
+	env  = harness.Env{Home: home, Platform: "darwin"}
 )
 
 func j(parts ...string) string { return filepath.Join(append([]string{home}, parts...)...) }
@@ -140,7 +140,7 @@ func TestGuardProjectGit(t *testing.T) {
 
 func TestSymlinksCannotReachDeniedTargets(t *testing.T) {
 	root := t.TempDir()
-	e := adapters.Env{Home: root, Platform: "darwin"}
+	e := harness.Env{Home: root, Platform: "darwin"}
 	mk := func(p ...string) string { return filepath.Join(append([]string{root}, p...)...) }
 	must(t, os.MkdirAll(mk(".claude", "sessions"), 0o755))
 	must(t, os.MkdirAll(mk(".claude", "projects", "p"), 0o755))
@@ -300,9 +300,6 @@ func TestSafeSelect(t *testing.T) {
 	if rows, err := SafeSelect(db, "model_usage", []string{"id", "gone"}, SelectOpts{}); err == nil {
 		t.Errorf("missing column answered %v", rows)
 	}
-	if rows, err := SafeSelectSince(db, "model_usage", []string{"id"}, "gone", 0, SelectOpts{}); err == nil {
-		t.Errorf("missing since column answered %v", rows)
-	}
 	cols, err := SafeColumns(db, "model_usage", "")
 	must(t, err)
 	if len(cols) != 3 { // secret_col is filtered out by the column-name guard
@@ -310,11 +307,6 @@ func TestSafeSelect(t *testing.T) {
 	}
 	if _, err := SafeColumns(db, "auth_tokens", ""); !errors.Is(err, ErrDenied) {
 		t.Error("SafeColumns read a denied table")
-	}
-	since, err := SafeSelectSince(db, "model_usage", []string{"id"}, "id", 3, SelectOpts{})
-	must(t, err)
-	if len(since) != 3 || since[0]["id"] != int64(3) { // ">=" since, like the JS
-		t.Errorf("SafeSelectSince = %v", since)
 	}
 }
 
@@ -476,7 +468,7 @@ func TestParseDateZoneForms(t *testing.T) {
 
 // path.extname(".jsonl") is "": the JS allowlist refuses such a name, so must this one.
 func TestDotfileHasNoExtension(t *testing.T) {
-	env := adapters.Env{Home: abs("/h/u"), Platform: "linux"}
+	env := harness.Env{Home: abs("/h/u"), Platform: "linux"}
 	for _, p := range []string{"/h/u/.codex/sessions/2026/.jsonl", "/h/u/.claude/projects/p/.jsonl", "/h/u/.omp/agent/sessions/.jsonl"} {
 		for _, id := range []string{"codex", "claude", "omp"} {
 			if IsAllowedPath(id, abs(p), env) {

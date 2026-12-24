@@ -13,6 +13,7 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 )
 
@@ -39,7 +40,7 @@ func exec(t *testing.T, db *sql.DB, stmts ...string) {
 
 func read(t *testing.T, db *sql.DB, cur any) ([]event.Event, any) {
 	t.Helper()
-	evs, next, err := New().(adapters.SQLite).SQLiteRead(db, cur, "", 0)
+	evs, next, err := New().(adapters.SQLite).SQLiteRead(db, cur, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestSessionsAndLedger(t *testing.T) {
 		adaptertest.ExecDB(t, dbp, stmts...)
 	}
 	mk(false)
-	a := adaptertest.NewHomeScanner(New(), home).Scan(t)
+	a := adaptertest.NewHomeScanner(New(), home).Scan()
 	u := adaptertest.LastUsage(a)
 	if len(u) != 1 || u[0].Tokens.In != 100 {
 		t.Fatalf("usage %+v", u)
@@ -88,7 +89,7 @@ func TestSessionsAndLedger(t *testing.T) {
 		t.Fatal("no sub_agent parent link")
 	}
 	mk(true)
-	b := adaptertest.LastUsage(adaptertest.NewHomeScanner(New(), home).Scan(t))
+	b := adaptertest.LastUsage(adaptertest.NewHomeScanner(New(), home).Scan())
 	if len(b) != 2 || b[0].Tokens.In+b[1].Tokens.In != 15 {
 		t.Fatalf("ledger only, no aggregate on top: %+v", b)
 	}
@@ -228,7 +229,7 @@ func TestUtcMs(t *testing.T) {
 func TestMissingAndBroken(t *testing.T) {
 	home := t.TempDir()
 	a := New()
-	env := adapters.Env{Home: home, Platform: "linux"}
+	env := harness.Env{Home: home, Platform: "linux"}
 	if a.Detect(env).State != "absent" || len(a.(adapters.SQLite).SQLitePaths(env, 0)) != 0 {
 		t.Fatal("absent")
 	}
@@ -236,11 +237,11 @@ func TestMissingAndBroken(t *testing.T) {
 	if a.Detect(env).State != "ok" {
 		t.Fatal("present")
 	}
-	if evs := adaptertest.NewHomeScanner(a, home).Scan(t); len(evs) != 0 {
+	if evs := adaptertest.NewHomeScanner(a, home).Scan(); len(evs) != 0 {
 		t.Fatalf("%v", evs)
 	}
 	root := filepath.Join(home, "gp")
-	r := a.Roots(adapters.Env{Home: home, Vars: map[string]string{"GOOSE_PATH_ROOT": root}})
+	r := a.Roots(harness.Env{Home: home, Vars: map[string]string{"GOOSE_PATH_ROOT": root}})
 	if len(r) != 2 || r[1] != filepath.Join(root, "data", "sessions") {
 		t.Fatalf("roots %v", r)
 	}

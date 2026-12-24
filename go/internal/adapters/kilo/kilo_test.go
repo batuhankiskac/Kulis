@@ -7,6 +7,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 )
 
@@ -22,10 +23,10 @@ func TestDBAndLegacyTasks(t *testing.T) {
 	adaptertest.WriteFixture(t, filepath.Join(home, ".config", "Code", "User", "globalStorage", "kilocode.kilo-code", "tasks", "legacy-task-9", "ui_messages.json"),
 		[]any{map[string]any{"ts": now - 5000, "type": "say", "say": "api_req_started", "text": `{"tokensIn":11,"tokensOut":1}`}})
 	a := New()
-	if d := a.Detect(adapters.Env{Home: home}); d.State != "ok" {
+	if d := a.Detect(harness.Env{Home: home}); d.State != "ok" {
 		t.Fatalf("detect %+v", d)
 	}
-	evs := adaptertest.NewHomeScanner(a, home).Scan(t)
+	evs := adaptertest.NewHomeScanner(a, home).Scan()
 	in := map[string]int64{}
 	for _, e := range adaptertest.LastUsage(evs) {
 		in[e.SessionID] += e.Tokens.In
@@ -38,7 +39,7 @@ func TestDBAndLegacyTasks(t *testing.T) {
 			t.Fatalf("harness %q", e.Harness)
 		}
 	}
-	for _, r := range a.Discover(adapters.Env{Home: home}, adapters.DiscoverOpts{}) {
+	for _, r := range a.Discover(harness.Env{Home: home}, adapters.DiscoverOpts{}) {
 		if filepath.Ext(r.Path) != ".json" {
 			t.Fatalf("non-json ref %s", r.Path)
 		}
@@ -48,11 +49,11 @@ func TestDBAndLegacyTasks(t *testing.T) {
 func TestDetectStates(t *testing.T) {
 	home := t.TempDir()
 	a := New()
-	if d := a.Detect(adapters.Env{Home: home}); d.State != "absent" {
+	if d := a.Detect(harness.Env{Home: home}); d.State != "absent" {
 		t.Fatalf("%+v", d)
 	}
 	adaptertest.WriteFixture(t, filepath.Join(home, ".local", "share", "kilo", "storage", "x.json"), "{}")
-	if d := a.Detect(adapters.Env{Home: home}); d.State != "ok" || d.Reason == "" {
+	if d := a.Detect(harness.Env{Home: home}); d.State != "ok" || d.Reason == "" {
 		t.Fatalf("legacy storage under an existing kilo root: %+v", d) // extraDetect (root present) wins over unknown-format
 	}
 }

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/safe"
 )
 
@@ -475,7 +475,7 @@ func TestAccountReader(t *testing.T) {
 	if r, err := filepath.EvalSymlinks(home); err == nil {
 		home = r
 	}
-	env := adapters.Env{Home: home}
+	env := harness.Env{Home: home}
 	if !safe.IsAllowedPath("claude-account", filepath.Join(home, ".claude.json"), env) {
 		t.Fatal("allowed")
 	}

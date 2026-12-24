@@ -2,13 +2,19 @@
 
 package safe
 
-import "os"
+import (
+	"os"
+	"syscall"
+)
 
 // folderAttr is meaningful on Windows only.
 func folderAttr(os.FileInfo) bool { return false }
 
-// OpenShared is os.Open: only Windows locks an open file against renames.
-func OpenShared(path string) (*os.File, error) { return os.Open(path) }
+// OpenShared opens a file read-only and non-blocking: a FIFO swapped in for an agent's file must not block open().
+// (Sharing matters on Windows only, where an open file is locked against renames.)
+func OpenShared(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
 
 // ReadDir is os.ReadDir: only Windows locks an open folder against renames.
 func ReadDir(path string) ([]os.DirEntry, error) { return os.ReadDir(path) }

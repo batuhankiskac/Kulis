@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"kulis/internal/adapters"
 	"kulis/internal/budget"
 	"kulis/internal/dayfeed"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/hidden"
 	"kulis/internal/insights"
 	"kulis/internal/jsx"
@@ -81,7 +81,7 @@ func (a *App) initExtras(saved *historyState) {
 	clock := jsx.NowMs
 	x.insights = insights.New(insights.Options{Now: clock, Alert: a.alertNote, Shorten: a.red.Path, Label: a.label})
 	x.search = search.New(search.Options{Now: clock, Redact: func(t string) string { return a.red.StrN(t, searchTextMax) }})
-	x.resolver = project.New(project.Options{Env: adapters.Env{Home: a.o.Home, Platform: platform(), Now: jsx.NowMs()}, Now: clock, NoFsAccess: a.o.Demo})
+	x.resolver = project.New(project.Options{Env: harness.Env{Home: a.o.Home, Platform: platform(), Now: jsx.NowMs()}, Now: clock, NoFsAccess: a.o.Demo})
 	x.runs = workflowruns.New(workflowruns.Options{Now: clock})
 	x.tests = testhealth.New(testhealth.Options{Now: clock})
 	x.waste = waste.New(waste.Options{Now: clock})

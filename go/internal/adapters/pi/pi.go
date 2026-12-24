@@ -18,6 +18,7 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/omp"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -26,8 +27,6 @@ import (
 
 // ID is the adapter id.
 const ID = "pi"
-
-var inner = omp.New()
 
 func idOf(name string) string {
 	b := strings.TrimSuffix(name, ".jsonl")
@@ -97,36 +96,19 @@ func translate(r jv.Raw) []byte {
 	return nil
 }
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the pi adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string         { return ID }
-func (adapter) Label() string      { return "pi" }
-func (adapter) Color() string      { return "#6ee7b7" }
-func (adapter) Confidence() string { return "from docs" }
-
-func (adapter) Roots(env adapters.Env) []string {
-	r := safe.AdapterRoots(ID, env)
-	if r == nil {
-		return []string{}
-	}
-	return r
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID,
+		"pi sessions directory present (parser written from docs, shared with omp)",
+		"no pi sessions directory (~/.pi/agent/sessions)")}
 }
 
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	return kit.DetectRoots(ID, env, kit.DetectOpts{
-		Present:    "pi sessions directory present (parser written from docs, shared with omp)",
-		Absent:     "no pi sessions directory (~/.pi/agent/sessions)",
-		Confidence: "from docs",
-	})
-}
-
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
-	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile, _ string) *adapters.SourceRef {
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
 		return &adapters.SourceRef{Kind: "jsonl", SessionHint: idOf(f.Rel[len(f.Rel)-1])}
-	}, 0)
+	})
 }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (out []event.Event) {
@@ -164,13 +146,9 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 			}
 		}
 	}
-	events := inner.Parse(ref, mapped, ctx)
+	events := omp.ParseAs(ID, ref, mapped, ctx)
 	for i := range events {
 		e := &events[i]
-		e.Harness = ID
-		if strings.HasPrefix(e.Key, "omp:") {
-			e.Key = ID + ":" + e.Key[len("omp:"):]
-		}
 		e.InferredParent = false // pi's parentSession link is explicit
 		if e.Type == "usage" && !math.IsNaN(e.Ts) && !math.IsInf(e.Ts, 0) {
 			// Every usage kind (messages, compaction / branch_summary / usage entries), not only messages.

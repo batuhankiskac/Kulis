@@ -13,5 +13,5 @@ const ID = "roo"
 
 // New returns the Roo Code adapter.
 func New() adapters.Adapter {
-	return cline.NewTaskAdapter(cline.TaskConfig{ID: ID, Label: "Roo Code", Color: "#22d3ee", Extension: "rooveterinaryinc.roo-cline"})
+	return cline.NewTaskAdapter(ID, "rooveterinaryinc.roo-cline")
 }

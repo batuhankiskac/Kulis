@@ -20,11 +20,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"kulis/internal/adapters"
 	"kulis/internal/claudeauth"
 	"kulis/internal/credentials"
 	"kulis/internal/event"
 	kextras "kulis/internal/extras"
+	"kulis/internal/harness"
 	"kulis/internal/history"
 	"kulis/internal/jsx"
 	"kulis/internal/limithistory"
@@ -109,7 +109,7 @@ func (a *App) initLimits(saved *history.State) {
 	l.lim = limits.New(limits.Options{
 		Now: jsx.NowMs, Config: l.cfg, State: jsx.MapOrNull(st.Limits),
 		ReadClaudeAccount: limits.NewClaudeAccountReader(limits.AccountReaderOptions{Home: a.o.Home,
-			Env: &adapters.Env{Home: a.o.Home, Platform: platform()}}),
+			Env: &harness.Env{Home: a.o.Home, Platform: platform()}}),
 	})
 	if a.o.NoNetwork {
 		l.sw = limits.Switches{}
@@ -526,7 +526,7 @@ func (a *App) buildNetwork() {
 	if l.sw.Live {
 		env := envMap()
 		refresh := limits.ResolveClaudeTokenRefresh(l.cfg, env, a.o.Demo)
-		copts := credentials.Options{Env: &adapters.Env{Home: a.o.Home, Platform: platform()}, Home: a.o.Home, Now: jsx.NowMs, OpenDB: a.openCredentialDB()}
+		copts := credentials.Options{Env: &harness.Env{Home: a.o.Home, Platform: platform()}, Home: a.o.Home, Now: jsx.NowMs, OpenDB: a.openCredentialDB()}
 		store := credentials.NewClaudeCredentialStore(copts)
 		l.auth = claudeauth.New(claudeauth.Options{Now: jsx.NowMs, Store: store, Fetch: l.net.Fetch, Refresh: refresh})
 		l.live = livelimits.New(livelimits.Options{
@@ -563,20 +563,7 @@ func (a *App) startNetwork() {
 		return
 	}
 	go a.networkTick()
-	a.timersDone.Add(1)
-	go func() {
-		defer a.timersDone.Done()
-		t := time.NewTicker(networkPollEvery)
-		defer t.Stop()
-		for {
-			select {
-			case <-a.stopTimers:
-				return
-			case <-t.C:
-				go a.networkTick()
-			}
-		}
-	}()
+	a.every(networkPollEvery, func() { go a.networkTick() })
 }
 
 func (a *App) openCredentialDB() func(p string) (credentials.DB, error) {

@@ -9,8 +9,8 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
-	"kulis/internal/adapters/vibe/vibetest"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 )
 
 const now = 1768471200000.0
@@ -21,15 +21,8 @@ func iso() string { return time.UnixMilli(int64(now - 60000)).UTC().Format("2006
 
 func scan(t *testing.T, home string) []event.Event {
 	t.Helper()
-	s := &vibetest.Scanner{Ad: New(), Env: adapters.Env{Home: home, Platform: "linux", Now: now}}
+	s := adaptertest.NewScanner(New(), harness.Env{Home: home, Platform: "linux", Now: now})
 	return s.Scan()
-}
-
-func must(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
 }
 
 func of(evs []event.Event, sid string) []event.Event {
@@ -43,7 +36,7 @@ func of(evs []event.Event, sid string) []event.Event {
 }
 
 func TestMissingHome(t *testing.T) {
-	env := adapters.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: now}
+	env := harness.Env{Home: filepath.Join(t.TempDir(), "nope"), Platform: "linux", Now: now}
 	if New().Detect(env).State != "absent" || len(New().Discover(env, adapters.DiscoverOpts{})) != 0 {
 		t.Fatal("missing home must be absent")
 	}
@@ -63,22 +56,22 @@ func TestEnvelopeDuplicatesSubagentLegacy(t *testing.T) {
 	g1 := msg("g1", m{"type": "gemini", "content": "a", "model": "gemini-x", "tokens": m{"input": 100, "output": 10, "cached": 40, "thoughts": 3, "tool": 2, "total": 115}})
 	g1b := msg("g1", m{"type": "gemini", "content": "a", "model": "gemini-x", "tokens": m{"input": 100, "output": 10, "cached": 40, "thoughts": 3, "tool": 2, "total": 115},
 		"toolCalls": []any{m{"id": "t1", "name": "read_file", "args": m{"absolute_path": "/home/demo/g/a.txt"}}}})
-	must(t, vibetest.Put(filepath.Join(chats, "session-2026-01-15T10-00-abcd1234.jsonl"), []any{
+	adaptertest.WriteFixture(t, filepath.Join(chats, "session-2026-01-15T10-00-abcd1234.jsonl"), adaptertest.JSONLines([]any{
 		m{"sessionId": sid, "projectHash": "h", "startTime": iso(), "lastUpdated": iso(), "kind": "main", "directories": []any{"/home/demo/g"}},
 		m{"$set": m{"messages": []any{msg("u1", m{"type": "user", "content": []any{m{"text": "hello"}}})}, "lastUpdated": iso()}},
 		g1, g1b,
 		m{"$set": m{"summary": "Gemini summary"}},
 		m{"$patch": m{"id": "g1"}},
-	}))
-	must(t, vibetest.Put(filepath.Join(chats, sid, "sub-0001.jsonl"), []any{
+	}...))
+	adaptertest.WriteFixture(t, filepath.Join(chats, sid, "sub-0001.jsonl"), adaptertest.JSONLines([]any{
 		m{"sessionId": "sub-0001", "projectHash": "h", "startTime": iso(), "lastUpdated": iso(), "kind": "subagent"},
 		msg("sg1", m{"type": "gemini", "content": "x", "model": "gemini-y", "tokens": m{"input": 5, "output": 1, "cached": 0, "total": 6}}),
-	}))
-	must(t, vibetest.Put(filepath.Join(chats, "session-2026-01-14T09-00-eeee5555.json"), m{"sessionId": "legacy-1", "projectHash": "h", "startTime": iso(), "lastUpdated": iso(),
-		"messages": []any{msg("lg1", m{"type": "gemini", "content": "z", "model": "gemini-x", "tokens": m{"input": 7, "output": 2, "cached": 0, "total": 9}})}}))
+	}...))
+	adaptertest.WriteFixture(t, filepath.Join(chats, "session-2026-01-14T09-00-eeee5555.json"), m{"sessionId": "legacy-1", "projectHash": "h", "startTime": iso(), "lastUpdated": iso(),
+		"messages": []any{msg("lg1", m{"type": "gemini", "content": "z", "model": "gemini-x", "tokens": m{"input": 7, "output": 2, "cached": 0, "total": 9}})}})
 	evs := scan(t, home)
 	main := of(evs, sid)
-	u := vibetest.Usage(main)
+	u := adaptertest.LastUsage(main)
 	if len(u) != 1 {
 		t.Fatalf("rewritten message keeps one key: %d", len(u))
 	}
@@ -107,7 +100,7 @@ func TestEnvelopeDuplicatesSubagentLegacy(t *testing.T) {
 			t.Errorf("subagent event without parent: %+v", e)
 		}
 	}
-	if got := vibetest.Sum(of(evs, "legacy-1"), "in"); got != 7 {
+	if got := adaptertest.Sum(of(evs, "legacy-1"), "in"); got != 7 {
 		t.Errorf("legacy in = %d", got)
 	}
 }
@@ -117,12 +110,12 @@ func TestTruncatedRewriteNoPhantom(t *testing.T) {
 	home := t.TempDir()
 	f := filepath.Join(home, ".gemini", "tmp", "proj", "chats", "session-2026-12-08T10-00-abcd1234.jsonl")
 	lines := []any{m{"sessionId": "11111111-2222-3333-4444-555555555555", "startTime": iso(), "directories": []any{"/w"}}, m{"id": "m1", "type": "user", "timestamp": iso(), "content": "hi"}}
-	s := &vibetest.Scanner{Ad: New(), Env: adapters.Env{Home: home, Platform: "linux", Now: now}}
-	must(t, vibetest.Put(f, lines))
+	s := adaptertest.NewScanner(New(), harness.Env{Home: home, Platform: "linux", Now: now})
+	adaptertest.WriteFixture(t, f, adaptertest.JSONLines(lines...))
 	all := s.Scan()
-	must(t, vibetest.Put(f, ""))
+	adaptertest.WriteFixture(t, f, "")
 	all = append(all, s.Scan()...)
-	must(t, vibetest.Put(f, lines))
+	adaptertest.WriteFixture(t, f, adaptertest.JSONLines(lines...))
 	all = append(all, s.Scan()...)
 	ids := map[string]bool{}
 	for _, e := range all {
@@ -137,7 +130,7 @@ func TestWindowsDirectoryIsCwd(t *testing.T) {
 	home := t.TempDir()
 	f := filepath.Join(home, ".gemini", "tmp", "proj", "chats", "session-2026-12-08T10-00-abcd1234.jsonl")
 	sid := "11111111-2222-3333-4444-555555555556"
-	must(t, vibetest.Put(f, []any{m{"sessionId": sid, "startTime": iso(), "directories": []any{`relative\dir`, `C:\Users\demo\proj`}}, m{"id": "m1", "type": "user", "timestamp": iso(), "content": "hi"}}))
+	adaptertest.WriteFixture(t, f, adaptertest.JSONLines([]any{m{"sessionId": sid, "startTime": iso(), "directories": []any{`relative\dir`, `C:\Users\demo\proj`}}, m{"id": "m1", "type": "user", "timestamp": iso(), "content": "hi"}}...))
 	for _, e := range scan(t, home) {
 		if e.Type == "session" {
 			if e.Cwd != `C:\Users\demo\proj` {
@@ -153,7 +146,7 @@ func TestGarbageNeverPanics(t *testing.T) {
 	junk := adaptertest.Records(`null`, `42`, `"x"`, `[]`, `{"type":7}`, `{"messages":"no"}`, `{"messages":[1,{"type":"gemini","tokens":[],"toolCalls":{}}]}`,
 		`{"$set":null}`, `{"$set":{"messages":[null]}}`, `{"sessionId":5}`)
 	for _, kind := range []string{"jsonl", "json", "mtime"} {
-		ref := adapters.SourceRef{AdapterID: ID, Path: "/tmp/x/y.json", Kind: kind, SessionHint: "h", ParentHint: "p"}
+		ref := adapters.SourceRef{Path: "/tmp/x/y.json", Kind: kind, SessionHint: "h", ParentHint: "p"}
 		if evs := New().Parse(ref, junk, &adapters.ParseCtx{Now: now, MtimeMs: now, FileState: &adapters.FileState{}}); len(evs) == 0 {
 			t.Errorf("%s: no events", kind)
 		}

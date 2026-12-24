@@ -10,38 +10,17 @@ import (
 	"unicode/utf8"
 
 	"kulis/internal/adapters"
-	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/ordmap"
 	"kulis/internal/safe"
 )
 
-// DetectOpts are detectRoots' options.
-type DetectOpts struct {
-	Present, Absent, Confidence string
-	State                       string // "" = ok
-}
-
-// DetectRoots is the existing-root-aware detect().
-func DetectRoots(id string, env adapters.Env, o DetectOpts) adapters.Detect {
-	roots := safe.AdapterRoots(id, env)
-	for _, r := range roots {
-		if safe.DirExists(r) {
-			st := o.State
-			if st == "" {
-				st = "ok"
-			}
-			return adapters.Detect{State: st, Reason: o.Present + " [" + o.Confidence + "]"}
-		}
-	}
-	return adapters.Detect{State: "absent", Reason: o.Absent}
-}
-
 // DefaultSinceMs is discover()'s default window (30 days), used when opts.SinceMs is 0.
 const DefaultSinceMs = 30 * 86400000.0
 
 // NowOf is env.now or the real clock.
-func NowOf(env adapters.Env) float64 {
+func NowOf(env harness.Env) float64 {
 	if env.Now != 0 {
 		return env.Now
 	}
@@ -56,19 +35,19 @@ func SinceOf(o adapters.DiscoverOpts) float64 {
 	return o.SinceMs
 }
 
-// DiscoverRoots walks every root of a data-driven adapter and maps each accepted file to a SourceRef (nil = skip).
-// maxDepth 0 = 6.
-func DiscoverRoots(id string, env adapters.Env, opts adapters.DiscoverOpts, toRef func(f safe.WalkedFile, root string) *adapters.SourceRef, maxDepth int) (out []adapters.SourceRef) {
+// maxDepth bounds the walk of DiscoverRoots: no accepted file lies deeper.
+const maxDepth = 6
+
+// DiscoverRoots walks the session folders of a harness and maps each file its allowlist accepts to a SourceRef
+// (nil = skip).
+func DiscoverRoots(id string, env harness.Env, opts adapters.DiscoverOpts, toRef func(f safe.WalkedFile) *adapters.SourceRef) (out []adapters.SourceRef) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	if maxDepth == 0 {
-		maxDepth = 6
-	}
-	spec, ok := safe.AdapterSpecs[id]
-	if !ok {
+	spec, ok := harness.Get(id)
+	if !ok || env.Home == "" {
 		return nil
 	}
 	maxFiles := opts.MaxFiles
@@ -80,19 +59,21 @@ func DiscoverRoots(id string, env adapters.Env, opts adapters.DiscoverOpts, toRe
 		depth = opts.MaxDepth
 	}
 	minMtime := safe.CutoffMs(SinceOf(opts), NowOf(env))
-	for _, root := range safe.AdapterRoots(id, env) {
-		if !safe.DirExists(root) {
+	for _, a := range spec.Areas {
+		if a.Aux {
 			continue
 		}
-		files := safe.WalkFiles(root, safe.WalkOpts{MaxDepth: depth, MaxFiles: maxFiles, MinMtimeMs: minMtime,
-			Accept: func(rel []string, _ string) bool { return spec.Accept(rel) }})
-		for _, f := range files {
-			ref := toRef(f, root)
-			if ref != nil {
-				r := *ref
-				r.AdapterID = id
-				r.Path = f.Path
-				out = append(out, r)
+		for _, root := range a.Dirs(env) {
+			if !safe.DirExists(root) {
+				continue
+			}
+			files := safe.WalkFiles(root, safe.WalkOpts{MaxDepth: depth, MaxFiles: maxFiles, MinMtimeMs: minMtime,
+				Accept: func(rel []string, _ string) bool { return a.Accept(rel) }})
+			for _, f := range files {
+				if ref := toRef(f); ref != nil {
+					ref.Path = f.Path
+					out = append(out, *ref)
+				}
 			}
 		}
 	}
@@ -100,11 +81,6 @@ func DiscoverRoots(id string, env adapters.Env, opts adapters.DiscoverOpts, toRe
 		out = out[:maxFiles]
 	}
 	return out
-}
-
-// MtimeEvent is the mtime-only fallback session event.
-func MtimeEvent(id, sessionID string, stamp float64) event.Event {
-	return event.Event{Harness: id, SessionID: sessionID, Ts: stamp, Key: id + ":" + sessionID + ":mtime", Type: "session"}
 }
 
 var (
@@ -167,12 +143,4 @@ func (n *NameMap) Get(k string) string {
 	}
 	v, _ := n.m.Get(k)
 	return v
-}
-
-// Len is the number of names kept.
-func (n *NameMap) Len() int {
-	if n == nil {
-		return 0
-	}
-	return n.m.Len()
 }

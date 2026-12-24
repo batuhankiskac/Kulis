@@ -31,7 +31,7 @@ import (
 	"sync"
 	"time"
 
-	"kulis/internal/adapters"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/ordmap"
 	"kulis/internal/safe"
@@ -69,7 +69,7 @@ type StatInfo struct {
 type Options struct {
 	// Guard returns an error to deny a read; default safe.AssertReadable(id, p, Env).
 	Guard func(id, p string) error
-	Env   adapters.Env
+	Env   harness.Env
 	// ReadFile reads at most max bytes of a regular file (error when larger, missing or not a regular file);
 	// default: non-blocking, no-follow handle read.
 	ReadFile func(p string, max int) (string, error)
@@ -177,7 +177,7 @@ func cleanAbs(p string) string {
 
 // resolvePath is path.resolve(dir, p).
 func resolvePath(dir, p string) string {
-	if safe.IsAbs(p) {
+	if jsx.IsAbs(p) {
 		return cleanAbs(p)
 	}
 	return filepath.Join(dir, p)
@@ -365,7 +365,7 @@ func (r *Resolver) safeReadReflog(p string) (t string, ok bool) {
 // Reachable reports whether cwd is a folder that can be looked at now. A project found for one that is not (deleted,
 // moved, on a disk that is not there) is only a guess. Stat only: no content is read.
 func (r *Resolver) Reachable(cwd string) bool {
-	if !r.fs || cwd == "" || strings.ContainsRune(cwd, 0) || !safe.IsAbs(cwd) {
+	if !r.fs || cwd == "" || strings.ContainsRune(cwd, 0) || !jsx.IsAbs(cwd) {
 		return false
 	}
 	res, _ := bounded(r, cwd, func() statRes {
@@ -378,7 +378,7 @@ func (r *Resolver) Reachable(cwd string) bool {
 // RealPath is cwd with every symbolic link on it resolved, folders that are gone kept as they are written; "" when it
 // cannot be told now (answered=false: the disk did not answer). Links are followed by name only: no content is read.
 func (r *Resolver) RealPath(cwd string) (real string, answered bool) {
-	if !r.fs || cwd == "" || strings.ContainsRune(cwd, 0) || !safe.IsAbs(cwd) {
+	if !r.fs || cwd == "" || strings.ContainsRune(cwd, 0) || !jsx.IsAbs(cwd) {
 		return "", true
 	}
 	return bounded(r, cwd, func() string { return safe.RealSpelling(cwd) })
@@ -464,7 +464,7 @@ func (r *Resolver) ResolveProject(cwd string) (p *Project) {
 			p = nil
 		}
 	}()
-	if cwd == "" || strings.ContainsRune(cwd, 0) || !safe.IsAbs(cwd) {
+	if cwd == "" || strings.ContainsRune(cwd, 0) || !jsx.IsAbs(cwd) {
 		return nil
 	}
 	cwdN := cleanAbs(safe.PlainPath(cwd))
@@ -542,7 +542,7 @@ func (r *Resolver) ReadReflog(root string) (t string, ok bool) {
 			t, ok = "", false
 		}
 	}()
-	if !r.fs || root == "" || strings.ContainsRune(root, 0) || !safe.IsAbs(root) {
+	if !r.fs || root == "" || strings.ContainsRune(root, 0) || !jsx.IsAbs(root) {
 		return "", false
 	}
 	if c, hit := r.reflogs.get(root); hit {

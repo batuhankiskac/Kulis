@@ -22,7 +22,7 @@ func TestTailWhileTheWriterHoldsTheFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := 0
-		res, err := tl.Read(p, func(recs []adapters.Record, _ bool) { n += len(recs) })
+		res, err := tl.Read("t", p, func(recs []adapters.Record, _ bool) { n += len(recs) })
 		if err != nil || n != 1 || res.Reset {
 			t.Fatalf("read %d: %d records, %+v, %v", i, n, res, err)
 		}

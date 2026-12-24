@@ -24,6 +24,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/kit"
 	"kulis/internal/safe"
@@ -39,11 +40,12 @@ var (
 	dbExt    = regexp.MustCompile(`\.db(-wal)?$`)
 )
 
-func base(env adapters.Env) string {
-	if env.Home == "" {
-		return ""
+// base is ~/.gemini/antigravity, "" without a home folder.
+func (a adapter) base(env harness.Env) string {
+	if r := a.Root(env); r != "" {
+		return filepath.Dir(r)
 	}
-	return filepath.Join(env.Home, ".gemini", "antigravity")
+	return ""
 }
 
 // mtimeOf is fs.statSync(p).mtimeMs (follows links); ok=false when the stat fails.
@@ -68,28 +70,17 @@ func walMtimeOf(p string) (float64, bool) {
 	return safe.MtimeMs(fi), true
 }
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the agy adapter.
-func New() adapters.Adapter { return adapter{} }
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID, "", "")}
+}
 
 var _ adapters.SQLite = adapter{}
 
-func (adapter) ID() string         { return ID }
-func (adapter) Label() string      { return "Antigravity" }
-func (adapter) Color() string      { return "#4285f4" }
-func (adapter) Confidence() string { return "verified (structure); field meaning inferred" }
-
-func (adapter) Roots(env adapters.Env) []string {
-	b := base(env)
-	if b == "" {
-		return []string{}
-	}
-	return []string{filepath.Join(b, "conversations"), filepath.Join(b, "brain")}
-}
-
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	b := base(env)
+func (a adapter) Detect(env harness.Env) adapters.Detect {
+	b := a.base(env)
 	if b == "" || !safe.DirExists(b) {
 		return adapters.Detect{State: "absent", Reason: "no ~/.gemini/antigravity directory"}
 	}
@@ -105,13 +96,13 @@ type cand struct {
 	m    float64
 }
 
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
+func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	b := base(env)
+	b := a.base(env)
 	if b == "" {
 		return nil
 	}
@@ -183,15 +174,12 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 	}
 	out = make([]adapters.SourceRef, 0, len(keep))
 	for _, c := range keep {
-		out = append(out, adapters.SourceRef{AdapterID: ID, Path: c.path, Kind: "mtime", SessionHint: c.uuid})
+		out = append(out, adapters.SourceRef{Path: c.path, Kind: "mtime", SessionHint: c.uuid})
 	}
 	return out
 }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) []event.Event {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
 	hint := ref.SessionHint
 	if hint == "" {
 		p := ref.Path
@@ -200,29 +188,23 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 		}
 		hint = dbExt.ReplaceAllString(kit.Basename(p), "")
 	}
-	ts := ctx.MtimeMs
-	if ts == 0 {
-		ts = ctx.Now
-	}
-	if ts == 0 {
-		ts = jsx.NowMs()
-	}
-	if ctx.FileState != nil && len(records) > 0 {
+	ts := ctx.Stamp()
+	if ctx != nil && ctx.FileState != nil && len(records) > 0 {
 		ctx.FileState.Unknown += len(records) // agy never has parsed records
 	}
-	return []event.Event{{Key: ID + ":" + hint + ":mtime", Harness: ID, SessionID: hint, Ts: ts, Type: "session"}}
+	return []event.Event{kit.MtimeEvent(ID, hint, ts)}
 }
 
 // ---------------------------------------------------------------- sqlite source
 
 // SQLitePaths lists the conversation databases changed (db or its WAL) since cutoff.
-func (adapter) SQLitePaths(env adapters.Env, cutoff float64) (out []string) {
+func (a adapter) SQLitePaths(env harness.Env, cutoff float64) (out []string) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	b := base(env)
+	b := a.base(env)
 	if b == "" {
 		return nil
 	}
@@ -342,7 +324,7 @@ type respStep struct {
 
 // SQLiteRead reads one bounded batch of completed steps after the cursor. Busy/locked errors are returned so the
 // registry retries; any other failure (unknown schema, corrupt blobs) keeps the mtime-only behaviour.
-func (adapter) SQLiteRead(db *sql.DB, cursor any, dbPath string, _ int) (events []event.Event, next any, err error) {
+func (adapter) SQLiteRead(db *sql.DB, cursor any, dbPath string) (events []event.Event, next any, err error) {
 	cur := cursorOf(cursor)
 	orig := cur
 	cid := strings.TrimSuffix(kit.Basename(dbPath), ".db")

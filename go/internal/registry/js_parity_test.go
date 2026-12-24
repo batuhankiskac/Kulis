@@ -12,6 +12,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/safe"
 	"kulis/internal/tailer"
 )
@@ -30,7 +31,6 @@ type fkAdapter struct {
 	dir              string
 	detect           func() adapters.Detect
 	discover         func(adapters.DiscoverOpts) []adapters.SourceRef
-	roots            func() []string
 	liveHints        func() []adapters.LiveHint
 	pending          func() []adapters.PendingStart
 	parsePanic       bool
@@ -42,19 +42,16 @@ func (f *fkAdapter) ID() string         { return f.id }
 func (f *fkAdapter) Label() string      { return f.label }
 func (f *fkAdapter) Color() string      { return f.color }
 func (f *fkAdapter) Confidence() string { return "" }
-func (f *fkAdapter) Roots(adapters.Env) []string {
-	if f.roots != nil {
-		return f.roots()
-	}
+func (f *fkAdapter) Roots(harness.Env) []string {
 	return []string{f.dir}
 }
-func (f *fkAdapter) Detect(adapters.Env) adapters.Detect {
+func (f *fkAdapter) Detect(harness.Env) adapters.Detect {
 	if f.detect != nil {
 		return f.detect()
 	}
 	return adapters.Detect{State: "ok"}
 }
-func (f *fkAdapter) Discover(_ adapters.Env, o adapters.DiscoverOpts) []adapters.SourceRef {
+func (f *fkAdapter) Discover(_ harness.Env, o adapters.DiscoverOpts) []adapters.SourceRef {
 	f.discovers++
 	f.opts = append(f.opts, o)
 	if f.discover != nil {
@@ -85,13 +82,13 @@ func (f *fkAdapter) Parse(ref adapters.SourceRef, recs []adapters.Record, ctx *a
 	}
 	return out
 }
-func (f *fkAdapter) LiveHints(adapters.Env, adapters.ReadJSON) []adapters.LiveHint {
+func (f *fkAdapter) LiveHints(harness.Env, adapters.ReadJSON) []adapters.LiveHint {
 	if f.liveHints == nil {
 		return nil
 	}
 	return f.liveHints()
 }
-func (f *fkAdapter) PendingStarts(adapters.Env, adapters.ReadJSON) []adapters.PendingStart {
+func (f *fkAdapter) PendingStarts(harness.Env, adapters.ReadJSON) []adapters.PendingStart {
 	if f.pending == nil {
 		return nil
 	}
@@ -436,16 +433,6 @@ func TestDiscoveryGetsTheCapsAndTheCapHolds(t *testing.T) {
 	}
 }
 
-func TestRootsAreDedupedSortedAndSurviveAPanic(t *testing.T) {
-	a := &fkAdapter{id: "a", label: "a", roots: func() []string { return []string{"/r/b", "/r/a"} }}
-	b := &fkAdapter{id: "b", label: "b", roots: func() []string { return []string{"/r/a", "/r/c"} }}
-	c := &fkAdapter{id: "c", label: "c", roots: func() []string { panic("x") }}
-	r := jsReg([]adapters.Adapter{a, b, c}, Options{})
-	if got := fmt.Sprint(r.Roots()); got != "[/r/a /r/b /r/c]" {
-		t.Fatalf("roots = %s", got)
-	}
-}
-
 func TestLiveHintsAggregateAndNeverThrow(t *testing.T) {
 	d := t.TempDir()
 	jsWrite(t, d, "a.jsonl", 0, "s1")
@@ -491,7 +478,7 @@ func TestPendingStartsAreFilteredAndStamped(t *testing.T) {
 func TestDeniedPathSkipsTheFileInsteadOfFailingTheAdapter(t *testing.T) {
 	d := t.TempDir()
 	jsWrite(t, d, "a.jsonl", 0, "a")
-	denied := func(string) error { return safe.ErrDenied }
+	denied := func(_, _ string) error { return safe.ErrDenied }
 	tl := tailer.New(tailer.Options{Guard: denied})
 	r := jsReg([]adapters.Adapter{&fkAdapter{id: "deny", label: "deny", dir: d}}, Options{Tailer: tl})
 	if ids := jsScan(r, nil); len(ids) != 0 {

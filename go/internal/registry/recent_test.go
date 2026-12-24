@@ -10,6 +10,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/tailer"
 
 	_ "modernc.org/sqlite"
@@ -22,14 +23,14 @@ type dirAdapter struct {
 	walks int
 }
 
-func (d *dirAdapter) ID() string                          { return "dir" }
-func (d *dirAdapter) Label() string                       { return "dir" }
-func (d *dirAdapter) Detect(adapters.Env) adapters.Detect { return adapters.Detect{State: "ok"} }
+func (d *dirAdapter) ID() string                         { return "dir" }
+func (d *dirAdapter) Label() string                      { return "dir" }
+func (d *dirAdapter) Detect(harness.Env) adapters.Detect { return adapters.Detect{State: "ok"} }
 func (d *dirAdapter) Parse(adapters.SourceRef, []adapters.Record, *adapters.ParseCtx) []event.Event {
 	return nil
 }
-func (d *dirAdapter) Roots(adapters.Env) []string { return []string{d.root} }
-func (d *dirAdapter) Discover(adapters.Env, adapters.DiscoverOpts) []adapters.SourceRef {
+func (d *dirAdapter) Roots(harness.Env) []string { return []string{d.root} }
+func (d *dirAdapter) Discover(harness.Env, adapters.DiscoverOpts) []adapters.SourceRef {
 	d.walks++
 	var out []adapters.SourceRef
 	names, _ := filepath.Glob(filepath.Join(d.root, "*.jsonl"))
@@ -77,8 +78,8 @@ type dbAdapter struct {
 	path string
 }
 
-func (d *dbAdapter) SQLitePaths(adapters.Env, float64) []string { return []string{d.path} }
-func (d *dbAdapter) SQLiteRead(db *sql.DB, _ any, _ string, _ int) ([]event.Event, any, error) {
+func (d *dbAdapter) SQLitePaths(harness.Env, float64) []string { return []string{d.path} }
+func (d *dbAdapter) SQLiteRead(db *sql.DB, _ any, _ string) ([]event.Event, any, error) {
 	return nil, nil, db.Ping()
 }
 

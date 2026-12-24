@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"kulis/internal/adapters"
+	"kulis/internal/harness"
 )
 
 func junction(t *testing.T, target, link string) {
@@ -56,7 +56,7 @@ func tree(t *testing.T, files ...string) string {
 func TestJunctions(t *testing.T) {
 	w := tree(t, "home/.claude/projects/p/a.jsonl", "other/b.jsonl", "home/repo/.git/HEAD")
 	home := filepath.Join(w, "home")
-	env := adapters.Env{Home: home, Platform: "win32"}
+	env := harness.Env{Home: home, Platform: "win32"}
 	junction(t, filepath.Join(w, "other"), filepath.Join(home, ".claude", "projects", "out"))
 	junction(t, filepath.Join(home, ".claude", "projects", "p"), filepath.Join(home, ".claude", "projects", "in"))
 	junction(t, home, filepath.Join(w, "moved"))
@@ -70,7 +70,7 @@ func TestJunctions(t *testing.T) {
 		t.Error("a file outside the agent's folder is allowed")
 	}
 	moved := filepath.Join(w, "moved")
-	if !IsAllowedPath("claude", filepath.Join(moved, ".claude", "projects", "p", "a.jsonl"), adapters.Env{Home: moved, Platform: "win32"}) {
+	if !IsAllowedPath("claude", filepath.Join(moved, ".claude", "projects", "p", "a.jsonl"), harness.Env{Home: moved, Platform: "win32"}) {
 		t.Error("a home below a junction is refused")
 	}
 	if !IsAllowedPath("project-git", filepath.Join(moved, "repo", ".git", "HEAD"), env) {
@@ -102,7 +102,7 @@ func TestHomeSpelling(t *testing.T) {
 			continue // a case-sensitive folder
 		}
 		file := filepath.Join(home, ".claude", ".credentials.json")
-		if !IsAllowedPath("claude-credentials", file, adapters.Env{Home: home}) || !IsAllowedPath("codex-auth", filepath.Join(home, ".codex", "auth.json"), adapters.Env{Home: home}) {
+		if !IsAllowedPath("claude-credentials", file, harness.Env{Home: home}) || !IsAllowedPath("codex-auth", filepath.Join(home, ".codex", "auth.json"), harness.Env{Home: home}) {
 			t.Errorf("home %s: the login is refused", home)
 		}
 		if err := AssertClaudeCredentialsWritable(file, home); err != nil {
@@ -114,7 +114,7 @@ func TestHomeSpelling(t *testing.T) {
 func TestWindowsPathForms(t *testing.T) {
 	w := tree(t, "home/.claude/projects/p/a.jsonl", "home/.gemini/antigravity/brain/credentials-of-somebody.json", "home/repo/.git/HEAD")
 	home := filepath.Join(w, "home")
-	env := adapters.Env{Home: home, Platform: "win32"}
+	env := harness.Env{Home: home, Platform: "win32"}
 	a := filepath.Join(home, ".claude", "projects", "p", "a.jsonl")
 	for _, p := range []string{a + ":other", a + "::$DATA", `\\?\` + filepath.Join(home, ".claude", "projects", "p", "x.key"), filepath.VolumeName(a) + "a.jsonl", `\\localhost\none\a.jsonl`} {
 		if IsAllowedPath("claude", p, env) {

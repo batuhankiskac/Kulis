@@ -15,6 +15,7 @@ import (
 	"kulis/internal/adapters/codex"
 	"kulis/internal/adapters/omp"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -221,7 +222,7 @@ func TestGoldenHelpers(t *testing.T) {
 				break
 			}
 			e := raw(arg(1))
-			env := adapters.Env{Home: e.Get("home").S(), Platform: e.Get("platform").S(), Vars: map[string]string{}}
+			env := harness.Env{Home: e.Get("home").S(), Platform: e.Get("platform").S(), Vars: map[string]string{}}
 			e.Get("vars").Fields(func(k string, v jv.Raw) bool {
 				if s, ok := v.Str(); ok {
 					env.Vars[k] = s

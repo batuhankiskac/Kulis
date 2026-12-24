@@ -19,6 +19,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -27,12 +28,6 @@ import (
 
 // ID is the adapter id.
 const ID = "cline"
-
-// str is kit.js str(): a non-empty string.
-func str(r jv.Raw) (string, bool) {
-	s, ok := r.Str()
-	return s, ok && s != ""
-}
 
 // parseJSON is the JS parseJson(x): JSON.parse(String(x)), nil when it throws.
 func parseJSON(r jv.Raw) jv.Raw {
@@ -58,18 +53,11 @@ func toolSummary(text string) *event.Tool {
 	}
 	if j.IsObj() {
 		m := j.Obj()
-		name, ok := str(m.Get("tool"))
+		name, ok := m.Get("tool").NonEmpty()
 		if !ok {
 			name = "tool"
 		}
-		arg := ""
-		for _, k := range toolArgKeys {
-			if s, ok := str(m.Get(k)); ok {
-				arg = s
-				break
-			}
-		}
-		return &event.Tool{Name: name, Summary: safe.Clip(arg, 100)}
+		return &event.Tool{Name: name, Summary: kit.ArgSummary(j, toolArgKeys)}
 	}
 	return &event.Tool{Name: "tool", Summary: safe.Clip(text, 100)}
 }
@@ -77,17 +65,6 @@ func toolSummary(text string) *event.Tool {
 type state struct {
 	hasFirstSeen bool
 	firstSeen    float64
-}
-
-// stampOf is ctx.stat?.mtimeMs ?? ctx.now ?? Date.now().
-func stampOf(ctx *adapters.ParseCtx) float64 {
-	if ctx.MtimeMs != 0 {
-		return ctx.MtimeMs
-	}
-	if ctx.Now != 0 {
-		return ctx.Now
-	}
-	return jsx.NowMs()
 }
 
 // tsKey identifies a ui_messages ts value the way a JS Map key does (SameValueZero; objects by identity).
@@ -110,20 +87,9 @@ func tsKey(r jv.Raw, mi int) string {
 
 // ParseTask is the shared task-file parser; id is the harness id used for keys and the harness field.
 func ParseTask(id string, ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
+	fs, st := adapters.State[state](ctx)
 	// A ts-less record keeps the time this file was first seen (R92-02): the key does not move, so the time must not.
-	mtime := stampOf(ctx)
+	mtime := ctx.Stamp()
 	if !st.hasFirstSeen {
 		st.hasFirstSeen, st.firstSeen = true, mtime
 	}
@@ -136,96 +102,86 @@ func ParseTask(id string, ref adapters.SourceRef, records []adapters.Record, ctx
 	base := func(ts float64, typ, key string) event.Event {
 		return event.Event{Harness: id, SessionID: sid, Ts: ts, Type: typ, Key: id + ":" + sid + ":" + key}
 	}
-	func() {
-		defer func() {
-			if recover() != nil {
-				fs.Unknown++
-			}
-		}()
-		for _, rec := range records {
-			o := jv.Of(rec.Raw)
-			switch {
-			case file == "ui_messages.json" && o.IsArr():
-				fs.Recognized++
-				events = uiMessages(events, o, stamp, base)
-			case file == "task_metadata.json" && o.IsObj() && o.Get("model_usage").IsArr():
-				fs.Recognized++
-				var last jv.Map
-				found := false
-				o.Get("model_usage").Each(func(_ int, m jv.Raw) bool {
-					if mm := m.Obj(); mm.OK() {
-						if _, ok := str(mm.Get("model_id")); ok {
-							last, found = mm, true // the last match wins (reverse find)
-						}
+	kit.EachRecord(fs, records, func(rec adapters.Record) {
+		o := jv.Of(rec.Raw)
+		switch {
+		case file == "ui_messages.json" && o.IsArr():
+			fs.Recognized++
+			events = uiMessages(events, o, stamp, base)
+		case file == "task_metadata.json" && o.IsObj() && o.Get("model_usage").IsArr():
+			fs.Recognized++
+			var last jv.Map
+			found := false
+			o.Get("model_usage").Each(func(_ int, m jv.Raw) bool {
+				if mm := m.Obj(); mm.OK() {
+					if _, ok := mm.Get("model_id").NonEmpty(); ok {
+						last, found = mm, true // the last match wins (reverse find)
 					}
-					return true
-				})
-				if found {
-					ts, ok := safe.ToMs(last.Get("ts"))
-					if !ok {
-						ts = stamp
-					}
-					e := base(ts, "model", "model:"+last.Get("ts").JSString())
-					e.Model = last.Get("model_id").S()
-					e.Provider, _ = str(last.Get("model_provider_id"))
-					events = append(events, e)
 				}
-			case file == "history_item.json" && o.IsObj() && (o.Get("task").Defined() || o.Get("id").Defined()):
-				fs.Recognized++
-				m := o.Obj()
-				ts, ok := safe.ToMs(m.Get("ts"))
+				return true
+			})
+			if found {
+				ts, ok := safe.ToMs(last.Get("ts"))
 				if !ok {
 					ts = stamp
 				}
-				e := base(ts, "session", "session")
-				if par, ok := str(m.Get("parentTaskId")); ok && par != sid {
-					e.ParentSessionID = par
-				}
-				e.Cwd, _ = str(m.Get("workspace"))
-				if t, ok := str(m.Get("task")); ok {
+				e := base(ts, "model", "model:"+last.Get("ts").JSString())
+				e.Model = last.Get("model_id").S()
+				e.Provider, _ = last.Get("model_provider_id").NonEmpty()
+				events = append(events, e)
+			}
+		case file == "history_item.json" && o.IsObj() && (o.Get("task").Defined() || o.Get("id").Defined()):
+			fs.Recognized++
+			m := o.Obj()
+			ts, ok := safe.ToMs(m.Get("ts"))
+			if !ok {
+				ts = stamp
+			}
+			e := base(ts, "session", "session")
+			if par, ok := m.Get("parentTaskId").NonEmpty(); ok && par != sid {
+				e.ParentSessionID = par
+			}
+			e.Cwd, _ = m.Get("workspace").NonEmpty()
+			if t, ok := m.Get("task").NonEmpty(); ok {
+				e.Title = safe.Clip(t, 120)
+			}
+			events = append(events, e)
+		case file == sid+".json" && o.IsObj() && isStrField(o, "session_id"):
+			// Cline SDK session descriptor
+			fs.Recognized++
+			m := o.Obj()
+			ts, ok := safe.ToMs(m.Get("started_at"))
+			if !ok {
+				ts = stamp
+			}
+			e := base(ts, "session", "session")
+			if par, ok := m.Get("parent_session_id").NonEmpty(); ok && par != sid {
+				e.ParentSessionID = par
+			}
+			e.Cwd, _ = m.Get("cwd").NonEmpty()
+			if md := m.Get("metadata"); md.IsObj() {
+				if t, ok := md.Get("title").NonEmpty(); ok {
 					e.Title = safe.Clip(t, 120)
 				}
-				events = append(events, e)
-			case file == sid+".json" && o.IsObj() && isStrField(o, "session_id"):
-				// Cline SDK session descriptor
-				fs.Recognized++
-				m := o.Obj()
-				ts, ok := safe.ToMs(m.Get("started_at"))
-				if !ok {
-					ts = stamp
-				}
-				e := base(ts, "session", "session")
-				if par, ok := str(m.Get("parent_session_id")); ok && par != sid {
-					e.ParentSessionID = par
-				}
-				e.Cwd, _ = str(m.Get("cwd"))
-				if md := m.Get("metadata"); md.IsObj() {
-					if t, ok := str(md.Get("title")); ok {
-						e.Title = safe.Clip(t, 120)
-					}
-				}
-				events = append(events, e)
-				if model, ok := str(m.Get("model")); ok {
-					me := base(ts, "model", "model")
-					me.Model = model
-					me.Provider, _ = str(m.Get("provider"))
-					events = append(events, me)
-				}
-			case file == sid+".messages.json" && o.IsObj() && o.Get("messages").IsArr():
-				fs.Recognized++
-				events = sdkMessages(events, o.Get("messages"), stamp, base)
-			default:
-				fs.Unknown++
 			}
+			events = append(events, e)
+			if model, ok := m.Get("model").NonEmpty(); ok {
+				me := base(ts, "model", "model")
+				me.Model = model
+				me.Provider, _ = m.Get("provider").NonEmpty()
+				events = append(events, me)
+			}
+		case file == sid+".messages.json" && o.IsObj() && o.Get("messages").IsArr():
+			fs.Recognized++
+			events = sdkMessages(events, o.Get("messages"), stamp, base)
+		default:
+			fs.Unknown++
 		}
-	}()
-	if fs.Recognized == 0 || ref.Kind == "mtime" {
-		events = append(events, kit.MtimeEvent(id, sid, mtime))
-	}
-	return events
+	})
+	return kit.FallbackMtime(events, fs, ref, id, sid, mtime)
 }
 
-func isStrField(o jv.Raw, k string) bool { _, ok := str(o.Get(k)); return ok }
+func isStrField(o jv.Raw, k string) bool { _, ok := o.Get(k).NonEmpty(); return ok }
 
 func uiMessages(events []event.Event, o jv.Raw, stamp float64, base func(float64, string, string) event.Event) []event.Event {
 	t0, task, haveFirst, haveTask := stamp, "", false, false
@@ -320,14 +276,14 @@ func sdkMessages(events []event.Event, msgs jv.Raw, stamp float64, base func(flo
 		}
 		if mt := m.Get("metrics").Obj(); mt.OK() {
 			mi := m.Get("modelInfo")
-			idk, ok := str(m.Get("id"))
+			idk, ok := m.Get("id").NonEmpty()
 			if !ok {
 				idk = strconv.Itoa(i)
 			}
 			e := base(ts, "usage", "msg:"+idk)
 			if mi.IsObj() {
-				e.Model, _ = str(mi.Get("id"))
-				e.Provider, _ = str(mi.Get("provider"))
+				e.Model, _ = mi.Get("id").NonEmpty()
+				e.Provider, _ = mi.Get("provider").NonEmpty()
 			}
 			e.Tokens = &event.Tokens{In: safe.CountRaw(mt.Get("inputTokens")), Out: safe.CountRaw(mt.Get("outputTokens")), CacheRead: safe.CountRaw(mt.Get("cacheReadTokens")), CacheWrite: safe.CountRaw(mt.Get("cacheWriteTokens"))}
 			e.ReportedCost = safe.CostRaw(mt.Get("cost"))
@@ -337,11 +293,11 @@ func sdkMessages(events []event.Event, msgs jv.Raw, stamp float64, base func(flo
 			if !b.IsObj() || b.Get("type").S() != "tool_use" {
 				return true
 			}
-			name, ok := str(b.Get("name"))
+			name, ok := b.Get("name").NonEmpty()
 			if !ok {
 				return true
 			}
-			k, ok := str(b.Get("id"))
+			k, ok := b.Get("id").NonEmpty()
 			if !ok {
 				k = strconv.Itoa(i) + ":" + strconv.Itoa(bi) + ":" + name
 			}
@@ -356,44 +312,30 @@ func sdkMessages(events []event.Event, msgs jv.Raw, stamp float64, base func(flo
 }
 
 // DiscoverTasks lists task-file refs for an adapter id (kind 'json', hint = task/session directory name).
-func DiscoverTasks(id string, env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
-	return kit.DiscoverRoots(id, env, opts, func(f safe.WalkedFile, _ string) *adapters.SourceRef {
+func DiscoverTasks(id string, env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(id, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
 		return &adapters.SourceRef{Kind: "json", SessionHint: f.Rel[0]}
-	}, 0)
-}
-
-// TaskConfig configures a task adapter (JS createTaskAdapter options).
-type TaskConfig struct {
-	ID, Label, Color, Extension string
-}
-
-type taskAdapter struct{ c TaskConfig }
-
-// NewTaskAdapter builds a VS Code task-file adapter (Cline, Roo) around the shared parser.
-func NewTaskAdapter(c TaskConfig) adapters.Adapter { return taskAdapter{c} }
-
-// New returns the Cline adapter.
-func New() adapters.Adapter {
-	return NewTaskAdapter(TaskConfig{ID: ID, Label: "Cline", Color: "#34d399", Extension: "saoudrizwan.claude-dev"})
-}
-
-func (a taskAdapter) ID() string         { return a.c.ID }
-func (a taskAdapter) Label() string      { return a.c.Label }
-func (a taskAdapter) Color() string      { return a.c.Color }
-func (a taskAdapter) Confidence() string { return "from docs" }
-func (a taskAdapter) Roots(env adapters.Env) []string {
-	return safe.AdapterRoots(a.c.ID, env)
-}
-func (a taskAdapter) Detect(env adapters.Env) adapters.Detect {
-	return kit.DetectRoots(a.c.ID, env, kit.DetectOpts{
-		Present:    a.c.Label + " task storage present (" + a.c.Extension + "; parser written from source, not run against real files)",
-		Absent:     "no " + a.c.Label + " task storage (VS Code globalStorage " + a.c.Extension + ")",
-		Confidence: "from docs",
 	})
 }
-func (a taskAdapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
-	return DiscoverTasks(a.c.ID, env, opts)
+
+type taskAdapter struct{ kit.Base }
+
+// NewTaskAdapter builds a VS Code task-file adapter (Cline, Roo) around the shared parser; extension is the VS Code
+// extension id its reasons name.
+func NewTaskAdapter(id, extension string) adapters.Adapter {
+	b := kit.NewBase(id, "", "")
+	return taskAdapter{kit.NewBase(id,
+		b.Label()+" task storage present ("+extension+"; parser written from source, not run against real files)",
+		"no "+b.Label()+" task storage (VS Code globalStorage "+extension+")")}
 }
+
+// New returns the Cline adapter.
+func New() adapters.Adapter { return NewTaskAdapter(ID, "saoudrizwan.claude-dev") }
+
+func (a taskAdapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return DiscoverTasks(a.ID(), env, opts)
+}
+
 func (a taskAdapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) []event.Event {
-	return ParseTask(a.c.ID, ref, records, ctx)
+	return ParseTask(a.ID(), ref, records, ctx)
 }

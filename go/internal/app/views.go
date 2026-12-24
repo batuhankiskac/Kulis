@@ -4,24 +4,16 @@ import (
 	"math"
 	"sort"
 
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/perf"
 	"kulis/internal/store"
 )
 
-// HARNESS_META of app.js: fallback label/color per harness id.
-var harnessMetaTable = map[string][2]string{
-	"claude": {"Claude Code", "#f08a5d"},
-	"omp":    {"oh-my-pi", "#7aa2ff"},
-	"codex":  {"Codex", "#4fe3b0"},
-	"vibe":   {"Mistral Vibe", "#ffd166"},
-	"agy":    {"Antigravity", "#c58bff"},
-}
-var harnessMetaOrder = []string{"claude", "omp", "codex", "vibe", "agy"}
-
+// harnessMeta is a harness's label and colour; one Kulis does not know (an imported history) shows its id.
 func harnessMeta(id string) (label, color string) {
-	if m, ok := harnessMetaTable[id]; ok {
-		return m[0], m[1]
+	if h, ok := harness.Get(id); ok {
+		return h.Label, h.Color
 	}
 	return id, "#9aa3b2"
 }

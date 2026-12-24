@@ -13,6 +13,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/kit"
@@ -25,19 +26,6 @@ const ID = "qwen"
 var types = map[string]bool{"user": true, "assistant": true, "tool_result": true, "system": true}
 
 var argKeys = []string{"command", "file_path", "path", "absolute_path", "pattern", "query", "url", "prompt", "description"}
-
-func argSummary(a jv.Raw) string {
-	if !a.IsObj() {
-		return ""
-	}
-	o := a.Obj()
-	for _, k := range argKeys {
-		if s, ok := o.Get(k).Str(); ok && s != "" {
-			return safe.Clip(s, 100)
-		}
-	}
-	return ""
-}
 
 // textOf joins the text of the non-thought parts.
 func textOf(parts jv.Raw) string {
@@ -57,36 +45,19 @@ func textOf(parts jv.Raw) string {
 	return strings.Join(out, " ")
 }
 
-type adapter struct{}
+type adapter struct{ kit.Base }
 
 // New returns the qwen adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string         { return ID }
-func (adapter) Label() string      { return "Qwen Code" }
-func (adapter) Color() string      { return "#a78bfa" }
-func (adapter) Confidence() string { return "from docs" }
-
-func (adapter) Roots(env adapters.Env) []string {
-	r := safe.AdapterRoots(ID, env)
-	if r == nil {
-		return []string{}
-	}
-	return r
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID,
+		"Qwen projects directory present (parser written from source, not run against real files)",
+		"no ~/.qwen/projects directory")}
 }
 
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	return kit.DetectRoots(ID, env, kit.DetectOpts{
-		Present:    "Qwen projects directory present (parser written from source, not run against real files)",
-		Absent:     "no ~/.qwen/projects directory",
-		Confidence: "from docs",
-	})
-}
-
-func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
-	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile, _ string) *adapters.SourceRef {
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
 		return &adapters.SourceRef{Kind: "jsonl", SessionHint: strings.TrimSuffix(filepath.Base(f.Path), ".jsonl")}
-	}, 0)
+	})
 }
 
 type state struct {
@@ -100,35 +71,9 @@ type state struct {
 	parent         string
 }
 
-func stateOf(ctx *adapters.ParseCtx) (*adapters.FileState, *state) {
-	fs := ctx.FileState
-	if fs == nil {
-		fs = &adapters.FileState{}
-	}
-	st, ok := fs.X.(*state)
-	if !ok {
-		st = &state{}
-		fs.X = st
-	}
-	return fs, st
-}
-
-func stampOf(ctx *adapters.ParseCtx) float64 {
-	if ctx.MtimeMs != 0 {
-		return ctx.MtimeMs
-	}
-	if ctx.Now != 0 {
-		return ctx.Now
-	}
-	return jsx.NowMs()
-}
-
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
-	if ctx == nil {
-		ctx = &adapters.ParseCtx{}
-	}
-	fs, st := stateOf(ctx)
-	stamp := stampOf(ctx)
+	fs, st := adapters.State[state](ctx)
+	stamp := ctx.Stamp()
 	sid := ref.SessionHint
 	if sid == "" {
 		p := ref.Path
@@ -137,20 +82,10 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 		}
 		sid = kit.BasenameExt(p, ".jsonl")
 	}
-	func() {
-		defer func() {
-			if recover() != nil {
-				fs.Unknown++
-			}
-		}()
-		for _, rec := range records {
-			events = parseRecord(events, sid, fs, st, rec, stamp)
-		}
-	}()
-	if fs.Recognized == 0 || ref.Kind == "mtime" {
-		events = append(events, kit.MtimeEvent(ID, sid, stamp))
-	}
-	return events
+	kit.EachRecord(fs, records, func(rec adapters.Record) {
+		events = parseRecord(events, sid, fs, st, rec, stamp)
+	})
+	return kit.FallbackMtime(events, fs, ref, ID, sid, stamp)
 }
 
 func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *state, rec adapters.Record, stamp float64) []event.Event {
@@ -252,7 +187,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 			}
 			if name := fc.Get("name").S(); name != "" {
 				e := ev(pre+"tool:"+idk+":"+jsx.NumString(float64(i)), "tool")
-				e.Tool = &event.Tool{Name: name, Summary: argSummary(fc.Get("args"))}
+				e.Tool = &event.Tool{Name: name, Summary: kit.ArgSummary(fc.Get("args"), argKeys)}
 				events = append(events, e)
 			}
 			return true

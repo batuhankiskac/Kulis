@@ -4,14 +4,14 @@
 // Source (read-only, opened read-only by the core): <XDG_DATA_HOME | ~/.local/share>/goose/sessions/sessions.db
 // (also <GOOSE_PATH_ROOT>/data/sessions). Never read: config.yaml / secrets.yaml, the sessions columns
 // recipe_json, user_recipe_values_json, extension_data, system_prompt_*, and the messages table.
-// Tables touched (safe.AdapterTables): sessions, usage_ledger.
+// Tables touched (harness.Spec.Tables): sessions, usage_ledger.
 //   - sessions: id, name, working_dir, created_at/updated_at (TEXT 'YYYY-MM-DD HH:MM:SS' in UTC), session_type,
 //     parent_session_id (Goose's own explicit link), provider_name, model_config_json, accumulated_* totals.
 //   - usage_ledger: append-only per-call rows. When the table exists it is the only token source (rowid cursor,
 //     key <id>:<sid>:ledger:<rowid>); otherwise the accumulated_* totals become ONE replace-by-key event
 //     <id>:<sid>:agg. Never both.
 //
-// Sessions are updated in place and re-read through the compound (updated_at, rowid) cursor (opencode.ReadPaged).
+// Sessions are updated in place and re-read through the compound (updated_at, rowid) cursor (kit.ReadPaged).
 package goose
 
 import (
@@ -25,9 +25,10 @@ import (
 	"strings"
 
 	"kulis/internal/adapters"
-	"kulis/internal/adapters/opencode"
 	"kulis/internal/event"
+	"kulis/internal/harness"
 	"kulis/internal/jsx"
+	"kulis/internal/kit"
 	"kulis/internal/safe"
 )
 
@@ -61,13 +62,22 @@ func UtcMs(v any) (float64, bool) {
 	return 0, false
 }
 
-func dbFiles(env adapters.Env) (out []string) {
+type adapter struct{ kit.Base }
+
+var _ adapters.SQLite = adapter{}
+
+// New returns the Goose adapter.
+func New() adapters.Adapter {
+	return adapter{kit.NewBase(ID, "", "")}
+}
+
+func (a adapter) dbFiles(env harness.Env) (out []string) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	for _, root := range safe.AdapterRoots(ID, env) {
+	for _, root := range a.Roots(env) {
 		p := filepath.Join(root, "sessions.db")
 		if st, err := os.Stat(p); err == nil && safe.IsRegular(st) {
 			out = append(out, p)
@@ -76,33 +86,20 @@ func dbFiles(env adapters.Env) (out []string) {
 	return out
 }
 
-type adapter struct{}
-
-var _ adapters.SQLite = adapter{}
-
-// New returns the Goose adapter.
-func New() adapters.Adapter { return adapter{} }
-
-func (adapter) ID() string                      { return ID }
-func (adapter) Label() string                   { return "Goose" }
-func (adapter) Color() string                   { return "#94a3b8" }
-func (adapter) Confidence() string              { return "from docs" }
-func (adapter) Roots(env adapters.Env) []string { return safe.AdapterRoots(ID, env) }
-
-func (adapter) Detect(env adapters.Env) adapters.Detect {
-	if len(dbFiles(env)) > 0 {
+func (a adapter) Detect(env harness.Env) adapters.Detect {
+	if len(a.dbFiles(env)) > 0 {
 		return adapters.Detect{State: "ok", Reason: "sessions.db present (schema read from source, not run against a real database) [from docs]"}
 	}
 	return adapters.Detect{State: "absent", Reason: "no goose/sessions/sessions.db under the XDG data directory"}
 }
 
-func (adapter) Discover(adapters.Env, adapters.DiscoverOpts) []adapters.SourceRef { return nil }
+func (adapter) Discover(harness.Env, adapters.DiscoverOpts) []adapters.SourceRef { return nil }
 func (adapter) Parse(adapters.SourceRef, []adapters.Record, *adapters.ParseCtx) []event.Event {
 	return nil
 }
 
 // SQLitePaths lists the session databases.
-func (adapter) SQLitePaths(env adapters.Env, _ float64) []string { return dbFiles(env) }
+func (a adapter) SQLitePaths(env harness.Env, _ float64) []string { return a.dbFiles(env) }
 
 // JSBytes is a blob cursor value: bound as a blob on the next read (like the Uint8Array the JS keeps) and
 // serialised the way JSON.stringify writes a Uint8Array ({"0":b0,"1":b1,...}).
@@ -144,7 +141,7 @@ func truthy(v any) bool {
 }
 
 func clip(v any, n int) (string, bool) {
-	s, ok := opencode.RowStr(v)
+	s, ok := kit.RowStr(v)
 	if !ok {
 		return "", false
 	}
@@ -153,13 +150,13 @@ func clip(v any, n int) (string, bool) {
 
 // SQLiteRead reads sessions after the compound cursor and the ledger after its rowid cursor {s, l, sq}.
 // Busy/locked errors are returned (the registry retries); anything else keeps what was collected.
-func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []event.Event, next any, err error) {
+func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string) (events []event.Event, next any, err error) {
 	var s any = ""
 	if v := cursorField(cursor, "s"); truthy(v) {
 		s = v
 	}
-	l := opencode.NumOr0(cursorField(cursor, "l"))
-	sq := opencode.NumOr0(cursorField(cursor, "sq"))
+	l := kit.NumOr0(cursorField(cursor, "l"))
+	sq := kit.NumOr0(cursorField(cursor, "sq"))
 	defer func() {
 		if r := recover(); r != nil {
 			err = nil
@@ -203,9 +200,9 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []eve
 	}
 	isRecent := func(t any) bool {
 		m, ok := UtcMs(t)
-		return ok && m > jsx.NowMs()-opencode.GraceMs
+		return ok && m > jsx.NowMs()-kit.GraceMs
 	}
-	t, r, err := opencode.ReadPaged(db, "sessions", cols, "updated_at", s, sq, ID, isRecent, func(row safe.Row) {
+	t, r, err := kit.ReadPaged(db, "sessions", cols, "updated_at", s, sq, ID, isRecent, func(row safe.Row) {
 		events = sessionRow(events, row, hasLedger)
 	})
 	if err != nil {
@@ -224,8 +221,8 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []eve
 			return events, nil, err
 		}
 		for _, row := range rows {
-			l = math.Max(l, opencode.NumOr0(row["_rowid"]))
-			sid, ok := opencode.RowStr(row["session_id"])
+			l = math.Max(l, kit.NumOr0(row["_rowid"]))
+			sid, ok := kit.RowStr(row["session_id"])
 			if !ok {
 				continue
 			}
@@ -234,7 +231,7 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []eve
 				ts = jsx.NowMs()
 			}
 			rv, rok := row["_rowid"]
-			e := event.Event{Harness: ID, SessionID: sid, Ts: ts, Key: ID + ":" + sid + ":ledger:" + opencode.JSString(rv, rok), Type: "usage"}
+			e := event.Event{Harness: ID, SessionID: sid, Ts: ts, Key: ID + ":" + sid + ":ledger:" + kit.DBString(rv, rok), Type: "usage"}
 			e.Model, _ = clip(row["model"], 120)
 			e.Tokens = &event.Tokens{In: safe.CountAny(row["input_tokens"]), Out: safe.CountAny(row["output_tokens"]), CacheRead: safe.CountAny(row["cache_read_tokens"]), CacheWrite: safe.CountAny(row["cache_write_tokens"])}
 			e.ReportedCost = safe.CostAny(row["cost"])
@@ -248,7 +245,7 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []eve
 }
 
 func sessionRow(events []event.Event, r safe.Row, hasLedger bool) []event.Event {
-	sid, ok := opencode.RowStr(r["id"])
+	sid, ok := kit.RowStr(r["id"])
 	if !ok {
 		return events
 	}
@@ -265,17 +262,17 @@ func sessionRow(events []event.Event, r safe.Row, hasLedger bool) []event.Event 
 		updated = created
 	}
 	var model string
-	if mc := opencode.JSONText(r["model_config_json"]); mc.IsObj() {
+	if mc := kit.JSONText(r["model_config_json"]); mc.IsObj() {
 		if m, ok := mc.Get("model_name").Str(); ok && m != "" {
 			model = safe.Clip(m, 120)
 		}
 	}
 	provider, _ := clip(r["provider_name"], 64)
 	s := event.Event{Harness: ID, SessionID: sid, Ts: created, Key: ID + ":" + sid + ":session", Type: "session"}
-	if p, ok := opencode.RowStr(r["parent_session_id"]); ok && p != sid {
+	if p, ok := kit.RowStr(r["parent_session_id"]); ok && p != sid {
 		s.ParentSessionID = p
 	}
-	if wd, ok := opencode.RowStr(r["working_dir"]); ok && jsx.Len(wd) <= 4096 {
+	if wd, ok := kit.RowStr(r["working_dir"]); ok && jsx.Len(wd) <= 4096 {
 		s.Cwd = wd
 	}
 	s.Title, _ = clip(r["name"], 120)
