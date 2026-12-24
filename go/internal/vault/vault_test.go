@@ -1033,3 +1033,48 @@ func TestConcurrentUse(t *testing.T) {
 	wg.Wait()
 	eq(t, "ids", nodeIDs(t, v), []string{"a.md", "b.md"})
 }
+
+func TestNoteResolvedLinks(t *testing.T) {
+	_, root := mk(t, map[string]string{
+		"a/src.md":      "[[./near]] [[../top]] [[/a/near]] [[Nick|x]] ![[pic.png]] [[near#h]] [[ghost]] [m](near.md) [u](../top.md) [b](onlybase.md)",
+		"a/near.md":     "---\naliases: Nick\n---\n",
+		"top.md":        "t",
+		"b/onlybase.md": "o",
+		"a/pic.png":     "x",
+	})
+	n, err := New(Options{Root: root}).Note("a/src.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, "resolved", n["resolved"], map[string]any{
+		"wiki": map[string]any{"./near": "a/near.md", "../top": "top.md", "/a/near": "a/near.md", "Nick": "a/near.md",
+			"pic.png": "a/pic.png", "near": "a/near.md", "ghost": nil},
+		// Markdown links take paths only: no basename or alias fallback, exactly like the graph.
+		"md": map[string]any{"near.md": "a/near.md", "../top.md": "top.md", "onlybase.md": nil},
+	})
+}
+
+// A link to a hidden note must answer exactly like a link to a note that does not exist.
+func TestNoteResolvedLinksHidePrivate(t *testing.T) {
+	links := "[[secret]] [[./secret]] [[Codename]] ![[dir/secret]] [m](secret.md) [[dir/secret]]"
+	files := map[string]string{"src.md": links}
+	_, bare := mk(t, files)
+	files["secret.md"] = "---\nprivate: true\naliases: Codename\n---\n"
+	files["dir/secret.md"] = "---\nprivate: true\n---\n"
+	_, with := mk(t, files)
+	resolved := func(root string) any {
+		n, err := New(Options{Root: root, HidePrivate: true}).Note("src.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n["resolved"]
+	}
+	same(t, "resolved", resolved(with), resolved(bare))
+	for kind, m := range resolved(with).(map[string]any) {
+		for target, hit := range m.(map[string]any) {
+			if hit != nil {
+				t.Errorf("%s %q resolves to %v", kind, target, hit)
+			}
+		}
+	}
+}

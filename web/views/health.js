@@ -1,5 +1,6 @@
 // views/health.js - adapter health, indexing progress, 'Needs pricing' panel.
 // Invariant: shows adapter state only (never file paths); text via textContent; read-only.
+import { totalTokens } from '../lib/session.js';
 import { providerTable, incidentList } from './models.js';
 import { fmtAgo, fmtTokens, fmtDuration, hColor } from '../lib/format.js';
 import { claudeAuthText } from '../lib/limits.js';
@@ -120,7 +121,7 @@ export function createHealthView(root) {
       if (!un.length) np.append(el('div', 'empty', 'Every model seen so far has a price. Nothing to do.'));
       else {
         np.append(el('div', 'note', 'These models are not in pricing.json, so their cost shows as "unpriced" (never as $0). Add them to ~/.config/kulis/pricing.json.'));
-        const trs = un.map((u) => { const tr = el('tr'); tr.append(el('td', 'mono', u.model ?? '?'), el('td', '', u.provider ?? '?'), el('td', 'num', typeof u.tokens === 'object' ? fmtTokens((u.tokens.in ?? 0) + (u.tokens.out ?? 0) + (u.tokens.cacheRead ?? 0) + (u.tokens.cacheWrite ?? 0)) : fmtTokens(u.tokens))); return tr; });
+        const trs = un.map((u) => { const tr = el('tr'); tr.append(el('td', 'mono', u.model ?? '?'), el('td', '', u.provider ?? '?'), el('td', 'num', fmtTokens(typeof u.tokens === 'object' ? totalTokens(u.tokens) : u.tokens))); return tr; });
         np.append(table('tbl', ['Model', 'Provider', 'Tokens'], trs));
       }
       body.append(np);

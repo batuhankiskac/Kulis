@@ -213,12 +213,6 @@ function splitRow(line) {
 
 const startsBlock = (l) => RE_FENCE.test(l) || parseHeading(l) || isHr(l) || RE_QUOTE.test(l) || RE_LIST.test(l);
 
-function stripFrontmatter(lines) {
-  if (lines[0]?.trim() !== '---') return lines;
-  for (let i = 1; i < Math.min(lines.length, 400); i++) if (lines[i].trim() === '---' || lines[i].trim() === '...') return lines.slice(i + 1);
-  return lines;
-}
-
 function parseBlocks(lines, depth) {
   const blocks = [];
   let i = 0;
@@ -308,7 +302,7 @@ function parseBlocks(lines, depth) {
 /** Parse Markdown text into a block tree. Pure; never throws on odd input. */
 export function parse(text) {
   const src = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
-  try { return parseBlocks(stripFrontmatter(src), 0); } catch { return [{ type: 'para', inline: [{ t: 'text', v: String(text ?? '') }] }]; }
+  try { return parseBlocks(src, 0); } catch { return [{ type: 'para', inline: [{ t: 'text', v: String(text ?? '') }] }]; }
 }
 
 // ---------------------------------------------------------------- render
@@ -337,7 +331,7 @@ const defaultImage = (rel) => '/api/vault/file?path=' + encodeURIComponent(rel);
 
 /**
  * Render a parsed tree into a DocumentFragment.
- * opts: linkFor(target, kind) -> hash|null, imageSrc(rel) -> url|null, base (rel path of the open note).
+ * opts: linkFor(target, kind) -> hash|null (kind 'wiki': the link target; 'md': the href as written), imageSrc(rel) -> url|null, base (rel path of the open note).
  */
 export function render(tree, doc = document, opts = {}) {
   const linkFor = opts.linkFor ?? defaultLink;
@@ -394,8 +388,7 @@ export function render(tree, doc = document, opts = {}) {
           }
           if (href.startsWith('//')) { inline(nd.children, parent); break; }
           if (href.startsWith('#')) { inline(nd.children, parent); break; }
-          const rel = resolveRel(href, base);
-          const hash = rel && /\.(md|markdown)$/i.test(rel) ? linkFor(rel, 'md') : null;
+          const hash = href ? linkFor(href, 'md') : null;
           if (hash) { const a = mk('a', 'wikilink'); a.setAttribute('href', hash); inline(nd.children, a); parent.appendChild(a); }
           else inline(nd.children, parent);
           break;

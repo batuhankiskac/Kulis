@@ -6,6 +6,7 @@
 //  - Keyboard handlers stop propagation so the drawer's document Escape handler cannot close behind the palette.
 //  - Under Curtain: local pin notes and vault note results are never requested/rendered; a notice explains why.
 //  - Pure catalog/filter helpers are exported for Node tests; the DOM layer only wires state and events.
+import { sessionLabel } from '../lib/session.js';
 import { clip, shortModel, hLabel } from '../lib/format.js';
 import { attentionKind, needsUser } from '../lib/attention.js';
 import { el } from '../lib/dom.js';
@@ -59,14 +60,7 @@ function matchesTerms(haystack, terms) {
   return terms.every((t) => h.includes(t));
 }
 
-/** Display label for a session: title, project, short model, or id prefix. */
-export function sessionLabel(s) {
-  if (!s || typeof s !== 'object') return '';
-  if (typeof s.title === 'string' && s.title) return clip(s.title, 120);
-  if (typeof s.project === 'string' && s.project) return clip(s.project, 120);
-  if (typeof s.model === 'string' && s.model) return clip(shortModel(s.model), 40);
-  return typeof s.id === 'string' ? s.id.slice(0, 8) : '';
-}
+const nameOf = (s) => clip(sessionLabel(s), 120);
 
 function sessionSub(s) {
   const bits = [];
@@ -112,7 +106,7 @@ export function pinResults(pins, sessions, query, { curtain = false, limit = 10 
   for (const entry of entries) {
     if (!entry || typeof entry.id !== 'string' || !entry.id) continue;
     const s = byId.get(entry.id) || null;
-    const label = s ? sessionLabel(s) : entry.id.slice(0, 8);
+    const label = s ? nameOf(s) : entry.id.slice(0, 8);
     const note = typeof entry.note === 'string' ? entry.note : '';
     const haystack = [label, note, s ? sessionKeyword(s) : entry.id].join(' ').toLowerCase();
     if (!matchesTerms(haystack, terms)) continue;
@@ -187,7 +181,7 @@ export function buildResults({
       action: 'waiting',
       sessionId: waiting.id,
       label: 'Open first waiting session',
-      sub: sessionLabel(waiting),
+      sub: nameOf(waiting),
       keywords: 'waiting attention permission input stalled reply approval',
     };
     if (matchesTerms(`${cmd.label} ${cmd.keywords} ${cmd.sub ?? ''}`, terms)) commands.splice(2, 0, cmd);
@@ -202,7 +196,7 @@ export function buildResults({
         kind: 'session',
         action: 'session',
         sessionId: s.id,
-        label: sessionLabel(s),
+        label: nameOf(s),
         sub: sessionSub(s),
         keywords: sessionKeyword(s),
       }))

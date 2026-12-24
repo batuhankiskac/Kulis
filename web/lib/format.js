@@ -88,14 +88,15 @@ export const HARNESS = {
   agy: { label: 'Antigravity', color: '#c58bff' },
 };
 /**
- * Adopt labels/colours the server sends for adapters this file does not list (new or third-party adapters).
- * Built-in entries win so the palette above stays the source of truth for the original harnesses.
+ * Adopt the labels and colours of the server's adapters, which own them. The table above is what shows until the
+ * first health payload arrives.
  */
 export function learnHarnesses(adapters) {
   for (const a of adapters ?? []) {
-    if (!a?.id || HARNESS[a.id]) continue;
+    if (!a?.id) continue;
+    const known = Object.hasOwn(HARNESS, a.id) ? HARNESS[a.id] : null;
     const color = /^#[0-9a-f]{6}$/i.test(a.color ?? '') ? a.color : null; // hex only: hex parsing downstream
-    HARNESS[a.id] = { label: String(a.label ?? a.id), color: color ?? hColor(a.id) };
+    HARNESS[a.id] = { label: String(a.label || known?.label || a.id), color: color ?? known?.color ?? hColor(a.id) };
   }
 }
 // Hex only: score converts these with a hex parser.

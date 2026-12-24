@@ -1,19 +1,10 @@
 // lib/compare.js - pure side-by-side comparison model for two sessions.
 // Invariants: no DOM, no clock (now is passed in); every cell is a display string (never NaN/undefined);
 // missing or odd fields become '—'; no raw filesystem paths are shown.
-import { fmtDuration, fmtTokens, fmtUsd, fmtTps, fmtPct, shortModel, hLabel, isNum, DASH } from './format.js';
-import { roundPct } from './limits.js';
+import { fmtDuration, fmtTokens, fmtTps, fmtPct, shortModel, hLabel, isNum, DASH } from './format.js';
+import { fmtPctUsed } from './limits.js';
 import { badgesOf } from './attention.js';
-
-const totalTokens = (t) => {
-  if (!t || typeof t !== 'object') return 0;
-  let sum = 0;
-  for (const k of ['in', 'out', 'cacheRead', 'cacheWrite']) {
-    const v = t[k];
-    if (isNum(v) && v > 0) sum += v;
-  }
-  return sum;
-};
+import { totalTokens, costText } from './session.js';
 
 function durationOf(s, now) {
   const end = s.status === 'finished' ? s.lastActivityAt : now;
@@ -23,9 +14,8 @@ function durationOf(s, now) {
 
 function costOf(s) {
   const c = s?.cost && typeof s.cost === 'object' ? s.cost : {};
-  if (c.basis !== 'billed' && c.basis !== 'notional') return 'unpriced';
-  if (!isNum(c.apiEquivalentUsd)) return 'unpriced';
-  return fmtUsd(c.apiEquivalentUsd) + (c.partial ? '+' : '');
+  const priced = c.basis === 'billed' || c.basis === 'notional';
+  return costText(priced ? c.apiEquivalentUsd : null, c.partial);
 }
 
 function speedOf(s) {
@@ -42,7 +32,7 @@ function cacheOf(s) {
 function contextOf(s) {
   const ctx = s?.ctx;
   if (!ctx || typeof ctx !== 'object') return DASH;
-  if (isNum(ctx.pct)) return `${roundPct(ctx.pct)}%`;
+  if (isNum(ctx.pct)) return fmtPctUsed(ctx.pct);
   if (isNum(ctx.tokens)) return fmtTokens(ctx.tokens);
   return DASH;
 }

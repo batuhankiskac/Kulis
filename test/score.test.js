@@ -254,3 +254,9 @@ test('share: file names are safe and dated, labels are neutral, missing browser 
   assert.equal(await savePng({}, 'x.png'), false);
   assert.equal(await recordCanvas({}, 'x.webm', 10), false);
 });
+
+test('coarse history takes the server\'s "agent" category as delegation', async () => {
+  const { coarseEvents } = await import('../web/lib/score.js');
+  const frames = ['agent', 'spawn', 'read', 'think', 'message'].map((cat, i) => ({ t: 1000 + i, agents: [{ sid: 's', active: true, cat }] }));
+  assert.deepEqual(coarseEvents(frames).get('s').map((e) => e.cat), ['spawn', 'spawn', 'read', 'other', 'other']);
+});

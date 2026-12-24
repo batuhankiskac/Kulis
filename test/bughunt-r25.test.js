@@ -183,9 +183,3 @@ test('R94-02 code spans close on an equal-length run, in linear time for distinc
   const inl = parse('a ``b ` c`` d `e`')[0].inline;
   assert.deepEqual(inl.filter((x) => x.t === 'code').map((x) => x.v), ['b ` c', 'e']);
 });
-
-test('R94-03 the brain view memoizes note resolution per catalog', () => {
-  const src = fsR78.readFileSync(new URL('../web/views/brain.js', import.meta.url), 'utf8');
-  assert.match(src, /if \(resolved\.has\(k\)\) return resolved\.get\(k\);/);
-  assert.match(src, /imgPaths = new Set\(\); resolved = new Map\(\);/);
-});

@@ -9,6 +9,7 @@
 // Side effects: fetches through the injected fetchJson; navigation goes through the injected navigate();
 // two document-level pointer listeners (pane splitter) that live as long as the page;
 // graph view preferences (hidden folders, force sliders, pane split) are kept in localStorage.
+import { sessionLabel } from '../lib/session.js';
 import { parse, render } from '../lib/md.js';
 import { createGraph, groupColor, FORCES } from '../lib/graph.js';
 import { cleanRanges } from '../lib/search.js';
@@ -17,6 +18,7 @@ import { savePng, shareName } from '../lib/share.js';
 import { elFor } from '../lib/dom.js';
 
 const PAGE = 200;
+const NOTE_EXT = /\.(md|markdown)$/i;
 const PREFS_KEY = 'kulis.brain.graph';
 const SLIDERS = [
   { key: 'rep', label: 'Repel', min: 5, max: 60, step: 1, def: FORCES.rep },
@@ -70,8 +72,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   let status = null, index = null, seenRev = -1, token = 0, loadToken = 0, current = null, visible = false;
   let graph = null, loading = null, localOn = false, filter = '', filterTimer = null;
   let textHits = null, searchTimer = null, searchGen = 0;
-  let aliasTo = new Map(), titles = new Map(), byPath = new Map(), byBase = new Map(), imgByBase = new Map(), imgPaths = new Set();
-  let resolved = new Map(); // target -> note (or null), per catalog: a note repeating a pathed link scanned every candidate each time (R94-03)
+  let titles = new Map(), imgByBase = new Map(), imgPaths = new Set();
   const prefs = readPrefs(storage);
   const groupsOff = new Set(Array.isArray(prefs.off) ? prefs.off.filter((x) => typeof x === 'string').slice(0, 200) : []);
   const knobs = {};
@@ -135,55 +136,47 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   wrap.append(side, mainEl, splitEl, gpane);
   root.append(wrap, empty);
 
-  // ---- catalog (resolves [[names]] against the index; the server only ever sees vault-relative paths)
+  // ---- catalog (titles and images of the index; note links are resolved by the server, see linkTargets)
   function buildCatalog() {
-    aliasTo = new Map(); titles = new Map(); byPath = new Map(); byBase = new Map(); imgByBase = new Map(); imgPaths = new Set(); resolved = new Map();
-    for (const nd of index?.nodes ?? []) {
-      titles.set(nd.id, nd.t || nd.id);
-      const key = nfc(nd.id).replace(/\.(md|markdown)$/, '');
-      byPath.set(key, nd.id);
-      byPath.set(nfc(nd.id), nd.id);
-      const b = key.split('/').pop();
-      const arr = byBase.get(b) ?? []; arr.push(nd.id); byBase.set(b, arr);
-      for (const al of nd.a ?? []) { const k = nfc(al).trim(); const cur = aliasTo.get(k); if (k && (!cur || nd.id.length < cur.length || (nd.id.length === cur.length && nd.id < cur))) aliasTo.set(k, nd.id); }
-    }
-    for (const arr of byBase.values()) arr.sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
+    titles = new Map(); imgByBase = new Map(); imgPaths = new Set();
+    for (const nd of index?.nodes ?? []) titles.set(nd.id, nd.t || nd.id);
     const walk = (t) => {
       for (const im of t.images ?? []) { imgPaths.add(nfc(im)); const b = nfc(im).split('/').pop(); if (!imgByBase.has(b)) imgByBase.set(b, im); }
       for (const d of t.dirs ?? []) walk(d);
     };
     if (index?.tree) walk(index.tree);
   }
-  function resolveNote(target) {
-    const k = String(target);
-    if (resolved.has(k)) return resolved.get(k);
-    const r = resolveNoteUncached(k);
-    if (resolved.size < 50000) resolved.set(k, r);
-    return r;
-  }
-  function resolveNoteUncached(target) {
-    const t = nfc(String(target).split('#')[0].trim());
-    if (!t) return null;
-    const key = t.replace(/\.(md|markdown)$/, '');
-    if (byPath.has(key)) return byPath.get(key);
-    const b = byBase.get(key.split('/').pop());
-    if (b?.length) {
-      if (!key.includes('/')) return b[0];
-      const tail = '/' + key;
-      const hit = b.find((c) => ('/' + nfc(c).replace(/\.(md|markdown)$/, '')).endsWith(tail));
-      if (hit) return hit;
-    }
-    return aliasTo.get(t) ?? null;
-  }
   const hashFor = (rel) => '#brain/' + enc(rel);
-  const linkFor = (target) => { const r = resolveNote(target); return r ? hashFor(r) : null; };
-  const imageSrc = (target) => {
-    const t = nfc(target);
-    let rel = null;
-    if (imgPaths.has(t)) { rel = t; for (const im of imgByBase.values()) if (nfc(im) === t) { rel = im; break; } }
-    else rel = imgByBase.get(t.split('/').pop()) ?? null;
-    return rel ? '/api/vault/file?path=' + enc(rel) : null;
-  };
+  const fileSrc = (rel) => (rel ? '/api/vault/file?path=' + enc(rel) : null);
+  /** linkFor and imageSrc for one note, read from the targets the server resolved for it. */
+  function linkTargets(note) {
+    const at = (kind, key) => {
+      const map = note.resolved?.[kind];
+      const rel = map && Object.hasOwn(map, key) ? map[key] : null;
+      return typeof rel === 'string' ? rel : null;
+    };
+    // The keys are the targets as the server extracts them (vault.ExtractLinks).
+    const wikiKey = (t) => String(t).split('#')[0].split('^')[0].replace(/\\$/, '').trim().normalize('NFC');
+    const mdKey = (href) => {
+      const p = String(href).split('#')[0].split('?')[0];
+      try { return decodeURIComponent(p).normalize('NFC'); } catch { return p.normalize('NFC'); }
+    };
+    return {
+      linkFor: (target, kind) => {
+        const rel = kind === 'md' ? at('md', mdKey(target)) : at('wiki', wikiKey(target));
+        return rel && NOTE_EXT.test(rel) ? hashFor(rel) : null;
+      },
+      // A Markdown image is not a link of the graph: md.js has already made its path relative to the vault.
+      imageSrc: (target, kind) => {
+        if (kind === 'embed') { const rel = at('wiki', wikiKey(target)); return rel && !NOTE_EXT.test(rel) ? fileSrc(rel) : null; }
+        const t = nfc(target);
+        let rel = null;
+        if (imgPaths.has(t)) { rel = t; for (const im of imgByBase.values()) if (nfc(im) === t) { rel = im; break; } }
+        else rel = imgByBase.get(t.split('/').pop()) ?? null;
+        return fileSrc(rel);
+      },
+    };
+  }
 
   // ---- tree
   const goto = (rel) => navigate(hashFor(rel));
@@ -321,7 +314,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
       head.append(dl);
     }
     const bodyEl = el('article', 'brain-md');
-    bodyEl.append(render(parse(note.body), doc, { linkFor, imageSrc, base: rel }));
+    bodyEl.append(render(parse(note.body), doc, { ...linkTargets(note), base: rel }));
     bodyEl.addEventListener('click', (e) => {
       let t = e.target;
       while (t && t !== bodyEl && !(t.tagName === 'A' || t.nodeName === 'A')) t = t.parentNode;
@@ -357,7 +350,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
       b.setAttribute('title', 'Open this session');
       const dot = el('span', 'brain-wdot');
       dot.style.background = hColor(r.harness);
-      b.append(dot, el('b', '', hLabel(r.harness)), el('span', 'brain-wtitle', r.title || r.project || r.id.slice(0, 8)),
+      b.append(dot, el('b', '', hLabel(r.harness)), el('span', 'brain-wtitle', sessionLabel(r, { model: false })),
         el('span', 'sub', Number.isFinite(r.ts) ? fmtAgo(r.ts, now) : ''));
       b.addEventListener('click', () => { try { onSession(r.id); } catch { /* the drawer is optional */ } });
       sec.append(b);

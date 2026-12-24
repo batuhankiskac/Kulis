@@ -206,7 +206,9 @@ func TestGoldenDemoVault(t *testing.T) {
 	same(t, "status hidden", mm(vh.Status()), g.Demo.StatusHidden)
 	same(t, "index hidden", mm(vh.Index()), g.Demo.IndexHidden)
 	for id, want := range g.Demo.Notes {
-		same(t, "note "+id, mm(v.Note(id)), want)
+		n := mm(v.Note(id))
+		delete(n, "resolved") // added after the golden was recorded; TestNoteResolvedLinks covers it
+		same(t, "note "+id, n, want)
 	}
 	for q, want := range g.Demo.Search {
 		same(t, "search "+q, mm(v.Search(q, 0)), want.Open)
@@ -293,6 +295,10 @@ func TestGoldenRealVaultRoutes(t *testing.T) {
 			if strings.HasPrefix(res.Headers["Content-Type"], "application/json") {
 				_ = json.Unmarshal(res.Body, &body)
 				body = stripTimes(body)
+				// The golden data predates `resolved`; TestNoteResolvedLinks asserts it.
+				if m, ok := body.(map[string]any); ok && strings.Contains(key, "/api/vault/note?") {
+					delete(m, "resolved")
+				}
 			} else {
 				nums := []any{}
 				for _, b := range res.Body {

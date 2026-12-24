@@ -147,6 +147,7 @@ type snapshot struct {
 	groups      []string
 	edges       [][2]int
 	fwd, back   map[string][]string
+	catalog     *Catalog // what the edges were resolved against; holds visible notes and images only
 	hidden      int
 	hiddenNames map[string]bool
 	images      int
@@ -798,7 +799,7 @@ func (v *Vault) build() (s *snapshot, err error) {
 		sort.SliceStable(d.Dirs, func(i, j int) bool { return localeCompare(d.Dirs[i].Name, d.Dirs[j].Name) < 0 })
 	}
 	return &snapshot{tree: treeRoot, nodes: nodes, groups: groups, edges: edges, fwd: fwd, back: back, hidden: hidden,
-		hiddenNames: hiddenNames, images: len(images), visible: visibleSet, folders: len(dirMap) - 1, truncated: trunc, incomplete: incomplete}, nil
+		hiddenNames: hiddenNames, catalog: catalog, images: len(images), visible: visibleSet, folders: len(dirMap) - 1, truncated: trunc, incomplete: incomplete}, nil
 }
 
 // maxKeptNames bounds the names of private notes that are gone (a visible note takes its name out).
@@ -1021,7 +1022,29 @@ func orEmpty(list []string) []string {
 	return list
 }
 
-// Note is note(rel): {path, title, frontmatter, body, links, backlinks}.
+// resolvedLinks maps every link target of body to the path the graph resolves it to (nil: none), so the reader of a
+// note never resolves links a second way. Markdown links resolve differently from wiki links and embeds, hence two
+// maps. A hidden note is not in the catalog, so a link to it reads like a link to nothing.
+func resolvedLinks(body, from string, c *Catalog) map[string]any {
+	wiki, md := map[string]any{}, map[string]any{}
+	for _, l := range ExtractLinks(body) {
+		m := wiki
+		if l.Kind == "md" {
+			m = md
+		}
+		if _, done := m[l.Target]; done {
+			continue
+		}
+		if hit := ResolveLink(l.Target, from, c, l.Kind); hit != "" {
+			m[l.Target] = hit
+		} else {
+			m[l.Target] = nil
+		}
+	}
+	return map[string]any{"wiki": wiki, "md": md}
+}
+
+// Note is note(rel): {path, title, frontmatter, body, links, backlinks, resolved}.
 func (v *Vault) Note(rel string) (map[string]any, error) {
 	info, err := v.SafeResolve(rel)
 	if err != nil {
@@ -1052,6 +1075,7 @@ func (v *Vault) Note(rel string) (map[string]any, error) {
 		"body":        sp.rest,
 		"links":       orEmpty(s.fwd[info.Rel]),
 		"backlinks":   orEmpty(s.back[info.Rel]),
+		"resolved":    resolvedLinks(sp.rest, info.Rel, s.catalog),
 	}, nil
 }
 

@@ -1,23 +1,10 @@
 // hud.js - pure model for the mini HUD page (no DOM, tested from Node).
 // Invariant: every input field may be missing or malformed; functions return plain data and never throw.
-import { fmtReset, roundPct } from './limits.js';
-import { hLabel, isNum, str } from './format.js';
+import { fmtReset, fmtPctUsed, pctLevel } from './limits.js';
+import { fmtUsd, hLabel, isNum, str } from './format.js';
+import { kindOfNotice } from './attention.js';
 
 const count = (v) => (isNum(v) ? Math.max(0, Math.floor(v)) : 0);
-
-/** Level thresholds shared by worst and limits rows: >=95 crit, >=80 warn, else ok. */
-export function limitLevel(usedPct) {
-  if (!isNum(usedPct)) return 'ok';
-  if (usedPct >= 95) return 'crit';
-  if (usedPct >= 80) return 'warn';
-  return 'ok';
-}
-
-const KIND_TEXT = {
-  input: 'waiting for you',
-  permission: 'needs approval',
-  stalled: 'gone quiet',
-};
 
 const todayTextOf = (today) => {
   if (!today || typeof today !== 'object') return { todayUsd: null, todayText: '—' };
@@ -25,7 +12,7 @@ const todayTextOf = (today) => {
   if (api === null) return { todayUsd: null, todayText: 'unpriced' };
   if (!isNum(api)) return { todayUsd: null, todayText: '—' };
   const usd = Math.max(0, api);
-  return { todayUsd: usd, todayText: `$${usd.toFixed(2)}` };
+  return { todayUsd: usd, todayText: fmtUsd(usd) };
 };
 
 const limitRow = (l, now) => {
@@ -40,11 +27,12 @@ const limitRow = (l, now) => {
   return {
     label,
     usedPct: rounded,
+    pctText: fmtPctUsed(pct),
     estimated,
-    level: limitLevel(rounded),
+    level: pctLevel(usedPct),
     resetsAt,
     rawPct: usedPct,
-    text: `${roundPct(pct)}%${estimated ? ' est.' : ''}${resetText}`,
+    text: `${fmtPctUsed(pct)}${estimated ? ' est.' : ''}${resetText}`,
   };
 };
 
@@ -68,7 +56,7 @@ export function hudModel(summary, now = Date.now()) {
   let worstRow = null;
   for (const r of rows) if (!worstRow || r.rawPct > worstRow.rawPct) worstRow = r;
   const worst = worstRow
-    ? { label: worstRow.label, usedPct: worstRow.usedPct, estimated: worstRow.estimated, level: worstRow.level, resetsAt: worstRow.resetsAt }
+    ? { label: worstRow.label, usedPct: worstRow.usedPct, pctText: worstRow.pctText, estimated: worstRow.estimated, level: worstRow.level, resetsAt: worstRow.resetsAt }
     : null;
 
   const attention = [];
@@ -80,7 +68,7 @@ export function hudModel(summary, now = Date.now()) {
       id,
       label: (typeof a.label === 'string' && a.label) || id || 'session',
       kind,
-      kindText: KIND_TEXT[kind] ?? 'needs you',
+      kindText: kindOfNotice(kind).hudText ?? 'needs you',
     });
   }
 

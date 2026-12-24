@@ -3,6 +3,7 @@
 // Aliases live in memory per instance, so the same original keeps one label across calls and views,
 // while original names never appear in masked output. Inputs are never mutated; missing or malformed
 // fields are tolerated and fail closed.
+import { kindOfNotice } from './attention.js';
 
 const KEY = 'kulis.curtain';
 
@@ -45,22 +46,6 @@ const maskErrors = (errors) => {
   if (Array.isArray(errors.recent)) errors.recent = errors.recent.map(hide);
   return errors;
 };
-
-function toastBody(kind) {
-  switch (kind) {
-    case 'finished':
-    case 'batch':
-      return 'An agent finished.';
-    case 'stalled':
-      return 'An agent went quiet.';
-    case 'permission':
-      return 'An agent is waiting for approval.';
-    case 'input':
-      return 'An agent is waiting for you.';
-    default:
-      return 'Agent update.';
-  }
-}
 
 /** Is Curtain on, asked through an injected probe. No probe: off. A probe that throws: on, so local text stays hidden. */
 export function curtainOn(isCurtainActive) {
@@ -315,7 +300,7 @@ export function createCurtain({ storage = null, follow = false } = {}) {
     if (!isObj(item) || Array.isArray(item)) return item;
     const out = cloneDeep(item);
     out.title = 'Kulis';
-    out.body = toastBody(out.kind);
+    out.body = kindOfNotice(out.kind).curtainBody;
     return out;
   }
 

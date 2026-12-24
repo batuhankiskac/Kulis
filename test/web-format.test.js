@@ -80,3 +80,14 @@ test('AC17 index.html hosts the score canvas and loads app module', () => {
   assert.match(html, /app\.js/);
   assert.match(html, /styles\.css/);
 });
+
+test('learnHarnesses: what the server sends wins; missing or bad values keep what is known', async () => {
+  const { learnHarnesses, hLabel, hColor, HARNESS } = await import('../web/lib/format.js');
+  const before = { ...HARNESS.vibe };
+  try {
+    learnHarnesses([{ id: 'vibe', label: 'Server name', color: '#123456' }]);
+    assert.deepEqual([hLabel('vibe'), hColor('vibe')], ['Server name', '#123456']);
+    learnHarnesses([{ id: 'vibe', color: 'red' }]);
+    assert.deepEqual([hLabel('vibe'), hColor('vibe')], ['Server name', '#123456']);
+  } finally { HARNESS.vibe = before; }
+});

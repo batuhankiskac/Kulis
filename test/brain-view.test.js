@@ -260,32 +260,20 @@ test('AC11 hide() hides the section; show() reveals it; no HTML-injection API is
   } finally { s.restore(); }
 });
 
-// Review fix: the client resolver mirrors the server (case-insensitive basename, frontmatter aliases, partial paths).
-const homeLinkOf = (s) => walkEls(s.root).find((e) => e.localName === 'a' && /Home/i.test(e.textContent) && (e.className || '').includes('wikilink'))
-  ?? walkEls(s.root).find((e) => (e.className || '').includes('wikilink'));
-function indexWith(nodes) {
-  const idx = makeIndex();
-  idx.nodes = [...idx.nodes.filter((n) => n.id !== 'Home.md'), ...nodes];
-  return idx;
-}
-test('review: wikilink basename match is case-insensitive like the server', async () => {
-  const s = setup({ index: indexWith([{ id: 'projects/home.md', t: 'home', g: 0, d: 1 }]) });
+// The server resolves links (GET /api/vault/note `resolved`); the view only looks them up.
+const linksOf = (s) => walkEls(s.root).filter((e) => e.classList.contains('wikilink')).map((e) => [e.textContent, e.classList.contains('missing') ? null : attr(e, 'href')]);
+test('wikilinks and Markdown links follow the server\'s resolved targets and nothing else', async () => {
+  const note = (rel) => ({
+    ...makeNote(rel),
+    body: '[[../Home|up]] [[Zulu#part]] [[Ghost]] [[Home^b1]] [[Pic]] [md](My%20note.md) [other](Home.md)',
+    resolved: { wiki: { '../Home': 'Home.md', Zulu: 'Zulu/z.md', Ghost: null, Home: 'Home.md', Pic: 'img/p.png' }, md: { 'My note.md': 'Projects/My note.md' } },
+  });
+  const s = setup({ note });
   try {
     await s.view.show('Çalışma/Deep note.md'); await flush();
-    const a = homeLinkOf(s);
-    assert.ok(a, 'wikilink rendered');
-    assert.doesNotMatch(a.className, /missing/);
-    assert.equal(attr(a, 'href'), '#brain/' + encodeURIComponent('projects/home.md'));
-  } finally { s.restore(); }
-});
-test('review: wikilink resolves through a frontmatter alias from the index', async () => {
-  const s = setup({ index: indexWith([{ id: 'Projects/Other.md', t: 'Other', g: 0, d: 1, a: ['Home'] }]) });
-  try {
-    await s.view.show('Çalışma/Deep note.md'); await flush();
-    const a = homeLinkOf(s);
-    assert.ok(a, 'wikilink rendered');
-    assert.doesNotMatch(a.className, /missing/);
-    assert.equal(attr(a, 'href'), '#brain/' + encodeURIComponent('Projects/Other.md'));
+    const to = (rel) => '#brain/' + encodeURIComponent(rel);
+    assert.deepEqual(linksOf(s), [['up', to('Home.md')], ['Zulu#part', to('Zulu/z.md')], ['Ghost', null], ['Home^b1', to('Home.md')], ['Pic', null], ['md', to('Projects/My note.md')]]);
+    assert.match(s.root.textContent, /other/, 'an unresolved Markdown link keeps its label');
   } finally { s.restore(); }
 });
 

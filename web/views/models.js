@@ -7,13 +7,14 @@
 //  - Speeds with basis 'estimated' or 'mixed' carry an 'est.' tag: they are lower bounds derived from timestamps.
 //  - cacheSavedUsd null means the model has no cache-read price: shown as a dash, never $0.
 //  - The view fetches on show() and on window change only (no polling).
+import { totalTokens } from '../lib/session.js';
 import { harnessChip, costChip } from '../lib/charts.js';
 import { fmtTokens, fmtUsd, fmtPct, fmtTps, fmtMs, fmtAgo, shortModel, DASH, num } from '../lib/format.js';
 import { el, table } from '../lib/dom.js';
 
 const REFETCH_MS = 10_000;
 const WINDOWS = [['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days']];
-const tokTotal = (t) => (t && typeof t === 'object' ? ['in', 'out', 'cacheRead', 'cacheWrite'].reduce((a, k) => a + (num(t[k]) ?? 0), 0) : num(t));
+const tokTotal = (t) => (t && typeof t === 'object' ? totalTokens(t) : num(t));
 
 /** Cost chip kind from a comparison row: billed money wins, then notional API-equivalent, else unpriced (never $0). */
 export function rowCost(r) {

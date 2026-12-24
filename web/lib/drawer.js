@@ -4,21 +4,11 @@
 // lastSegment() keeps only the last segment so nothing path-like is shown. Vault links use the Brain view's own
 // '#brain/<encodeURIComponent(rel)>' hash (see views/nav.js parseHash), never a raw path in the text. Tree walks are
 // bounded (TREE_MAX nodes, visited set) so a cycle or a huge fan-out cannot hang the drawer.
-import { fmtDuration, fmtUsd, fmtAgo, shortModel, isNum, lastSegment } from './format.js';
+import { fmtDuration, fmtAgo, isNum, lastSegment } from './format.js';
+import { sessionLabel, costUsd, costText } from './session.js';
 import { stuckText, needsUser, attentionSentence } from './attention.js';
 
 export const TREE_MAX = 200;
-/** A session's API-equivalent cost, or null when it is unpriced (unknown, never $0). */
-// basis first: the server sends apiEquivalentUsd 0 (a number) for an unpriced-only session.
-const costOf = (s) => (s?.cost?.basis === 'unpriced' ? null : isNum(s?.cost?.apiEquivalentUsd) ? Math.max(0, s.cost.apiEquivalentUsd) : 0);
-
-/** Display label of a session: title, then short model, then the id prefix. */
-export function sessionLabel(s, id = '') {
-  if (s?.title) return String(s.title);
-  if (s?.model) return shortModel(s.model);
-  return String(s?.id ?? id).slice(0, 8);
-}
-
 /**
  * Subagent cost tree under `rootId`: rows in depth-first order [{id, depth, label, status, own, total, share}].
  * own = the node's API-equivalent cost, total = own + all descendants, share = total / root total (null when the
@@ -54,7 +44,7 @@ export function costTree(rootId, getSession, max = TREE_MAX) {
     while (stack.length) {
       const [x, done] = stack.pop();
       if (done) {
-        const own = costOf(x.s);
+        const own = costUsd(x.s);
         const t = { usd: own ?? 0, priced: own !== null, unpriced: own === null || x.s?.cost?.partial === true };
         for (const k of x.kids) {
           const kt = totals.get(k.id);
@@ -78,7 +68,7 @@ export function costTree(rootId, getSession, max = TREE_MAX) {
     const [n, depth] = walk.pop();
     const t = totals.get(n.id);
     const total = val(t);
-    rows.push({ id: n.id, depth, label: sessionLabel(n.s, n.id), status: n.s.status ?? '', own: costOf(n.s), total, partial: t.priced && t.unpriced, share: grand > 0 && total !== null ? total / grand : null });
+    rows.push({ id: n.id, depth, label: sessionLabel({ ...n.s, id: n.s.id ?? n.id }, { project: false }), status: n.s.status ?? '', own: costUsd(n.s), total, partial: t.priced && t.unpriced, share: grand > 0 && total !== null ? total / grand : null });
     const kids = [...n.kids].sort((a, b) => totals.get(b.id).usd - totals.get(a.id).usd || (a.id < b.id ? -1 : 1));
     for (let i = kids.length - 1; i >= 0; i--) walk.push([kids[i], depth + 1]);
   }
@@ -131,7 +121,7 @@ export function summaryModel(s, detail, getSession, now) {
   const end = live ? now : s.lastActivityAt;
   const dur = isNum(s.startedAt) && isNum(end) ? fmtDuration(Math.max(0, end - s.startedAt)) : fmtDuration(null);
   const tree = costTree(s.id, getSession);
-  const ownCost = costOf(s);
+  const ownCost = costUsd(s);
   const allCost = tree ? tree.total : ownCost;
   // Past the tree cap the totals leave sessions out: both read as lower bounds (R42-01).
   const partialCost = tree ? tree.partial || tree.hidden > 0 : s.cost?.partial === true && ownCost !== null;
@@ -142,7 +132,7 @@ export function summaryModel(s, detail, getSession, now) {
   const nFiles = files ? files.length + filesMore : null;
   const stats = [
     { value: dur, label: live ? 'running so far' : 'run time' },
-    { value: allCost === null ? 'unpriced' : fmtUsd(allCost) + (partialCost ? '+' : ''), label: (live ? 'spent so far' : 'spent') + (subs ? ' incl. subagents' : '') + ' (API-equiv.)' },
+    { value: costText(allCost, partialCost), label: (live ? 'spent so far' : 'spent') + (subs ? ' incl. subagents' : '') + ' (API-equiv.)' },
     { value: nFiles === null ? (detail === false ? '—' : '…') : String(nFiles), label: nFiles === 1 ? 'file edited' : 'files edited' },
     { value: String(subs) + (subsMore ? '+' : ''), label: subs === 1 && !subsMore ? 'subagent' : 'subagents' },
   ];

@@ -40,7 +40,7 @@ function render(model) {
   const worstEl = $('hud-worst');
   if (worstEl) worstEl.dataset.level = model.worst?.level ?? 'ok';
   setText('hud-worst-label', model.worst ? model.worst.label : 'no limit reading');
-  setText('hud-worst-pct', model.worst ? `${model.worst.usedPct}%${model.worst.estimated ? ' est.' : ''}` : '');
+  setText('hud-worst-pct', model.worst ? `${model.worst.pctText}${model.worst.estimated ? ' est.' : ''}` : '');
   const worstRow = model.worst ? model.limits.find((l) => l.label === model.worst.label) : null;
   setText('hud-worst-text', worstRow ? worstRow.text : '');
   const bar = $('hud-worst-bar');

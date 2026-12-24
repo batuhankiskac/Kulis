@@ -2,11 +2,12 @@
 // Drawer cards (summary, subagent cost tree, vault notes) are rendered by views/drawer-cards.js from lib/drawer.js models.
 // Invariants: keyed reconciliation (one <tr> per session id, reused across updates so scroll
 // position, hover and expanded state survive SSE patches); all text via textContent; read-only.
+import { sessionLabel, totalTokens } from '../lib/session.js';
 import { harnessChip, costChip, sparkline } from '../lib/charts.js';
 import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTps, fmtMs, fmtPct, ctxLevelClass, isNum } from '../lib/format.js';
 import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence, badgesOf } from '../lib/attention.js';
 import { renderProgress } from '../lib/progress.js';
-import { roundPct } from '../lib/limits.js';
+import { fmtPctUsed } from '../lib/limits.js';
 import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.js';
 import { summaryCard, costTreeCard, vaultCard } from './drawer-cards.js';
 import { filmCard } from './film.js';
@@ -17,7 +18,6 @@ import { el, table } from '../lib/dom.js';
 import { curtainOn } from '../lib/curtain.js';
 
 const ROOT_LIMIT = 150;
-const totalTok = (t) => (t?.in ?? 0) + (t?.out ?? 0) + (t?.cacheRead ?? 0) + (t?.cacheWrite ?? 0);
 const lastAct = (s) => (s.activity ?? []).reduce((m, a) => (!m || a.ts > m.ts ? a : m), null);
 const actText = (s) => { const a = lastAct(s); return a ? `${a.type === 'tool' ? '⚙ ' : ''}${clip(a.text ?? '', 90)}` : ''; };
 
@@ -49,7 +49,7 @@ export function ctxMeter(ctx) {
     return w;
   }
   const track = el('span', 'ctx-track'); const fill = el('i'); fill.style.width = `${Math.max(0, Math.min(100, ctx.pct))}%`; track.append(fill);
-  w.append(track, el('span', 'ctx-txt', `${roundPct(ctx.pct)}%`));
+  w.append(track, el('span', 'ctx-txt', fmtPctUsed(ctx.pct)));
   w.title = `${fmtTokens(ctx.tokens)} of ${fmtTokens(ctx.window)} tokens in the last prompt${ctx.level === 'warn' || ctx.level === 'crit' ? ' (close to compaction)' : ''}`;
   return w;
 }
@@ -159,7 +159,7 @@ export function createSessionsView(root, { select, getSessions, pins }) {
     const ak = attentionKind(s);
     const picked = state.compare && state.picked.includes(s.id);
     const pinned = myPins.isPinned(s.id);
-    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, needsBelow, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000), picked, pinned].join('|');
+    const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTokens(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, needsBelow, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000), picked, pinned].join('|');
     if (tr._sig === sig) return;
     const fresh = tr._sig !== undefined && tr._lastAct !== s.lastActivityAt;
     tr._sig = sig; tr._lastAct = s.lastActivityAt;
@@ -181,7 +181,7 @@ export function createSessionsView(root, { select, getSessions, pins }) {
       myPins.write((store) => store.toggle(s.id));
       render();
     });
-    const t = el('span', 't', s.title || s.project || s.id.slice(0, 8)); t.title = s.title || s.project || s.id;
+    const t = el('span', 't', sessionLabel(s, { model: false })); t.title = sessionLabel(s, { model: false, fullId: true });
     name.append(caret, dot, pinBtn, t);
     if (kids) name.append(el('span', 'sub', `${kids} sub`));
     // Insight badges (same-file conflict with another session, stuck loop): hints from the server, never "needs you".
@@ -201,7 +201,7 @@ export function createSessionsView(root, { select, getSessions, pins }) {
     if (pg) td[3].appendChild(pg);
     td[4].replaceChildren(perfCell(s));
     td[5].className = 'num'; td[5].textContent = fmtDuration((s.status === 'finished' ? s.lastActivityAt : now) - s.startedAt); td[5].title = td[5].textContent;
-    td[6].className = 'num'; td[6].textContent = fmtTokens(totalTok(s.tokens));
+    td[6].className = 'num'; td[6].textContent = fmtTokens(totalTokens(s.tokens));
     td[7].replaceChildren(costChip(s.cost));
     td[8].className = 's-' + s.status; td[8].textContent = s.status === 'running' ? 'live' : fmtAgo(s.lastActivityAt, now);
     if (fresh && s.status === 'running') { tr.classList.remove('flash'); void tr.offsetWidth; tr.classList.add('flash'); }
@@ -239,13 +239,12 @@ export function createSessionsView(root, { select, getSessions, pins }) {
     const a = sessions.get(idA), b = sessions.get(idB);
     const model = compareModel(a, b, now);
     if (!model) { panel.replaceChildren(el('div', 'compare-hint', 'Pick two sessions to compare')); return; }
-    const titleOf = (s) => s?.title || s?.project || (typeof s?.model === 'string' && s.model ? shortModel(s.model) : '') || String(s?.id ?? '').slice(0, 8);
     const trs = model.rows.map((r) => {
       const row = el('tr');
       row.append(el('th', '', r.label), el('td', '', r.a), el('td', '', r.b));
       return row;
     });
-    const tbl = table('compare-tbl', ['Field', titleOf(a), titleOf(b)], trs);
+    const tbl = table('compare-tbl', ['Field', sessionLabel(a), sessionLabel(b)], trs);
     const actions = el('div', 'compare-actions');
     const act = (label, fn) => { const btn = el('button', 'icon-btn', label); btn.type = 'button'; btn.addEventListener('click', fn); actions.append(btn); };
     act('Open A', () => select(idA));
@@ -475,7 +474,7 @@ export function createDrawer(root, { getSession, select, request, pins, isCurtai
     const now = Date.now();
     root.replaceChildren();
     const x = el('button', 'icon-btn x', 'Close'); x.type = 'button'; x.addEventListener('click', close);
-    root.append(x, el('h2', '', s.title || s.project || s.id));
+    root.append(x, el('h2', '', sessionLabel(s, { model: false, fullId: true })));
     const head = el('div', 'row'); head.append(harnessChip(s.harness), el('span', `chip-status s-${s.status}`, `● ${s.status}`), costChip(s.cost));
     root.append(head);
     const dd = detail && detailId === s.id ? detail : null;
@@ -556,13 +555,13 @@ export function createDrawer(root, { getSession, select, request, pins, isCurtai
     if (fc) root.append(fc);
     if (s.parentId) {
       const p = el('div', 'section-title', 'Parent'); root.append(p);
-      const b = el('button', 'link', getSession(s.parentId)?.title || getSession(s.parentId)?.project || s.parentId); b.type = 'button'; b.addEventListener('click', () => select(s.parentId));
+      const b = el('button', 'link', sessionLabel({ ...getSession(s.parentId), id: s.parentId }, { model: false, fullId: true })); b.type = 'button'; b.addEventListener('click', () => select(s.parentId));
       root.append(b); if (s.inferredParent) root.append(el('div', 'note', 'This parent link is inferred (cwd + time overlap).'));
     }
     if (s.children?.length) {
       root.append(el('div', 'section-title', `Subagents (${s.children.length})`));
       const ul = el('ul', 'actlist');
-      for (const cid of s.children.slice(0, 40)) { const cs = getSession(cid); const li = el('li'); const b = el('button', 'link', `${cs ? (cs.title || shortModel(cs.model)) : cid.slice(0, 8)} · ${cs?.status ?? ''}`); b.type = 'button'; b.addEventListener('click', () => select(cid)); li.append(b); ul.append(li); }
+      for (const cid of s.children.slice(0, 40)) { const cs = getSession(cid); const li = el('li'); const b = el('button', 'link', `${sessionLabel(cs ?? { id: cid }, { project: false })} · ${cs?.status ?? ''}`); b.type = 'button'; b.addEventListener('click', () => select(cid)); li.append(b); ul.append(li); }
       root.append(ul);
     }
     const lanes = laneChart(s, getSession, select, now);

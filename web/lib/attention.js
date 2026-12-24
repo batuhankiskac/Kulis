@@ -5,11 +5,29 @@
 // never counts as "waiting on you".
 import { fmtDuration, lastSegment } from './format.js';
 
-export const ATTENTION_KINDS = ['input', 'permission', 'stalled', 'tool-quiet'];
+/**
+ * Every kind the server names, in a session's `attention` or in a `notify` event, and what the web says and does for
+ * each. A missing field means the default of kindOfNotice.
+ *   attention: a session can be in this state; label: the Waiting view; hudText: the mini HUD;
+ *   toastClass: the toast is styled toast-k-<kind>; ttl: how long it stays; curtainBody: its text under Curtain;
+ *   chime: whether it plays the sound.
+ */
+const KINDS = {
+  input: { attention: true, label: 'Your turn', hudText: 'waiting for you', toastClass: true, ttl: 10000, curtainBody: 'An agent is waiting for you.' },
+  permission: { attention: true, label: 'Approval', hudText: 'needs approval', toastClass: true, ttl: 14000, curtainBody: 'An agent is waiting for approval.' },
+  stalled: { attention: true, label: 'Quiet', hudText: 'gone quiet', toastClass: true, ttl: 10000, curtainBody: 'An agent went quiet.', chime: false },
+  'tool-quiet': { attention: true },
+  finished: { toastClass: true, curtainBody: 'An agent finished.' },
+  batch: { toastClass: true, curtainBody: 'An agent finished.' },
+  alert: {}, // budget, limit, conflict and stuck alerts: an ordinary toast, with the chime
+};
+const DEFAULTS = { attention: false, toastClass: false, ttl: 7000, curtainBody: 'Agent update.', chime: true };
+/** The row of a kind; an unknown one gets the defaults. */
+export const kindOfNotice = (kind) => ({ ...DEFAULTS, ...(Object.hasOwn(KINDS, kind) ? KINDS[kind] : {}) });
 
 const kindOf = (s) => {
   const a = s?.attention;
-  return a && typeof a === 'object' && ATTENTION_KINDS.includes(a.kind) ? a.kind : null;
+  return a && typeof a === 'object' && kindOfNotice(a.kind).attention ? a.kind : null;
 };
 
 /** The effective attention kind of a session, or null. Finished sessions never need anyone. */

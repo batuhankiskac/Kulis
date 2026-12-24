@@ -2,6 +2,7 @@
 // Invariant: the StatsPayload shape comes from go/internal/stats; this view normalises it
 // defensively (numbers or {in,out,..} token objects, arrays or keyed maps) so a small shape
 // change degrades to empty cards instead of a blank page. Read-only; text via textContent.
+import { totalTokens } from '../lib/session.js';
 import { barList, donut, costChip } from '../lib/charts.js';
 import { fmtTokens, fmtUsd, fmtPct, hColor, hLabel, fmtLocalDate } from '../lib/format.js';
 import { drawCard, cardBlob } from './weekly.js';
@@ -11,8 +12,7 @@ const first = (o, ...ks) => { for (const k of ks) if (o && o[k] !== undefined &&
 const n = (v) => (Number.isFinite(v) ? v : 0);
 export function tokensOf(w) {
   const t = first(w, 'tokens', 'totalTokens');
-  if (t && typeof t === 'object') return n(t.in) + n(t.out) + n(t.cacheRead) + n(t.cacheWrite);
-  return n(t);
+  return t && typeof t === 'object' ? totalTokens(t) : n(t);
 }
 export const apiOf = (w) => n(first(w, 'apiEquivalentUsd', 'apiUsd', 'apiEquivalent', 'costUsd', 'cost'));
 /** True when the server says nothing in this group was priced (apiEquivalentUsd null): unknown, never $0. */

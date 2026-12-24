@@ -19,7 +19,7 @@ export const NOTE_CATS = {
   edit: { glyph: '♫', color: '#ffcf70', label: 'edit / write' },
   shell: { glyph: '♯', color: '#7cf0b8', label: 'shell' },
   web: { glyph: '♮', color: '#e0a8ff', label: 'web' },
-  spawn: { glyph: '♬', color: '#ffffff', label: 'delegate' },
+  spawn: { glyph: '♬', color: '#ffffff', label: 'delegate', server: 'agent' }, // `server`: the name replay frames use
   other: { glyph: '♭', color: '#b8b0cc', label: 'other tool' },
   message: { glyph: '♪', color: '#efe2d0', label: 'message' },
 };

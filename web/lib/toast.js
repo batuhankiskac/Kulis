@@ -2,20 +2,18 @@
 // Invariant: text is always set via textContent (payloads originate from agent transcripts).
 
 import { el } from './dom.js';
+import { kindOfNotice } from './attention.js';
 
 let host = null;
 const MAX = 5;
 
 export function initToasts(node) { host = node; }
 
-// Kinds from SSE 'notify': finished | input | permission | stalled | batch. Permission asks stay up longest.
-const KIND_TTL = { permission: 14000, input: 10000, stalled: 10000 };
-const KINDS = new Set(['finished', 'input', 'permission', 'stalled', 'batch']);
-
 export function toast({ title, body, level = 'info', kind, ttl }, { onClick = null } = {}) {
   if (!host) return;
-  const k = KINDS.has(kind) ? kind : null;
-  ttl ??= KIND_TTL[k] ?? 7000;
+  const notice = kindOfNotice(kind); // the kinds of SSE 'notify'; permission asks stay up longest
+  const k = notice.toastClass ? kind : null;
+  ttl ??= notice.ttl;
   const t = el('div', `toast toast-${level}${k ? ` toast-k-${k}` : ''}`);
   t.setAttribute('role', 'status');
   t.append(el('strong', '', title ?? ''), el('span', '', body ?? ''));

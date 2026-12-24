@@ -49,7 +49,7 @@ test('hudModel rounds percentages and assigns limit levels', () => {
   const [a, b, c] = m.limits;
   assert.equal(a.label, 'Claude · 5h');
   assert.equal(a.usedPct, 80);
-  assert.equal(a.level, 'warn');
+  assert.equal(a.level, 'ok', 'the level follows the reading (79.6), not the rounded figure');
   assert.equal(a.estimated, false);
   assert.match(a.text, /^80%/);
   assert.match(a.text, /resets in 2h/);
@@ -70,7 +70,7 @@ test('hudModel picks the fullest valid limit as worst and drops worst without re
       { label: 'C', usedPct: 90 },
     ],
   }, now);
-  assert.deepEqual(m.worst, { label: 'B', usedPct: 96, estimated: false, level: 'crit', resetsAt: now + 60_000 });
+  assert.deepEqual(m.worst, { label: 'B', usedPct: 96, pctText: '96%', estimated: false, level: 'crit', resetsAt: now + 60_000 });
   assert.equal(hudModel({ limits: [{ label: 'A', usedPct: null }] }).worst, null);
   assert.equal(hudModel({ limits: [] }).worst, null);
   assert.equal(hudModel({ limits: [{ label: 'Low', usedPct: 20 }] }).worst.level, 'ok');
@@ -136,4 +136,10 @@ test('hud assets stay free of inline HTML sinks and external URLs', () => {
   assert.doesNotMatch(js + css, /https?:\/\//i);
   assert.match(css, /rgba\(16,\s*13,\s*22,\s*\.92\)/);
   assert.match(css, /html,\s*body\s*\{[^}]*background:\s*transparent/);
+});
+
+test('hudModel writes money and percentages like the rest of the UI', () => {
+  assert.equal(hudModel({ today: { apiEquivalentUsd: 0.00001 } }).todayText, '<$0.0001');
+  assert.equal(hudModel({ today: { apiEquivalentUsd: 1234.5 } }).todayText, '$1,234.50');
+  assert.equal(hudModel({ limits: [{ label: 'A', usedPct: 99.6 }] }).worst.pctText, '>99%');
 });

@@ -7,6 +7,7 @@
 //  - Every builder tolerates null/garbage input, clips strings/lists, never returns NaN/undefined, and treats
 //    unknown cost as unpriced (null), never $0.
 //  - Canvas drawing uses system fonts only, fixed 1200x630, guards every ctx call; downloadText is local only.
+import { totalTokens } from './session.js';
 import { fmtUsd, fmtTokens, fmtDuration, fmtPct, fmtTps, fmtLocalDate, hLabel, shortModel, clip, head, isNum, DASH, lastSegment } from './format.js';
 
 export const CARD_W = 1200;
@@ -33,25 +34,9 @@ export function eventLabel(type) {
   return EVENT_LABEL[type] ?? clip(type, 32);
 }
 
-function sumTokens(t) {
-  if (!t || typeof t !== 'object') return null;
-  let sum = 0, any = false;
-  for (const k of ['in', 'out', 'cacheRead', 'cacheWrite']) {
-    const v = t[k];
-    if (isNum(v) && v > 0) { sum += v; any = true; }
-  }
-  if (isNum(t.total)) return Math.max(0, t.total);
-  return any ? sum : (Object.keys(t).length ? 0 : null);
-}
-
 function tokenTotalOf(t) {
   if (isNum(t)) return Math.max(0, t);
-  if (t && typeof t === 'object') {
-    if (isNum(t.total)) return Math.max(0, t.total);
-    const summed = sumTokens(t);
-    return summed === null ? 0 : summed;
-  }
-  return null;
+  return t && typeof t === 'object' ? totalTokens(t) : null;
 }
 
 function costModel(c) {

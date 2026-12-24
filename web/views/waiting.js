@@ -9,6 +9,8 @@
 //  - Polls with a setTimeout chain only while visible (2 s); stale responses are dropped by a generation counter.
 //  - Missing/garbage payload keeps the previous data; with no data it degrades to a message, never a throw.
 //  - 'Open' calls select(id); this view never controls an agent (no control plane).
+import { sessionLabel } from '../lib/session.js';
+import { kindOfNotice } from '../lib/attention.js';
 import { harnessChip } from '../lib/charts.js';
 import { fmtDuration, fmtAgo, clip, DASH, num } from '../lib/format.js';
 import { el, statCard, table } from '../lib/dom.js';
@@ -16,18 +18,14 @@ import { pollView } from '../lib/view.js';
 
 const POLL_MS = 2000;
 const RECENT_LIMIT = 10;
-export const KIND_LABEL = { input: 'Your turn', permission: 'Approval', stalled: 'Quiet' };
-
 /** Human label for a waiting kind; tolerant of unknown/missing kinds. */
 export function kindLabel(kind) {
   if (typeof kind !== 'string' || !kind) return 'Waiting';
-  return KIND_LABEL[kind] ?? clip(kind, 24);
+  return kindOfNotice(kind).label ?? clip(kind, 24);
 }
 
 function labelOf(item) {
-  if (typeof item?.title === 'string' && item.title) return clip(item.title, 80);
-  const id = item?.id !== undefined && item?.id !== null ? String(item.id) : '';
-  return id ? id.slice(0, 8) : DASH;
+  return clip(sessionLabel(item, { project: false, model: false }), 80) || DASH; // the project has its own column
 }
 
 function waitedOf(item, now) {

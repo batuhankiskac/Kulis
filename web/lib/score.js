@@ -10,7 +10,7 @@
 //    always brings its parent along so a hand-off has somewhere to start from.
 //  - Two sources of dots: the exact event log (recent, short) and the coarse map built from /api/replay frames
 //    (a category per time step, up to 24 h back). Coarse dots are only drawn before a row's first exact event.
-import { parseActivity } from './story.js';
+import { parseActivity, NOTE_CATS } from './story.js';
 import { needsUser } from './attention.js';
 import { isNum } from './format.js';
 
@@ -27,7 +27,9 @@ export const EVENT_CAP = 600;
 export const MAX_PAN_MS = 24 * 60 * 60_000;
 /** Dots of one category closer than this many pixels on one row are drawn once. */
 const MIN_DX = 2;
-const COARSE_CATS = new Set(['read', 'edit', 'shell', 'web', 'spawn', 'other']);
+/** Category of a replay frame's agent, by the web's name or the server's; anything else (think, idle) is 'other'. */
+const COARSE_CAT = new Map(Object.entries(NOTE_CATS).filter(([cat]) => cat !== 'message')
+  .flatMap(([cat, style]) => [[cat, cat], [style.server ?? cat, cat]]));
 const TYPES = new Set(['tool', 'message', 'user']);
 
 /** Per-session event log: merges snapshot activity and fetched timelines without duplicates, oldest first. */
@@ -88,7 +90,7 @@ export function coarseEvents(frames, { cap = 2000 } = {}) {
       if (!a || typeof a.sid !== 'string' || !a.active) continue;
       let l = out.get(a.sid);
       if (!l) out.set(a.sid, (l = []));
-      if (l.length < cap) l.push({ ts: f.t, type: 'tool', text: '', cat: COARSE_CATS.has(a.cat) ? a.cat : 'other', coarse: true });
+      if (l.length < cap) l.push({ ts: f.t, type: 'tool', text: '', cat: COARSE_CAT.get(a.cat) ?? 'other', coarse: true });
     }
   }
   return out;

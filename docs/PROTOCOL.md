@@ -51,7 +51,7 @@ characters and projects are shown by folder name unless the server runs with `--
 | `GET /api/setup` | `{rows: [{id: "skills"\|"team"\|"agy"\|"omp"\|"ffmpeg"\|"vault", label, state: "ok"\|"missing"\|"optional-missing", detail, hint}]}`: read-only setup status (see Setup status). Computed per request; goes through the redactor |
 | `GET /api/vault` | `{connected: true, rootName, counts: {notes, images, folders, edges}, hidden, truncated, rev}`, or `{connected: false, reason}` when no vault is configured (see Vault) |
 | `GET /api/vault/index` | `{tree, nodes: [{id, t, g, d, m, c}], groups, edges: [[i, j]], truncated, rev}`: folder tree and link graph of the vault (`m` last change, `c` first seen, both ms); **404** without a vault |
-| `GET /api/vault/note?path=<rel>` | `{path, title, frontmatter, body, links, backlinks}` for one note; **400** for a bad path, **404** unknown or filtered, **413** over 1 MB |
+| `GET /api/vault/note?path=<rel>` | `{path, title, frontmatter, body, links, backlinks, resolved}` for one note; **400** for a bad path, **404** unknown or filtered, **413** over 1 MB |
 | `GET /api/vault/file?path=<rel>` | Raw bytes of one vault image with a fixed image content type; same status codes |
 | `GET /api/vault/search?q=<text>&limit=<n>` | `{q, results: [{id, t, snippet, ranges, n, inTitle}], total, truncated, partial, rev}`: content search over note titles, paths and body text (see Vault); **404** without a vault |
 | `GET /api/vault/sessions?path=<rel>` | `{path, sessions: [{id, harness, title, project, ts, n}]}`: agent sessions that recently edited this note, newest first (see Vault); same path rules and status codes as `/api/vault/note` |
@@ -402,8 +402,13 @@ Read-only access to one configured Markdown notes vault (`--vault` or `vault.jso
 * `/api/vault/index`: `nodes[i].id` is the relative path, `t` the title, `g` an index into `groups` (top-level folder
   names), `d` the link degree; `edges` are index pairs from wikilinks and relative Markdown links (deduplicated);
   `tree` is `{name, path, dirs, notes, images}`. `truncated` is true when the 20,000-file or 12-level cap was hit.
-* `/api/vault/note`: `frontmatter` holds clipped scalar values only; `body` is the whole note text; `links` and
-  `backlinks` are relative paths. With `"hidePrivate": true`, private notes are absent everywhere and answer 404;
+* `/api/vault/note`: `frontmatter` holds clipped scalar values only; `body` is the note text without its
+  frontmatter (clients do not strip it again); `links` and `backlinks` are relative paths.
+  `resolved` is `{wiki: {target: path|null}, md: {target: path|null}}`: every link target of the body (wiki links and
+  embeds under `wiki`, relative Markdown links to notes under `md`) with the note or image path the graph resolves it
+  to. A key is the target as extracted: without alias, heading or block suffix, NFC (Markdown: without `#`/`?` part,
+  percent-decoded). Clients look links up here and do not resolve them. A hidden note's link is `null`, the same as a
+  link to nothing. With `"hidePrivate": true`, private notes are absent everywhere and answer 404;
   `hidden` in `/api/vault` is only a count.
 * `/api/vault/search`: `q` is clipped to 200 characters and split on whitespace (at most 8 terms, case-insensitive,
   Unicode NFC; Turkish `İ` matches `i`); a note matches when every term occurs in its title, path or body (frontmatter

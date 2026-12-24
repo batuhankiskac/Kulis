@@ -1,9 +1,13 @@
 // limits.js - pure helpers for the Limits view and the "closest limit" KPI (no DOM, tested from Node).
 // Invariant: every input field may be null or missing; functions return strings/objects, never throw.
-import { fmtDuration, fmtAgo, fmtUsd, isNum } from './format.js';
+import { fmtDuration, fmtAgo, fmtUsd, isNum, DASH } from './format.js';
 
 /** Whole percent for display that never shows 0 for a nonzero value or 100 short of full ('<1', '>99'). */
 export const roundPct = (p) => (p > 0 && p < 0.5 ? '<1' : p >= 99.5 && p < 100 ? '>99' : String(Math.round(p)));
+/** A used percentage as shown everywhere: '42%'; a dash without a reading. */
+export const fmtPctUsed = (p) => (isNum(p) ? `${roundPct(p)}%` : DASH);
+/** ok (<80) | warn (>=80) | crit (>=95): the top bar and the HUD. The Limits view colours by windowLevel instead. */
+export const pctLevel = (p) => (!isNum(p) ? 'ok' : p >= 95 ? 'crit' : p >= 80 ? 'warn' : 'ok');
 /** A value multiple for display: never '0.0' for real usage nor '10.0' for 9.96 (R90-01). */
 export const fmtMultiple = (m) => (!isNum(m) ? '—' : m > 0 && m < 0.05 ? '<0.1' : m >= 9.95 ? String(Math.round(m)) : m.toFixed(1));
 export const clampPct = (p) => (isNum(p) ? Math.max(0, Math.min(100, p)) : null);
@@ -113,7 +117,7 @@ export function windowSourceText(w, now = Date.now(), generatedAt = null) {
 export function planningRows(planning, now = Date.now()) {
   if (!planning || typeof planning !== 'object') return [];
   const rows = [];
-  if (isNum(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${roundPct(clampPct(planning.remainingPct))}% left` });
+  if (isNum(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${fmtPctUsed(clampPct(planning.remainingPct))} left` });
   if (isNum(planning.remainingPct) && planning.remainingPct <= 0) {
     rows.push({ key: 'pace', label: 'Pace', text: 'Full. Waiting for the reset' }); // not "Full in 0s at this pace"
   } else if (isNum(planning.projectedFullAt)) {
@@ -154,7 +158,7 @@ export function fullestWindow(summary) {
 export function topIndicator(summary) {
   const b = fullestWindow(summary);
   const pct = b ? b.pct : 0;
-  return { pct, level: pct >= 95 ? 'crit' : pct >= 80 ? 'warn' : 'ok' };
+  return { pct, level: pctLevel(pct) };
 }
 
 /**
