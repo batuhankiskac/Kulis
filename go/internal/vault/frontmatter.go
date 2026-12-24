@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"kulis/internal/nfc"
 )
 
 // FM is a parsed frontmatter object with JS key order (array-index keys ascending first, then insertion order).
@@ -102,7 +104,7 @@ var errBad = errors.New("bad frontmatter")
 
 // foldCase is v.normalize('NFKC').replace(/[İı]/g, 'i').toLowerCase().
 func foldCase(v string) string {
-	s := nfkc(v)
+	s := nfc.NFKC(v)
 	if strings.ContainsRune(s, 0x130) || strings.ContainsRune(s, 0x131) {
 		s = strings.NewReplacer("\u0130", "i", "\u0131", "i").Replace(s)
 	}

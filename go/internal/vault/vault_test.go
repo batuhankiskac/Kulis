@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"kulis/internal/nfc"
 	"kulis/internal/server"
 )
 
@@ -180,7 +181,7 @@ func TestNonASCIIAndNFD(t *testing.T) {
 	folder := "Çalışma Notları"
 	_, root := mk(t, map[string]string{folder + "/Güncel Ünite.md": "x", "📚 Books/Ideas 💡.md": "y"})
 	v := New(Options{Root: root})
-	for _, rel := range []string{folder + "/Güncel Ünite.md", "📚 Books/Ideas 💡.md", nfd(folder + "/Güncel Ünite.md")} {
+	for _, rel := range []string{folder + "/Güncel Ünite.md", "📚 Books/Ideas 💡.md", nfc.NFD(folder + "/Güncel Ünite.md")} {
 		if r, err := v.SafeResolve(rel); err != nil || r.Kind != "note" {
 			t.Errorf("%q: %v", rel, err)
 		}
@@ -188,7 +189,7 @@ func TestNonASCIIAndNFD(t *testing.T) {
 	// review-4 #3: an NFD on-disk name is found from an NFC request before any index walk.
 	name := "Güncel Ünite.md"
 	_, root2 := mk(t, nil)
-	write(t, filepath.Join(root2, nfd(name)), "x")
+	write(t, filepath.Join(root2, nfc.NFD(name)), "x")
 	if ents, _ := os.ReadDir(root2); len(ents) == 1 && ents[0].Name() == name {
 		return // normalizing filesystem
 	}
@@ -415,7 +416,7 @@ func TestAliasesAndLinks(t *testing.T) {
 		"phoenix.md": "---\naliases: Project Phoenix\n---\nx", "a.md": "[[Project Phoenix]]", "b.md": "[[Project]]",
 		"src.md": "[[docs/Guide]] [[guide]] [[Dup]] [[nick]] [[ghost]] [[Ünï]] [[folder/note.md]]", "docs/Guide.md": "x", "a/b/Guide.md": "x",
 		"a/Dup.md": "x", "b/Dup.md": "x", "Dup.md.bak.txt": "ignored", "people/Alice.md": "---\naliases: [nick]\n---\nx",
-		nfd("unicode/Ünï.md"): "x", "folder/note.md": "x",
+		nfc.NFD("unicode/Ünï.md"): "x", "folder/note.md": "x",
 	})
 	v := New(Options{Root: root})
 	a, _ := v.Note("a.md")
@@ -656,7 +657,7 @@ func TestInvalidateBurstIsFast(t *testing.T) { // R10-02
 
 func TestSearchPure(t *testing.T) {
 	for _, s := range []string{"İstanbul", "IŞIK ışık", "Çalışma ÖĞRENME", "plain ASCII", "emoji 🔥 Hot"} {
-		if jsLen(FoldText(s)) != jsLen(nfc(s)) {
+		if jsLen(FoldText(s)) != jsLen(nfcJS(s)) {
 			t.Error(s)
 		}
 	}

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kulis/internal/nfc"
 )
 
 type golden struct {
@@ -111,8 +113,8 @@ func fmEntries(f *FM) any {
 func TestGoldenNormalization(t *testing.T) {
 	g := loadGolden(t)
 	for _, c := range g.Norm {
-		if nfc(c.S) != c.NFC || nfd(c.S) != c.NFD || nfkc(c.S) != c.NFKC {
-			t.Errorf("%q: nfc %q/%q nfd %q/%q nfkc %q/%q", c.S, nfc(c.S), c.NFC, nfd(c.S), c.NFD, nfkc(c.S), c.NFKC)
+		if nfcJS(c.S) != c.NFC || nfc.NFD(c.S) != c.NFD || nfc.NFKC(c.S) != c.NFKC {
+			t.Errorf("%q: nfc %q/%q nfd %q/%q nfkc %q/%q", c.S, nfcJS(c.S), c.NFC, nfc.NFD(c.S), c.NFD, nfc.NFKC(c.S), c.NFKC)
 		}
 		if FoldText(c.S) != c.Fold || jsLower(c.S) != c.Lower {
 			t.Errorf("%q: fold %q/%q lower %q/%q", c.S, FoldText(c.S), c.Fold, jsLower(c.S), c.Lower)

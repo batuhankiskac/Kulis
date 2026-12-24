@@ -1,12 +1,12 @@
-// Package nfc implements Unicode Normalization Form C (String.prototype.normalize('NFC')) without external
-// dependencies. The tables (tables.go) are generated from the Unicode character database; Hangul syllables are
-// composed and decomposed algorithmically.
+// Package nfc is the one Unicode normalizer (String.prototype.normalize with 'NFC', 'NFD', 'NFKC' and 'NFKD') without external
+// dependencies. The tables (tables.go) are generated from the Unicode character database and are plain static data, so
+// nothing is parsed at start-up; Hangul syllables are composed and decomposed algorithmically.
 //
-// The search index and the session-facts helpers use it so that a decomposed é (macOS file names) matches the
-// precomposed é a user types, exactly as the original JS implementation does.
+// The vault, the hidden names, the search index and the session-facts helpers share it so that a decomposed é (macOS
+// file names) matches the precomposed é a user types, exactly as the original JS implementation does.
 //
-// Cost: a quick check returns the input unchanged (no allocation) for text that is already NFC, which is nearly all
-// text; only text with a non-NFC or possibly-composing character takes the full decompose/reorder/compose path.
+// Cost: String's quick check returns the input unchanged (no allocation) for text that is already NFC, which is nearly
+// all text; only text with a non-NFC or possibly-composing character takes the full decompose/reorder/compose path.
 package nfc
 
 import (
@@ -69,7 +69,19 @@ func quickYes(s string) bool {
 	return true
 }
 
-func decompose(dst []rune, r rune) []rune {
+// compatOf is the compatibility decomposition of r, when it differs from the canonical one.
+func compatOf(dst []rune, r rune) ([]rune, bool) {
+	i := sort.Search(len(compatRuns), func(i int) bool { return compatRuns[i].hi >= r })
+	if i == len(compatRuns) || r < compatRuns[i].lo {
+		return dst, false
+	}
+	for _, x := range compatRuns[i].to {
+		dst = append(dst, x+r-compatRuns[i].lo)
+	}
+	return dst, true
+}
+
+func decomposeRune(dst []rune, r rune) []rune {
 	if r >= sBase && r < sBase+sCount {
 		si := r - sBase
 		dst = append(dst, lBase+si/nCount, vBase+(si%nCount)/tCount)
@@ -91,7 +103,7 @@ func decompose(dst []rune, r rune) []rune {
 	return append(dst, r)
 }
 
-func compose(a, b rune) (rune, bool) {
+func composePair(a, b rune) (rune, bool) {
 	if a >= lBase && a < lBase+lCount && b >= vBase && b < vBase+vCount {
 		return sBase + ((a-lBase)*vCount+(b-vBase))*tCount, true
 	}
@@ -106,14 +118,64 @@ func compose(a, b rune) (rune, bool) {
 	return 0, false
 }
 
-// String returns the NFC form of s. Invalid UTF-8 bytes are kept as U+FFFD (like a JS string decoded from them).
+// String returns the NFC form of s. Text that is already NFC is returned as it is, invalid UTF-8 included.
 func String(s string) string {
 	if quickYes(s) {
 		return s
 	}
+	return string(compose(decompose(s, false)))
+}
+
+// NFD returns the NFD form of s. Invalid UTF-8 bytes become U+FFFD (like a JS string decoded from them).
+func NFD(s string) string {
+	if below(s, 0xc0) {
+		return s
+	}
+	return string(decompose(s, false))
+}
+
+// NFKC returns the NFKC form of s. Invalid UTF-8 bytes become U+FFFD.
+func NFKC(s string) string {
+	if below(s, 0xa0) {
+		return s
+	}
+	return string(compose(decompose(s, true)))
+}
+
+// NFKD returns the NFKD form of s. Invalid UTF-8 bytes become U+FFFD.
+func NFKD(s string) string {
+	if below(s, 0xa0) {
+		return s
+	}
+	return string(decompose(s, true))
+}
+
+// below reports whether every rune of s is under lim (then the form asked for is s itself).
+func below(s string, lim rune) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			for _, r := range s[i:] {
+				if r >= lim {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return true
+}
+
+// decompose is the full decomposition of s (compatibility too when compat) in canonical order.
+func decompose(s string, compat bool) []rune {
 	buf := make([]rune, 0, utf8.RuneCountInString(s)+8)
 	for _, r := range s {
-		buf = decompose(buf, r)
+		if compat {
+			var ok bool
+			if buf, ok = compatOf(buf, r); ok {
+				continue
+			}
+		}
+		buf = decomposeRune(buf, r)
 	}
 	// Canonical ordering: stable sort of every run of non-starters by combining class (not an insertion sort: that
 	// took minutes on text holding one long run of combining marks).
@@ -130,8 +192,13 @@ func String(s string) string {
 		}
 		i = j
 	}
+	return buf
+}
+
+// compose recombines a decomposed, canonically ordered buf in place.
+func compose(buf []rune) []rune {
 	if len(buf) == 0 {
-		return ""
+		return buf
 	}
 	out := buf[:1]
 	starter := 0
@@ -143,7 +210,7 @@ func String(s string) string {
 	for _, r := range buf[1:] {
 		c := int(ccc(r))
 		if starter >= 0 && (last < c || last == 0) {
-			if comp, ok := compose(out[starter], r); ok {
+			if comp, ok := composePair(out[starter], r); ok {
 				out[starter] = comp
 				continue
 			}
@@ -154,5 +221,5 @@ func String(s string) string {
 		last = c
 		out = append(out, r)
 	}
-	return string(out)
+	return out
 }

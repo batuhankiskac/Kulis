@@ -256,7 +256,7 @@ func ExtractLinks(body string) []Link {
 			t = strings.SplitN(t, "^", 2)[0]
 			t = jsTrim(strings.TrimSuffix(t, "\\"))
 			if t != "" {
-				out = append(out, Link{Target: nfc(t), Kind: kind})
+				out = append(out, Link{Target: nfcJS(t), Kind: kind})
 			}
 			last = q + 2
 			p = q + 2
@@ -355,7 +355,7 @@ func ExtractLinks(body string) []Link {
 		if !noteExt[extOf(href)] {
 			continue
 		}
-		out = append(out, Link{Target: nfc(href), Kind: "md"})
+		out = append(out, Link{Target: nfcJS(href), Kind: "md"})
 	}
 	return out
 }
@@ -381,18 +381,18 @@ type CatalogItem struct {
 func BuildCatalog(items []CatalogItem, extraAliases map[string]string) *Catalog {
 	c := &Catalog{paths: map[string]bool{}, byKey: map[string][]string{}, aliases: map[string]string{}, maxSegs: -1}
 	addAlias := func(alias, rel string) {
-		k := jsLower(nfc(alias))
+		k := jsLower(nfcJS(alias))
 		if cur, ok := c.aliases[k]; !ok || cmpPath(rel, cur) < 0 {
 			c.aliases[k] = rel
 		}
 	}
 	for _, it := range items {
-		rel := nfc(it.Rel)
+		rel := nfcJS(it.Rel)
 		if rel == "" {
 			continue
 		}
 		c.paths[rel] = true
-		key := jsLower(nfc(stripNoteExt(baseOf(rel))))
+		key := jsLower(nfcJS(stripNoteExt(baseOf(rel))))
 		c.byKey[key] = append(c.byKey[key], rel)
 		for _, a := range it.Aliases {
 			if t := jsTrim(a); t != "" {
@@ -404,7 +404,7 @@ func BuildCatalog(items []CatalogItem, extraAliases map[string]string) *Catalog 
 		sort.SliceStable(list, func(i, j int) bool { return cmpPath(list[i], list[j]) < 0 })
 	}
 	for a, rel := range extraAliases {
-		addAlias(a, nfc(rel))
+		addAlias(a, nfcJS(rel))
 	}
 	return c
 }
@@ -479,7 +479,7 @@ func posixDirname(p string) string {
 
 // ResolveLink is resolveLink(target, fromRel, catalog, kind): the vault-relative path, or "" when unresolved.
 func ResolveLink(target, fromRel string, c *Catalog, kind string) string {
-	t := strings.TrimLeft(jsTrim(nfc(target)), "/")
+	t := strings.TrimLeft(jsTrim(nfcJS(target)), "/")
 	if t == "" {
 		return ""
 	}
@@ -495,7 +495,7 @@ func ResolveLink(target, fromRel string, c *Catalog, kind string) string {
 		return ""
 	}
 	if kind == "md" || strings.HasPrefix(t, "./") || strings.HasPrefix(t, "../") {
-		dir := posixDirname(nfc(fromRel))
+		dir := posixDirname(nfcJS(fromRel))
 		if dir == "." {
 			dir = ""
 		}
@@ -515,12 +515,12 @@ func ResolveLink(target, fromRel string, c *Catalog, kind string) string {
 	if exact := hasPath(t); exact != "" {
 		return exact
 	}
-	key := jsLower(nfc(stripNoteExt(baseOf(t))))
+	key := jsLower(nfcJS(stripNoteExt(baseOf(t))))
 	if cands := c.byKey[key]; len(cands) > 0 {
 		if !strings.Contains(t, "/") {
 			return cands[0]
 		}
-		segs := strings.Split(jsLower(nfc(stripNoteExt(t))), "/")
+		segs := strings.Split(jsLower(nfcJS(stripNoteExt(t))), "/")
 		if hit := c.suffixIndex(len(segs))[strings.Join(segs, "/")]; hit != "" {
 			return hit
 		}

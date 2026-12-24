@@ -28,7 +28,7 @@ func ClipUnits(s string, n int) string { return jsHead(s, n) }
 
 // FoldText is foldText: NFC, then U+0130 to 'i', then the JS lower case (length-preserving).
 func FoldText(s string) string {
-	s = nfc(s)
+	s = nfcJS(s)
 	if strings.ContainsRune(s, 0x130) {
 		s = strings.ReplaceAll(s, "\u0130", "i")
 	}

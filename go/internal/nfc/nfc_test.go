@@ -34,3 +34,21 @@ func TestQuickPathNoAlloc(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestNFDAndNFKC(t *testing.T) {
+	cases := []struct{ in, nfd, nfkc string }{
+		{"plain", "plain", "plain"},
+		{"\u00e9\uac01", "e\u0301\u1100\u1161\u11a8", "\u00e9\uac01"},
+		{"\u212b", "A\u030a", "\u00c5"},
+		{"\ufb01\uff21\u00bd\u00a0", "\ufb01\uff21\u00bd\u00a0", "fiA1\u20442 "}, // compatibility: NFKC only
+		{"\U0001d419\u2168", "\U0001d419\u2168", "ZIX"},                          // end of a run, several letters
+		{"\U0001ccd6\U0001ccf0\ua7f1", "\U0001ccd6\U0001ccf0\ua7f1", "A0S"},      // newer than 15.1
+		{"a\u0302\u0323", "a\u0323\u0302", "\u1ead"},
+		{"\xff\xc2", "\ufffd\ufffd", "\ufffd\ufffd"},
+	}
+	for _, c := range cases {
+		if d, k := NFD(c.in), NFKC(c.in); d != c.nfd || k != c.nfkc {
+			t.Errorf("%+q: NFD %+q want %+q, NFKC %+q want %+q", c.in, d, c.nfd, k, c.nfkc)
+		}
+	}
+}

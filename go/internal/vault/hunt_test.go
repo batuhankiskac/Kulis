@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kulis/internal/nfc"
 )
 
 func TestUTF8TextMaximalSubpart(t *testing.T) {
@@ -21,7 +23,7 @@ func TestUTF8TextMaximalSubpart(t *testing.T) {
 // One long run of combining marks took minutes to normalize.
 func TestNormalizeMarksLinear(t *testing.T) {
 	start := time.Now()
-	nfc("a" + strings.Repeat("\u0301\u0316", 100000))
+	nfcJS("a" + strings.Repeat("\u0301\u0316", 100000))
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %v", d)
 	}
@@ -29,7 +31,7 @@ func TestNormalizeMarksLinear(t *testing.T) {
 
 // Letters newer than the generated tables: Node folds them to ASCII, so a private marker spelled with them must be seen.
 func TestNFKCNewerLetters(t *testing.T) {
-	if got := nfkc("\U0001ccd6\U0001ccf0\ua7f1"); got != "A0S" {
+	if got := nfc.NFKC("\U0001ccd6\U0001ccf0\ua7f1"); got != "A0S" {
 		t.Errorf("got %q", got)
 	}
 }

@@ -65,7 +65,7 @@ type demoFS struct {
 func DemoVaultFS() FS {
 	d := &demoFS{files: map[string]demoFile{}, dirs: map[string]bool{DemoVaultRoot: true}}
 	for i, n := range demoNotes {
-		abs := path.Join(DemoVaultRoot, nfc(n.rel))
+		abs := path.Join(DemoVaultRoot, nfcJS(n.rel))
 		data := []byte(n.data)
 		if strings.HasSuffix(n.rel, ".png") {
 			data = demoPNG

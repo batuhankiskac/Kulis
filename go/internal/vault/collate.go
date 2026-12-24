@@ -7,6 +7,8 @@ package vault
 
 import (
 	"unicode"
+
+	"kulis/internal/nfc"
 )
 
 type collKey struct {
@@ -32,8 +34,7 @@ func collClass(r rune) int {
 
 // primary splits s into base characters (marks dropped) with their classes, plus the accent and case marks.
 func primary(s string) (keys []collKey, accents []rune, cases []int) {
-	t := tables()
-	for _, r := range t.decompose(s, true) {
+	for _, r := range nfc.NFKD(s) {
 		if unicode.Is(unicode.Mn, r) {
 			accents = append(accents, r)
 			continue

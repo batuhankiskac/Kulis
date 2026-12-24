@@ -32,6 +32,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"kulis/internal/nfc"
 )
 
 const (
@@ -60,18 +63,21 @@ func ErrorCode(err error) string {
 	return ""
 }
 
-// NFC is s.normalize('NFC').
-func NFC(s string) string { return nfc(s) }
-
-// NFD is s.normalize('NFD').
-func NFD(s string) string { return nfd(s) }
+// nfcJS is s.normalize('NFC') for vault text: invalid UTF-8 becomes U+FFFD, one per byte, as in nfc.NFD and nfc.NFKC
+// (nfc.String keeps such bytes).
+func nfcJS(s string) string {
+	if !utf8.ValidString(s) {
+		s = string([]rune(s))
+	}
+	return nfc.String(s)
+}
 
 // HiddenNameKey is the key PrivacyView.HiddenNames uses for a path: its basename, NFC, lower case.
 func HiddenNameKey(p string) string {
 	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
 		p = p[i+1:]
 	}
-	return jsLower(nfc(p))
+	return jsLower(nfcJS(p))
 }
 
 // Options configure New (createVault).
@@ -294,7 +300,7 @@ func (v *Vault) SafeResolve(rel string) (*Resolved, error) {
 	if rel == "" || jsLen(rel) > 1024 {
 		return nil, vErr("bad_path")
 	}
-	n := nfc(rel)
+	n := nfcJS(rel)
 	if !checkSegments(n) {
 		return nil, vErr("bad_path")
 	}
@@ -317,7 +323,7 @@ func (v *Vault) SafeResolve(rel string) (*Resolved, error) {
 		cands = []string{known.abs}
 	} else {
 		seen := map[string]bool{}
-		for _, x := range []string{n, nfd(n), rel} {
+		for _, x := range []string{n, nfc.NFD(n), rel} {
 			if !seen[x] {
 				seen[x] = true
 				cands = append(cands, joinRel(v.root, x))
@@ -428,7 +434,7 @@ func (v *Vault) walk() (found map[string]walked, trunc, incomplete bool) {
 				if strings.HasPrefix(name, ".") || name == "node_modules" {
 					continue
 				}
-				rel := nfc(name)
+				rel := nfcJS(name)
 				if d.rel != "" {
 					rel = d.rel + "/" + rel
 				}
@@ -567,7 +573,7 @@ func (v *Vault) parseNote(rel string, f walked) {
 			for i := range e.links {
 				e.links[i].Target = strings.Clone(e.links[i].Target)
 			}
-			body = nfc(sp.rest)
+			body = nfcJS(sp.rest)
 			if head := jsHead(body, SearchNoteChars); len(head) < len(body) {
 				body = strings.Clone(head)
 			}
@@ -1111,7 +1117,7 @@ func (v *Vault) Locate(rel string) ([]string, error) {
 		}
 	}
 	add(joinRel(v.root, info.Rel))
-	add(joinRel(v.root, nfd(info.Rel)))
+	add(joinRel(v.root, nfc.NFD(info.Rel)))
 	add(info.Abs)
 	if isKnown {
 		add(known.abs)
