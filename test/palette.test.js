@@ -124,15 +124,17 @@ test('palette helpers: waiting order, session search, pin notes, note hits and C
   const defaults = buildResults({ query: '' }).items;
   for (const cmd of staticCommands()) assert.ok(defaults.some((i) => i.id === cmd.id), `default palette drops ${cmd.label}`);
 
-  const vault = noteResults({ results: [{ id: 'Ideas/Zebra Plan.md', t: 'Zebra Plan', snippet: 'zebra crossing' }, null, { id: '' }] }, 'zebra');
+  const vault = noteResults({ results: [{ id: 'Ideas/Zebra Plan.md', t: 'Zebra Plan', snippet: 'zebra crossing' }, null, { id: '' }] });
   assert.equal(vault.length, 1);
   assert.equal(vault[0].action, 'note');
   assert.equal(vault[0].path, 'Ideas/Zebra Plan.md');
   const withNotes = buildResults({ query: 'zebra', sessions: map, noteHits: [{ id: 'N.md', t: 'Zebra', snippet: 'zebra' }] });
   assert.ok(withNotes.items.some((i) => i.kind === 'note'));
+  const partShown = buildResults({ query: 'istanbul ferry', sessions: map, noteHits: [{ id: 'N.md', t: 'İstanbul', snippet: 'the first lines' }] });
+  assert.ok(partShown.items.some((i) => i.kind === 'note'), 'a hit whose snippet does not show every term is kept');
   const notesHidden = buildResults({ query: 'zebra', sessions: map, noteHits: [{ id: 'N.md', t: 'Zebra', snippet: 'zebra' }], curtain: true });
   assert.ok(!notesHidden.items.some((i) => i.kind === 'note'));
-  assert.deepEqual(noteResults(null, 'x'), []);
+  assert.deepEqual(noteResults(null), []);
 });
 
 test('palette DOM: open/close, a11y attributes, arrows, Enter, Escape stopPropagation, backdrop and focus restore', () => {
@@ -309,6 +311,10 @@ test('palette DOM: Curtain hides pin notes and vault search; note search and not
     await new Promise((r) => nextTimer(r, 20));
     assert.ok(fetches.some((u) => u === '/api/vault/search?q=zebra&limit=5'), fetches.join(','));
     assert.ok(rows().some((r) => /Zebra Plan/.test(r.textContent)));
+    input.value = 'zebra x';
+    input.listeners.input[0]();
+    assert.ok(!rows().some((r) => /Zebra Plan/.test(r.textContent)), 'the notes of the previous query are gone at once');
+    await new Promise((r) => nextTimer(r, 20));
     const noteRow = rows().find((r) => /Zebra Plan/.test(r.textContent));
     noteRow.listeners.click[0]();
     assert.deepEqual(navigate, ['#brain/Ideas%2FZebra.md']);

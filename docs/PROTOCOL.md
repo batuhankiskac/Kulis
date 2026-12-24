@@ -189,7 +189,7 @@ when the harness wrote its own exit marker after the last activity.
 
 `ModelRow` (per provider+model, harnesses merged): `{provider, model, harnesses[], calls, errors, errorRate|null, tpsP50|null, tpsP90|null,
 speedBasis: "measured|estimated|mixed"|null, ttftP50|null, cacheRatio|null, cacheSavedUsd|null, tokens:{in,out,cacheRead,cacheWrite,total},
-apiEquivalentUsd, billedUsd, lastErrorAt|null}`. `ProviderHealth`: `{provider, calls, errors, errorRate|null, lastErrorAt|null,
+apiEquivalentUsd, billedUsd, partial, lastErrorAt|null}` (`partial`: only some of the calls have a price). `ProviderHealth`: `{provider, calls, errors, errorRate|null, lastErrorAt|null,
 byStatus:{"429": n}, byKind:{kind: n}, lastErrorText|null}`. Percentiles come from fixed log-bucket histograms (accurate to one bin).
 These also survive harness retention: `~/.config/kulis/history.json` stores them under the optional `stats.models`.
 

@@ -128,16 +128,15 @@ export function pinResults(pins, sessions, query, { curtain = false, limit = 10 
   return out;
 }
 
-/** Vault search hits -> palette note results (bounded; snippets clipped). */
-export function noteResults(payload, query = '', { limit = 8 } = {}) {
+/** Vault search hits -> palette note results (bounded; snippets clipped). The server matched them on the whole note, of
+ * which the snippet shows only a part. */
+export function noteResults(payload, { limit = 8 } = {}) {
   const rows = payload && Array.isArray(payload.results) ? payload.results : [];
-  const terms = termsOf(query);
   const out = [];
   for (const r of rows) {
     if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id) continue;
     const label = typeof r.t === 'string' && r.t ? clip(r.t, 120) : clip(r.id.split('/').pop() || r.id, 120);
     const snippet = typeof r.snippet === 'string' ? clip(r.snippet.replace(/\s+/g, ' ').trim(), 140) : '';
-    if (!matchesTerms(`${label} ${snippet} ${r.id}`, terms)) continue;
     out.push({
       id: `note:${r.id}`,
       kind: 'note',
@@ -199,7 +198,7 @@ export function buildResults({
         keywords: sessionKeyword(s),
       }))
     : [];
-  const notes = curtain ? [] : noteResults({ results: noteHits }, q);
+  const notes = curtain ? [] : noteResults({ results: noteHits });
   const items = [...commands, ...pinned, ...sessionItems, ...notes].slice(0, Math.max(0, limit));
   return {
     query: q,
@@ -332,11 +331,7 @@ export function createPalette({
   function scheduleNoteSearch() {
     if (noteTimer) { clearTimeout(noteTimer); noteTimer = 0; }
     const q = String(query ?? '').trim().slice(0, 200);
-    if (curtainOn(isCurtainActive) || q.length < 2 || typeof fetchJson !== 'function') {
-      noteGen++;
-      if (noteHits.length) { noteHits = []; render(); }
-      return;
-    }
+    if (curtainOn(isCurtainActive) || q.length < 2 || typeof fetchJson !== 'function') return;
     noteTimer = setTimeout(() => { noteTimer = 0; runNoteSearch(q); }, noteDebounceMs);
     if (noteTimer && typeof noteTimer.unref === 'function') noteTimer.unref();
   }
@@ -347,7 +342,6 @@ export function createPalette({
     let payload = null;
     try { payload = await fetchJson(`/api/vault/search?q=${encodeURIComponent(q)}&limit=5`); } catch { payload = null; }
     if (my !== noteGen || !opened || curtainOn(isCurtainActive)) return;
-    if (String(query ?? '').trim().slice(0, 200) !== q) return;
     noteHits = payload && Array.isArray(payload.results) ? payload.results.slice(0, 8) : [];
     render();
   }
@@ -421,6 +415,8 @@ export function createPalette({
   input.addEventListener('input', () => {
     query = String(input.value ?? '').slice(0, 200);
     active = 0;
+    noteHits = []; // the answer to the previous query
+    noteGen++;
     render();
     scheduleNoteSearch();
   });
