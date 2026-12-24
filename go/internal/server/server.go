@@ -5,7 +5,7 @@
 //     defence); a present Origin header must equal http://<Host>. Violations -> 403.
 //   - Only GET and HEAD are served; anything else -> 405. The server is read-only by design.
 //   - Static files are resolved inside WebRoot with a resolve-and-prefix check; traversal -> 403; dotfiles -> 404.
-//   - This package never redacts: callers pass already-redacted payloads.
+//   - This package never redacts: callers pass payloads that are redacted already.
 //   - It makes no outbound requests.
 //   - Wire format: docs/PROTOCOL.md. Frame = "data: " + JSON({v:1,type,seq,data}) + "\n\n".
 package server
@@ -13,8 +13,6 @@ package server
 import (
 	"errors"
 	"fmt"
-	"math"
-	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -33,10 +31,6 @@ import (
 // APIVersion is the SSE/JSON protocol version.
 const APIVersion = 1
 
-var ranges = map[string]bool{"today": true, "7d": true, "30d": true, "all": true}
-
-const dayMs = 86_400_000.0
-
 var mimeTypes = map[string]string{
 	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
 	".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
@@ -45,24 +39,24 @@ var mimeTypes = map[string]string{
 
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// RawResponse is what a raw route returns (vault routes).
+// RawResponse is an answer that is sent as it is (vault routes).
 type RawResponse struct {
 	Status  int
 	Headers map[string]string
 	Body    []byte
 }
 
-// BadQuery is returned by a route for a 400.
+// Handler answers one endpoint: a value sent as JSON, nil for a 404, or a *RawResponse.
+type Handler func(q url.Values) (any, error)
+
+// BadQuery is returned by a Handler for a 400.
 var BadQuery = errors.New("bad_query")
 
-// API is the set of data providers. A route returning (nil, nil) is a 404. Optional members are routed only when set.
+// API is what the app serves: the endpoints by path (/api/events is the server's own), and what a new SSE client gets first.
 type API struct {
-	Snapshot  func() any
-	Stats     func() any
-	Health    func() any
-	Limits    func() any // optional; also sent to new SSE clients
-	Routes    map[string]func(q url.Values) (any, error)
-	RawRoutes map[string]func(q url.Values) (*RawResponse, error)
+	Snapshot func() any
+	Limits   func() any // optional
+	Routes   map[string]Handler
 }
 
 // Options configure the server.
@@ -73,7 +67,6 @@ type Options struct {
 	Bus             *Bus
 	PatchCoalesceMs int
 	HeartbeatMs     int
-	MaxClientBuffer int
 }
 
 // Server is a running server.
@@ -128,9 +121,6 @@ func Start(o Options) (*Server, error) {
 	}
 	if o.HeartbeatMs <= 0 {
 		o.HeartbeatMs = 15000
-	}
-	if o.MaxClientBuffer <= 0 {
-		o.MaxClientBuffer = 1 << 20
 	}
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", o.Port))
 	if err != nil {
@@ -262,25 +252,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(pathname, "/api/") {
-		if raw, ok := s.o.API.RawRoutes[pathname]; ok {
-			res, err := raw(q)
-			if err != nil || res == nil {
-				sendText(w, r, 500, "internal error", noStore)
-				return
-			}
-			h := w.Header()
-			securityHeaders(h)
-			for k, v := range res.Headers {
-				h.Set(k, v)
-			}
-			h.Set("Content-Length", strconv.Itoa(len(res.Body)))
-			w.WriteHeader(res.Status)
-			if r.Method != http.MethodHead {
-				_, _ = w.Write(res.Body)
-			}
-			return
-		}
-		fn := s.route(pathname)
+		fn := s.o.API.Routes[pathname]
 		if fn == nil {
 			sendText(w, r, 404, "not found", noStore)
 			return
@@ -292,6 +264,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			sendText(w, r, 500, "internal error", noStore)
+			return
+		}
+		if res, ok := result.(*RawResponse); ok {
+			h := w.Header()
+			securityHeaders(h)
+			for k, v := range res.Headers {
+				h.Set(k, v)
+			}
+			h.Set("Content-Length", strconv.Itoa(len(res.Body)))
+			w.WriteHeader(res.Status)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(res.Body)
+			}
 			return
 		}
 		if isNil(result) {
@@ -328,89 +313,6 @@ func isNil(v any) bool {
 		return x == nil
 	}
 	return false
-}
-
-// route maps a pathname to its handler (fixed routes + API.Routes), with the JS parameter validation.
-func (s *Server) route(p string) func(q url.Values) (any, error) {
-	a := s.o.API
-	wrap := func(f func() any) func(url.Values) (any, error) {
-		if f == nil {
-			return nil
-		}
-		return func(url.Values) (any, error) { return f(), nil }
-	}
-	switch p {
-	case "/api/snapshot":
-		return wrap(a.Snapshot)
-	case "/api/stats":
-		return wrap(a.Stats)
-	case "/api/health":
-		return wrap(a.Health)
-	case "/api/limits":
-		if a.Limits != nil {
-			return wrap(a.Limits)
-		}
-	}
-	fn := a.Routes[p]
-	if fn == nil {
-		return nil
-	}
-	switch p {
-	case "/api/projects":
-		return func(q url.Values) (any, error) {
-			r := q.Get("range")
-			if !ranges[r] {
-				r = "7d"
-			}
-			return fn(url.Values{"range": {r}})
-		}
-	case "/api/search":
-		return func(q url.Values) (any, error) {
-			text := strings.TrimSpace(q.Get("q"))
-			if n := jsx.Len(text); n < 2 || n > 200 {
-				return nil, BadQuery
-			}
-			limit := 50
-			if raw, ok := q["limit"]; ok && strings.TrimSpace(raw[0]) != "" {
-				if v, err := strconv.ParseFloat(strings.TrimSpace(raw[0]), 64); err == nil && !math.IsInf(v, 0) && !math.IsNaN(v) {
-					limit = int(math.Min(50, math.Max(1, math.Floor(v))))
-				}
-			}
-			return fn(url.Values{"q": {text}, "limit": {strconv.Itoa(limit)}})
-		}
-	case "/api/replay":
-		return func(q url.Values) (any, error) {
-			t := jsx.NowMs()
-			n := func(k string) (float64, bool) {
-				v, ok := q[k]
-				if !ok || strings.TrimSpace(v[0]) == "" {
-					return 0, false
-				}
-				f, err := strconv.ParseFloat(strings.TrimSpace(v[0]), 64)
-				if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
-					return 0, false
-				}
-				return f, true
-			}
-			to := t
-			if v, ok := n("to"); ok {
-				to = v
-			}
-			to = math.Min(to, t)
-			from := to - dayMs
-			if v, ok := n("from"); ok {
-				from = v
-			}
-			from = math.Max(from, to-dayMs)
-			step := 60000.0
-			if v, ok := n("step"); ok {
-				step = v
-			}
-			step = math.Max(5000, math.Floor(step))
-			return fn(url.Values{"from": {jsx.NumString(math.Min(from, to))}, "to": {jsx.NumString(to)}, "step": {jsx.NumString(step)}})
-		}
-	}
-	return fn
 }
 
 func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, pathname string) {
@@ -471,7 +373,6 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, pathname st
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	_ = mime.TypeByExtension // the fixed table above is authoritative
 	h := w.Header()
 	securityHeaders(h)
 	h.Set("Content-Type", ct)

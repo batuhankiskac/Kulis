@@ -18,7 +18,7 @@ func TestHugeNumberIsNull(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(home, nil).Load()
-	b, err := json.Marshal(s.Limits)
+	b, err := json.Marshal(s.Sections["limits"])
 	if err != nil {
 		t.Fatal(err)
 	}

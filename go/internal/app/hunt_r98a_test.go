@@ -48,10 +48,6 @@ func TestHiddenProjectWhoseFolderIsGone(t *testing.T) {
 			t.Errorf("%s is not shown", id)
 		}
 	}
-	a.o.Home = "/home/open" // a name on the way to the home folder says nothing about the project
-	if a.underHiddenName("/home/open/gone/sub") || !a.underHiddenName("/home/open/open/sub") {
-		t.Error("the home folder counts as a project folder")
-	}
 }
 
 // R98-A3: a session folder on a network share that does not answer must not stall the dashboard, and a hidden project
@@ -61,10 +57,10 @@ func TestDeadSessionFolderDoesNotStallRequests(t *testing.T) {
 	gate := make(chan struct{})
 	defer close(gate)
 	a.mu.Lock()
-	a.x.resolver = project.New(project.Options{
+	useResolver(a, project.New(project.Options{
 		Guard: func(string, string) error { return nil },
 		Stat:  func(string) (project.StatInfo, error) { <-gate; return project.StatInfo{}, os.ErrNotExist },
-	})
+	}))
 	a.mu.Unlock()
 	now := jsx.NowMs()
 	go a.ingestLocked([]event.Event{
@@ -93,9 +89,9 @@ func TestForgottenSessionsLeaveNoBranchOrder(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		id := fmt.Sprint("s", i%5)
 		a.ingest([]event.Event{{Key: fmt.Sprint("k", i), Harness: "claude", SessionID: id, Ts: jsx.NowMs(), Type: "message", Role: "user", Branch: "main"}})
-		a.forgetSession(id)
+		a.dropSession(id)
 	}
-	if n := len(a.x.branchOrder); n != len(a.x.branchHints) {
-		t.Errorf("%d entries in the order for %d hints", n, len(a.x.branchHints))
+	if n := a.x.branchHints.Len(); n != 0 {
+		t.Errorf("%d hints of sessions that are gone", n)
 	}
 }

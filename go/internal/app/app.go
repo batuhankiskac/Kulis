@@ -3,7 +3,8 @@
 // Invariants:
 //   - Read-only toward agent data: every transcript read goes through the tailer (guarded by safe.AssertReadable);
 //     sqlite is opened read-only. Kulis' only write is internal/history (never in demo mode).
-//   - Every outbound payload passes through the redactor (a.out). Raw store objects never reach the server.
+//   - Every outbound payload passes through the redactor (a.out, applied where data leaves, not in the views). Only the
+//     routes marked raw in the route table bypass it.
 //   - Usage events feed store tokens, stats buckets and cost bookkeeping with the same key, replace-by-key.
 //   - No notification fires before the first full scan finished (notifier.MarkReady), and only finishes of
 //     sessions this process saw active (from != "idle").
@@ -14,9 +15,9 @@
 package app
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"os"
@@ -32,11 +33,11 @@ import (
 	"time"
 
 	"kulis/internal/adapters"
+	"kulis/internal/costs"
 	"kulis/internal/ctxwin"
-	"kulis/internal/demo"
 	"kulis/internal/event"
 	"kulis/internal/harness"
-	"kulis/internal/hidden"
+	"kulis/internal/hiding"
 	"kulis/internal/history"
 	"kulis/internal/insights"
 	"kulis/internal/jsx"
@@ -56,14 +57,13 @@ import (
 	"kulis/internal/waste"
 )
 
-// Version is the reported version. Release builds set it with -ldflags "-X kulis/internal/app.Version=<v>".
+// Version is the version of a build without a package.json next to it (see packageVersion). Release builds set it with -ldflags "-X kulis/internal/app.Version=<v>".
 var Version = "0.1.0"
 
 // Options of Start (the subset of startApp options the CLI uses, plus test seams).
 type Options struct {
-	// LimitsOverridePath replaces ~/.config/kulis/limits.json; NoNetwork keeps every network feature off (tests).
-	LimitsOverridePath string
-	NoNetwork          bool
+	// NoNetwork keeps every network feature off (tests).
+	NoNetwork bool
 	// NetDoer replaces the HTTP client of every network feature (tests; nil = the real one).
 	NetDoer     knet.Doer
 	Home        string
@@ -77,23 +77,25 @@ type Options struct {
 	History     bool
 	Seed        *int
 	OnListening func(port int)
+	// OnFailure is told once about each part that failed inside, by its name (see App.guard).
+	OnFailure func(part string)
 	// Adapters replaces the adapter list (tests). Nil = the built-in list.
 	Adapters []adapters.Adapter
 	// RepoRoot is where web/ and pricing/ live. "" = found next to the executable or the working directory.
 	RepoRoot string
-	// OpenSQLite opens a database read-only (nil: defaultOpenSQLite).
-	OpenSQLite func(path string) (*sql.DB, error)
 }
 
 // App is a running instance.
 type App struct {
 	o         Options
+	src       source
 	mu        sync.Mutex
 	closed    bool
 	closeDone chan struct{} // closed when Close has finished
 	ready     bool
 	started   float64
 	repo      string
+	version   string
 
 	red         *redact.Redactor
 	store       *store.Store
@@ -106,8 +108,6 @@ type App struct {
 	history     *history.History
 	usage       *sessusage.Usage
 	registry    *registry.Registry
-	demoRun     *demo.Demo
-	demoHint    *hintMap
 	srv         *server.Server
 	x           *extras
 	vault       *vault.Vault
@@ -120,14 +120,12 @@ type App struct {
 	setupRun    chan struct{} // open while a setup read runs; nil = none
 	setupStart  time.Time
 
-	costByKey      map[string]costRec
-	costBySession  map[string]*sessCost
-	cacheByKey     map[string]cacheRec
-	cacheBySession map[string]*cacheSess
-	orphanUsage    map[string]event.Event
-	orphanOrder    []string
-	dirty          map[string]struct{}
-	pendingLive    map[string]int
+	costs       *costs.Ledger
+	hide        *hiding.Gate
+	dirty       map[string]struct{}
+	pendingLive map[string]int
+	perSession  []sessionForgetter
+	failed      sync.Map // the parts that guard has reported
 
 	statsMemoAt float64
 	statsMemo   map[string]any
@@ -144,29 +142,6 @@ type App struct {
 	lastHealth   string
 	lastLimits   string
 	lw           *limitsWire
-}
-
-// hintMap is the demo's live-hint sink (demo.Hints), read by tick.
-type hintMap struct {
-	mu sync.Mutex
-	m  map[string]store.Hint
-}
-
-func (h *hintMap) Set(id string, alive bool, status string) {
-	h.mu.Lock()
-	a := alive
-	h.m[id] = store.Hint{PidAlive: &a, RegistryStatus: status}
-	h.mu.Unlock()
-}
-func (h *hintMap) Delete(id string) { h.mu.Lock(); delete(h.m, id); h.mu.Unlock() }
-func (h *hintMap) copy() map[string]store.Hint {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := make(map[string]store.Hint, len(h.m))
-	for k, v := range h.m {
-		out[k] = v
-	}
-	return out
 }
 
 // findRepo locates the directory holding web/ and pricing/ (the release layout puts the binary next to them, a
@@ -248,11 +223,17 @@ func Start(o Options) (*App, error) {
 		// Without them every page is "not found" and no usage has a price.
 		return nil, errors.New("cannot find the web and pricing folders; they must stay next to the program")
 	}
+	if o.Demo {
+		o.Notify, o.History = false, false // nothing invented reaches the desktop or the history file
+	}
 	a := &App{o: o, started: jsx.NowMs(), repo: findRepo(o.RepoRoot),
-		costByKey: map[string]costRec{}, costBySession: map[string]*sessCost{}, cacheByKey: map[string]cacheRec{},
-		cacheBySession: map[string]*cacheSess{}, orphanUsage: map[string]event.Event{},
 		dirty: map[string]struct{}{}, pendingLive: map[string]int{}, statsMemoAt: math.Inf(-1),
-		stopTimers: make(chan struct{}), closeDone: make(chan struct{}), demoHint: &hintMap{m: map[string]store.Hint{}}}
+		stopTimers: make(chan struct{}), closeDone: make(chan struct{})}
+	a.version = packageVersion(a.repo)
+	a.src = liveSource{a}
+	if o.Demo {
+		a.src = newDemoSource(a)
+	}
 	username := ""
 	if u, err := user.Current(); err == nil {
 		username = u.Username
@@ -271,41 +252,25 @@ func Start(o Options) (*App, error) {
 	a.store = store.New(store.Options{Cfg: cfg, Redact: a.red.Str})
 	a.stats = stats.New(stats.Options{})
 	a.bus = server.NewBus()
-	override := ""
-	ctxOverride := ""
-	if !o.Demo {
-		override = filepath.Join(o.Home, ".config", "kulis", "pricing.json")
-		ctxOverride = filepath.Join(o.Home, ".config", "kulis", "context.json")
-	}
-	a.table = pricing.Load(filepath.Join(a.repo, "pricing", "pricing.json"), override)
-	a.ctx = ctxwin.Load(filepath.Join(a.repo, "pricing", "context.json"), ctxOverride)
-	var demoPrices map[string]demo.FallbackPrice
-	a.pricer = pricing.NewPricer(a.table, func(model, provider string) *pricing.FallbackPrice {
-		if p, ok := demoPrices[model]; ok {
-			return &pricing.FallbackPrice{In: p.In, Out: p.Out, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite}
-		}
-		return a.openrouterFallback(model, provider)
-	})
-	a.notifier = notifier.New(notifier.Options{Notify: o.Notify && !o.Demo})
+	a.table = pricing.Load(filepath.Join(a.repo, "pricing", "pricing.json"), a.src.userFile("pricing.json"))
+	a.ctx = ctxwin.Load(filepath.Join(a.repo, "pricing", "context.json"), a.src.userFile("context.json"))
+	a.pricer = pricing.NewPricer(a.table, a.src.fallbackPrice)
+	a.costs = costs.New(a.pricer.Forget) // the list of models without a price sums the tokens per usage key (R99-C5)
+	a.notifier = notifier.New(notifier.Options{Notify: o.Notify})
 	a.usage = sessusage.New(240)
-	var saved *historyState
-	if !o.Demo && o.History {
+	var saved history.State
+	if o.History {
 		a.history = history.New(o.Home, jsx.NowMs)
-		st := a.history.Load()
-		saved = &st
+		saved = a.history.Load()
 	}
 	a.initExtras(saved)
 	a.initLimits(saved)
-	a.initVault()
-	if saved != nil {
-		switch {
-		case a.x.hiddenOn && saved.Stats != nil:
-			a.stats.LoadArchive(hidden.FilterArchivedStats(saved.Stats, a.x.hidden))
-		case saved.StatsRaw != nil:
-			a.stats.LoadArchive(saved.StatsRaw)
-		case saved.Stats != nil:
-			a.stats.LoadArchive(saved.Stats)
-		}
+	a.vault, a.vaultRoot, a.vaultReason = a.src.vault()
+	a.perSession = a.sessionParts()
+	if saved.StatsRaw != nil && !a.hide.Active() {
+		a.stats.LoadArchive(saved.StatsRaw)
+	} else if st := saved.Sections["stats"]; st != nil {
+		a.stats.LoadArchive(st)
 	}
 	a.store.OnChange(func(ids map[string]struct{}) {
 		for id := range ids {
@@ -313,23 +278,9 @@ func Start(o Options) (*App, error) {
 		}
 	})
 
-	if o.Demo {
-		seed := 42
-		if o.Seed != nil {
-			seed = *o.Seed
-		}
-		a.demoRun = demo.New(demo.Options{Seed: seed, Emit: a.ingestLocked, LiveHints: a.demoHint})
-		demoPrices = a.demoRun.OpenrouterPrices()
-		a.mu.Lock()
-		a.ingest(a.demoRun.History())
-		a.seedDemoDiagnostics(jsx.NowMs())
-		a.mu.Unlock()
-	} else {
-		a.setupRegistry()
-	}
+	a.src.load()
 
-	api := a.api()
-	srv, err := server.Start(server.Options{Port: o.Port, WebRoot: filepath.Join(a.repo, "web"), API: api, Bus: a.bus})
+	srv, err := server.Start(server.Options{Port: o.Port, WebRoot: filepath.Join(a.repo, "web"), API: a.api(), Bus: a.bus})
 	if err != nil {
 		return nil, err
 	}
@@ -338,35 +289,7 @@ func Start(o Options) (*App, error) {
 		o.OnListening(srv.Port)
 	}
 
-	if a.registry != nil {
-		stop := make(chan struct{})
-		go func() {
-			t := time.NewTicker(500 * time.Millisecond)
-			defer t.Stop()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-t.C:
-					a.bus.Emit("health", a.lockedHealth())
-				}
-			}
-		}()
-		a.mu.Lock()
-		a.store.HoldSpawnCap(true)
-		a.holdUnplaced()
-		a.mu.Unlock()
-		a.runScan(true)
-		a.mu.Lock()
-		a.releaseUnplaced()
-		linked := a.store.HoldSpawnCap(false)
-		a.noteSessions(slices.Sorted(maps.Keys(linked)))
-		a.flushDirty()
-		a.mu.Unlock()
-		close(stop)
-		debug.FreeOSMemory() // hand the scan's transient buffers back to the OS
-		a.every(scanEvery, func() { a.runScan(false) })
-	}
+	a.src.scan()
 
 	a.mu.Lock()
 	a.tickOnce(true, 0)
@@ -378,37 +301,16 @@ func Start(o Options) (*App, error) {
 	}
 	a.saveHistory()
 	a.buildNetwork()
-	if !a.o.Demo {
-		a.checkPrices(jsx.NowMs())
-		func() {
-			defer func() { _ = recover() }()
-			if l := a.limitsView(); l != nil {
-				a.observeLimitAlerts(l)
-			}
-			a.x.budgetAl.Observe(a.budgetNow(), jsx.NowMs())
-		}()
-	}
 	a.mu.Unlock()
-	if a.vault != nil && !a.o.Demo {
-		func() {
-			defer func() { _ = recover() }()
-			a.vaultWatch = vault.NewWatcher(vault.WatchOptions{Root: a.vaultRoot, Vault: a.vault, OnRev: func(p map[string]any) { a.bus.Emit("vault", p) }})
-		}()
-	}
-	if a.demoRun != nil {
-		a.demoRun.Start()
-		a.mu.Lock()
-		a.tickOnce(false, 0)
-		a.mu.Unlock()
-	}
+	a.src.run()
 	a.mu.Lock()
 	all := make([]map[string]any, 0)
 	for _, s := range a.store.List() {
 		all = append(all, a.sessionView(s))
 	}
-	a.bus.Emit("patch", server.Patch{Sessions: all}) // under the lock: rescans run already and may send a newer one
+	a.emitPatch(all) // under the lock: rescans run already and may send a newer one
 	a.mu.Unlock()
-	a.bus.Emit("health", a.lockedHealth())
+	a.sendHealth()
 	a.startTimers()
 	a.startNetwork()
 	return a, nil
@@ -427,13 +329,40 @@ func (a *App) setupRegistry() {
 		list = builtinAdapters()
 	}
 	guard := func(adapterID, p string) error { return safe.AssertReadable(adapterID, p, env) }
-	open := a.o.OpenSQLite
-	if open == nil {
-		open = defaultOpenSQLite
-	}
 	a.registry = registry.New(list, registry.Options{
-		Env: env, Tailer: tailer.New(tailer.Options{Guard: guard}), Guard: guard, OpenSQLite: open,
+		Env: env, Tailer: tailer.New(tailer.Options{Guard: guard}), Guard: guard, OpenSQLite: defaultOpenSQLite,
 	})
+}
+
+// firstScan reads everything there is, then starts the periodic rescan.
+func (a *App) firstScan() {
+	stop := make(chan struct{})
+	go func() {
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				a.sendHealth()
+			}
+		}
+	}()
+	a.mu.Lock()
+	a.store.HoldSpawnCap(true)
+	a.hide.BeginScan(true)
+	a.mu.Unlock()
+	a.runScan(true)
+	a.mu.Lock()
+	a.ingest(a.hide.EndScan())
+	linked := a.store.HoldSpawnCap(false)
+	a.noteSessions(slices.Sorted(maps.Keys(linked)))
+	a.flushDirty()
+	a.mu.Unlock()
+	close(stop)
+	debug.FreeOSMemory() // hand the scan's transient buffers back to the OS
+	a.every(scanEvery, func() { a.runScan(false) })
 }
 
 // scanEvery is the pace of the periodic rescan. There is no file watching: discovery only stats and the tailer reads only
@@ -483,7 +412,10 @@ func (a *App) pump() {
 		a.scanMu.Unlock()
 		a.mu.Lock()
 		closed := a.closed
-		held := a.holdNew()
+		later := a.ready && !closed
+		if later { // the first scan is held as a whole, see Start
+			a.hide.BeginScan(false)
+		}
 		a.mu.Unlock()
 		if !closed {
 			// A quick tick covers the files agents are writing now; the full walk runs when a folder changed, when a
@@ -493,9 +425,11 @@ func (a *App) pump() {
 				a.registry.Scan(nil, a.ingestLocked)
 			}
 		}
-		if held {
+		if later {
 			a.mu.Lock()
-			a.releaseUnplaced()
+			if rest := a.hide.EndScan(); !a.closed {
+				a.ingest(rest)
+			}
 			a.mu.Unlock()
 		}
 		for _, w := range ws {
@@ -510,15 +444,28 @@ func (a *App) ingestLocked(evs []event.Event) {
 	if a.closed {
 		return
 	}
-	if a.x.hold != nil {
-		evs = a.x.hold.pass(evs, a.x.hiddenSess)
-	}
 	a.ingest(evs)
 }
 
+// out is the redactor. Views are built from raw values; every way out of the process applies it once: the route wrapper
+// (App.handler), emit and emitPatch.
 func (a *App) out(v any) any { return a.red.Deep(v) }
 
-type historyState = history.State
+// emit sends one event to the connected clients.
+func (a *App) emit(typ string, payload any) { a.bus.Emit(typ, a.out(payload)) }
+
+// emitPatch sends changed sessions, and the ids of removed ones (redacted like the id in a session, or a client would
+// not find the row).
+func (a *App) emitPatch(sessions []map[string]any, removed ...string) {
+	p := server.Patch{}
+	for _, s := range sessions {
+		p.Sessions = append(p.Sessions, a.out(s).(map[string]any))
+	}
+	for _, id := range removed {
+		p.Removed = append(p.Removed, a.out(id).(string))
+	}
+	a.bus.Emit("patch", p)
+}
 
 // ---- ingest ------------------------------------------------------------------------------------------------
 
@@ -526,9 +473,9 @@ func (a *App) ingest(events []event.Event) {
 	if len(events) == 0 {
 		return
 	}
-	events, newly := a.filterHidden(events)
+	events, newly := a.hide.Pass(events)
 	for _, id := range newly {
-		a.purgeHidden(id)
+		a.dropSession(id)
 	}
 	kept := events[:0:0]
 	for _, ev := range events {
@@ -583,9 +530,7 @@ func (a *App) ingest(events []event.Event) {
 		u.Cwd, u.Branch = at[i].cwd, at[i].branch
 		a.applyUsageEvent(u, stuck[i])
 	}
-	if len(a.orphanUsage) > 0 {
-		a.retryOrphans()
-	}
+	a.retryNoModel()
 	// JS iterates the changed Set in insertion order (roughly event order); stats tie-breaks depend on the order
 	// sessions were first upserted, so follow the batch's event order, then any remaining ids sorted.
 	order := make([]string, 0, len(changed))
@@ -640,7 +585,7 @@ func (a *App) placesBefore(events []event.Event) places {
 		ev := &events[i]
 		p, ok := ps[ev.SessionID]
 		if !ok {
-			p.branch = a.x.branchHints[ev.SessionID]
+			p.branch, _ = a.x.branchHints.Get(ev.SessionID)
 			if s := a.store.Get(ev.SessionID); s != nil {
 				p.cwd, p.model = s.Cwd, s.Model
 			}
@@ -669,28 +614,24 @@ func (ps places) follow(ev *event.Event) place {
 	return p
 }
 
-const orphanMax = 2000
+// modelOf is the model of a call: its own, else its session's, else that of the session that started it.
+func (a *App) modelOf(ev *event.Event, s *store.Session) string {
+	switch {
+	case ev.Model != "":
+		return ev.Model
+	case s != nil && s.Model != "":
+		return s.Model
+	}
+	return a.parentModel(s, ev.Harness)
+}
 
-func (a *App) retryOrphans() {
-	keys := append([]string(nil), a.orphanOrder...)
-	for _, k := range keys {
-		ev, ok := a.orphanUsage[k]
-		if !ok {
-			continue
-		}
-		s := a.store.Get(ev.SessionID)
-		if s != nil && (s.Model != "" || a.parentModel(s, ev.Harness) != "") {
+// retryNoModel counts the calls again whose model has become known.
+func (a *App) retryNoModel() {
+	for _, ev := range a.costs.List(costs.NoModel) {
+		if s := a.store.Get(ev.SessionID); s != nil && a.modelOf(&ev, s) != "" {
 			a.applyUsageEvent(ev, nil)
 		}
 	}
-	// compact the order list
-	n := a.orphanOrder[:0]
-	for _, k := range a.orphanOrder {
-		if _, ok := a.orphanUsage[k]; ok {
-			n = append(n, k)
-		}
-	}
-	a.orphanOrder = n
 }
 
 // applyUsageEvent counts one call. stuck is the stuck state of its session at that time; a call that is applied again
@@ -707,43 +648,32 @@ func (a *App) applyUsageEvent(ev event.Event, stuck *insights.StuckState) {
 		}
 	}
 	s := a.store.Get(ev.SessionID)
-	model := ev.Model
-	if model == "" && s != nil {
-		model = s.Model
-	}
-	if model == "" {
-		model = a.parentModel(s, ev.Harness)
-	}
+	model := a.modelOf(&ev, s)
 	provider := ev.Provider
 	if provider == "" && s != nil {
 		provider = s.Provider
 	}
 	pr := a.pricer.Price(pricing.Usage{Key: ev.Key, Model: model, Provider: provider, Tokens: ev.Tokens, ReportedCost: ev.ReportedCost})
-	p := priceResult{Api: pr.ApiEquivalentUsd, Billed: pr.BilledUsd, Basis: pr.Basis, Source: pr.Source}
-	if model == "" && s != nil && s.ParentID != "" && len(a.orphanUsage) < orphanMax {
-		if _, ok := a.orphanUsage[ev.Key]; !ok {
-			a.orphanOrder = append(a.orphanOrder, ev.Key)
-		}
-		a.orphanUsage[ev.Key] = ev
-	} else {
-		delete(a.orphanUsage, ev.Key)
+	saved := perf.CacheSavingsUsd(float64(ev.Tokens.CacheRead), a.pricer.Rates(model, provider))
+	a.costs.Apply(ev.Key, ev.SessionID, costs.Price{Api: pr.ApiEquivalentUsd, Billed: pr.BilledUsd, Basis: pr.Basis, CacheSaved: saved})
+	switch {
+	case model == "" && s != nil && s.ParentID != "":
+		a.costs.Wait(costs.NoModel, ev)
+	case model != "" && pr.Basis == "unpriced" && a.lw.openrouter != nil:
+		a.costs.Wait(costs.NoPrice, ev)
+	default:
+		a.costs.Done(ev.Key)
 	}
-	a.notePriced(ev, model, provider, p)
-	a.applyCost(ev.Key, ev.SessionID, p)
-	var saved *float64
-	if ev.Tokens != nil {
-		saved = perf.CacheSavingsUsd(float64(ev.Tokens.CacheRead), a.pricer.Rates(model, provider))
-	}
-	a.applyCache(ev.Key, ev.SessionID, saved)
+	a.notePriced(ev.SessionID, model, provider, pr)
 	a.usage.Record(sessusage.Rec{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Model: model, Provider: provider, Tokens: ev.Tokens,
-		ApiEquivalentUsd: p.Api, BilledUsd: p.Billed, Basis: p.Basis, DurationMs: ev.DurationMs, TtftMs: ev.TtftMs})
+		ApiEquivalentUsd: pr.ApiEquivalentUsd, BilledUsd: pr.BilledUsd, Basis: pr.Basis, DurationMs: ev.DurationMs, TtftMs: ev.TtftMs})
 	project := ""
 	if s != nil {
 		project = s.Project
 	}
 	proj := a.projectOfUsage(&ev, s)
 	u := stats.Usage{Key: ev.Key, Ts: ev.Ts, Harness: ev.Harness, Provider: provider, Model: model, Project: project,
-		SessionID: ev.SessionID, Tokens: *ev.Tokens, ApiEquivalentUsd: p.Api, BilledUsd: p.Billed, DurationMs: ev.DurationMs,
+		SessionID: ev.SessionID, Tokens: *ev.Tokens, ApiEquivalentUsd: pr.ApiEquivalentUsd, BilledUsd: pr.BilledUsd, DurationMs: ev.DurationMs,
 		TtftMs: ev.TtftMs, SpeedBasis: ev.SpeedBasis, StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus,
 		ErrorText: ev.ErrorText, CacheSavedUsd: saved}
 	if proj != nil {
@@ -754,22 +684,16 @@ func (a *App) applyUsageEvent(ev event.Event, stuck *insights.StuckState) {
 		}
 	}
 	a.stats.AddUsage(u)
-	a.noteUsageLimits(ev, provider, p)
-	func() {
-		defer func() { _ = recover() }()
+	a.noteUsageLimits(ev, provider, pr.ApiEquivalentUsd)
+	a.try("waste", func() {
 		o := waste.Obs{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Harness: ev.Harness, Model: model, Provider: provider,
-			Project: u.Project, Tokens: ev.Tokens, ApiEquivalentUsd: p.Api, BilledUsd: p.Billed, Basis: p.Basis,
+			Project: u.Project, Tokens: ev.Tokens, ApiEquivalentUsd: pr.ApiEquivalentUsd, BilledUsd: pr.BilledUsd, Basis: pr.Basis,
 			StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus, ErrorText: ev.ErrorText, Stuck: stuck != nil}
 		if !a.x.waste.Amend(o) {
 			a.x.waste.Observe(o)
 		}
-	}()
+	})
 	a.dirty[ev.SessionID] = struct{}{}
-}
-
-type priceResult struct {
-	Api, Billed   *float64
-	Basis, Source string
 }
 
 func (a *App) flushDirty() {
@@ -792,7 +716,7 @@ func (a *App) flushDirty() {
 	}
 	a.dirty = map[string]struct{}{}
 	if len(sessions) > 0 && a.ready {
-		a.bus.Emit("patch", server.Patch{Sessions: sessions})
+		a.emitPatch(sessions)
 	}
 }
 
@@ -822,79 +746,51 @@ func (a *App) syncPendingStarts(hints map[string]store.Hint) {
 			continue
 		}
 		delete(a.pendingLive, id)
-		known := a.store.Get(id) != nil
-		a.forgetSession(id)
-		if known && a.ready {
-			a.bus.Emit("patch", server.Patch{Removed: []string{id}})
-		}
+		a.dropSession(id)
 	}
 	if len(events) > 0 {
 		a.ingest(events)
 	}
 }
 
-func (a *App) forgetSession(id string) {
-	// Most sessions of a hidden project were never listed or counted; for those the walks over all calls are left out
-	// (R101-A4).
-	_, used := a.costBySession[id]
-	if used || a.store.Get(id) != nil {
-		a.stats.ForgetSession(id)
-	}
-	a.store.ForgetSession(id)
-	a.usage.ForgetSession(id)
-	delete(a.costBySession, id)
-	delete(a.cacheBySession, id)
-	delete(a.dirty, id)
-	a.statsMemo = nil
-	a.forgetWaitingUsage(id, used)
-	a.x.search.ForgetSession(id)
-	a.x.archive.ForgetSession(id)
-	a.x.feed.ForgetSession(id)
-	if used {
-		a.x.waste.ForgetSession(id)
-		// The list of models without a price sums the tokens per usage key (R99-C5).
-		a.pricer.Forget(func(key string) bool { return a.costByKey[key].sid == id })
-	}
-	if _, ok := a.x.branchHints[id]; ok {
-		delete(a.x.branchHints, id)
-		a.x.branchOrder = slices.DeleteFunc(a.x.branchOrder, func(k string) bool { return k == id })
-	}
-	delete(a.x.projectBySid, id)
+// sessionForgetter is a part that keeps something about single sessions.
+type sessionForgetter interface{ ForgetSession(id string) }
+
+// sessionParts lists every part with a memory of single sessions; one that is not here would go on naming a hidden
+// session (TestDroppedSessionLeavesNoTrace). Each tells itself, cheaply, whether it knows the session: most sessions of a
+// hidden project were never listed or counted (R101-A4).
+func (a *App) sessionParts() []sessionForgetter {
+	x := a.x
+	return []sessionForgetter{a.stats, a.store, a.usage, a.costs, a.lw, a.hide, x.insights, x.search, x.runs, x.tools, x.tests,
+		x.waste, x.wait, x.feed, x.archive}
 }
 
-// forgetWaitingUsage drops the usage events of a forgotten session that wait for a price or for the parent's model:
-// applied later, they would bring its cost back into every view (R97-A3).
-func (a *App) forgetWaitingUsage(id string, used bool) {
-	for k, ev := range a.orphanUsage {
-		if ev.SessionID == id {
-			delete(a.orphanUsage, k) // retryOrphans compacts orphanOrder
-		}
+// dropSession takes a session out of every part and view: one that is hidden after all, or a start that is over.
+func (a *App) dropSession(id string) {
+	known := a.store.Get(id) != nil
+	for _, p := range a.perSession {
+		a.forget(p, id)
 	}
-	if a.lw == nil {
-		return
+	delete(a.dirty, id)
+	delete(a.x.flagMemo, id)
+	delete(a.x.projectBySid, id)
+	a.x.branchHints.Delete(id)
+	a.statsMemo = nil
+	// During the first scan too when it was listed: a client that connected meanwhile shows it already, and the full
+	// list sent at the end only adds sessions.
+	if a.ready || known {
+		a.emitPatch(nil, id)
 	}
-	if !used {
-		return
-	}
-	a.forgetSeenModels(id)
-	a.lw.medianAt = math.Inf(-1) // the median counts the forgotten session's cost
-	maps.DeleteFunc(a.lw.unpricedEvents, func(_ string, ev event.Event) bool { return ev.SessionID == id })
+}
+
+// forget: a part that fails must not keep the others from forgetting the session, nor the clients from being told.
+func (a *App) forget(p sessionForgetter, id string) {
+	defer a.guard(p)
+	p.ForgetSession(id)
 }
 
 func (a *App) tickOnce(silent bool, offsetMs float64) {
-	var hints map[string]store.Hint
-	if a.registry != nil {
-		raw := a.registry.LiveHints()
-		entries := make([]store.HintEntry, len(raw))
-		for i, h := range raw {
-			entries[i] = store.HintEntry{SessionID: h.SessionID, Pid: h.Pid, RegistryStatus: h.RegistryStatus, UpdatedAt: h.UpdatedAt}
-		}
-		hints = store.MergeHints(entries, nil)
-		a.syncPendingStarts(hints)
-	} else {
-		hints = a.demoHint.copy()
-	}
-	trs := a.store.Tick(jsx.NowMs()+offsetMs, hints)
+	trs := a.store.Tick(jsx.NowMs()+offsetMs, a.src.hints())
 	var finished, seed []notifier.Transition
 	for _, t := range trs {
 		a.dirty[t.ID] = struct{}{}
@@ -913,13 +809,10 @@ func (a *App) tickOnce(silent bool, offsetMs float64) {
 		in = seed
 	}
 	for _, n := range a.notifier.Observe(in) {
-		a.bus.Emit("notify", a.out(n))
+		a.emit("notify", n)
 	}
 	if a.ready {
-		func() {
-			defer func() { _ = recover() }()
-			a.x.wait.Observe(a.store.List(), jsx.NowMs())
-		}()
+		a.try("waiting", func() { a.x.wait.Observe(a.store.List(), jsx.NowMs()) })
 	}
 	a.flushDirty()
 }
@@ -934,45 +827,15 @@ func (a *App) statsNow() map[string]any {
 	return a.statsMemo
 }
 
-var offLive = func() map[string]any { return map[string]any{"state": "off", "lastOkAt": nil, "failures": 0} }
-
 func (a *App) healthView() map[string]any {
-	var ads []any
-	if a.registry != nil {
-		for _, h := range a.registry.Health() {
-			id, _ := h["id"].(string)
-			l, c := harnessMeta(id)
-			if v, ok := h["label"].(string); ok && v != "" {
-				l = v
-			}
-			if v, ok := h["color"].(string); ok && v != "" {
-				c = v
-			}
-			h["label"], h["color"] = l, c
-			ads = append(ads, h)
-		}
-	} else {
-		counts := map[string]int{}
-		for _, s := range a.store.List() {
-			counts[s.Harness]++
-		}
-		for _, id := range []string{"claude", "omp", "codex", "vibe", "agy"} { // the harnesses of the demo
-			l, c := harnessMeta(id)
-			ads = append(ads, map[string]any{"id": id, "label": l, "color": c, "state": "ok", "reason": "demo data",
-				"sessions": counts[id], "badLines": 0, "lastScanAt": jsx.NowMs()})
-		}
-	}
-	progress := 1.0
-	if a.registry != nil {
-		progress = a.registry.Progress()
-	}
+	ads, progress := a.src.health()
 	hist := map[string]any{"state": "off"}
 	if a.history != nil {
 		hist = a.history.Status()
 	}
 	t := jsx.NowMs()
 	view := map[string]any{
-		"adapters": ads, "progress": progress, "ready": a.ready, "demo": a.o.Demo, "version": Version,
+		"adapters": ads, "progress": progress, "ready": a.ready, "demo": a.o.Demo, "version": a.version,
 		"history":        hist,
 		"live":           a.liveHealth(),
 		"network":        a.networkHealth(),
@@ -980,36 +843,62 @@ func (a *App) healthView() map[string]any {
 		"claudeAuth":     a.claudeAuthHealth(),
 		"providerHealth": a.stats.ProviderHealth("d7", t),
 		"uptimeMs":       t - a.started, "showPaths": a.o.ShowPaths, "serverTime": t,
-		"hidden": map[string]any{"configured": a.x.hidden.HiddenCount, "warnings": hiddenWarnings(a.x.hiddenCfg.Warnings)},
+		"hidden": a.hide.Health(),
 	}
 	if s := a.setupForHealth(); s != nil {
 		view["setup"] = s
 	}
-	return a.out(view).(map[string]any)
+	return view
 }
 
-func (a *App) lockedHealth() any {
+func (a *App) sendHealth() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.healthView()
+	a.emit("health", a.healthView())
 }
 
 func (a *App) saveHistory() {
 	if a.history == nil || !a.ready {
 		return
 	}
-	defer func() { _ = recover() }()
-	var st any = a.stats.ExportArchive(jsx.NowMs())
-	if a.x.hiddenOn {
-		st = hidden.FilterArchivedStats(st, a.x.hidden)
+	defer a.guard("history")
+	sections := []history.Section{ // in the order of the file; each is read where its part is built
+		{Key: "stats", Value: a.stats.ExportArchive(jsx.NowMs())},
+		{Key: "limits", Value: a.lw.lim.ExportState()},
+		{Key: "net", Value: a.netState()},
+		{Key: "alerts", Value: a.lw.al.ExportState()},
+		{Key: "budget", Value: a.x.budgetAl.ExportState()},
+		{Key: "prices", Value: a.x.priceWatch.ExportState()},
+		{Key: "limitSamples", Value: a.lw.hist.ExportState()},
+		{Key: "sessions", Value: a.x.archive.ExportState()},
 	}
-	sessions := a.x.archive.ExportState()
-	if a.x.hiddenOn && sessions != nil {
-		sessions = hidden.FilterSessionArchive(sessions, a.x.hidden)
+	for i, s := range sections {
+		sections[i].Value = a.hide.Scrub(s.Key, s.Value)
 	}
-	a.history.Save(history.Data{Stats: st, Limits: a.limitsState(), Net: a.netState(), Alerts: a.limitAlertsState(),
-		Budget: a.x.budgetAl.ExportState(), Prices: a.x.priceWatch.ExportState(), LimitSamples: a.limitSamplesState(),
-		Sessions: sessions, HasSessions: sessions != nil})
+	a.history.Save(sections...)
+}
+
+// ---- failures ---------------------------------------------------------------------------------------------------
+
+// guard, deferred, ends a panic in one part of the work, so that the rest goes on. The first one of each part is
+// reported by name: never with the panic itself, which can quote a transcript or a path. part is a name, or the part.
+func (a *App) guard(part any) {
+	if recover() == nil {
+		return
+	}
+	name, ok := part.(string)
+	if !ok {
+		name = fmt.Sprintf("%T", part)
+	}
+	if _, again := a.failed.LoadOrStore(name, true); !again && a.o.OnFailure != nil {
+		a.o.OnFailure(name)
+	}
+}
+
+// try runs fn under guard.
+func (a *App) try(part string, fn func()) {
+	defer a.guard(part)
+	fn()
 }
 
 // ---- timers ------------------------------------------------------------------------------------------------
@@ -1027,7 +916,7 @@ func (a *App) every(d time.Duration, fn func()) {
 				return
 			case <-t.C:
 				func() {
-					defer func() { _ = recover() }()
+					defer a.guard("a timer")
 					fn()
 				}()
 			}
@@ -1069,7 +958,7 @@ func (a *App) slowTick() {
 	sv := a.statsMemo
 	if s := jsonStr(sv); s != a.lastStats {
 		a.lastStats = s
-		a.bus.Emit("stats", a.statsPayload())
+		a.emit("stats", a.statsPayload())
 	}
 	h := a.healthView()
 	probe := make(map[string]any, len(h))
@@ -1079,34 +968,24 @@ func (a *App) slowTick() {
 	probe["uptimeMs"], probe["serverTime"] = 0, 0
 	if s := jsonStr(probe); s != a.lastHealth {
 		a.lastHealth = s
-		a.bus.Emit("health", h)
+		a.emit("health", h)
 	}
-	func() {
-		defer func() { _ = recover() }()
-		at := jsx.NowMs()
-		a.x.feed.Observe(a.store.List(), at)
-		if r, ok := a.statsNow()["records"].(map[string]any); ok {
-			a.x.feed.ObserveRecords(r, at)
-		}
-	}()
+	at := jsx.NowMs()
+	a.x.feed.Observe(a.store.List(), at)
+	if r, ok := sv["records"].(map[string]any); ok {
+		a.x.feed.ObserveRecords(r, at)
+	}
 	if l := a.limitsView(); l != nil {
 		if a.limitsChanged(l) {
-			a.bus.Emit("limits", l)
+			a.emit("limits", l)
 		}
-		a.observeLimitAlerts(l)
+		a.lw.al.Observe(l)
 	}
-	func() {
-		defer func() { _ = recover() }()
-		a.x.budgetAl.Observe(a.budgetNow(), jsx.NowMs())
-	}()
-	if !a.o.Demo && jsx.NowMs()-a.x.lastPriceAt >= 300_000 {
-		a.x.lastPriceAt = jsx.NowMs()
-		a.checkPrices(jsx.NowMs())
-	}
+	a.try("budget", func() { a.x.budgetAl.Observe(a.budgetNow(), jsx.NowMs()) })
 	a.refreshInsightFlags()
 }
 
-func (a *App) statsPayload() any {
+func (a *App) statsPayload() map[string]any {
 	sv := a.statsNow()
 	m := make(map[string]any, len(sv)+2)
 	for k, v := range sv {
@@ -1114,7 +993,7 @@ func (a *App) statsPayload() any {
 	}
 	m["fallbackPriced"] = a.fallbackPricedView()
 	m["generatedAt"] = jsx.NowMs()
-	return a.out(m)
+	return m
 }
 
 // Close stops the timers and rescans, the demo and the server, and saves the history once more.
@@ -1133,12 +1012,7 @@ func (a *App) Close() {
 	defer close(a.closeDone)
 	close(a.stopTimers)
 	a.timersDone.Wait()
-	if a.demoRun != nil {
-		a.demoRun.Stop()
-	}
-	if a.vaultWatch != nil {
-		a.vaultWatch.Stop()
-	}
+	a.src.stop()
 	a.mu.Lock()
 	a.saveHistory()
 	a.mu.Unlock()
@@ -1159,15 +1033,4 @@ func (a *App) Port() int { return a.srv.Port }
 func jsonStr(v any) string {
 	b, _ := jsx.Stringify(v)
 	return string(b)
-}
-
-func hiddenWarnings(w []string) []any {
-	out := []any{}
-	for i, s := range w {
-		if i >= 10 {
-			break
-		}
-		out = append(out, s)
-	}
-	return out
 }

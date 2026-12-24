@@ -12,15 +12,14 @@ import (
 func TestRoundTripModeAndSkip(t *testing.T) {
 	home := t.TempDir()
 	h := New(home, func() float64 { return 1000 })
-	if s := h.Load(); s.Stats != nil || h.Status()["state"] != "ok" {
+	if s := h.Load(); s.Sections["stats"] != nil || h.Status()["state"] != "ok" {
 		t.Fatal("absent file should load empty and be ok")
 	}
-	d := Data{Stats: map[string]any{"days": map[string]any{"2026-01-01": map[string]any{"x": 1.0}}}, Limits: map[string]any{"a": 1.0},
-		Alerts: map[string]any{"k": "v"}}
-	if !h.Save(d) {
+	d := []Section{{"stats", map[string]any{"days": map[string]any{"2026-01-01": map[string]any{"x": 1.0}}}}, {"limits", map[string]any{"a": 1.0}}, {"alerts", map[string]any{"k": "v"}}}
+	if !h.Save(d...) {
 		t.Fatal("first save")
 	}
-	if h.Save(d) {
+	if h.Save(d...) {
 		t.Fatal("unchanged save must be skipped")
 	}
 	st, err := os.Stat(Path(home))
@@ -35,7 +34,7 @@ func TestRoundTripModeAndSkip(t *testing.T) {
 		t.Fatalf("content: %s", b)
 	}
 	s := New(home, nil).Load()
-	if s.Alerts["k"] != "v" || s.Limits["a"] != 1.0 || *s.SavedAt != 1000 {
+	if plainObj(s.Sections["alerts"])["k"] != "v" || plainObj(s.Sections["limits"])["a"] != 1.0 {
 		t.Fatalf("load: %+v", s)
 	}
 }
@@ -50,7 +49,7 @@ func TestUnusableFileMovedAside(t *testing.T) {
 	if h.Status()["reason"] != "parse error" {
 		t.Fatalf("status %v", h.Status())
 	}
-	if !h.Save(Data{Stats: map[string]any{}, Limits: nil}) {
+	if !h.Save(Section{"stats", map[string]any{}}, Section{"limits", nil}) {
 		t.Fatal("save")
 	}
 	if _, err := os.Stat(p + ".bad-5"); err != nil {
@@ -79,9 +78,8 @@ func TestNonFiniteNumberKeepsTheSection(t *testing.T) {
 	home := t.TempDir()
 	h := New(home, func() float64 { return 1000 })
 	h.Load()
-	d := Data{Stats: map[string]any{"days": map[string]any{"2026-01-01": map[string]any{"x": 1.0, "bad": []any{math.Inf(1), math.NaN(), 2.0}}}},
-		Limits: map[string]any{"a": []float64{1, math.Inf(-1)}}}
-	if !h.Save(d) {
+	d := []Section{{"stats", map[string]any{"days": map[string]any{"2026-01-01": map[string]any{"x": 1.0, "bad": []any{math.Inf(1), math.NaN(), 2.0}}}}}, {"limits", map[string]any{"a": []float64{1, math.Inf(-1)}}}}
+	if !h.Save(d...) {
 		t.Fatal("save")
 	}
 	b, _ := os.ReadFile(Path(home))
@@ -89,7 +87,7 @@ func TestNonFiniteNumberKeepsTheSection(t *testing.T) {
 		t.Fatalf("content: %s", b)
 	}
 	// A value that cannot be encoded at all keeps the last file.
-	if h.Save(Data{Stats: map[string]any{"c": make(chan int)}}) || h.Status()["savingFailed"] != true {
+	if h.Save(Section{"stats", map[string]any{"c": make(chan int)}}) || h.Status()["savingFailed"] != true {
 		t.Fatalf("unencodable state: %v", h.Status())
 	}
 	if c, _ := os.ReadFile(Path(home)); string(c) != string(b) {

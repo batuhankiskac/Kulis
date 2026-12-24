@@ -65,10 +65,10 @@ func TestRepriceSkipsForgottenSession(t *testing.T) {
 	a.repriceUnpriced()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if c := a.costView("open"); c["basis"] == "unpriced" {
+	if c := a.costs.View("open"); c["basis"] == "unpriced" {
 		t.Fatalf("the visible session was not priced: %v", c)
 	}
-	if a.costBySession["late"] != nil || len(a.usage.List("late")) != 0 {
+	if a.costs.Has("late") || len(a.usage.List("late")) != 0 {
 		t.Error("the hidden session has cost and usage again")
 	}
 	tok := a.statsNow()["windows"].(map[string]any)["d30"].(map[string]any)["tokens"].(map[string]any)

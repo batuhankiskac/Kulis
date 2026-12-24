@@ -29,7 +29,7 @@ func (b *Bus) Subscribe(fn func(typ string, payload any)) func() {
 	return func() { b.mu.Lock(); delete(b.subs, id); b.mu.Unlock() }
 }
 
-// Emit delivers (typ, payload) to every subscriber. A nil payload for stats/limits/health means "compute it".
+// Emit delivers (typ, payload) to every subscriber.
 func (b *Bus) Emit(typ string, payload any) {
 	b.mu.Lock()
 	fns := make([]func(string, any), 0, len(b.subs))
@@ -50,6 +50,9 @@ type Patch struct {
 	Sessions []map[string]any
 	Removed  []string
 }
+
+// maxClientBuffer is the backlog at which a client that does not read is dropped.
+const maxClientBuffer = 1 << 20
 
 type client struct {
 	s *Server
@@ -82,7 +85,7 @@ func (c *client) enqueue(frame []byte, counts bool) {
 	}
 	// The backlog counts, not the new frame: one patch with every session can be larger than the cap by itself, which
 	// says nothing about how fast the client reads.
-	over := c.queued > c.s.o.MaxClientBuffer+c.allow
+	over := c.queued > maxClientBuffer+c.allow
 	c.queue = append(c.queue, frame)
 	c.queued += len(frame)
 	c.mu.Unlock()
@@ -208,26 +211,8 @@ func (s *Server) onBus(typ string, payload any) {
 			s.pendingTimer = time.AfterFunc(time.Duration(s.o.PatchCoalesceMs)*time.Millisecond, s.flushPatch)
 		}
 		s.pmu.Unlock()
-	case "stats", "limits", "health":
-		data := payload
-		if data == nil {
-			func() {
-				defer func() { _ = recover() }()
-				switch typ {
-				case "stats":
-					data = s.o.API.Stats()
-				case "health":
-					data = s.o.API.Health()
-				case "limits":
-					if s.o.API.Limits != nil {
-						data = s.o.API.Limits()
-					}
-				}
-			}()
-		}
-		s.broadcast(typ, data)
-	case "notify":
-		s.broadcast("notify", payload)
+	case "stats", "limits", "health", "notify":
+		s.broadcast(typ, payload)
 	case "vault":
 		// Vault live-update hint: {rev} only, never note names or text.
 		rev := any(nil)

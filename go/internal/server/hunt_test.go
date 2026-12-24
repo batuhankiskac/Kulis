@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +49,6 @@ func TestPatchDuringHelloIsNotLost(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 			return v
 		},
-		Stats: func() any { return nil }, Health: func() any { return nil }, Routes: map[string]func(url.Values) (any, error){},
 	}
 	s, err := Start(Options{API: api, Bus: bus, PatchCoalesceMs: 10})
 	if err != nil {

@@ -3,25 +3,15 @@ package app
 import (
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"kulis/internal/jsx"
-	"kulis/internal/server"
 	"kulis/internal/store"
-	"kulis/internal/vault"
 )
 
-func (a *App) locked(fn func() any) func(url.Values) (any, error) {
-	return func(url.Values) (any, error) {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return fn(), nil
-	}
-}
-
-func (a *App) snapshot() any {
+func (a *App) snapshotView(url.Values) any {
 	list := a.store.List()
 	sessions := make([]any, 0, len(list))
 	for _, s := range list {
@@ -29,11 +19,11 @@ func (a *App) snapshot() any {
 	}
 	return map[string]any{
 		"generatedAt": jsx.NowMs(), "demo": a.o.Demo, "ready": a.ready, "sessions": sessions,
-		"conflicts": a.out(a.x.insights.Conflicts(jsx.NowMs())), "totals": a.out(a.totals()), "health": a.healthView(),
+		"conflicts": a.x.insights.Conflicts(jsx.NowMs()), "totals": a.totals(), "health": a.healthView(),
 	}
 }
 
-func (a *App) summary() any {
+func (a *App) summaryView(url.Values) any {
 	t := a.totals()
 	var attention, active []any
 	list := a.store.List()
@@ -65,11 +55,12 @@ func (a *App) summary() any {
 			}
 		}
 	}
-	return a.out(map[string]any{"running": t["running"], "waiting": t["waiting"], "attention": attention, "active": active,
-		"today": today, "limits": a.limitsSummary(a.limitsView())})
+	return map[string]any{"running": t["running"], "waiting": t["waiting"], "attention": attention, "active": active,
+		"today": today, "limits": a.limitsSummary(a.limitsView())}
 }
 
-func (a *App) sessionDetail(id string) any {
+func (a *App) sessionDetail(q url.Values) any {
+	id := q.Get("id")
 	if id == "" {
 		return nil
 	}
@@ -91,81 +82,39 @@ func (a *App) sessionDetail(id string) any {
 	}
 	m := map[string]any{"id": d.ID, "timeline": tl, "pendingTool": pt, "exited": d.Exited, "usage": a.usage.List(id), "errors": errs}
 	a.drawerFacts(id, m)
-	return a.out(m)
+	return m
 }
 
-func (a *App) api() *server.API {
-	routes := map[string]func(url.Values) (any, error){
-		"/api/pricing": a.locked(func() any {
-			fb := a.pricingFallback()
-			od := any("~/.config/kulis/pricing.json")
-			if a.o.Demo {
-				od = nil
-			}
-			warn := make([]any, len(a.table.Warnings))
-			for i, w := range a.table.Warnings {
-				warn[i] = w
-			}
-			return a.out(map[string]any{"updated": a.table.Updated, "providers": a.table.Providers, "models": a.table.ModelsView(),
-				"unpriced": a.pricer.UnpricedModels(), "fallback": fb, "warnings": warn, "overridePath": od})
-		}),
-		"/api/context": a.locked(func() any { return a.out(a.ctx.Describe()) }),
-		"/api/summary": a.locked(a.summary),
-		"/api/session": func(q url.Values) (any, error) {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			return a.sessionDetail(q.Get("id")), nil
-		},
-		"/api/models": func(q url.Values) (any, error) {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			w := q.Get("window")
-			switch w {
-			case "today", "30d":
-			default:
-				w = "7d"
-			}
-			at := jsx.NowMs()
-			return a.out(map[string]any{"window": w, "rows": a.stats.Compare(w, at), "providers": a.stats.ProviderHealth(w, at)}), nil
-		},
-		"/api/activity": func(q url.Values) (any, error) {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			var days any
-			if q.Has("days") {
-				days = q.Get("days")
-			}
-			return a.out(a.stats.Activity(days, jsx.NowMs())), nil
-		},
-		"/api/projects": func(q url.Values) (any, error) {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			r := q.Get("range")
-			switch r {
-			case "today", "7d", "30d", "all":
-			default:
-				r = "7d"
-			}
-			return a.out(map[string]any{"range": r, "projects": a.stats.Projects(r, jsx.NowMs())}), nil
-		},
+func (a *App) pricingView(url.Values) any {
+	return map[string]any{"updated": a.table.Updated, "providers": a.table.Providers, "models": a.table.ModelsView(),
+		"unpriced": a.pricer.UnpricedModels(), "fallback": a.pricingFallback(), "warnings": append([]string{}, a.table.Warnings...), "overridePath": a.userFileLabel("pricing.json")}
+}
+
+// userFileLabel is the name the pages show for a file in ~/.config/kulis, nil when it is not in use.
+func (a *App) userFileLabel(name string) any {
+	if a.src.userFile(name) == "" {
+		return nil
 	}
-	api := &server.API{
-		Snapshot: func() any { a.mu.Lock(); defer a.mu.Unlock(); return a.snapshot() },
-		Stats:    func() any { a.mu.Lock(); defer a.mu.Unlock(); return a.statsPayload() },
-		Health: func() any {
-			a.setupFresh(2*time.Second, setupWait) // as app.js; read outside the app lock
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			return a.healthView()
-		},
-		Routes: routes,
+	return "~/.config/kulis/" + name
+}
+
+func (a *App) modelsView(q url.Values) any {
+	w := oneOf(q.Get("window"), "7d", "today", "30d")
+	at := jsx.NowMs()
+	return map[string]any{"window": w, "rows": a.stats.Compare(w, at), "providers": a.stats.ProviderHealth(w, at)}
+}
+
+func (a *App) activityOf(q url.Values) any {
+	var days any
+	if q.Has("days") {
+		days = q.Get("days")
 	}
-	a.stage2Routes(routes)
-	api.RawRoutes = vault.Routes(a.vault, vault.RouteOptions{Reason: a.vaultReason, Writers: a.vaultWriters})
-	api.Limits = func() any { a.mu.Lock(); defer a.mu.Unlock(); return a.limitsView() }
-	routes["/api/limits"] = a.locked(a.limitsView)
-	routes["/api/provider-status"] = a.locked(a.providerStatusView)
-	return api
+	return a.stats.Activity(days, jsx.NowMs())
+}
+
+func (a *App) projectsView(q url.Values) any {
+	r := oneOf(q.Get("range"), "7d", "today", "30d", "all")
+	return map[string]any{"range": r, "projects": a.stats.Projects(r, jsx.NowMs())}
 }
 
 // helpers -----------------------------------------------------------------------------------------------------
@@ -178,6 +127,14 @@ func filter(list []*storeSession, keep func(*storeSession) bool) []*storeSession
 		}
 	}
 	return out
+}
+
+// oneOf is v when it is def or one of the others, else def.
+func oneOf(v, def string, others ...string) string {
+	if slices.Contains(others, v) {
+		return v
+	}
+	return def
 }
 
 func parseNum(s string) (float64, bool) {

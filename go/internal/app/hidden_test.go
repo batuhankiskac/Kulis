@@ -12,7 +12,9 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/hidden"
 	"kulis/internal/jsx"
+	"kulis/internal/project"
 )
 
 func startHidden(t *testing.T, cfg string) *App {
@@ -31,6 +33,13 @@ func startHidden(t *testing.T, cfg string) *App {
 	}
 	t.Cleanup(a.Close)
 	return a
+}
+
+// useResolver replaces the project resolver, for the gate of the hidden projects too.
+func useResolver(a *App, r *project.Resolver) {
+	a.x.resolver = r
+	a.hide = a.newGate(hidden.LoadConfig(hidden.LoadOptions{Home: a.o.Home}))
+	a.perSession = a.sessionParts()
 }
 
 var hiddenRoutes = []string{"/api/snapshot", "/api/stats", "/api/health", "/api/summary", "/api/limits", "/api/models", "/api/activity",

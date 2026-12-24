@@ -96,7 +96,7 @@ func TestRepriceLeavesPurgedSessionsOut(t *testing.T) {
 	if !strings.Contains(rows, `"apiEquivalentUsd":1,`) && !strings.Contains(rows, `"apiEquivalentUsd":1}`) {
 		t.Errorf("want only the open session's cost: %s", rows)
 	}
-	if a.costBySession["hid"] != nil {
+	if a.costs.Has("hid") {
 		t.Error("cost of the hidden session is back")
 	}
 }
@@ -218,7 +218,7 @@ func TestNetworkFeaturesOverFakeTransport(t *testing.T) {
 					return
 				default:
 					a.networkTick()
-					a.lockedHealth()
+					a.sendHealth()
 				}
 			}
 		}()
@@ -233,7 +233,7 @@ func TestNetworkFeaturesOverFakeTransport(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	marks := []string{"zzold-", "zznew-", "zzcodexsig", "zzacct", "zz-error-body"}
 	assertNoTrace(t, a, marks...)
-	h := jsonStr(a.lockedHealth())
+	h := jsonStr(getJSON(t, a.Port(), "/api/health"))
 	for _, want := range []string{`"latest":"9.9.9"`, `"newer":true`, `"tokenState":"refreshed"`, `"kind":"http"`} {
 		if !strings.Contains(h, want) {
 			t.Errorf("health misses %s: %s", want, h)

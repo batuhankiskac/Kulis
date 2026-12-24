@@ -19,7 +19,6 @@ import (
 
 	"kulis/internal/jsx"
 	"kulis/internal/nfc"
-	"kulis/internal/server"
 )
 
 // mk writes files under <tmp>/<name> and returns the base and the real root.
@@ -880,7 +879,7 @@ const secret = "ZEBRA-SECRET-BODY-7731"
 
 var secretLong = secret + " " + strings.Repeat("lorem ipsum ", 40)
 
-func assertCommon(t *testing.T, r *server.RawResponse) {
+func assertCommon(t *testing.T, r *Response) {
 	t.Helper()
 	if r.Headers["Cache-Control"] != "no-store" || r.Headers["X-Content-Type-Options"] != "nosniff" || r.Body == nil {
 		t.Errorf("headers %v", r.Headers)
@@ -896,7 +895,7 @@ func TestRoutes(t *testing.T) {
 	}
 	sort.Strings(keys)
 	eq(t, "keys", keys, []string{"/api/vault", "/api/vault/file", "/api/vault/index", "/api/vault/note", "/api/vault/search", "/api/vault/sessions"})
-	call := func(p string, q url.Values) *server.RawResponse {
+	call := func(p string, q url.Values) *Response {
 		r, err := routes[p](q)
 		if err != nil || r == nil {
 			t.Fatal(p, err)

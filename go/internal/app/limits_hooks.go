@@ -8,7 +8,6 @@ package app
 // without a.mu (they block on HTTP) and take a.mu only to hand a reading back.
 
 import (
-	"cmp"
 	"encoding/json"
 	"math"
 	"os"
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	"kulis/internal/claudeauth"
+	"kulis/internal/costs"
 	"kulis/internal/credentials"
 	"kulis/internal/event"
 	kextras "kulis/internal/extras"
@@ -37,12 +37,10 @@ import (
 )
 
 const (
-	spikeWindowMs      = 10 * 60_000
-	unpricedEventsMax  = 20_000
-	networkPollEvery   = 60 * time.Second
-	medianMemoTTLMs    = 30_000
-	fallbackPricedMax  = 200
-	providerStatusList = "anthropic,openai"
+	spikeWindowMs     = 10 * 60_000
+	networkPollEvery  = 60 * time.Second
+	medianMemoTTLMs   = 30_000
+	fallbackPricedMax = 200
 )
 
 type seenModel struct{ model, provider string }
@@ -67,7 +65,6 @@ type limitsWire struct {
 	fallbackSet       map[seenModel]bool
 	seenOrder         []seenModel                       // models seen unpriced or fallback-priced (persisted in history `net`)
 	seenBy            map[seenModel]map[string]struct{} // sessions behind both lists (only with hidden.json)
-	unpricedEvents    map[string]event.Event            // by usage key; at most unpricedEventsMax, the newest are kept
 	medianAt          float64
 	median            map[string]float64
 	netBusy           sync.Mutex // one network tick at a time
@@ -84,29 +81,21 @@ func envMap() map[string]string {
 }
 
 // initLimits builds the limits ledger, limit history/alerts and the network clients (all off in demo).
-func (a *App) initLimits(saved *history.State) {
-	l := &limitsWire{recentErrors: map[string][]float64{}, unpricedEvents: map[string]event.Event{}, fallbackSet: map[seenModel]bool{}, medianAt: math.Inf(-1)}
+func (a *App) initLimits(saved history.State) {
+	l := &limitsWire{recentErrors: map[string][]float64{}, fallbackSet: map[seenModel]bool{}, medianAt: math.Inf(-1)}
 	a.lw = l
-	var st history.State
-	if saved != nil {
-		st = *saved
-	}
-	l.hist = limithistory.New(limithistory.Options{State: jsx.MapOrNull(st.LimitSamples)})
+	l.hist = limithistory.New(limithistory.Options{State: saved.Sections["limitSamples"]})
 	l.al = planning.NewLimitAlerts(planning.AlertsOptions{
-		Alert: a.alertNote, Now: jsx.NowMs, State: jsx.MapOrNull(st.Alerts),
+		Alert: a.alertNote, Now: jsx.NowMs, State: saved.Sections["alerts"],
 	})
-	override := filepath.Join(a.o.Home, ".config", "kulis", "limits.json")
-	if a.o.LimitsOverridePath != "" {
-		override = a.o.LimitsOverridePath
-	}
-	l.cfg = limits.LoadConfig(limits.LoadOptions{BundledPath: filepath.Join(a.repo, "pricing", "limits.json"), OverridePath: override})
+	l.cfg = limits.LoadConfig(limits.LoadOptions{BundledPath: filepath.Join(a.repo, "pricing", "limits.json"), OverridePath: a.src.userFile("limits.json")})
 	env := envMap()
 	l.sw = limits.ResolveNetworkSwitches(l.cfg, env, a.o.Demo)
 	if a.o.Demo {
 		return
 	}
 	l.lim = limits.New(limits.Options{
-		Now: jsx.NowMs, Config: l.cfg, State: jsx.MapOrNull(st.Limits),
+		Now: jsx.NowMs, Config: l.cfg, State: saved.Sections["limits"],
 		ReadClaudeAccount: limits.NewClaudeAccountReader(limits.AccountReaderOptions{Home: a.o.Home,
 			Env: &harness.Env{Home: a.o.Home, Platform: platform()}}),
 	})
@@ -118,15 +107,15 @@ func (a *App) initLimits(saved *history.State) {
 	fetch := l.net.Fetch
 	if l.sw.Prices {
 		var cached any
-		if st.Net != nil {
-			cached = st.Net["openrouter"]
+		if net, ok := jsx.Object(saved.Sections["net"]); ok {
+			cached = net["openrouter"]
 		}
 		l.openrouter = kextras.NewOpenRouterPrices(fetch, jsx.NowMs, cached)
 	}
 	if l.sw.Status {
 		l.provStatus = kextras.NewProviderStatus(fetch, jsx.NowMs, func(t string) string { return a.red.StrN(t, 200) })
 		if u := releasesURL(env, a.repo); u != "" {
-			l.update = updatecheck.New(updatecheck.Options{Fetch: fetch, Current: packageVersion(a.repo), URL: u, Now: jsx.NowMs})
+			l.update = updatecheck.New(updatecheck.Options{Fetch: fetch, Current: a.version, URL: u, Now: jsx.NowMs})
 		}
 	}
 }
@@ -164,21 +153,21 @@ func (a *App) openrouterFallback(model, provider string) *pricing.FallbackPrice 
 	return &pricing.FallbackPrice{In: p.In, Out: p.Out, CacheRead: p.CacheRead}
 }
 
-// notePriced records fallback-priced / unpriced models and keeps unpriced usage for a later re-price.
-func (a *App) notePriced(ev event.Event, model, provider string, p priceResult) {
+// notePriced records the models that are fallback-priced or unpriced.
+func (a *App) notePriced(sid, model, provider string, p pricing.Price) {
 	l := a.lw
-	if l == nil || model == "" {
+	if model == "" {
 		return
 	}
 	k := seenModel{model, provider}
-	if a.x.hiddenOn && (p.Basis == "unpriced" || p.Source == "openrouter") {
+	if a.hide.Active() && (p.Basis == "unpriced" || p.Source == "openrouter") {
 		if l.seenBy[k] == nil {
 			if l.seenBy == nil {
 				l.seenBy = map[seenModel]map[string]struct{}{}
 			}
 			l.seenBy[k] = map[string]struct{}{}
 		}
-		l.seenBy[k][ev.SessionID] = struct{}{}
+		l.seenBy[k][sid] = struct{}{}
 	}
 	if p.Source == "openrouter" && len(l.fallbackOrder) < fallbackPricedMax && !l.fallbackSet[k] {
 		l.fallbackSet[k] = true
@@ -196,22 +185,12 @@ func (a *App) notePriced(ev event.Event, model, provider string, p priceResult) 
 			l.seenOrder = append(l.seenOrder, k)
 		}
 	}
-	if p.Basis != "unpriced" {
-		delete(l.unpricedEvents, ev.Key) // an older version of this call must not replace the priced one later
-	} else if l.openrouter != nil {
-		l.unpricedEvents[ev.Key] = ev
-		if len(l.unpricedEvents) > unpricedEventsMax {
-			for _, old := range sortedByTime(l.unpricedEvents)[:unpricedEventsMax/10] {
-				delete(l.unpricedEvents, old.Key)
-			}
-		}
-	}
 }
 
-// forgetSeenModels drops the models that only a forgotten session has used from the lists of models without a bundled
-// price (R100-B8).
-func (a *App) forgetSeenModels(sid string) {
-	l := a.lw
+// ForgetSession drops the models that only this session has used from the lists of models without a bundled price
+// (R100-B8), and the median that counts its cost.
+func (l *limitsWire) ForgetSession(sid string) {
+	l.medianAt = math.Inf(-1)
 	for k, sids := range l.seenBy {
 		if _, ok := sids[sid]; !ok {
 			continue
@@ -228,21 +207,6 @@ func (a *App) forgetSeenModels(sid string) {
 	}
 }
 
-// sortedByTime returns the events oldest first; one without a valid time counts as the oldest.
-func sortedByTime(m map[string]event.Event) []event.Event {
-	list := make([]event.Event, 0, len(m))
-	for _, ev := range m {
-		list = append(list, ev)
-	}
-	slices.SortFunc(list, func(x, y event.Event) int {
-		if c := cmp.Compare(x.Ts, y.Ts); c != 0 {
-			return c // NaN sorts first
-		}
-		return cmp.Compare(x.Key, y.Key)
-	})
-	return list
-}
-
 func (a *App) fallbackPricedView() []any {
 	out := []any{}
 	if a.lw == nil {
@@ -255,17 +219,17 @@ func (a *App) fallbackPricedView() []any {
 }
 
 // noteUsageLimits feeds the limits ledger and the provider error-spike window for one priced usage event.
-func (a *App) noteUsageLimits(ev event.Event, provider string, p priceResult) {
+func (a *App) noteUsageLimits(ev event.Event, provider string, api *float64) {
 	l := a.lw
 	if l == nil {
 		return
 	}
 	if l.lim != nil {
-		api := math.NaN()
-		if p.Api != nil {
-			api = *p.Api
+		usd := math.NaN()
+		if api != nil {
+			usd = *api
 		}
-		l.lim.AddUsage(limits.Usage{Key: ev.Key, Ts: ev.Ts, Harness: ev.Harness, Provider: provider, APIEquivalentUsd: api})
+		l.lim.AddUsage(limits.Usage{Key: ev.Key, Ts: ev.Ts, Harness: ev.Harness, Provider: provider, APIEquivalentUsd: usd})
 	}
 	if ev.ErrorStatus != nil || ev.StopReason == "error" {
 		a.noteError(provider, ev.Ts)
@@ -313,9 +277,6 @@ func (a *App) present(harness string) bool {
 	if harness == "opencode-go" {
 		return a.lw.opencodeGoKeySeen.Load()
 	}
-	if a.registry == nil {
-		return false
-	}
 	for _, h := range a.registry.Health() {
 		if h["id"] == harness && h["state"] != "absent" {
 			return true
@@ -347,19 +308,16 @@ func (a *App) medianSessions() map[string]float64 {
 			return s.LastActivityAt
 		}
 		sort.SliceStable(list, func(i, j int) bool { return act(list[i]) > act(list[j]) })
-		var costs []*float64
+		var spent []*float64
 		for _, s := range list {
-			c := a.costBySession[s.ID]
-			if c == nil || c.n["billed"]+c.n["notional"] <= 0 || math.IsNaN(c.api) || math.IsInf(c.api, 0) {
-				continue
+			if usd := a.costs.Spent(s.ID); usd != nil {
+				spent = append(spent, usd)
 			}
-			v := math.Max(0, c.api)
-			costs = append(costs, &v)
-			if len(costs) == 20 {
+			if len(spent) == 20 {
 				break
 			}
 		}
-		if m := planning.MedianSessionUsd(costs); m != nil {
+		if m := planning.MedianSessionUsd(spent); m != nil {
 			val[hid] = *m
 		}
 	}
@@ -367,26 +325,12 @@ func (a *App) medianSessions() map[string]float64 {
 	return val
 }
 
-// limitsView is api.limits(): the limits payload with recorded window samples attached (redacted).
-func (a *App) limitsView() any {
-	var raw any
-	if a.demoRun != nil {
-		raw = a.demoRun.Limits(jsx.NowMs())
-	} else if a.lw != nil && a.lw.lim != nil {
-		raw = a.lw.lim.Compute(jsx.NowMs(), limits.ComputeOptions{Present: a.present, MedianSessionUsd: a.medianSessions()})
-	} else {
-		return nil
-	}
-	return a.out(a.attachSamples(raw))
-}
+// limitsView is api.limits(): the limits payload with recorded window samples attached.
+func (a *App) limitsView() any { return a.attachSamples(a.src.limits()) }
 
 func (a *App) attachSamples(raw any) (out any) {
 	out = raw
-	defer func() {
-		if recover() != nil {
-			out = raw
-		}
-	}()
+	defer a.guard("limit samples")
 	if a.ready { // from a part of the usage the window and its percentage are wrong, and replace saved samples (R101-C2)
 		a.lw.hist.Observe(raw, jsx.NowMs())
 	}
@@ -411,30 +355,6 @@ func (a *App) limitsSummary(l any) any {
 	}
 	return limits.SummarizeLimits(l)
 }
-
-func (a *App) observeLimitAlerts(l any) {
-	defer func() { _ = recover() }()
-	a.lw.al.Observe(l)
-}
-
-func (a *App) limitsState() any {
-	if a.lw == nil || a.lw.lim == nil {
-		return nil
-	}
-	return a.lw.lim.ExportState()
-}
-
-func (a *App) limitAlertsState() map[string]any {
-	b, err := json.Marshal(a.lw.al.ExportState())
-	if err != nil {
-		return nil
-	}
-	var m map[string]any
-	_ = json.Unmarshal(b, &m)
-	return m
-}
-
-func (a *App) limitSamplesState() map[string]any { return a.lw.hist.ExportState() }
 
 // netState is history.json `net`: the OpenRouter cache for the models seen without a bundled price.
 func (a *App) netState() map[string]any {
@@ -465,7 +385,8 @@ func (a *App) liveHealth() any {
 	if a.lw != nil && a.lw.live != nil {
 		return a.lw.live.Status()
 	}
-	return map[string]any{"claude": offLive(), "codex": offLive(), "opencode-go": offLive()}
+	off := map[string]any{"state": "off", "lastOkAt": nil, "failures": 0}
+	return map[string]any{"claude": off, "codex": off, "opencode-go": off}
 }
 
 func (a *App) networkHealth() any {
@@ -480,7 +401,7 @@ func (a *App) updateHealth() any {
 	if a.lw != nil && a.lw.update != nil {
 		return a.lw.update.Get()
 	}
-	return map[string]any{"current": Version, "latest": nil, "url": nil, "newer": false}
+	return map[string]any{"current": a.version, "latest": nil, "url": nil, "newer": false}
 }
 
 func (a *App) claudeAuthHealth() any {
@@ -505,11 +426,8 @@ func (a *App) pricingFallback() any {
 }
 
 func (a *App) providerStatusView() any {
-	if a.demoRun != nil {
-		return a.out(a.demoRun.ProviderStatus(jsx.NowMs()))
-	}
 	if a.lw != nil && a.lw.provStatus != nil {
-		return a.out(a.lw.provStatus.Get())
+		return a.lw.provStatus.Get()
 	}
 	return map[string]any{}
 }
@@ -525,7 +443,7 @@ func (a *App) buildNetwork() {
 	if l.sw.Live {
 		env := envMap()
 		refresh := limits.ResolveClaudeTokenRefresh(l.cfg, env, a.o.Demo)
-		copts := credentials.Options{Env: &harness.Env{Home: a.o.Home, Platform: platform()}, Home: a.o.Home, Now: jsx.NowMs, OpenDB: a.openCredentialDB()}
+		copts := credentials.Options{Env: &harness.Env{Home: a.o.Home, Platform: platform()}, Home: a.o.Home, Now: jsx.NowMs}
 		store := credentials.NewClaudeCredentialStore(copts)
 		l.auth = claudeauth.New(claudeauth.Options{Now: jsx.NowMs, Store: store, Fetch: l.net.Fetch, Refresh: refresh})
 		l.live = livelimits.New(livelimits.Options{
@@ -548,7 +466,7 @@ func (a *App) buildNetwork() {
 				}
 				func() {
 					defer func() { _ = recover() }()
-					a.bus.Emit("limits", a.limitsView())
+					a.emit("limits", a.limitsView())
 				}()
 			},
 		})
@@ -563,10 +481,6 @@ func (a *App) startNetwork() {
 	}
 	go a.networkTick()
 	a.every(networkPollEvery, func() { go a.networkTick() })
-}
-
-func (a *App) openCredentialDB() func(p string) (credentials.DB, error) {
-	return nil // credentials' default: a read-only SQLite open of omp's agent.db
 }
 
 // networkTick asks live limits / extras whether a poll is due (they throttle and back off themselves).
@@ -598,7 +512,7 @@ func (a *App) extrasTick() {
 		defer func() { _ = recover() }()
 		if l.openrouter != nil {
 			a.mu.Lock()
-			due := len(a.pricer.UnpricedModels()) > 0 || len(l.unpricedEvents) > 0
+			due := len(a.pricer.UnpricedModels()) > 0 || a.costs.Len(costs.NoPrice) > 0
 			a.mu.Unlock()
 			if due {
 				before := l.openrouter.Status()["fetchedAt"]
@@ -609,7 +523,7 @@ func (a *App) extrasTick() {
 			}
 		}
 		if l.provStatus != nil && !a.isClosed() {
-			for _, prov := range strings.Split(providerStatusList, ",") {
+			for _, prov := range []string{"anthropic", "openai"} {
 				a.mu.Lock()
 				n := a.errorCount(prov)
 				a.mu.Unlock()
@@ -627,20 +541,16 @@ func (a *App) repriceUnpriced() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	l := a.lw
-	if a.closed || l.openrouter == nil || len(l.unpricedEvents) == 0 {
+	if a.closed || l.openrouter == nil || a.costs.Len(costs.NoPrice) == 0 {
 		return
 	}
-	for _, ev := range sortedByTime(l.unpricedEvents) {
+	for _, ev := range a.costs.List(costs.NoPrice) {
 		s := a.store.Get(ev.SessionID)
-		m, pr := ev.Model, ev.Provider
-		if m == "" && s != nil {
-			m = s.Model
-		}
+		m, pr := a.modelOf(&ev, s), ev.Provider
 		if pr == "" && s != nil {
 			pr = s.Provider
 		}
 		if m != "" && l.openrouter.Lookup(m, pr) != nil {
-			delete(l.unpricedEvents, ev.Key)
 			a.applyUsageEvent(ev, nil)
 		}
 	}

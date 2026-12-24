@@ -1,12 +1,16 @@
-package app
+package demo
 
-import (
-	"kulis/internal/event"
-	"kulis/internal/testhealth"
-)
+import "kulis/internal/event"
 
-// seedDemoDiagnostics adds deterministic tool/test diagnostics for the demo (app.js seedDemoDiagnostics).
-func (a *App) seedDemoDiagnostics(at float64) {
+// Diagnostic is one finished tool call of the tool and test pages.
+type Diagnostic struct {
+	Project string
+	Events  [2]event.Event // the call and its result
+}
+
+// Diagnostics are the tool calls behind the tool and test pages. They belong to no listed session and are not part of
+// History, whose events are pinned.
+func Diagnostics(at float64) []Diagnostic {
 	type row struct {
 		sid, harness, project, name, summary string
 		agoMs, durMs                         float64
@@ -34,15 +38,13 @@ func (a *App) seedDemoDiagnostics(at float64) {
 		{"demo:diag:c4", "claude", "acme-api", "Read", "package.json", 160000, 140, true},
 		{"demo:diag:c5", "claude", "acme-api", "Write", "docs/pagination.md", 150000, 300, true},
 	}
-	for _, r := range rows {
+	out := make([]Diagnostic, len(rows))
+	for i, r := range rows {
 		ts := at - r.agoMs
-		ok := r.ok
-		toolEv := event.Event{Type: "tool", Key: "demo:diag:" + r.sid + ":t", Harness: r.harness, SessionID: r.sid, Ts: ts, CallID: r.sid,
-			Tool: &event.Tool{Name: r.name, Summary: r.summary}}
-		resEv := event.Event{Type: "tool_result", Key: "demo:diag:" + r.sid + ":r", Harness: r.harness, SessionID: r.sid, Ts: ts + r.durMs, CallID: r.sid, OK: &ok}
-		a.x.tools.Observe(&toolEv)
-		a.x.tools.Observe(&resEv)
-		a.x.tests.Observe(&toolEv, testhealth.Meta{Project: r.project, Harness: r.harness})
-		a.x.tests.Observe(&resEv, testhealth.Meta{Project: r.project, Harness: r.harness})
+		out[i] = Diagnostic{r.project, [2]event.Event{
+			{Type: "tool", Key: "demo:diag:" + r.sid + ":t", Harness: r.harness, SessionID: r.sid, Ts: ts, CallID: r.sid, Tool: &event.Tool{Name: r.name, Summary: r.summary}},
+			{Type: "tool_result", Key: "demo:diag:" + r.sid + ":r", Harness: r.harness, SessionID: r.sid, Ts: ts + r.durMs, CallID: r.sid, OK: &r.ok},
+		}}
 	}
+	return out
 }

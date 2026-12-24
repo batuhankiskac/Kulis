@@ -64,7 +64,7 @@ func TestHistoryHeldAtStart(t *testing.T) {
 	release := lock(t, Path(home))
 	time.AfterFunc(150*time.Millisecond, release)
 	h := New(home, nil)
-	if s := h.Load(); s.Stats == nil || h.Status()["state"] != "ok" {
+	if s := h.Load(); s.Sections["stats"] == nil || h.Status()["state"] != "ok" {
 		t.Fatalf("not loaded: %v", h.Status())
 	}
 
@@ -75,7 +75,7 @@ func TestHistoryHeldAtStart(t *testing.T) {
 	if h.Status()["reason"] != "unreadable" {
 		t.Fatalf("status %v", h.Status())
 	}
-	if !h.Save(Data{Stats: map[string]any{}}) {
+	if !h.Save(Section{"stats", map[string]any{}}) {
 		t.Fatal("not saved")
 	}
 	if b, _ := os.ReadFile(Path(home) + ".bad-7"); string(b) != oldArchive {
@@ -90,7 +90,7 @@ func TestSaveWhileAnotherProgramReadsTheFile(t *testing.T) {
 	h.Load()
 	release := hold(t, Path(home), syscall.FILE_SHARE_READ)
 	time.AfterFunc(150*time.Millisecond, release)
-	if !h.Save(Data{Stats: map[string]any{"days": map[string]any{"2021-01-01": map[string]any{"x": 1.0}}}}) {
+	if !h.Save(Section{"stats", map[string]any{"days": map[string]any{"2021-01-01": map[string]any{"x": 1.0}}}}) {
 		t.Fatalf("the save is lost: %v", h.Status())
 	}
 	if ents, _ := os.ReadDir(filepath.Dir(Path(home))); len(ents) != 1 {

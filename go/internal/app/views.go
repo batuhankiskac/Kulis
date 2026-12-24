@@ -25,113 +25,6 @@ func num(v float64) float64 {
 	return v
 }
 
-// ---- cost bookkeeping (replace-by-key, idempotent) --------------------------------------------------------
-
-type costRec struct {
-	sid        string
-	api        float64
-	billed     float64
-	billedSeen int
-	basis      string
-}
-
-type sessCost struct {
-	api, billed float64
-	billedSeen  int
-	n           map[string]int
-}
-
-func (a *App) sessCost(sid string) *sessCost {
-	c := a.costBySession[sid]
-	if c == nil {
-		c = &sessCost{n: map[string]int{"billed": 0, "notional": 0, "unpriced": 0}}
-		a.costBySession[sid] = c
-	}
-	return c
-}
-
-func numP(p *float64) float64 {
-	if p == nil {
-		return 0
-	}
-	return num(*p)
-}
-
-func (a *App) applyCost(key, sid string, p priceResult) {
-	if old, ok := a.costByKey[key]; ok {
-		c := a.sessCost(old.sid)
-		c.api -= old.api
-		c.billed -= old.billed
-		c.billedSeen -= old.billedSeen
-		c.n[old.basis]--
-	}
-	rec := costRec{sid: sid, api: numP(p.Api), billed: numP(p.Billed), basis: p.Basis}
-	if p.Billed != nil {
-		rec.billedSeen = 1
-	}
-	if rec.basis == "" {
-		rec.basis = "unpriced"
-	}
-	a.costByKey[key] = rec
-	c := a.sessCost(sid)
-	c.api += rec.api
-	c.billed += rec.billed
-	c.billedSeen += rec.billedSeen
-	c.n[rec.basis]++
-}
-
-func (a *App) costView(sid string) map[string]any {
-	c := a.costBySession[sid]
-	if c == nil {
-		return map[string]any{"apiEquivalentUsd": 0.0, "billedUsd": nil, "basis": "none", "partial": false}
-	}
-	basis := "none"
-	switch {
-	case c.n["billed"] > 0:
-		basis = "billed"
-	case c.n["notional"] > 0:
-		basis = "notional"
-	case c.n["unpriced"] > 0:
-		basis = "unpriced"
-	}
-	var billed any
-	if c.billedSeen > 0 {
-		billed = math.Max(0, c.billed)
-	}
-	return map[string]any{
-		"apiEquivalentUsd": math.Max(0, c.api), "billedUsd": billed, "basis": basis,
-		"partial": c.n["unpriced"] > 0 && (c.n["billed"] > 0 || c.n["notional"] > 0),
-	}
-}
-
-type cacheRec struct {
-	sid   string
-	saved *float64
-}
-type cacheSess struct {
-	saved  float64
-	priced int
-}
-
-func (a *App) applyCache(key, sid string, saved *float64) {
-	if old, ok := a.cacheByKey[key]; ok {
-		if o := a.cacheBySession[old.sid]; o != nil && old.saved != nil {
-			o.saved -= *old.saved
-			o.priced--
-		}
-	}
-	a.cacheByKey[key] = cacheRec{sid, saved}
-	c := a.cacheBySession[sid]
-	if c == nil {
-		c = &cacheSess{}
-		a.cacheBySession[sid] = c
-	}
-	if saved != nil {
-		c.saved += *saved
-		c.priced++
-	}
-}
-
 // perfFields are the optional per-session speed/cache/context/error fields.
 func (a *App) perfFields(s *store.Session, f map[string]any) {
 	p := a.store.PerfOf(s.ID)
@@ -151,11 +44,7 @@ func (a *App) perfFields(s *store.Session, f map[string]any) {
 	}
 	t := s.Tokens
 	if ratio := perf.CacheRatio(float64(t.In), float64(t.CacheRead), float64(t.CacheWrite)); ratio != nil {
-		var saved any
-		if c := a.cacheBySession[s.ID]; c != nil && c.priced > 0 {
-			saved = math.Max(0, jsx.RoundTo(c.saved, 1e9))
-		}
-		f["cache"] = map[string]any{"ratio": *ratio, "savedUsd": saved, "basis": "notional"}
+		f["cache"] = map[string]any{"ratio": *ratio, "savedUsd": jsx.PtrOrNull(a.costs.CacheSaved(s.ID)), "basis": "notional"}
 	}
 	if lp := p.LastPrompt; lp != nil {
 		model, provider := s.Model, s.Provider
@@ -235,11 +124,11 @@ func (a *App) sessionView(s *store.Session) map[string]any {
 	f["tokens"] = map[string]any{"in": float64(s.Tokens.In), "out": float64(s.Tokens.Out), "cacheRead": float64(s.Tokens.CacheRead), "cacheWrite": float64(s.Tokens.CacheWrite)}
 	f["children"] = children
 	f["attention"] = att
-	f["cost"] = a.costView(s.ID)
+	f["cost"] = a.costs.View(s.ID)
 	if pv := s.ProgressView(); pv != nil {
 		f["progress"] = pv
 	}
-	return a.out(f).(map[string]any)
+	return f
 }
 
 func (a *App) totals() map[string]any {
@@ -258,11 +147,7 @@ func (a *App) totals() map[string]any {
 		tcr += float64(s.Tokens.CacheRead)
 		tcw += float64(s.Tokens.CacheWrite)
 	}
-	api, billed := 0.0, 0.0
-	for _, c := range a.costBySession {
-		api += math.Max(0, c.api)
-		billed += math.Max(0, c.billed)
-	}
+	api, billed := a.costs.Totals()
 	return map[string]any{
 		"sessions": sessions, "running": running, "waiting": waiting,
 		"tokens":           map[string]any{"in": tin, "out": tout, "cacheRead": tcr, "cacheWrite": tcw},

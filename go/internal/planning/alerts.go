@@ -26,22 +26,23 @@ type AlertsOptions struct {
 	State any
 }
 
-// InstanceState is one exported window instance.
+// InstanceState is one exported window instance. Its fields, and those of State, are in the order of their keys, which
+// is how history.json has always had them.
 type InstanceState struct {
-	K             string    `json:"k"`
-	PW            string    `json:"pw"`
-	Label         string    `json:"label"`
-	ResetsAt      float64   `json:"resetsAt"`
-	Max           float64   `json:"max"`
 	Fired         []float64 `json:"fired"`
+	K             string    `json:"k"`
+	Label         string    `json:"label"`
+	Max           float64   `json:"max"`
+	PW            string    `json:"pw"`
 	ResetNotified bool      `json:"resetNotified"`
+	ResetsAt      float64   `json:"resetsAt"`
 	Seen          float64   `json:"seen"`
 }
 
 // State is exportState()'s JSON-safe shape.
 type State struct {
-	Instances []InstanceState   `json:"instances"`
 	Current   map[string]string `json:"current"`
+	Instances []InstanceState   `json:"instances"`
 }
 
 type instance = InstanceState

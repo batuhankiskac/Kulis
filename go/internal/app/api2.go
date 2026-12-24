@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"kulis/internal/calendar"
-	"kulis/internal/config"
 	"kulis/internal/hotspots"
 	"kulis/internal/insights"
 	"kulis/internal/jsx"
 	"kulis/internal/repocommits"
+	"kulis/internal/server"
 	"kulis/internal/sessionarchive"
 	"kulis/internal/sessionfacts"
 	"kulis/internal/setupstatus"
@@ -27,25 +27,6 @@ import (
 const drawerFilesMax = 40
 
 // ---- vault ------------------------------------------------------------------------------------------------------
-
-func (a *App) initVault() {
-	if a.o.Demo {
-		a.vault = vault.New(vault.Options{Root: vault.DemoVaultRoot, FS: vault.DemoVaultFS()})
-		a.vaultRoot = vault.DemoVaultRoot
-		return
-	}
-	flag := ""
-	if a.o.VaultPath != nil {
-		flag = *a.o.VaultPath
-	}
-	vc := config.ReadVaultConfig(config.Options{Home: a.o.Home, Flag: flag})
-	if vc.Connected {
-		a.vaultRoot = vc.Root
-		a.vault = vault.New(vault.Options{Root: vc.Root, HidePrivate: vc.HidePrivate})
-	} else {
-		a.vaultReason = vc.Reason
-	}
-}
 
 // vaultWriters: which sessions edited these notes (newest first, at most 10), redacted.
 func (a *App) vaultWriters(abs []string) []any {
@@ -97,19 +78,11 @@ func (a *App) vaultWriters(abs []string) []any {
 // ---- setup ------------------------------------------------------------------------------------------------------
 
 func (a *App) readSetup() map[string]any {
-	if a.o.Demo {
-		return setupstatus.DemoSetup()
-	}
-	flag := ""
-	if a.o.VaultPath != nil {
-		flag = *a.o.VaultPath
-	}
-	vc := config.ReadVaultConfig(config.Options{Home: a.o.Home, Flag: flag})
 	pathEnv := os.Getenv("PATH")
 	if pathEnv == "" {
 		pathEnv = os.Getenv("Path")
 	}
-	return setupstatus.ReadSetup(setupstatus.Options{Home: a.o.Home, PathEnv: pathEnv, PathExt: os.Getenv("PATHEXT"), VaultConnected: vc.Connected})
+	return setupstatus.ReadSetup(setupstatus.Options{Home: a.o.Home, PathEnv: pathEnv, PathExt: os.Getenv("PATHEXT"), VaultConnected: a.vaultConfig().Connected})
 }
 
 // setupWait bounds how long a request waits for a running setup read.
@@ -130,10 +103,7 @@ func (a *App) setupFresh(maxAge, wait time.Duration) map[string]any {
 		go func() {
 			defer close(ch)
 			var rows map[string]any
-			func() {
-				defer func() { _ = recover() }()
-				rows = a.readSetup()
-			}()
+			a.try("setup status", func() { rows = a.src.setup() })
 			a.setupMu.Lock()
 			defer a.setupMu.Unlock()
 			if rows != nil {
@@ -171,7 +141,7 @@ func (a *App) setupForHealth() map[string]any {
 // ---- session drawer ---------------------------------------------------------------------------------------------
 
 func (a *App) drawerFacts(id string, f map[string]any) {
-	defer func() { _ = recover() }()
+	defer a.guard("session drawer")
 	kids := sessionfacts.Descendants(id, func(x string) []string {
 		if s := a.store.Get(x); s != nil {
 			return s.Children
@@ -266,14 +236,7 @@ func isNote(p string) bool {
 	return strings.HasSuffix(l, ".md") || strings.HasSuffix(l, ".markdown")
 }
 
-// ---- routes -----------------------------------------------------------------------------------------------------
-
-func qnum(q url.Values, k string) any {
-	if !q.Has(k) {
-		return nil
-	}
-	return q.Get(k)
-}
+// ---- views ------------------------------------------------------------------------------------------------------
 
 func numArg(v string, def float64) float64 {
 	if f, ok := parseNum(v); ok {
@@ -282,163 +245,151 @@ func numArg(v string, def float64) float64 {
 	return def
 }
 
-func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
-	lock := func(fn func(q url.Values) any) func(url.Values) (any, error) {
-		return func(q url.Values) (any, error) {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			return fn(q), nil
-		}
+func (a *App) searchView(q url.Values) any {
+	text := strings.TrimSpace(q.Get("q"))
+	if n := jsx.Len(text); n < 2 || n > 200 {
+		return server.BadQuery
 	}
-	routes["/api/search"] = lock(func(q url.Values) any {
-		text := strings.TrimSpace(q.Get("q"))
-		lim := 50
-		if f, ok := parseNum(q.Get("limit")); ok {
-			lim = int(math.Min(50, math.Max(1, math.Floor(f))))
+	lim := 50
+	if f, ok := parseNum(q.Get("limit")); ok {
+		lim = int(math.Min(50, math.Max(1, math.Floor(f))))
+	}
+	return a.x.search.Query(text, lim, 150)
+}
+
+func (a *App) replayView(q url.Values) any {
+	t := jsx.NowMs()
+	b := math.Min(numArg(q.Get("to"), t), t)
+	from := math.Max(numArg(q.Get("from"), b-calendar.DayMs), b-calendar.DayMs)
+	if from > b {
+		from = b
+	}
+	st := math.Floor(numArg(q.Get("step"), 60000))
+	st = math.Max(math.Max(5000, st), math.Ceil((b-from)/720))
+	return map[string]any{"from": from, "to": b, "step": st, "frames": a.x.insights.Replay(from, b, st)}
+}
+
+func (a *App) budgetView(url.Values) any {
+	ev := a.budgetNow()
+	m := make(map[string]any, len(ev)+2)
+	for k, v := range ev {
+		m[k] = v
+	}
+	m["configPath"] = a.userFileLabel("budget.json")
+	w := []any{}
+	for i, s := range a.x.budgetCfg.Warnings {
+		if i >= 20 {
+			break
 		}
-		return a.out(a.x.search.Query(text, lim, 150))
-	})
-	routes["/api/replay"] = lock(func(q url.Values) any {
-		t := jsx.NowMs()
-		b := math.Min(numArg(q.Get("to"), t), t)
-		from := math.Max(numArg(q.Get("from"), b-calendar.DayMs), b-calendar.DayMs)
-		if from > b {
-			from = b
+		w = append(w, s)
+	}
+	m["warnings"] = w
+	return m
+}
+
+func (a *App) wasteView(url.Values) any {
+	now := jsx.NowMs()
+	snap := a.x.waste.Snapshot(now)
+	snap["stuck"] = a.stuckNow(now)
+	return snap
+}
+
+func (a *App) trendsView(url.Values) any {
+	at := jsx.NowMs()
+	return trends.Build(a.stats.Daily(60.0, at), trends.Options{At: at, SeriesDays: 30.0})
+}
+
+func (a *App) todayView(url.Values) any {
+	at := jsx.NowMs()
+	// The first call decides what is not new, so it must see every session: not during the first scan (R101-C1).
+	if a.ready {
+		a.x.feed.Observe(a.store.List(), at)
+	}
+	snap := a.x.feed.Snapshot(at)
+	sv := a.statsNow()
+	w, _ := getMap(sv["windows"], "today")
+	bw, _ := getMap(sv["byWindow"], "today")
+	tok, _ := getMap(w, "tokens")
+	topOf := func(v any) any {
+		rows, ok := v.([]any)
+		if !ok {
+			return nil
 		}
-		st := math.Floor(numArg(q.Get("step"), 60000))
-		st = math.Max(math.Max(5000, st), math.Ceil((b-from)/720))
-		return a.out(map[string]any{"from": from, "to": b, "step": st, "frames": a.x.insights.Replay(from, b, st)})
-	})
-	routes["/api/budget"] = lock(func(url.Values) any {
-		ev := a.budgetNow()
-		m := make(map[string]any, len(ev)+2)
-		for k, v := range ev {
-			m[k] = v
-		}
-		if a.o.Demo {
-			m["configPath"] = nil
-		} else {
-			m["configPath"] = "~/.config/kulis/budget.json"
-		}
-		w := []any{}
-		for i, s := range a.x.budgetCfg.Warnings {
-			if i >= 20 {
-				break
-			}
-			w = append(w, s)
-		}
-		m["warnings"] = w
-		return a.out(m)
-	})
-	routes["/api/waiting"] = lock(func(url.Values) any { return a.out(a.x.wait.Snapshot(a.store.List(), jsx.NowMs())) })
-	routes["/api/tools"] = lock(func(url.Values) any { return a.out(a.x.tools.Snapshot(jsx.NowMs())) })
-	routes["/api/tests"] = lock(func(url.Values) any { return a.out(a.x.tests.Snapshot(jsx.NowMs())) })
-	routes["/api/waste"] = lock(func(url.Values) any {
-		now := jsx.NowMs()
-		snap := a.x.waste.Snapshot(now)
-		snap["stuck"] = a.stuckNow(now)
-		return a.out(snap)
-	})
-	routes["/api/trends"] = lock(func(url.Values) any {
-		at := jsx.NowMs()
-		return a.out(trends.Build(a.stats.Daily(60.0, at), trends.Options{At: at, SeriesDays: 30.0}))
-	})
-	routes["/api/today"] = lock(func(url.Values) any {
-		at := jsx.NowMs()
-		func() {
-			defer func() { _ = recover() }()
-			// The first call decides what is not new, so it must see every session: not during the first scan (R101-C1).
-			if a.ready {
-				a.x.feed.Observe(a.store.List(), at)
-			}
-		}()
-		snap := a.x.feed.Snapshot(at)
-		sv := a.statsNow()
-		w, _ := getMap(gm(sv, "windows"), "today")
-		bw, _ := getMap(gm(sv, "byWindow"), "today")
-		tok, _ := getMap(w, "tokens")
-		topOf := func(v any) any {
-			rows, ok := v.([]any)
-			if !ok {
-				return nil
-			}
-			for _, r := range rows {
-				m, _ := r.(map[string]any)
-				name, _ := m["name"].(string)
-				if name != "" {
-					if tk, _ := getMap(m, "tokens"); num(fnum(tk["total"])) > 0 {
-						return name
-					}
-				}
-			}
-			for _, r := range rows {
-				m, _ := r.(map[string]any)
-				if name, _ := m["name"].(string); name != "" {
+		for _, r := range rows {
+			m, _ := r.(map[string]any)
+			name, _ := m["name"].(string)
+			if name != "" {
+				if tk, _ := getMap(m, "tokens"); num(fnum(tk["total"])) > 0 {
 					return name
 				}
 			}
-			return nil
 		}
-		out := make(map[string]any, len(snap)+2)
-		for k, v := range snap {
-			out[k] = v
-		}
-		out["totals"] = map[string]any{
-			"sessions": num(fnum(w["sessions"])),
-			"tokens": map[string]any{"in": num(fnum(tok["in"])), "out": num(fnum(tok["out"])), "cacheRead": num(fnum(tok["cacheRead"])),
-				"cacheWrite": num(fnum(tok["cacheWrite"])), "total": num(fnum(tok["total"]))},
-			"apiEquivalentUsd": w["apiEquivalentUsd"], "billedUsd": w["billedUsd"], "partial": w["partial"] == true,
-		}
-		out["top"] = map[string]any{"model": topOf(bw["model"]), "harness": topOf(bw["harness"]), "project": topOf(bw["project"])}
-		return a.out(out)
-	})
-	routes["/api/commits"] = lock(func(url.Values) any { return a.out(a.commitsView()) })
-	routes["/api/archive"] = lock(func(q url.Values) any {
-		n := 30.0
-		if f, ok := parseNum(q.Get("days")); ok {
-			n = math.Min(400, math.Max(1, math.Floor(f)))
-		}
-		return a.out(map[string]any{"days": n, "sessions": a.x.archive.List(sessionarchive.ListOptions{Days: n, At: jsx.NowMs(), Limit: 200})})
-	})
-	routes["/api/hotspots"] = func(q url.Values) (any, error) {
-		key := q.Get("key")
-		if key == "" || len([]rune(key)) > 300 {
-			return nil, nil
-		}
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		var ss []hotspots.Session
-		for _, s := range a.store.List() {
-			if p := a.projectOfX(s.ID, s); p != nil && p.Key == key {
-				ss = append(ss, hotspots.Session{ID: s.ID, Harness: s.Harness, Files: a.x.insights.Files(s.ID).Files})
+		for _, r := range rows {
+			m, _ := r.(map[string]any)
+			if name, _ := m["name"].(string); name != "" {
+				return name
 			}
 		}
-		if len(ss) == 0 {
-			return a.out(map[string]any{"key": key, "files": []any{}, "totalFiles": 0, "truncated": false}), nil
-		}
-		res := hotspots.Build(hotspots.Options{Sessions: ss, Conflicts: a.x.insights.RawConflicts(jsx.NowMs()), Shorten: a.red.Path})
-		m := map[string]any{"key": key}
-		for k, v := range res {
-			m[k] = v
-		}
-		return a.out(m), nil
+		return nil
 	}
-	routes["/api/runs"] = lock(func(url.Values) any { return a.out(a.runsView()) })
-	routes["/api/setup"] = func(url.Values) (any, error) {
-		if v := a.setupFresh(0, setupWait); v != nil {
-			return a.out(v), nil
-		}
-		return map[string]any{"rows": []any{}}, nil
+	out := make(map[string]any, len(snap)+2)
+	for k, v := range snap {
+		out[k] = v
 	}
+	out["totals"] = map[string]any{
+		"sessions": num(fnum(w["sessions"])),
+		"tokens": map[string]any{"in": num(fnum(tok["in"])), "out": num(fnum(tok["out"])), "cacheRead": num(fnum(tok["cacheRead"])),
+			"cacheWrite": num(fnum(tok["cacheWrite"])), "total": num(fnum(tok["total"]))},
+		"apiEquivalentUsd": w["apiEquivalentUsd"], "billedUsd": w["billedUsd"], "partial": w["partial"] == true,
+	}
+	out["top"] = map[string]any{"model": topOf(bw["model"]), "harness": topOf(bw["harness"]), "project": topOf(bw["project"])}
+	return out
+}
+
+func (a *App) archiveView(q url.Values) any {
+	n := 30.0
+	if f, ok := parseNum(q.Get("days")); ok {
+		n = math.Min(400, math.Max(1, math.Floor(f)))
+	}
+	return map[string]any{"days": n, "sessions": a.x.archive.List(sessionarchive.ListOptions{Days: n, At: jsx.NowMs(), Limit: 200})}
+}
+
+func (a *App) hotspotsView(q url.Values) any {
+	key := q.Get("key")
+	if key == "" || len([]rune(key)) > 300 {
+		return nil
+	}
+	var ss []hotspots.Session
+	for _, s := range a.store.List() {
+		if p := a.projectOfX(s.ID, s); p != nil && p.Key == key {
+			ss = append(ss, hotspots.Session{ID: s.ID, Harness: s.Harness, Files: a.x.insights.Files(s.ID).Files})
+		}
+	}
+	if len(ss) == 0 {
+		return map[string]any{"key": key, "files": []any{}, "totalFiles": 0, "truncated": false}
+	}
+	res := hotspots.Build(hotspots.Options{Sessions: ss, Conflicts: a.x.insights.RawConflicts(jsx.NowMs()), Shorten: a.red.Path})
+	m := map[string]any{"key": key}
+	for k, v := range res {
+		m[k] = v
+	}
+	return m
+}
+
+// setupView is the setup status without a read of its own (see setupFresh).
+func (a *App) setupView(url.Values) any {
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	if a.setupCache == nil {
+		return map[string]any{"rows": []any{}}
+	}
+	return a.setupCache
 }
 
 // stuckNow is the `stuck` block of the waste report: the sessions that are stuck now, the latest first.
 func (a *App) stuckNow(now float64) (out map[string]any) {
-	defer func() {
-		if recover() != nil {
-			out = map[string]any{"active": 0, "reasons": map[string]any{}, "sessions": []any{}}
-		}
-	}()
+	out = map[string]any{"active": 0, "reasons": map[string]any{}, "sessions": []any{}}
+	defer a.guard("stuck sessions")
 	type st struct {
 		id, reason string
 		since      float64
@@ -449,7 +400,7 @@ func (a *App) stuckNow(now float64) (out map[string]any) {
 	for _, s := range a.store.List() {
 		if x := a.x.insights.Stuck(s.ID, now); x != nil {
 			reasons[x.Reason]++
-			list = append(list, st{s.ID, x.Reason, x.Since, a.costView(s.ID)["apiEquivalentUsd"]})
+			list = append(list, st{s.ID, x.Reason, x.Since, a.costs.View(s.ID)["apiEquivalentUsd"]})
 		}
 	}
 	sort.SliceStable(list, func(i, j int) bool { return list[i].since > list[j].since })
@@ -481,7 +432,7 @@ func fnum(v any) float64 {
 	return 0
 }
 
-func (a *App) runsView() map[string]any {
+func (a *App) runsView(url.Values) any {
 	now := jsx.NowMs()
 	runs := []any{}
 	for _, r := range a.x.runs.List() {
@@ -521,13 +472,13 @@ func (a *App) runsView() map[string]any {
 			"label": a.label(r.SessionID), "title": jsx.StrOrNull(s.Title), "project": jsx.StrOrNull(s.Project), "model": jsx.StrOrNull(s.Model),
 			"sessionStatus": s.Status, "done": done, "current": jsx.PtrOrNull(r.Current), "phases": workflowruns.DerivePhases(&rs),
 			"agents": agents, "agentsTotal": len(r.Agents), "startedAt": r.StartedAt, "lastTs": r.LastTs, "endedAt": jsx.PtrOrNull(r.EndedAt),
-			"durationMs": math.Max(0, end-r.StartedAt), "cost": a.costView(r.SessionID), "stuck": f["stuck"], "conflictCount": cc,
+			"durationMs": math.Max(0, end-r.StartedAt), "cost": a.costs.View(r.SessionID), "stuck": f["stuck"], "conflictCount": cc,
 		})
 	}
 	return map[string]any{"generatedAt": now, "runs": runs}
 }
 
-func (a *App) commitsView() map[string]any {
+func (a *App) commitsView(url.Values) any {
 	at := jsx.NowMs()
 	projMap := map[string]repocommits.ProjectIn{}
 	var projOrder []string
@@ -540,18 +491,14 @@ func (a *App) commitsView() map[string]any {
 	}
 	for _, s := range a.store.List() {
 		p := a.projectOfX(s.ID, s)
-		if p == nil || a.x.hidden.IsHiddenProject(p.Name) {
+		if p == nil || a.hide.IsHiddenProject(p.Name) {
 			continue
 		}
 		sessions = append(sessions, repocommits.SessionIn{ID: s.ID, Harness: s.Harness, ProjectKey: p.Key, StartedAt: s.StartedAt, LastActivityAt: s.LastActivityAt})
 		touch(p.Key, math.Max(num(s.LastActivityAt), num(s.StartedAt)))
-		root := p.Root
-		if root == "" && a.o.Demo {
-			root = "/demo/" + p.Name
-		}
-		if _, ok := projMap[p.Key]; !ok && root != "" && !a.x.hidden.IsHiddenCwd(root) {
+		if _, ok := projMap[p.Key]; !ok && p.Root != "" && !a.hide.IsHiddenCwd(p.Root) {
 			b, _ := a.branchOf(s.ID, p)
-			projMap[p.Key] = repocommits.ProjectIn{Key: p.Key, Name: p.Name, Root: root, Branch: b}
+			projMap[p.Key] = repocommits.ProjectIn{Key: p.Key, Name: p.Name, Root: p.Root, Branch: b}
 			projOrder = append(projOrder, p.Key)
 		}
 	}
@@ -561,7 +508,7 @@ func (a *App) commitsView() map[string]any {
 		if p == nil || p.Root == "" {
 			continue
 		}
-		if _, ok := projMap[p.Key]; ok || a.x.hidden.IsHiddenProject(p.Name) || a.x.hidden.IsHiddenCwd(p.Root) {
+		if _, ok := projMap[p.Key]; ok || a.hide.IsHiddenProject(p.Name) || a.hide.IsHiddenCwd(p.Root) {
 			continue
 		}
 		ts := 0.0
@@ -588,11 +535,5 @@ func (a *App) commitsView() map[string]any {
 	if len(projects) > 20 {
 		projects = projects[:20]
 	}
-	read := a.x.resolver.ReadReflog
-	if a.o.Demo {
-		read = func(root string) (string, bool) { s := a.demoRun.Reflog(root); return s, s != "" }
-	}
-	return a.x.commits.Snapshot(repocommits.SnapshotInput{At: at, Projects: projects, Sessions: sessions, ReadReflog: read})
+	return a.x.commits.Snapshot(repocommits.SnapshotInput{At: at, Projects: projects, Sessions: sessions, ReadReflog: a.src.reflog})
 }
-
-func gm(m map[string]any, k string) any { return m[k] }

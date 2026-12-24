@@ -115,7 +115,7 @@ func TestLatePriceReachesAllUsage(t *testing.T) {
 	known.Model, known.Provider, known.Tokens = "claude-opus-4-5", "anthropic", &event.Tokens{In: 1_000_000}
 	a.ingestLocked([]event.Event{known})
 	a.mu.Lock()
-	want := a.costByKey["u0"]
+	want := costOfCall(a, "s0", "u0")
 	a.mu.Unlock()
 	close(up)
 	a.netTickForTest()
@@ -124,9 +124,19 @@ func TestLatePriceReachesAllUsage(t *testing.T) {
 	if left := a.pricer.UnpricedModels(); len(left) != 0 {
 		t.Errorf("still without a price: %v", left)
 	}
-	if got := a.costByKey["u0"]; got != want || want.api == 0 {
-		t.Errorf("a call with a known price changed: %+v, want %+v", got, want)
+	if got := costOfCall(a, "s0", "u0"); got != want || want == 0 {
+		t.Errorf("a call with a known price changed: %v, want %v", got, want)
 	}
+}
+
+// costOfCall is the price one listed call of a session has now (0 = none).
+func costOfCall(a *App, sid, key string) float64 {
+	for _, r := range a.usage.List(sid) {
+		if r.Key == key && r.ApiEquivalentUsd != nil {
+			return *r.ApiEquivalentUsd
+		}
+	}
+	return 0
 }
 
 func (a *App) netTickForTest() {
@@ -151,7 +161,7 @@ func TestWasteUsesTheFinalCall(t *testing.T) {
 		t.Errorf("waste row: %v", row)
 	}
 	a.mu.Lock()
-	a.forgetSession("s")
+	a.dropSession("s")
 	a.mu.Unlock()
 	a.ingestLocked([]event.Event{call("claude-opus-4-5", 1000)}) // read again: no panic, not counted from the old place
 	getJSON(t, a.Port(), "/api/waste")

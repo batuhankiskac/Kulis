@@ -79,10 +79,10 @@ func TestRepriceSkipsHiddenSessions(t *testing.T) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.costBySession["vis-c1"] == nil || len(a.usage.List("vis-c1")) != 1 {
+	if !a.costs.Has("vis-c1") || len(a.usage.List("vis-c1")) != 1 {
 		t.Fatal("the visible session was not re-priced")
 	}
-	if a.costBySession["hid-c1"] != nil || len(a.usage.List("hid-c1")) != 0 {
+	if a.costs.Has("hid-c1") || len(a.usage.List("hid-c1")) != 0 {
 		t.Error("the hidden session has a cost again")
 	}
 	if by := jsonStr(a.statsNow()["by"]); !strings.Contains(by, `"total":1500`) || strings.Contains(by, `"total":3000`) {
@@ -124,7 +124,7 @@ func TestFirstScanHoldsSessionsNotYetMatched(t *testing.T) {
 	}
 	a.mu.Lock()
 	a.ready = false
-	a.holdUnplaced()
+	a.hide.BeginScan(true)
 	a.mu.Unlock()
 	a.ingestLocked(child("hid-c1", "hid-p", "zzmarker"))
 	inHidden := child("hid-c2", "hid-p", "zzmarker") // its own folder looks harmless, its parent is not read yet
@@ -141,7 +141,7 @@ func TestFirstScanHoldsSessionsNotYetMatched(t *testing.T) {
 	a.ingestLocked([]event.Event{{Key: "hp:s", Harness: "claude", SessionID: "hid-p", Ts: now - 70000, Type: "session", Cwd: "/w/secretproj"}})
 	assertNoTrace(t, a, "zzmarker", "secretproj", "hid-c1", "hid-c2", "hid-p")
 	a.mu.Lock()
-	a.releaseUnplaced()
+	a.ingest(a.hide.EndScan())
 	a.ready = true
 	s := a.store.Get("vis-c1")
 	if s == nil || s.ParentID != "vis-p" || len(s.Activity) != 2 {

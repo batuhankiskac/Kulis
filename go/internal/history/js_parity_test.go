@@ -54,8 +54,8 @@ func jhRaw(t *testing.T, home string) map[string]any {
 
 func TestFreshHomeLoadsEveryKeyAsNil(t *testing.T) {
 	s := New(jhHome(t), func() float64 { return 5 }).Load()
-	if s.Stats != nil || s.Limits != nil || s.Net != nil || s.Alerts != nil || s.Budget != nil || s.Prices != nil ||
-		s.LimitSamples != nil || s.Sessions != nil || s.SavedAt != nil {
+	if s.Sections["stats"] != nil || s.Sections["limits"] != nil || s.Sections["net"] != nil || s.Sections["alerts"] != nil || s.Sections["budget"] != nil || s.Sections["prices"] != nil ||
+		s.Sections["limitSamples"] != nil || s.Sections["sessions"] != nil {
 		t.Fatalf("fresh load: %+v", s)
 	}
 }
@@ -66,32 +66,32 @@ func TestSaveWritesV1WithNetAndAlertsAndSkipsUnchanged(t *testing.T) {
 	net := map[string]any{"openrouter": map[string]any{"fetchedAt": 1.0, "entries": map[string]any{"a/b": map[string]any{"in": 1.0, "out": 2.0}}}}
 	alerts := map[string]any{"instances": map[string]any{"claude:five_hour:1": 85.0}}
 	stats, limits := map[string]any{"days": map[string]any{}}, map[string]any{"claude": map[string]any{}}
-	if !h.Save(Data{Stats: stats, Limits: limits, Net: net, Alerts: alerts}) {
+	if !h.Save(Section{"stats", stats}, Section{"limits", limits}, Section{"net", net}, Section{"alerts", alerts}) {
 		t.Fatal("first save")
 	}
 	raw := jhRaw(t, home)
-	if raw["v"] != 1.0 || !reflect.DeepEqual(raw["net"], net) || !reflect.DeepEqual(raw["alerts"], alerts) {
+	if raw["v"] != 1.0 || raw["savedAt"] != 2000.0 || !reflect.DeepEqual(raw["net"], net) || !reflect.DeepEqual(raw["alerts"], alerts) {
 		t.Fatalf("file: %v", raw)
 	}
 	if got := jhNames(t, filepath.Dir(Path(home))); !reflect.DeepEqual(got, []string{"history.json"}) {
 		t.Fatalf("state dir: %v (no temp file may stay behind)", got)
 	}
 	back := New(home, nil).Load()
-	if !reflect.DeepEqual(back.Stats, stats) || !reflect.DeepEqual(back.Limits, limits) || !reflect.DeepEqual(back.Net, net) ||
-		!reflect.DeepEqual(back.Alerts, alerts) || back.Budget != nil || back.Prices != nil || back.LimitSamples != nil || back.Sessions != nil || *back.SavedAt != 2000 {
+	if !reflect.DeepEqual(back.Sections["stats"], stats) || !reflect.DeepEqual(back.Sections["limits"], limits) || !reflect.DeepEqual(back.Sections["net"], net) ||
+		!reflect.DeepEqual(back.Sections["alerts"], alerts) || back.Sections["budget"] != nil || back.Sections["prices"] != nil || back.Sections["limitSamples"] != nil || back.Sections["sessions"] != nil {
 		t.Fatalf("load: %+v", back)
 	}
-	if h.Save(Data{Stats: stats, Limits: limits, Net: net, Alerts: alerts}) {
+	if h.Save(Section{"stats", stats}, Section{"limits", limits}, Section{"net", net}, Section{"alerts", alerts}) {
 		t.Fatal("unchanged content must not be rewritten")
 	}
-	if !h.Save(Data{Stats: stats, Limits: limits, Net: map[string]any{"x": 1.0}, Alerts: alerts}) {
+	if !h.Save(Section{"stats", stats}, Section{"limits", limits}, Section{"net", map[string]any{"x": 1.0}}, Section{"alerts", alerts}) {
 		t.Fatal("a change to net only must be written")
 	}
-	if !h.Save(Data{Stats: stats, Limits: limits, Net: map[string]any{"x": 1.0}, Alerts: map[string]any{"y": 2.0}}) {
+	if !h.Save(Section{"stats", stats}, Section{"limits", limits}, Section{"net", map[string]any{"x": 1.0}}, Section{"alerts", map[string]any{"y": 2.0}}) {
 		t.Fatal("a change to alerts only must be written")
 	}
 	back = New(home, nil).Load()
-	if !reflect.DeepEqual(back.Net, map[string]any{"x": 1.0}) || !reflect.DeepEqual(back.Alerts, map[string]any{"y": 2.0}) {
+	if !reflect.DeepEqual(back.Sections["net"], map[string]any{"x": 1.0}) || !reflect.DeepEqual(back.Sections["alerts"], map[string]any{"y": 2.0}) {
 		t.Fatalf("after the changes: %+v", back)
 	}
 }
@@ -102,7 +102,7 @@ func TestFileAndDirectoryAreOwnerOnlyAndAnEasierModeIsTightened(t *testing.T) {
 	}
 	home := jhHome(t)
 	h := New(home, func() float64 { return 1 })
-	if !h.Save(Data{Stats: map[string]any{"days": map[string]any{}}, Limits: map[string]any{}}) {
+	if !h.Save(Section{"stats", map[string]any{"days": map[string]any{}}}, Section{"limits", map[string]any{}}) {
 		t.Fatal("save")
 	}
 	mode := func(p string) os.FileMode {
@@ -121,7 +121,7 @@ func TestFileAndDirectoryAreOwnerOnlyAndAnEasierModeIsTightened(t *testing.T) {
 	if err := os.Chmod(Path(home), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !New(home, func() float64 { return 2 }).Save(Data{Stats: map[string]any{"days": map[string]any{"x": 1.0}}, Limits: nil}) {
+	if !New(home, func() float64 { return 2 }).Save(Section{"stats", map[string]any{"days": map[string]any{"x": 1.0}}}, Section{"limits", nil}) {
 		t.Fatal("second save")
 	}
 	if m := mode(Path(home)); m != 0o600 {
@@ -132,7 +132,7 @@ func TestFileAndDirectoryAreOwnerOnlyAndAnEasierModeIsTightened(t *testing.T) {
 func TestOldV1FileWithoutNewKeysLoadsAndIsLeftAlone(t *testing.T) {
 	home := jhHome(t)
 	h := New(home, func() float64 { return 7 })
-	if !h.Save(Data{Stats: map[string]any{"days": map[string]any{"d": 1.0}}, Limits: map[string]any{"claude": map[string]any{"z": 1.0}}}) {
+	if !h.Save(Section{"stats", map[string]any{"days": map[string]any{"d": 1.0}}}, Section{"limits", map[string]any{"claude": map[string]any{"z": 1.0}}}) {
 		t.Fatal("save")
 	}
 	raw := jhRaw(t, home)
@@ -144,10 +144,10 @@ func TestOldV1FileWithoutNewKeysLoadsAndIsLeftAlone(t *testing.T) {
 	}
 	h2 := New(home, nil)
 	s := h2.Load()
-	if !reflect.DeepEqual(s.Stats, map[string]any{"days": map[string]any{"d": 1.0}}) || !reflect.DeepEqual(s.Limits, map[string]any{"claude": map[string]any{"z": 1.0}}) {
+	if !reflect.DeepEqual(s.Sections["stats"], map[string]any{"days": map[string]any{"d": 1.0}}) || !reflect.DeepEqual(s.Sections["limits"], map[string]any{"claude": map[string]any{"z": 1.0}}) {
 		t.Fatalf("load: %+v", s)
 	}
-	if s.Net != nil || s.Alerts != nil || h2.Status()["state"] != "ok" {
+	if s.Sections["net"] != nil || s.Sections["alerts"] != nil || h2.Status()["state"] != "ok" {
 		t.Fatalf("new keys / status: %+v %v", s, h2.Status())
 	}
 	if got := jhNames(t, filepath.Dir(Path(home))); !reflect.DeepEqual(got, []string{"history.json"}) {
@@ -169,10 +169,10 @@ func TestOldFileWithoutModelsRoundTrips(t *testing.T) {
 	}
 	h := New(home, func() float64 { return 5 })
 	s := h.Load()
-	if h.Status()["state"] != "ok" || s.Stats == nil || s.Stats["models"] != nil {
+	if h.Status()["state"] != "ok" || s.Sections["stats"] == nil || plainObj(s.Sections["stats"])["models"] != nil {
 		t.Fatalf("load: %+v %v", s, h.Status())
 	}
-	if !h.Save(Data{Stats: s.Stats, Limits: nil}) {
+	if !h.Save(Section{"stats", s.Sections["stats"]}, Section{"limits", nil}) {
 		t.Fatal("save")
 	}
 	back := jhRaw(t, home)
@@ -184,7 +184,7 @@ func TestOldFileWithoutModelsRoundTrips(t *testing.T) {
 
 func TestSaveWithoutOptionalKeysKeepsV1(t *testing.T) {
 	home := jhHome(t)
-	if !New(home, func() float64 { return 1 }).Save(Data{Stats: map[string]any{}, Limits: map[string]any{}}) {
+	if !New(home, func() float64 { return 1 }).Save(Section{"stats", map[string]any{}}, Section{"limits", map[string]any{}}) {
 		t.Fatal("save")
 	}
 	raw := jhRaw(t, home)
@@ -196,7 +196,7 @@ func TestSaveWithoutOptionalKeysKeepsV1(t *testing.T) {
 			t.Errorf("optional key %q written although empty", k)
 		}
 	}
-	if s := New(home, nil).Load(); s.Net != nil || s.Alerts != nil {
+	if s := New(home, nil).Load(); s.Sections["net"] != nil || s.Sections["alerts"] != nil {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -204,7 +204,7 @@ func TestSaveWithoutOptionalKeysKeepsV1(t *testing.T) {
 func TestOnlyHistoryJSONExistsUnderTheStateDirectory(t *testing.T) {
 	home := jhHome(t)
 	h := New(home, func() float64 { return 1 })
-	h.Save(Data{Stats: map[string]any{}, Limits: map[string]any{}, Net: map[string]any{"a": 1.0}, Alerts: map[string]any{"b": 1.0}})
+	h.Save(Section{"stats", map[string]any{}}, Section{"limits", map[string]any{}}, Section{"net", map[string]any{"a": 1.0}}, Section{"alerts", map[string]any{"b": 1.0}})
 	if got := jhNames(t, filepath.Join(home, ".config")); !reflect.DeepEqual(got, []string{"kulis"}) {
 		t.Fatalf(".config: %v", got)
 	}
@@ -221,19 +221,19 @@ func TestOnlyHistoryJSONExistsUnderTheStateDirectory(t *testing.T) {
 func TestGarbageAndUnknownVersionLoadAsEmpty(t *testing.T) {
 	home := jhHome(t)
 	h := New(home, func() float64 { return 1 })
-	h.Save(Data{Stats: map[string]any{}, Limits: map[string]any{}, Net: map[string]any{"a": 1.0}, Alerts: map[string]any{"b": 1.0}})
+	h.Save(Section{"stats", map[string]any{}}, Section{"limits", map[string]any{}}, Section{"net", map[string]any{"a": 1.0}}, Section{"alerts", map[string]any{"b": 1.0}})
 	if err := os.WriteFile(Path(home), []byte(`{"v":2,"net":{"a":1}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h2 := New(home, nil)
 	s := h2.Load()
-	if s.Stats != nil || s.Net != nil || s.Alerts != nil || h2.Status()["reason"] != "unknown version" {
+	if s.Sections["stats"] != nil || s.Sections["net"] != nil || s.Sections["alerts"] != nil || h2.Status()["reason"] != "unknown version" {
 		t.Fatalf("v2: %+v %v", s, h2.Status())
 	}
 	if err := os.WriteFile(Path(home), []byte("garbage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if s := New(home, nil).Load(); s.Net != nil || s.Stats != nil {
+	if s := New(home, nil).Load(); s.Sections["net"] != nil || s.Sections["stats"] != nil {
 		t.Fatalf("garbage: %+v", s)
 	}
 }
@@ -248,13 +248,13 @@ func TestUnknownVersionIsMovedAsideNotOverwritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := New(home, func() float64 { return 7 })
-	if s := h.Load(); s.Stats != nil {
+	if s := h.Load(); s.Sections["stats"] != nil {
 		t.Fatalf("a v2 file was read as v1: %+v", s)
 	}
 	if h.Status()["reason"] != "unknown version" {
 		t.Fatalf("status: %v", h.Status())
 	}
-	if !h.Save(Data{Stats: map[string]any{"days": map[string]any{}, "records": map[string]any{}}, Limits: nil}) {
+	if !h.Save(Section{"stats", map[string]any{"days": map[string]any{}, "records": map[string]any{}}}, Section{"limits", nil}) {
 		t.Fatal("save")
 	}
 	kept, err := os.ReadFile(Path(home) + ".bad-7")
@@ -283,7 +283,7 @@ func TestSymlinkedStateDirectoryOrTargetIsRefused(t *testing.T) {
 	if err := os.Symlink(agent, dir); err != nil {
 		t.Skip("cannot create symlinks:", err)
 	}
-	if New(home, func() float64 { return 1 }).Save(Data{Stats: map[string]any{}, Limits: map[string]any{}}) {
+	if New(home, func() float64 { return 1 }).Save(Section{"stats", map[string]any{}}, Section{"limits", map[string]any{}}) {
 		t.Fatal("a save through a symlinked state directory succeeded")
 	}
 	if got := jhNames(t, agent); len(got) != 0 {
@@ -303,7 +303,7 @@ func TestSymlinkedStateDirectoryOrTargetIsRefused(t *testing.T) {
 	if err := os.Symlink(victim, Path(home)); err != nil {
 		t.Fatal(err)
 	}
-	if New(home, func() float64 { return 1 }).Save(Data{Stats: map[string]any{}, Limits: map[string]any{}}) {
+	if New(home, func() float64 { return 1 }).Save(Section{"stats", map[string]any{}}, Section{"limits", map[string]any{}}) {
 		t.Fatal("a save over a symlinked history.json succeeded")
 	}
 	if b, _ := os.ReadFile(victim); string(b) != "keep" {

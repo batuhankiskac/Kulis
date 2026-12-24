@@ -14,8 +14,14 @@ import (
 	"net/url"
 
 	"kulis/internal/jsx"
-	"kulis/internal/server"
 )
+
+// Response is one complete answer.
+type Response struct {
+	Status  int
+	Headers map[string]string
+	Body    []byte
+}
 
 // RouteOptions configure Routes.
 type RouteOptions struct {
@@ -32,17 +38,17 @@ func baseHeaders() map[string]string {
 	return map[string]string{"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 }
 
-func jsonResponse(status int, v any) *server.RawResponse {
+func jsonResponse(status int, v any) *Response {
 	body, err := jsx.Stringify(v)
 	if err != nil {
 		status, body = 500, []byte(`{"error":"error"}`)
 	}
 	h := baseHeaders()
 	h["Content-Type"] = "application/json; charset=utf-8"
-	return &server.RawResponse{Status: status, Headers: h, Body: body}
+	return &Response{Status: status, Headers: h, Body: body}
 }
 
-func fail(code string) *server.RawResponse {
+func fail(code string) *Response {
 	st, ok := routeStatus[code]
 	if !ok {
 		st = 404
@@ -50,11 +56,11 @@ func fail(code string) *server.RawResponse {
 	return jsonResponse(st, map[string]any{"error": code})
 }
 
-type rawRoute = func(q url.Values) (*server.RawResponse, error)
+type rawRoute = func(q url.Values) (*Response, error)
 
 // guarded maps vault errors to their status and anything else (an error or a panic) to 500 {error:'error'}.
-func guarded(fn func(q url.Values) (*server.RawResponse, error)) rawRoute {
-	return func(q url.Values) (res *server.RawResponse, err error) {
+func guarded(fn func(q url.Values) (*Response, error)) rawRoute {
+	return func(q url.Values) (res *Response, err error) {
 		defer func() {
 			if recover() != nil {
 				res, err = jsonResponse(500, map[string]any{"error": "error"}), nil
@@ -79,17 +85,17 @@ func pathParam(q url.Values) (string, error) {
 	return p, nil
 }
 
-// Routes is vaultRoutes(vault, {reason, writers}): the raw route map for server.API.RawRoutes. v may be nil (no
+// Routes is vaultRoutes(vault, {reason, writers}): the raw routes by path. v may be nil (no
 // vault configured): then /api/vault reports {connected:false, reason} and the rest are 404 {error:'not_found'}.
-func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*server.RawResponse, error) {
+func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*Response, error) {
 	if v == nil {
 		reason := o.Reason
 		if reason == "" {
 			reason = "none"
 		}
-		none := func(url.Values) (*server.RawResponse, error) { return fail("not_found"), nil }
-		return map[string]func(q url.Values) (*server.RawResponse, error){
-			"/api/vault": func(url.Values) (*server.RawResponse, error) {
+		none := func(url.Values) (*Response, error) { return fail("not_found"), nil }
+		return map[string]func(q url.Values) (*Response, error){
+			"/api/vault": func(url.Values) (*Response, error) {
 				return jsonResponse(200, map[string]any{"connected": false, "reason": reason}), nil
 			},
 			"/api/vault/index":    none,
@@ -99,22 +105,22 @@ func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*server.Raw
 			"/api/vault/sessions": none,
 		}
 	}
-	return map[string]func(q url.Values) (*server.RawResponse, error){
-		"/api/vault": guarded(func(url.Values) (*server.RawResponse, error) {
+	return map[string]func(q url.Values) (*Response, error){
+		"/api/vault": guarded(func(url.Values) (*Response, error) {
 			s, err := v.Status()
 			if err != nil {
 				return nil, err
 			}
 			return jsonResponse(200, s), nil
 		}),
-		"/api/vault/index": guarded(func(url.Values) (*server.RawResponse, error) {
+		"/api/vault/index": guarded(func(url.Values) (*Response, error) {
 			s, err := v.Index()
 			if err != nil {
 				return nil, err
 			}
 			return jsonResponse(200, s), nil
 		}),
-		"/api/vault/note": guarded(func(q url.Values) (*server.RawResponse, error) {
+		"/api/vault/note": guarded(func(q url.Values) (*Response, error) {
 			p, err := pathParam(q)
 			if err != nil {
 				return nil, err
@@ -125,7 +131,7 @@ func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*server.Raw
 			}
 			return jsonResponse(200, n), nil
 		}),
-		"/api/vault/search": guarded(func(q url.Values) (*server.RawResponse, error) {
+		"/api/vault/search": guarded(func(q url.Values) (*Response, error) {
 			qs := jsx.WholeHead(q.Get("q"), MaxQuery)
 			limit := 0
 			if n := jsx.ToNumber(q.Get("limit")); !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 1 {
@@ -138,7 +144,7 @@ func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*server.Raw
 			r["q"] = qs
 			return jsonResponse(200, r), nil
 		}),
-		"/api/vault/sessions": guarded(func(q url.Values) (*server.RawResponse, error) {
+		"/api/vault/sessions": guarded(func(q url.Values) (*Response, error) {
 			rel, err := pathParam(q)
 			if err != nil {
 				return nil, err
@@ -165,7 +171,7 @@ func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*server.Raw
 			}
 			return jsonResponse(200, map[string]any{"path": nfcJS(rel), "sessions": rows}), nil
 		}),
-		"/api/vault/file": guarded(func(q url.Values) (*server.RawResponse, error) {
+		"/api/vault/file": guarded(func(q url.Values) (*Response, error) {
 			p, err := pathParam(q)
 			if err != nil {
 				return nil, err
@@ -178,7 +184,7 @@ func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*server.Raw
 			h["Content-Type"] = f.Type
 			h["Content-Security-Policy"] = "default-src 'none'"
 			h["Cross-Origin-Resource-Policy"] = "same-origin"
-			return &server.RawResponse{Status: 200, Headers: h, Body: f.Bytes}, nil
+			return &Response{Status: 200, Headers: h, Body: f.Bytes}, nil
 		}),
 	}
 }

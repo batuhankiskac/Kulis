@@ -60,4 +60,7 @@ func TestUpdateCheckUsesTheCheckoutVersion(t *testing.T) {
 	if got := a.updateHealth().(map[string]any)["current"]; got != pkg.Version {
 		t.Fatalf("current = %v, want %s", got, pkg.Version)
 	}
+	if got := getJSON(t, a.Port(), "/api/health")["version"]; got != pkg.Version {
+		t.Fatalf("health names version %v, want %s", got, pkg.Version)
+	}
 }

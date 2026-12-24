@@ -42,7 +42,7 @@ func TestHistoryUnreadableAtStartIsKept(t *testing.T) {
 		t.Fatalf("status %v", h.Status())
 	}
 	repair()
-	if !h.Save(Data{Stats: map[string]any{}}) {
+	if !h.Save(Section{"stats", map[string]any{}}) {
 		t.Fatal("not saved")
 	}
 	b, _ := os.ReadFile(Path(home) + ".bad-7")
@@ -66,7 +66,7 @@ func TestHistoryBusyAtStartIsReadAgain(t *testing.T) {
 	}
 	time.AfterFunc(100*time.Millisecond, func() { os.Rename(dir+".new", dir) }) // in one step
 	h := New(home, nil)
-	if s := h.Load(); s.Stats == nil || h.Status()["state"] != "ok" {
+	if s := h.Load(); s.Sections["stats"] == nil || h.Status()["state"] != "ok" {
 		t.Fatalf("not loaded: %v", h.Status())
 	}
 }

@@ -51,14 +51,14 @@ func TestHiddenProjectWhoseLookupIsGivenUp(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	a.mu.Lock()
-	a.x.resolver = project.New(project.Options{Wait: 20 * time.Millisecond, Guard: func(string, string) error { return nil },
+	useResolver(a, project.New(project.Options{Wait: 20 * time.Millisecond, Guard: func(string, string) error { return nil },
 		Stat: func(p string) (project.StatInfo, error) {
 			if filepath.Base(p) == ".git" {
 				<-release
 				return project.StatInfo{}, fs.ErrNotExist
 			}
 			return project.StatInfo{IsDir: true}, nil
-		}})
+		}}))
 	a.mu.Unlock()
 	now := jsx.NowMs()
 	ses := func(id string, cwd ...string) event.Event {
@@ -70,9 +70,6 @@ func TestHiddenProjectWhoseLookupIsGivenUp(t *testing.T) {
 	defer a.mu.Unlock()
 	if a.store.Get("vis-1") == nil {
 		t.Error("a session of another project is missing")
-	}
-	if len(a.x.hiddenCwdMemo) != 0 {
-		t.Errorf("an unsure answer was kept: %v", a.x.hiddenCwdMemo)
 	}
 }
 

@@ -110,7 +110,7 @@ func TestLaterScanHoldsSessionsNotYetMatched(t *testing.T) {
 	}
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		a.mu.Lock()
-		ok := a.store.Get(visible) != nil && a.x.hiddenSess[child]
+		ok := a.store.Get(visible) != nil && a.hide.Has(child)
 		a.mu.Unlock()
 		if ok {
 			break

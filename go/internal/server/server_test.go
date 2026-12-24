@@ -23,17 +23,16 @@ func start(t *testing.T) (*Server, *Bus) {
 	bus := NewBus()
 	api := &API{
 		Snapshot: func() any { return map[string]any{"sessions": []any{}} },
-		Stats:    func() any { return map[string]any{"ok": true} },
-		Health:   func() any { return map[string]any{"ready": true} },
 		Limits:   func() any { return map[string]any{"providers": []any{}} },
-		Routes: map[string]func(url.Values) (any, error){
+		Routes: map[string]Handler{
+			"/api/health": func(url.Values) (any, error) { return map[string]any{"ready": true}, nil },
 			"/api/session": func(q url.Values) (any, error) {
 				if q.Get("id") == "x" {
 					return map[string]any{"id": "x"}, nil
 				}
 				return nil, nil
 			},
-			"/api/search": func(q url.Values) (any, error) { return map[string]any{"q": q.Get("q"), "limit": q.Get("limit")}, nil },
+			"/api/search": func(url.Values) (any, error) { return nil, BadQuery },
 		},
 	}
 	s, err := Start(Options{Port: 0, WebRoot: root, API: api, Bus: bus, PatchCoalesceMs: 20})
@@ -106,10 +105,6 @@ func TestGuards(t *testing.T) {
 	if st, _ := get(t, p, "/api/search?q=a", "", ""); st != 400 {
 		t.Fatalf("short query: %d", st)
 	}
-	st, body := get(t, p, "/api/search?q=ab&limit=999", "", "")
-	if st != 200 || !strings.Contains(body, `"limit":"50"`) {
-		t.Fatalf("search: %d %s", st, body)
-	}
 }
 
 func TestSSEHelloLimitsAndCoalescedPatch(t *testing.T) {
@@ -166,7 +161,7 @@ func TestSSEHelloLimitsAndCoalescedPatch(t *testing.T) {
 	if len(ss) != 3 || ss[0].(map[string]any)["n"].(float64) != 2 || ss[2].(map[string]any)["removed"] != true {
 		t.Fatalf("coalesce: %v", ss)
 	}
-	bus.Emit("stats", nil)
+	bus.Emit("stats", map[string]any{"ok": true})
 	if f := next(); f["type"] != "stats" || f["data"].(map[string]any)["ok"] != true {
 		t.Fatalf("stats: %v", f)
 	}

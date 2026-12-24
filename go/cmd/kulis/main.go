@@ -29,6 +29,9 @@ import (
 	"kulis/internal/jsx"
 )
 
+// defaultPort is where Kulis listens; the macOS app and the packaging script have their own copy.
+const defaultPort = 4317
+
 const help = `Kulis - read-only backstage dashboard for AI coding agents
 
 Usage: kulis [command] [options]
@@ -183,7 +186,7 @@ func resolveStatusPort(port *int) int {
 			}
 		}
 	}
-	return 4317
+	return defaultPort
 }
 
 // getJSON is one bounded loopback GET: (status, body); status 0 = no answer.
@@ -356,8 +359,11 @@ func serve(o *opts, announce bool) (*app.App, int) {
 		IdleMs:    o.idleMs,
 		FinishMs:  o.finishMs,
 		VaultPath: o.vaultPath,
-		Port:      4317,
+		Port:      defaultPort,
 		History:   true,
+		OnFailure: func(part string) {
+			fmt.Fprintf(os.Stderr, "kulis: internal error in %s; the rest goes on\n", part)
+		},
 	}
 	if o.port != nil {
 		ao.Port = *o.port
@@ -452,12 +458,12 @@ func main() {
 		own := o.demo || o.port != nil || o.vaultPath != nil
 		var running map[string]any
 		if !own {
-			running = probeStatus(4317)
+			running = probeStatus(defaultPort)
 		}
 		var a *app.App
-		url := "http://127.0.0.1:4317"
+		url := fmt.Sprintf("http://127.0.0.1:%d", defaultPort)
 		if running == nil {
-			if o.port == nil && portTaken(4317) {
+			if o.port == nil && portTaken(defaultPort) {
 				zero := 0
 				o.port = &zero
 			}

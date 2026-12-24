@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"syscall"
@@ -36,22 +37,19 @@ const (
 var dayLabel = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 var dayMaps = []string{"days", "models", "projects"}
 
-// State is what Load returns. Each section is the decoded JSON value (map[string]any / []any) or nil.
+// State is what Load returns.
 type State struct {
-	Stats, Limits, Net, Alerts, Budget, Prices, LimitSamples map[string]any
-	Sessions                                                 []any
-	SavedAt                                                  *float64
+	// Sections are the decoded sections by key: a map[string]any or []any each. The zero value is an empty history.
+	Sections map[string]any
 	// StatsRaw is the stats section as written in the file (property order kept, which stats.LoadArchive uses for
-	// tie-breaks); nil when absent or when the section was trimmed at load (then use Stats).
+	// tie-breaks); nil when absent or when the section was trimmed at load (then use Sections).
 	StatsRaw []byte
 }
 
-// Data is what Save writes. Nil optional sections are left out of the file.
-type Data struct {
-	Stats, Limits                             any
-	Net, Alerts, Budget, Prices, LimitSamples map[string]any
-	Sessions                                  []any
-	HasSessions                               bool
+// Section is one part of the file. `stats` is a map[string]any, whose oldest days are dropped when the file is too large.
+type Section struct {
+	Key   string
+	Value any
 }
 
 // History is one history file.
@@ -241,16 +239,15 @@ func (h *History) load() State {
 			statsRaw = top["stats"]
 		}
 	}
-	out := State{
-		Stats: stats, Limits: plainObj(j["limits"]), Net: plainObj(j["net"]), Alerts: plainObj(j["alerts"]),
-		Budget: plainObj(j["budget"]), Prices: plainObj(j["prices"]), LimitSamples: plainObj(j["limitSamples"]),
-		StatsRaw: statsRaw,
+	out := State{Sections: map[string]any{}, StatsRaw: statsRaw}
+	for k, v := range j {
+		switch v.(type) {
+		case map[string]any, []any:
+			out.Sections[k] = v
+		}
 	}
-	if s, ok := j["sessions"].([]any); ok {
-		out.Sessions = s
-	}
-	if f, ok := j["savedAt"].(float64); ok {
-		out.SavedAt = &f
+	if trimmed {
+		out.Sections["stats"] = stats
 	}
 	return out
 }
@@ -280,28 +277,6 @@ func (h *History) stillUnusable() bool {
 	return !ok
 }
 
-// ordered writes the top-level object with the JS key order.
-type kv struct {
-	k string
-	v any
-}
-
-func marshalOrdered(pairs []kv) []byte {
-	var buf bytes.Buffer
-	buf.WriteByte('{')
-	for i, p := range pairs {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		k, _ := json.Marshal(p.k)
-		buf.Write(k)
-		buf.WriteByte(':')
-		buf.Write(marshal(p.v))
-	}
-	buf.WriteByte('}')
-	return buf.Bytes()
-}
-
 // marshal is JSON.stringify. A value that cannot be encoded panics, so that Save fails and keeps the last file instead of
 // writing an empty section over it.
 func marshal(v any) []byte {
@@ -325,8 +300,8 @@ func rename(from, to string) error {
 	}
 }
 
-// Save writes the state; false when nothing was written (unchanged, disabled or failed).
-func (h *History) Save(d Data) (ok bool) {
+// Save writes the sections, stats first and the others in the given order; false when nothing was written (unchanged, disabled or failed).
+func (h *History) Save(sections ...Section) (ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.saveDisabled {
@@ -342,26 +317,20 @@ func (h *History) Save(d Data) (ok bool) {
 			_ = os.Remove(tmpPath)
 		}
 	}()
-	var extra []kv
-	if d.Net != nil {
-		extra = append(extra, kv{"net", d.Net})
+	var stats map[string]any
+	var rest []byte // the other sections, encoded
+	for _, s := range sections {
+		if s.Key == "stats" {
+			stats = plainObj(s.Value)
+			continue
+		}
+		b := marshal(s.Value)
+		if string(b) == "null" && s.Key != "limits" { // limits is in every file since the first version
+			continue
+		}
+		rest = append(append(append(append(rest, ','), marshal(s.Key)...), ':'), b...)
 	}
-	if d.Alerts != nil {
-		extra = append(extra, kv{"alerts", d.Alerts})
-	}
-	if d.Budget != nil {
-		extra = append(extra, kv{"budget", d.Budget})
-	}
-	if d.Prices != nil {
-		extra = append(extra, kv{"prices", d.Prices})
-	}
-	if d.LimitSamples != nil {
-		extra = append(extra, kv{"limitSamples", d.LimitSamples})
-	}
-	if d.HasSessions && d.Sessions != nil {
-		extra = append(extra, kv{"sessions", d.Sessions})
-	}
-	body := marshalOrdered(append([]kv{{"stats", d.Stats}, {"limits", d.Limits}}, extra...))
+	body := append(marshal(stats), rest...)
 	if h.lastWritten != nil && bytes.Equal(body, h.lastWritten) {
 		return false
 	}
@@ -380,21 +349,16 @@ func (h *History) Save(d Data) (ok bool) {
 	if safe.AssertKulisWritable(tmp, h.home) != nil {
 		return fail()
 	}
-	pack := func(stats any) []byte {
-		return marshalOrdered(append([]kv{{"v", 1}, {"savedAt", h.now()}, {"stats", stats}, {"limits", d.Limits}}, extra...))
+	pack := func() []byte {
+		return slices.Concat([]byte(`{"v":1,"savedAt":`), marshal(h.now()), []byte(`,"stats":`), marshal(stats), rest, []byte("}"))
 	}
-	statsMap, _ := d.Stats.(map[string]any)
 	from := h.trimFrom
-	var stats any = d.Stats
-	if statsMap != nil {
-		statsMap = dropBefore(statsMap, from)
-		stats = statsMap
-	}
-	out := pack(stats)
+	stats = dropBefore(stats, from)
+	out := pack()
 	for tries := 0; len(out) > maxBytes; tries++ {
 		cut := ""
 		if tries < 4 {
-			cut = trimCutoff(statsMap, float64(len(out))-maxBytes*0.9)
+			cut = trimCutoff(stats, float64(len(out))-maxBytes*0.9)
 		}
 		if cut == "" {
 			h.saveFailed = "too large"
@@ -403,8 +367,8 @@ func (h *History) Save(d Data) (ok bool) {
 		if from == "" || from <= cut {
 			from = cut
 		}
-		statsMap = dropBefore(statsMap, from)
-		out = pack(statsMap)
+		stats = dropBefore(stats, from)
+		out = pack()
 	}
 	// "unreadable" says nothing about the content: a file that can be read by now is the archive this run started without.
 	if h.issue != "" && h.movedTo == nil && (h.issue != "unreadable" || h.missing()) && !h.stillUnusable() {

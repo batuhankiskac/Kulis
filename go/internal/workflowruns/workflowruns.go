@@ -11,6 +11,7 @@
 package workflowruns
 
 import (
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -428,6 +429,12 @@ func (w *Runs) Observe(ev *event.Event) {
 	} else if p.Source == "agents" && p.Op == "finish" {
 		w.applyAgentsFinish(sessionID, ts, p)
 	}
+}
+
+// ForgetSession drops the runs of one session.
+func (w *Runs) ForgetSession(sid string) {
+	sid = jsx.TrimHead(sid, maxSessionIDLen)
+	maps.DeleteFunc(w.runs, func(_ string, r *run) bool { return r.sessionID == sid })
 }
 
 // List returns deep copies of every run, newest lastTs first (ties by key).

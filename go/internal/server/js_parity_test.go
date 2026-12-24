@@ -20,12 +20,14 @@ import (
 var jpSnapshot = map[string]any{"sessions": []any{map[string]any{"id": "s1", "harness": "claude"}}, "at": 1.0}
 
 func jpAPI() *API {
+	is := func(v any) Handler { return func(url.Values) (any, error) { return v, nil } }
 	return &API{
 		Snapshot: func() any { return jpSnapshot },
-		Stats:    func() any { return map[string]any{"today": map[string]any{"tokens": 5.0}} },
-		Health:   func() any { return map[string]any{"adapters": []any{}} },
-		Routes: map[string]func(url.Values) (any, error){
-			"/api/pricing": func(url.Values) (any, error) { return map[string]any{"updated": "2026-01-01", "models": []any{}}, nil },
+		Routes: map[string]Handler{
+			"/api/snapshot": is(jpSnapshot),
+			"/api/stats":    is(map[string]any{"today": map[string]any{"tokens": 5.0}}),
+			"/api/health":   is(map[string]any{"adapters": []any{}}),
+			"/api/pricing":  is(map[string]any{"updated": "2026-01-01", "models": []any{}}),
 		},
 	}
 }
@@ -220,7 +222,7 @@ func TestAPIAnswersAreJSONWithNoStore(t *testing.T) {
 }
 
 func TestBaseServerHasNoOptionalRoutes(t *testing.T) {
-	api := &API{Snapshot: jpAPI().Snapshot, Stats: jpAPI().Stats, Health: jpAPI().Health}
+	api := &API{Snapshot: jpAPI().Snapshot, Routes: map[string]Handler{"/api/snapshot": jpAPI().Routes["/api/snapshot"]}}
 	s, _ := jpStart(t, api, Options{})
 	for _, p := range []string{"/api/projects?range=all", "/api/search?q=hello", "/api/replay?from=1&to=2&step=5000", "/api/provider-status", "/api/limits", "/api/pricing"} {
 		if st := jpReq(t, s.Port, "GET", p, "").status; st != 404 {
