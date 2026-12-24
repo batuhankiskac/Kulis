@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"kulis/internal/adapters"
 	"kulis/internal/harness"
@@ -28,8 +30,12 @@ func TestNameMapCap(t *testing.T) {
 }
 
 func TestSinceAndNow(t *testing.T) {
-	if SinceOf(adapters.DiscoverOpts{}) != DefaultSinceMs || SinceOf(adapters.DiscoverOpts{SinceMs: 5}) != 5 {
-		t.Error("SinceOf")
+	env := harness.Env{Now: 1e12}
+	if m, n := Limits(env, adapters.DiscoverOpts{}); m != 1e12-safe.WindowMs || n != safe.MaxFiles {
+		t.Errorf("default limits: %v, %d", m, n)
+	}
+	if m, n := Limits(env, adapters.DiscoverOpts{SinceMs: 5, MaxFiles: 7}); m != 1e12-5 || n != 7 {
+		t.Errorf("limits: %v, %d", m, n)
 	}
 	if NowOf(harness.Env{Now: 42}) != 42 || NowOf(harness.Env{}) <= 0 {
 		t.Error("NowOf")
@@ -125,6 +131,51 @@ func TestWindowsToolPaths(t *testing.T) {
 	} {
 		if got := absolutize(c[0], c[1]); got != c[2] {
 			t.Errorf("absolutize(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}
+
+func TestDiscoverRootsSkipsBeforeTheCap(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, ".codex", "sessions")
+	now := time.Now()
+	for i, rel := range []string{"a/b/c/d/e/f/g/keep.jsonl", "skip1.jsonl", "skip2.jsonl"} { // the skipped ones are newer
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := now.Add(time.Duration(i-10) * time.Minute)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs := DiscoverRoots("codex", harness.Env{Home: home}, adapters.DiscoverOpts{MaxFiles: 1}, func(f safe.WalkedFile) *adapters.SourceRef {
+		if strings.HasPrefix(filepath.Base(f.Path), "skip") {
+			return nil
+		}
+		return &adapters.SourceRef{Kind: "jsonl"}
+	})
+	if len(refs) != 1 || filepath.Base(refs[0].Path) != "keep.jsonl" {
+		t.Errorf("refs %+v", refs)
+	}
+}
+
+func TestClock(t *testing.T) {
+	var c Clock
+	raw := func(s string) jv.Raw { return jv.Of([]byte(s)) }
+	for i, x := range []struct{ got, want float64 }{
+		{c.Last(5), 5},
+		{c.At(5, nil, raw(`"no date"`)), 5},
+		{c.At(6), 5},
+		{c.At(6, nil, raw(`1768471200000`), raw(`1768471300000`)), 1768471200000},
+		{c.At(6, raw(`0`)), 1768471200000},
+		{c.Last(6), 1768471200000},
+	} {
+		if x.got != x.want {
+			t.Errorf("%d: %v, want %v", i, x.got, x.want)
 		}
 	}
 }

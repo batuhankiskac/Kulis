@@ -232,14 +232,17 @@ func TestAssertClaudeCredentialsWritable(t *testing.T) {
 }
 
 func TestGuardTable(t *testing.T) {
-	for _, ok := range []string{"model_usage", "usage_history"} {
-		if err := GuardTable(ok, ""); err != nil {
-			t.Errorf("%s: %v", ok, err)
+	if err := GuardTable("model_usage", "omp"); err != nil {
+		t.Errorf("omp model_usage: %v", err)
+	}
+	for _, id := range []string{"", "agy", "opencode"} {
+		if err := GuardTable("model_usage", id); !errors.Is(err, ErrDenied) {
+			t.Errorf("model_usage allowed for %q", id)
 		}
 	}
 	for _, bad := range []string{"auth_tokens", "credentials", "api_key", "secrets", "AUTH_x", "token_store", "my_Keys",
-		"conversations", "messages", "", "model_usage; DROP TABLE x"} {
-		if err := GuardTable(bad, ""); !errors.Is(err, ErrDenied) {
+		"conversations", "messages", "usage_history", "", "model_usage; DROP TABLE x"} {
+		if err := GuardTable(bad, "omp"); !errors.Is(err, ErrDenied) {
 			t.Errorf("%q: want denied, got %v", bad, err)
 		}
 	}
@@ -274,7 +277,7 @@ func TestSafeSelect(t *testing.T) {
 	_, err = db.Exec(`INSERT INTO auth_tokens (token) VALUES ('SENTINEL')`)
 	must(t, err)
 
-	rows, err := SafeSelect(db, "model_usage", []string{"id", "model", "created"}, SelectOpts{AfterRowid: 2, Limit: 2})
+	rows, err := SafeSelect(db, "model_usage", []string{"id", "model", "created"}, SelectOpts{AfterRowid: 2, Limit: 2, AdapterID: "omp"})
 	must(t, err)
 	if len(rows) != 2 || rows[0]["id"] != int64(3) || rows[1]["id"] != int64(4) {
 		t.Fatalf("rows = %v", rows)
@@ -288,24 +291,24 @@ func TestSafeSelect(t *testing.T) {
 			t.Fatalf("created = %T %v", r["created"], r["created"])
 		}
 	}
-	if _, err := SafeSelect(db, "auth_tokens", []string{"token"}, SelectOpts{}); !errors.Is(err, ErrDenied) {
+	if _, err := SafeSelect(db, "auth_tokens", []string{"token"}, SelectOpts{AdapterID: "omp"}); !errors.Is(err, ErrDenied) {
 		t.Errorf("auth_tokens: %v", err)
 	}
 	for _, cols := range [][]string{{"*"}, {}, {"id; DROP TABLE model_usage"}} {
-		if _, err := SafeSelect(db, "model_usage", cols, SelectOpts{}); err == nil {
+		if _, err := SafeSelect(db, "model_usage", cols, SelectOpts{AdapterID: "omp"}); err == nil {
 			t.Errorf("columns %v accepted", cols)
 		}
 	}
 	// A renamed column must be an error (as in node:sqlite), not the string 'gone' in every row.
-	if rows, err := SafeSelect(db, "model_usage", []string{"id", "gone"}, SelectOpts{}); err == nil {
+	if rows, err := SafeSelect(db, "model_usage", []string{"id", "gone"}, SelectOpts{AdapterID: "omp"}); err == nil {
 		t.Errorf("missing column answered %v", rows)
 	}
-	cols, err := SafeColumns(db, "model_usage", "")
+	cols, err := SafeColumns(db, "model_usage", "omp")
 	must(t, err)
 	if len(cols) != 3 { // secret_col is filtered out by the column-name guard
 		t.Errorf("SafeColumns = %v", cols)
 	}
-	if _, err := SafeColumns(db, "auth_tokens", ""); !errors.Is(err, ErrDenied) {
+	if _, err := SafeColumns(db, "auth_tokens", "omp"); !errors.Is(err, ErrDenied) {
 		t.Error("SafeColumns read a denied table")
 	}
 }

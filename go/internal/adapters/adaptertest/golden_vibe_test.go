@@ -37,13 +37,7 @@ var vibeGroup = map[string]adapters.Adapter{
 
 type vibeCase struct {
 	adaptertest.Case
-	Ref    vibeRef            `json:"ref"`
 	Expect adaptertest.Result `json:"expect"`
-}
-
-type vibeRef struct {
-	adaptertest.Ref
-	Layout string `json:"layout,omitempty"`
 }
 
 type agyTable struct {
@@ -92,9 +86,6 @@ func loadVibeGolden(t *testing.T) *vibeGolden {
 
 func runVibeCase(ad adapters.Adapter, c vibeCase) adaptertest.Result {
 	ref := c.Ref.SourceRef()
-	if c.Ref.Layout != "" {
-		ref.Extra = map[string]string{"layout": c.Ref.Layout}
-	}
 	fs := &adapters.FileState{}
 	var res adaptertest.Result
 	for _, b := range c.Batches {

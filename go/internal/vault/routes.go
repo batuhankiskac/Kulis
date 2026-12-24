@@ -135,7 +135,7 @@ func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*Response, 
 			qs := jsx.WholeHead(q.Get("q"), MaxQuery)
 			limit := 0
 			if n := jsx.ToNumber(q.Get("limit")); !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 1 {
-				limit = int(math.Min(100, math.Floor(n)))
+				limit = int(math.Min(n, math.MaxInt32)) // Search has the cap
 			}
 			r, err := v.Search(qs, limit)
 			if err != nil {

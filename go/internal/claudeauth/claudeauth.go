@@ -36,6 +36,7 @@ import (
 	"kulis/internal/credentials"
 	"kulis/internal/jsx"
 	knet "kulis/internal/net"
+	"kulis/internal/retry"
 )
 
 const (
@@ -77,18 +78,9 @@ func fp(s string) string {
 	return hex.EncodeToString(h[:])[:24]
 }
 
-// Credentials are the new credential fields of a refresh (or a login's fields). ExpiresAt nil = JSON null.
-type Credentials struct {
-	AccessToken           string
-	RefreshToken          string
-	ExpiresAt             *float64
-	RefreshTokenExpiresAt *float64
-	Scopes                []string // nil = absent
-}
-
 // ParseTokenResponse returns the validated new credential fields from a token-endpoint 200 body, or nil.
 // usedRefreshToken is kept when the response carries none. Pure.
-func ParseTokenResponse(j any, usedRefreshToken string, atMs float64) (out *Credentials) {
+func ParseTokenResponse(j any, usedRefreshToken string, atMs float64) (out *credentials.OauthFields) {
 	defer func() {
 		if recover() != nil {
 			out = nil
@@ -117,7 +109,7 @@ func ParseTokenResponse(j any, usedRefreshToken string, atMs float64) (out *Cred
 	if !okTok(rt) {
 		return nil
 	}
-	out = &Credentials{AccessToken: at, RefreshToken: rt, ExpiresAt: jsx.Ptr(jsx.Round(atMs + float64(exp*1000)))}
+	out = &credentials.OauthFields{AccessToken: at, RefreshToken: rt, ExpiresAt: jsx.Ptr(jsx.Round(atMs + float64(exp*1000)))}
 	if rte, ok := m["refresh_token_expires_in"].(float64); ok && jsx.IsFinite(rte) && rte > 0 {
 		out.RefreshTokenExpiresAt = jsx.Ptr(jsx.Round(atMs + float64(rte*1000)))
 	}
@@ -130,7 +122,7 @@ func ParseTokenResponse(j any, usedRefreshToken string, atMs float64) (out *Cred
 // MergeCredentials returns the stored document with the new credential fields applied. Every other key,
 // top-level or inside claudeAiOauth, is carried over untouched (raw bytes and key order kept). Pure (returns a
 // new Doc).
-func MergeCredentials(doc *credentials.Doc, nc Credentials) *credentials.Doc {
+func MergeCredentials(doc *credentials.Doc, nc credentials.OauthFields) *credentials.Doc {
 	base := doc.Clone()
 	if base == nil {
 		base = credentials.NewDoc()
@@ -181,37 +173,18 @@ type Options struct {
 	Refresh bool
 }
 
-type fields struct {
-	accessToken           string
-	refreshToken          string
-	expiresAt             *float64
-	refreshTokenExpiresAt *float64
-	scopes                []string
-}
-
-func fromOauth(f *credentials.OauthFields) *fields {
-	if f == nil {
-		return nil
-	}
-	return &fields{accessToken: f.AccessToken, refreshToken: f.RefreshToken, expiresAt: f.ExpiresAt, refreshTokenExpiresAt: f.RefreshTokenExpiresAt, scopes: f.Scopes}
-}
-
-func (f *fields) creds() Credentials {
-	return Credentials{AccessToken: f.accessToken, RefreshToken: f.refreshToken, ExpiresAt: f.expiresAt, RefreshTokenExpiresAt: f.refreshTokenExpiresAt, Scopes: f.scopes}
-}
-
 // memLogin is a refreshed login that could not be written back. Memory only.
 type memLogin struct {
-	fields
+	credentials.OauthFields
 	storeFp string
 	src     string
-	write   knet.Schedule
+	write   retry.Schedule
 }
 
 type storeRead struct {
 	source string
 	doc    *credentials.Doc
-	f      *fields
+	f      *credentials.OauthFields
 }
 
 type pubState struct {
@@ -239,7 +212,7 @@ type Auth struct {
 	blockedFp string
 	back      struct {
 		fp string
-		knet.Schedule
+		retry.Schedule
 	}
 	refreshedFp string
 	mem         *memLogin
@@ -323,10 +296,10 @@ func (a *Auth) storeHeld() {
 		return
 	}
 	cur := a.readStore()
-	if cur == nil || cur.f == nil || cur.source != m.src || fp(cur.f.refreshToken) != m.storeFp {
+	if cur == nil || cur.f == nil || cur.source != m.src || fp(cur.f.RefreshToken) != m.storeFp {
 		return
 	}
-	if a.writeBack(cur, &m.fields) {
+	if a.writeBack(cur, &m.OauthFields) {
 		a.mem = nil
 		a.st.tokenState, a.st.warning, a.st.reason = "refreshed", false, ""
 	}
@@ -351,12 +324,12 @@ func (a *Auth) readStore() (out *storeRead) {
 	if r == nil || (r.Source != "keychain" && r.Source != "file") {
 		return nil
 	}
-	f := fromOauth(credentials.ClaudeOauthFields(r.Doc))
+	f := credentials.ClaudeOauthFields(r.Doc)
 	if r.Source == "keychain" {
 		a.keychainAt = a.now()
 		a.keychainExp = nil
-		if f != nil && isNumPtr(f.expiresAt) {
-			a.keychainExp = jsx.Ptr(*f.expiresAt)
+		if f != nil && isNumPtr(f.ExpiresAt) {
+			a.keychainExp = jsx.Ptr(*f.ExpiresAt)
 		}
 	} else if a.now()-a.keychainAt < keychainStickyMs || (a.mem != nil && a.mem.src == "keychain") {
 		// While an unpersisted Keychain login is held, a file answer never replaces it. Only a file login that
@@ -365,30 +338,30 @@ func (a *Auth) readStore() (out *storeRead) {
 		if a.keychainExp != nil {
 			ref = *a.keychainExp
 		}
-		if a.mem != nil && isNumPtr(a.mem.expiresAt) {
-			ref = math.Max(ref, *a.mem.expiresAt)
+		if a.mem != nil && isNumPtr(a.mem.ExpiresAt) {
+			ref = math.Max(ref, *a.mem.ExpiresAt)
 		}
-		if !(f != nil && isNumPtr(f.expiresAt) && *f.expiresAt > ref) {
+		if !(f != nil && isNumPtr(f.ExpiresAt) && *f.ExpiresAt > ref) {
 			return nil
 		}
 	}
 	return &storeRead{source: r.Source, doc: r.Doc, f: f}
 }
 
-func usable(f *fields, t float64) bool {
-	return f != nil && okTok(f.accessToken) && (f.expiresAt == nil || *f.expiresAt > t+skewMs)
+func usable(f *credentials.OauthFields, t float64) bool {
+	return f != nil && okTok(f.AccessToken) && (f.ExpiresAt == nil || *f.ExpiresAt > t+skewMs)
 }
 
-func hand(f *fields) *credentials.Token {
+func hand(f *credentials.OauthFields) *credentials.Token {
 	var exp *float64
-	if f.expiresAt != nil {
-		exp = jsx.Ptr(*f.expiresAt)
+	if f.ExpiresAt != nil {
+		exp = jsx.Ptr(*f.ExpiresAt)
 	}
-	return &credentials.Token{Token: f.accessToken, ExpiresAt: exp}
+	return &credentials.Token{Token: f.AccessToken, ExpiresAt: exp}
 }
 
-func (a *Auth) validState(f *fields) string {
-	if a.refreshedFp != "" && fp(f.accessToken) == a.refreshedFp {
+func (a *Auth) validState(f *credentials.OauthFields) string {
+	if a.refreshedFp != "" && fp(f.AccessToken) == a.refreshedFp {
 		return "refreshed"
 	}
 	return "valid"
@@ -404,18 +377,18 @@ func (a *Auth) storeWrite(source string, doc *credentials.Doc) (ok bool) {
 }
 
 // writeBack merges nc into the freshly read store record, writes, reads back and verifies.
-func (a *Auth) writeBack(cur *storeRead, nc *fields) bool {
-	if !a.storeWrite(cur.source, MergeCredentials(cur.doc, nc.creds())) {
+func (a *Auth) writeBack(cur *storeRead, nc *credentials.OauthFields) bool {
+	if !a.storeWrite(cur.source, MergeCredentials(cur.doc, *nc)) {
 		return false
 	}
 	after := a.readStore()
-	return after != nil && after.f != nil && after.f.accessToken == nc.accessToken
+	return after != nil && after.f != nil && after.f.AccessToken == nc.AccessToken
 }
 
 // keepInMemory holds a login whose write has just failed; write is the schedule of the tries before.
-func (a *Auth) keepInMemory(nc fields, storeFp string, t float64, write knet.Schedule, src string) {
+func (a *Auth) keepInMemory(nc credentials.OauthFields, storeFp string, t float64, write retry.Schedule, src string) {
 	write.Fail(t, WriteRetryStartMs, BackoffMaxMs, nil)
-	a.mem = &memLogin{fields: nc, storeFp: storeFp, src: src, write: write}
+	a.mem = &memLogin{OauthFields: nc, storeFp: storeFp, src: src, write: write}
 	a.st.tokenState = "write_failed"
 	a.st.warning = true
 	a.st.reason = "write_retry"
@@ -457,8 +430,8 @@ func (a *Auth) resolve() *credentials.Token {
 	cur := a.readStore()
 	if cur == nil {
 		// Store unreadable (locked Keychain, file gone): an unpersisted login still serves live polling.
-		if a.mem != nil && usable(&a.mem.fields, t) {
-			return hand(&a.mem.fields)
+		if a.mem != nil && usable(&a.mem.OauthFields, t) {
+			return hand(&a.mem.OauthFields)
 		}
 		a.st.source, a.st.tokenState = "", ""
 		return nil
@@ -466,8 +439,8 @@ func (a *Auth) resolve() *credentials.Token {
 	a.st.source = cur.source
 	if cur.f == nil {
 		a.st.tokenState = ""
-		if a.mem != nil && usable(&a.mem.fields, t) {
-			return hand(&a.mem.fields)
+		if a.mem != nil && usable(&a.mem.OauthFields, t) {
+			return hand(&a.mem.OauthFields)
 		}
 		return nil
 	}
@@ -479,31 +452,30 @@ func (a *Auth) resolve() *credentials.Token {
 		if usable(cur.f, t) {
 			return hand(cur.f)
 		}
-		if usable(&a.mem.fields, t) {
-			return hand(&a.mem.fields)
+		if usable(&a.mem.OauthFields, t) {
+			return hand(&a.mem.OauthFields)
 		}
 		a.mem = nil
 		a.st.reason = "file_login_unsaved"
 	}
 	if a.mem != nil {
-		if fp(cur.f.refreshToken) != a.mem.storeFp {
+		if fp(cur.f.RefreshToken) != a.mem.storeFp {
 			a.mem = nil
 			a.st.warning = false
 		} else {
 			m := a.mem
 			if m.write.Due(t) {
-				if a.writeBack(cur, &m.fields) {
-					f := &fields{accessToken: m.accessToken, expiresAt: m.expiresAt}
+				if a.writeBack(cur, &m.OauthFields) {
 					a.mem = nil
 					a.st.tokenState = "refreshed"
 					a.st.warning = false
 					a.st.reason = ""
-					return hand(f)
+					return hand(&m.OauthFields)
 				}
-				a.keepInMemory(m.fields, m.storeFp, t, m.write, m.src)
+				a.keepInMemory(m.OauthFields, m.storeFp, t, m.write, m.src)
 			}
-			if usable(&a.mem.fields, t) && (!a.enabled || a.mem.expiresAt == nil || *a.mem.expiresAt > t+RefreshAheadMs) {
-				return hand(&a.mem.fields)
+			if usable(&a.mem.OauthFields, t) && (!a.enabled || a.mem.ExpiresAt == nil || *a.mem.ExpiresAt > t+RefreshAheadMs) {
+				return hand(&a.mem.OauthFields)
 			}
 			// The unpersisted login itself needs renewing: fall through with it as the effective login.
 		}
@@ -511,9 +483,9 @@ func (a *Auth) resolve() *credentials.Token {
 
 	eff := cur.f
 	if a.mem != nil {
-		eff = &a.mem.fields
+		eff = &a.mem.OauthFields
 	}
-	needs := eff.expiresAt != nil && *eff.expiresAt <= t+RefreshAheadMs
+	needs := eff.ExpiresAt != nil && *eff.ExpiresAt <= t+RefreshAheadMs
 	if !needs {
 		if a.mem == nil {
 			a.st.tokenState = a.validState(eff)
@@ -541,23 +513,23 @@ func (a *Auth) resolve() *credentials.Token {
 	if !a.enabled {
 		return gate("disabled", "expired")
 	}
-	if eff.refreshToken == "" {
+	if eff.RefreshToken == "" {
 		return gate("no_refresh_token", "expired")
 	}
-	if isNumPtr(eff.refreshTokenExpiresAt) && *eff.refreshTokenExpiresAt <= t {
+	if isNumPtr(eff.RefreshTokenExpiresAt) && *eff.RefreshTokenExpiresAt <= t {
 		return gate("refresh_token_expired", "expired")
 	}
-	effFp := fp(eff.refreshToken)
+	effFp := fp(eff.RefreshToken)
 	if a.blockedFp != "" && a.blockedFp == effFp {
 		return gate("invalid_grant", "refresh_failed")
 	}
 	if a.back.fp != effFp {
-		a.back.fp, a.back.Schedule = effFp, knet.Schedule{}
+		a.back.fp, a.back.Schedule = effFp, retry.Schedule{}
 	}
 	if !a.back.Due(t) {
 		return gate("backoff", "refresh_failed")
 	}
-	if !a.fitsWrite(cur.source, MergeCredentials(cur.doc, eff.creds())) {
+	if !a.fitsWrite(cur.source, MergeCredentials(cur.doc, *eff)) {
 		return gate("too_large", "expired")
 	}
 	if !a.canWrite(cur.source) {
@@ -573,12 +545,12 @@ func (a *Auth) resolve() *credentials.Token {
 	if a.mem != nil && pre.source != a.mem.src {
 		return fallback()
 	}
-	preFp := fp(pre.f.refreshToken)
+	preFp := fp(pre.f.RefreshToken)
 	var changed bool
 	if a.mem != nil {
 		changed = preFp != a.mem.storeFp
 	} else {
-		changed = preFp != fp(cur.f.refreshToken) || pre.f.accessToken != cur.f.accessToken
+		changed = preFp != fp(cur.f.RefreshToken) || pre.f.AccessToken != cur.f.AccessToken
 	}
 	if changed {
 		a.mem = nil
@@ -595,11 +567,11 @@ func (a *Auth) resolve() *credentials.Token {
 	cur = pre
 
 	// Scopes: the effective login's, else the stored ones. Omitted when none.
-	scopes := eff.scopes
+	scopes := eff.Scopes
 	if scopes == nil {
-		scopes = cur.f.scopes
+		scopes = cur.f.Scopes
 	}
-	body := map[string]any{"grant_type": "refresh_token", "refresh_token": eff.refreshToken, "client_id": ClientID}
+	body := map[string]any{"grant_type": "refresh_token", "refresh_token": eff.RefreshToken, "client_id": ClientID}
 	if len(scopes) > 0 {
 		body["scope"] = strings.Join(scopes, " ")
 	}
@@ -611,13 +583,13 @@ func (a *Auth) resolve() *credentials.Token {
 	res := a.post(body)
 	body = nil
 	t1 := a.now()
-	var nc *Credentials
+	var nc *credentials.OauthFields
 	if res.OK {
-		nc = ParseTokenResponse(res.JSON, eff.refreshToken, t1)
+		nc = ParseTokenResponse(res.JSON, eff.RefreshToken, t1)
 	}
 	// The kept refresh token keeps its own expiry (an unsaved held login has it only in memory) (R91-03).
-	if nc != nil && nc.RefreshToken == eff.refreshToken && !isNumPtr(nc.RefreshTokenExpiresAt) && isNumPtr(eff.refreshTokenExpiresAt) {
-		nc.RefreshTokenExpiresAt = jsx.Ptr(*eff.refreshTokenExpiresAt)
+	if nc != nil && nc.RefreshToken == eff.RefreshToken && !isNumPtr(nc.RefreshTokenExpiresAt) && isNumPtr(eff.RefreshTokenExpiresAt) {
+		nc.RefreshTokenExpiresAt = jsx.Ptr(*eff.RefreshTokenExpiresAt)
 	}
 	if nc == nil {
 		if !res.OK && res.Kind == "http" && (res.Status == 400 || res.Status == 401) {
@@ -641,23 +613,22 @@ func (a *Auth) resolve() *credentials.Token {
 		}
 		return nil
 	}
-	a.back.Schedule = knet.Schedule{}
+	a.back.Schedule = retry.Schedule{}
 	a.st.lastRefreshAt = jsx.Ptr(t1)
 	a.refreshedFp = fp(nc.AccessToken)
-	ncf := fields{accessToken: nc.AccessToken, refreshToken: nc.RefreshToken, expiresAt: nc.ExpiresAt, refreshTokenExpiresAt: nc.RefreshTokenExpiresAt, scopes: nc.Scopes}
 
 	// 3) Compare-and-swap: write only if the store still holds the refresh token state we started from.
-	basisFp := fp(cur.f.refreshToken)
+	basisFp := fp(cur.f.RefreshToken)
 	if a.mem != nil {
 		basisFp = a.mem.storeFp
 	}
 	cas := a.readStore()
 	// A different store answering says nothing about the store we refreshed: keep the rotated token.
 	if cas == nil || cas.f == nil || cas.source != cur.source {
-		a.keepInMemory(ncf, basisFp, t1, knet.Schedule{}, cur.source)
-		return hand(&ncf)
+		a.keepInMemory(*nc, basisFp, t1, retry.Schedule{}, cur.source)
+		return hand(nc)
 	}
-	if fp(cas.f.refreshToken) != basisFp {
+	if fp(cas.f.RefreshToken) != basisFp {
 		// Someone else (the CLI) refreshed concurrently: never overwrite; use what the store has.
 		a.mem = nil
 		a.st.warning = false
@@ -671,15 +642,15 @@ func (a *Auth) resolve() *credentials.Token {
 		return nil
 	}
 	a.st.source = cas.source
-	if a.writeBack(cas, &ncf) {
+	if a.writeBack(cas, nc) {
 		a.mem = nil
 		a.st.tokenState = "refreshed"
 		a.st.warning = false
 		a.st.reason = ""
-		return hand(&ncf)
+		return hand(nc)
 	}
-	a.keepInMemory(ncf, basisFp, t1, knet.Schedule{}, cur.source)
-	return hand(&ncf)
+	a.keepInMemory(*nc, basisFp, t1, retry.Schedule{}, cur.source)
+	return hand(nc)
 }
 
 // GetToken returns {token, expiresAt} or nil when there is no usable token. Concurrent calls share one resolution. Never panics.

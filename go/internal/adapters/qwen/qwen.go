@@ -61,8 +61,7 @@ func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.
 }
 
 type state struct {
-	hasLastTs      bool
-	lastTs         float64
+	clock          kit.Clock
 	sessionEmitted bool
 	cwd            string
 	hasFirstTs     bool
@@ -101,15 +100,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 		return events
 	}
 	fs.Recognized++
-	ts, ok := safe.ToMs(o.Get("timestamp"))
-	if !ok {
-		if st.hasLastTs {
-			ts = st.lastTs
-		} else {
-			ts = stamp
-		}
-	}
-	st.lastTs, st.hasLastTs = ts, true
+	ts := st.clock.At(stamp, o.Get("timestamp"))
 	ev := func(key, typ string) event.Event {
 		return event.Event{Harness: ID, SessionID: sid, Ts: ts, ParentSessionID: st.parent, Key: key, Type: typ}
 	}

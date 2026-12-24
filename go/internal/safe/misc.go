@@ -200,6 +200,12 @@ func ToMs(v any, maxAhead ...float64) (float64, bool) {
 	return t, true
 }
 
+// The defaults of discovery: how far back Kulis looks and how many files of one harness it lists.
+const (
+	WindowMs = 30 * 86_400_000.0
+	MaxFiles = 20_000
+)
+
 // CutoffMs interprets discover()'s sinceMs: < 1e12 is a window back from now, larger an absolute epoch.
 func CutoffMs(sinceMs, now float64) float64 {
 	if math.IsNaN(sinceMs) || math.IsInf(sinceMs, 0) {
@@ -214,7 +220,7 @@ func CutoffMs(sinceMs, now float64) float64 {
 // WalkOpts are WalkFiles' options.
 type WalkOpts struct {
 	MaxDepth   int // 0 = 8
-	MaxFiles   int // 0 = 20000
+	MaxFiles   int // 0 = the constant
 	MinMtimeMs float64
 	Accept     func(rel []string, name string) bool
 }
@@ -244,7 +250,7 @@ func WalkFiles(root string, o WalkOpts) []WalkedFile {
 	}
 	maxFiles := o.MaxFiles
 	if maxFiles == 0 {
-		maxFiles = 20000
+		maxFiles = MaxFiles
 	}
 	capN := maxFiles
 	if capN < 1 {

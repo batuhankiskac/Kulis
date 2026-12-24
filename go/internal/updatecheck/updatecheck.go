@@ -19,6 +19,7 @@ import (
 
 	"kulis/internal/jsx"
 	knet "kulis/internal/net"
+	"kulis/internal/retry"
 )
 
 const dayMs = 24 * 3600 * 1000.0
@@ -109,7 +110,7 @@ type Check struct {
 	latest string
 	link   string
 	has    bool
-	sched  knet.Schedule
+	sched  retry.Schedule
 }
 
 // New is createUpdateCheck.

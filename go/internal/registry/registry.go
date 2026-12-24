@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -34,12 +33,12 @@ import (
 	"kulis/internal/event"
 	"kulis/internal/harness"
 	"kulis/internal/jsx"
+	"kulis/internal/retry"
 	"kulis/internal/safe"
 	"kulis/internal/tailer"
 )
 
 const (
-	day          = 86_400_000.0
 	hintCacheMs  = 1000.0
 	maxJSONBytes = 32 << 20
 )
@@ -50,9 +49,8 @@ type Options struct {
 	Tailer     *tailer.Tailer
 	OpenSQLite func(path string) (*sql.DB, error)
 	Guard      func(adapterID, path string) error // may this adapter read this file; nil = no check (tests)
-	SinceMs    float64                            // default 30 days
-	MaxDepth   int                                // default 8
-	MaxFiles   int                                // default 20000
+	SinceMs    float64                            // default safe.WindowMs
+	MaxFiles   int                                // default safe.MaxFiles
 	BackoffMs  float64                            // default 30000
 	Now        func() float64
 }
@@ -65,33 +63,30 @@ type fileEntry struct {
 }
 
 type sqliteState struct {
-	sig     string
-	sigSet  bool
-	cursor  any
-	off     bool
-	busy    int
-	retryAt float64
-	ino     string
-	inoSet  bool
-	birth   float64
+	sig    string
+	sigSet bool
+	cursor any
+	off    bool
+	retry  retry.Schedule
+	ino    string
+	inoSet bool
+	birth  float64
 }
 
 type adapterState struct {
-	ad            adapters.Adapter
-	state         string
-	reason        string
-	reasonSet     bool
-	since         float64
-	sinceSet      bool
-	degradedUntil float64
-	failures      int
-	sessions      map[string]struct{}
-	badLines      int
-	lastScanAt    float64
-	lastScanSet   bool
-	files         map[string]*fileEntry
-	sqlite        map[string]*sqliteState
-	recent        []adapters.SourceRef // files written shortly before the last full scan (see ScanRecent)
+	ad          adapters.Adapter
+	state       string
+	reason      string
+	since       float64
+	sinceSet    bool
+	retry       retry.Schedule
+	sessions    map[string]struct{}
+	badLines    int
+	lastScanAt  float64
+	lastScanSet bool
+	files       map[string]*fileEntry
+	sqlite      map[string]*sqliteState
+	recent      []adapters.SourceRef // files written shortly before the last full scan (see ScanRecent)
 }
 
 // Registry hosts the adapters.
@@ -115,13 +110,10 @@ type Registry struct {
 // New creates a registry over the given adapters.
 func New(list []adapters.Adapter, o Options) *Registry {
 	if o.SinceMs == 0 {
-		o.SinceMs = 30 * day
-	}
-	if o.MaxDepth == 0 {
-		o.MaxDepth = 8
+		o.SinceMs = safe.WindowMs
 	}
 	if o.MaxFiles == 0 {
-		o.MaxFiles = 20000
+		o.MaxFiles = safe.MaxFiles
 	}
 	if o.BackoffMs == 0 {
 		o.BackoffMs = 30000
@@ -135,7 +127,7 @@ func New(list []adapters.Adapter, o Options) *Registry {
 			continue
 		}
 		r.list = append(r.list, &adapterState{
-			ad: ad, state: "absent", reason: "not scanned yet", reasonSet: true,
+			ad: ad, state: "absent", reason: "not scanned yet",
 			sessions: map[string]struct{}{}, files: map[string]*fileEntry{}, sqlite: map[string]*sqliteState{},
 		})
 	}
@@ -148,10 +140,11 @@ func (r *Registry) env() harness.Env {
 	return e
 }
 
-// waiting: a backoff deadline never lies more than 8 x backoffMs ahead; one further ahead was set before the clock
-// stepped back and is due now.
-func (r *Registry) waiting(until, t float64) bool {
-	return until > t && until-t <= float64(r.o.BackoffMs*8)
+// waiting: failed, and the next try is not due yet.
+func (a *adapterState) waiting(t float64) bool { return a.state == "degraded" && !a.retry.Due(t) }
+
+func (r *Registry) backOff(s *retry.Schedule, t float64) {
+	s.Fail(t, r.o.BackoffMs, 8*r.o.BackoffMs, nil)
 }
 
 func errMsg(v any) string {
@@ -178,11 +171,9 @@ func (r *Registry) degrade(a *adapterState, reason string) {
 		a.since = t
 		a.sinceSet = true
 	}
-	a.failures++
 	a.state = "degraded"
 	a.reason = reason
-	a.reasonSet = true
-	a.degradedUntil = t + float64(r.o.BackoffMs*math.Min(8, math.Pow(2, float64(a.failures-1))))
+	r.backOff(&a.retry, t)
 }
 
 // call runs fn and converts a panic into an error.
@@ -285,11 +276,11 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 	wasDegraded := a.state == "degraded"
 	r.locked(func() {
 		if !wasDegraded || det.State == "absent" {
-			a.state, a.reason, a.reasonSet = det.State, det.Reason, true
+			a.state, a.reason = det.State, det.Reason
 		}
 		if det.State == "absent" {
 			a.sinceSet = false
-			a.failures = 0
+			a.retry.Failures = 0
 		}
 	})
 	if det.State == "absent" {
@@ -300,14 +291,14 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 	}
 	var refs []adapters.SourceRef
 	if err := call(func() {
-		refs = a.ad.Discover(r.env(), adapters.DiscoverOpts{SinceMs: r.o.SinceMs, MaxDepth: r.o.MaxDepth, MaxFiles: r.o.MaxFiles})
+		refs = a.ad.Discover(r.env(), adapters.DiscoverOpts{SinceMs: r.o.SinceMs, MaxFiles: r.o.MaxFiles})
 	}); err != nil {
 		r.degrade(a, "discover failed: "+err.Error())
 		return nil
 	}
 	if wasDegraded {
 		r.locked(func() {
-			a.state, a.reason, a.reasonSet = det.State, det.Reason, true
+			a.state, a.reason = det.State, det.Reason
 			a.sinceSet = false
 		})
 	}
@@ -365,25 +356,6 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 		}
 	}
 	return items
-}
-
-func readJSONCapped(p string) ([]byte, error) {
-	f, err := safe.OpenShared(p)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !safe.IsRegular(st) {
-		return nil, errors.New("not a file")
-	}
-	if st.Size() > maxJSONBytes {
-		return nil, errors.New("too large")
-	}
-	return io.ReadAll(io.LimitReader(f, maxJSONBytes))
 }
 
 // processItem reads and parses one work item, delivering events per tailer batch.
@@ -461,10 +433,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 			if err := r.guard(ad, it.ref.Path); err != nil {
 				return err
 			}
-			if it.st.Size() > maxJSONBytes {
-				return errors.New("too large")
-			}
-			b, err := readJSONCapped(it.ref.Path)
+			b, err := safe.ReadSharedMax(it.ref.Path, maxJSONBytes)
 			if err != nil {
 				return err
 			}
@@ -518,7 +487,7 @@ func (r *Registry) scanSQLite(a *adapterState, deliver func([]event.Event)) {
 			ss = &sqliteState{}
 			a.sqlite[p] = ss
 		}
-		if ss.off || r.waiting(ss.retryAt, r.o.Now()) {
+		if ss.off || !ss.retry.Due(r.o.Now()) {
 			continue
 		}
 		r.readOneDB(a, src, p, ss, deliver)
@@ -590,7 +559,7 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 		} else {
 			ss.sig, ss.sigSet = sig, true
 		}
-		ss.busy = 0
+		ss.retry = retry.Schedule{}
 		r.noteSessions(a, evs)
 		if len(evs) > 0 {
 			deliver(evs)
@@ -601,8 +570,7 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 		return
 	}
 	if safe.IsBusyError(err) {
-		ss.busy++
-		ss.retryAt = r.o.Now() + float64(r.o.BackoffMs*math.Min(8, math.Pow(2, float64(ss.busy-1))))
+		r.backOff(&ss.retry, r.o.Now())
 	} else {
 		ss.off = true
 	}
@@ -629,7 +597,7 @@ func (r *Registry) runPlans(plans []workItem, progress bool, deliver func([]even
 		for _, it := range group {
 			r.mu.Lock()
 			a := it.a
-			if !(a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now())) {
+			if !a.waiting(r.o.Now()) {
 				r.mu.Unlock()
 				r.processItem(it, out)
 				r.mu.Lock()
@@ -674,7 +642,7 @@ func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 		r.dirs = map[string]float64{}
 	}
 	for _, a := range r.list {
-		if a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now()) {
+		if a.waiting(r.o.Now()) {
 			continue
 		}
 		ran[a] = true
@@ -684,7 +652,7 @@ func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 	r.runPlans(plans, isInitial, safeDeliver)
 	for _, a := range r.list {
 		r.mu.Lock()
-		skip := a.state == "degraded" && r.waiting(a.degradedUntil, r.o.Now())
+		skip := a.waiting(r.o.Now())
 		r.mu.Unlock()
 		if !skip {
 			r.scanSQLite(a, safeDeliver)
@@ -693,12 +661,12 @@ func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 	r.mu.Lock()
 	for a := range ran {
 		if !r.failedNow[a] {
-			a.failures = 0
+			a.retry.Failures = 0
 		}
 	}
 	t := r.o.Now()
 	for _, a := range r.list {
-		if !(a.state == "degraded" && r.waiting(a.degradedUntil, t)) {
+		if !a.waiting(t) {
 			a.lastScanAt, a.lastScanSet = t, true
 		}
 	}
@@ -793,20 +761,12 @@ func (r *Registry) jsonReader(ad adapters.Adapter) adapters.ReadJSON {
 		if r.guard(ad, p) != nil {
 			return nil
 		}
-		return readSmallJSON(p)
+		b, err := safe.ReadSharedMax(p, 64*1024)
+		if err != nil || !json.Valid(b) {
+			return nil
+		}
+		return b
 	}
-}
-
-func readSmallJSON(p string) []byte {
-	st, err := os.Stat(p)
-	if err != nil || !safe.IsRegular(st) || st.Size() > 65536 {
-		return nil
-	}
-	b, err := readJSONCapped(p) // re-checks the opened file, so a FIFO swapped in after the stat never blocks
-	if err != nil || !json.Valid(b) {
-		return nil
-	}
-	return b
 }
 
 // LiveHints returns the liveness registry entries of every adapter (cached for 1 s).
@@ -874,25 +834,22 @@ func (r *Registry) Health() []map[string]any {
 	defer r.mu.Unlock()
 	out := make([]map[string]any, 0, len(r.list))
 	for _, a := range r.list {
-		state, reason, reasonSet := a.state, a.reason, a.reasonSet // only the scan writes the adapter's own state
+		state, reason := a.state, a.reason // only the scan writes the adapter's own state
 		if !a.lastScanSet && state != "degraded" {
 			var d adapters.Detect
 			if call(func() { d = a.ad.Detect(r.env()) }) == nil && d.State != "" {
-				state, reason, reasonSet = d.State, d.Reason, true
+				state, reason = d.State, d.Reason
 			}
 		}
 		h := map[string]any{
 			"id": a.ad.ID(), "label": a.ad.Label(), "color": a.ad.Color(), "state": state,
-			"sessions": len(a.sessions), "badLines": a.badLines, "lastScanAt": nil,
+			"sessions": len(a.sessions), "badLines": a.badLines, "lastScanAt": nil, "reason": reason,
 		}
 		if c := a.ad.Confidence(); c != "" {
 			h["confidence"] = c
 		}
 		if a.lastScanSet {
 			h["lastScanAt"] = a.lastScanAt
-		}
-		if reasonSet {
-			h["reason"] = reason
 		}
 		if a.sinceSet {
 			h["since"] = a.since

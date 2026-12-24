@@ -63,8 +63,7 @@ func CodexUserText(raw string) (string, bool) {
 }
 
 type state struct {
-	hasLastTs  bool
-	lastTs     float64
+	clock      kit.Clock
 	provider   string
 	cwd        string
 	parent     string
@@ -87,42 +86,17 @@ type adapter struct{ kit.Base }
 
 // New returns the Codex adapter.
 func New() adapters.Adapter {
-	return adapter{kit.NewBase(ID, "", "")}
+	return adapter{kit.NewBase(ID, "sessions directory present (record types verified against real rollouts)", "no ~/.codex/sessions directory")}
 }
 
-func (a adapter) Detect(env harness.Env) adapters.Detect {
-	p := a.Root(env)
-	if p == "" || !safe.DirExists(p) {
-		return adapters.Detect{State: "absent", Reason: "no ~/.codex/sessions directory"}
-	}
-	return adapters.Detect{State: "ok", Reason: "sessions directory present (record types verified against real rollouts)"}
-}
-
-func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
-	defer func() {
-		if recover() != nil {
-			out = nil
-		}
-	}()
-	root := a.Root(env)
-	if root == "" || !safe.DirExists(root) {
-		return nil
-	}
-	files := safe.WalkFiles(root, safe.WalkOpts{
-		MaxDepth:   opts.MaxDepth,
-		MaxFiles:   opts.MaxFiles,
-		MinMtimeMs: safe.CutoffMs(kit.SinceOf(opts), kit.NowOf(env)),
-		Accept:     func(_ []string, name string) bool { return strings.HasSuffix(name, ".jsonl") },
-	})
-	out = make([]adapters.SourceRef, 0, len(files))
-	for _, f := range files {
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
 		b := kit.BasenameExt(f.Path, ".jsonl")
 		if m := uuidTail.FindStringSubmatch(b); m != nil {
 			b = m[1]
 		}
-		out = append(out, adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: b})
-	}
-	return out
+		return &adapters.SourceRef{Kind: "jsonl", SessionHint: b}
+	})
 }
 
 // findParent: the first non-empty string under a key like parent*id inside source.subagent (depth <= 4).
@@ -390,15 +364,7 @@ func parseRecord(events []event.Event, fs *adapters.FileState, st *state, rec ad
 		return events
 	}
 	p := pr.Obj()
-	ts, ok := safe.ToMs(o.Get("timestamp"))
-	if !ok {
-		if st.hasLastTs {
-			ts = st.lastTs
-		} else {
-			ts = stamp
-		}
-	}
-	st.lastTs, st.hasLastTs = ts, true
+	ts := st.clock.At(stamp, o.Get("timestamp"))
 	base := event.Event{Harness: ID, SessionID: sid, Ts: ts, ParentSessionID: st.parent}
 	seq := jsx.NumString(float64(rec.Offset))
 	if ord := o.Get("ordinal"); !ord.Nullish() {

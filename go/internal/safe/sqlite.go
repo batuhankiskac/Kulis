@@ -18,22 +18,15 @@ var (
 	ident        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-// allowedTables may be read by every adapter; harness.Spec.Tables adds the ones of a single harness.
-var allowedTables = map[string]bool{"model_usage": true, "usage_history": true}
-
 // Querier is what the guards need from a database handle (*sql.DB, *sql.Tx).
 type Querier interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
-// GuardTable returns nil when the table may be read by adapterID ("" = global allowlist only).
+// GuardTable returns nil when the table is one of the harness.Spec.Tables of adapterID.
 func GuardTable(name, adapterID string) error {
-	ok := allowedTables[name]
-	if !ok {
-		h, _ := harness.Get(adapterID)
-		ok = slices.Contains(h.Tables, name)
-	}
-	if deniedTable.MatchString(name) || !ok {
+	h, _ := harness.Get(adapterID)
+	if deniedTable.MatchString(name) || !slices.Contains(h.Tables, name) {
 		return denied("kulis: sqlite table denied: " + jsx.Head(name, 40))
 	}
 	return nil

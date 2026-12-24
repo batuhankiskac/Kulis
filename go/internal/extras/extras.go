@@ -26,6 +26,7 @@ import (
 
 	"kulis/internal/jsx"
 	knet "kulis/internal/net"
+	"kulis/internal/retry"
 )
 
 const OpenRouterModelsURL = "https://openrouter.ai/api/v1/models"
@@ -121,7 +122,7 @@ type OpenRouterPrices struct {
 	mu          sync.Mutex
 	catalog     map[string]entry
 	fetchedAt   *float64
-	sched       knet.Schedule
+	sched       retry.Schedule
 	state       string
 	partial     bool
 	missed      bool
@@ -388,7 +389,7 @@ type ProviderStatus struct {
 
 	mu    sync.Mutex
 	cache map[string]statusEntry
-	sched map[string]*knet.Schedule
+	sched map[string]*retry.Schedule
 }
 
 // NewProviderStatus is createProviderStatus({fetchJson, now, redact}); redact nil = identity.
@@ -396,7 +397,7 @@ func NewProviderStatus(fetch knet.Fetch, now func() float64, redact func(string)
 	if now == nil {
 		now = jsx.NowMs
 	}
-	return &ProviderStatus{fetch: fetch, now: now, redact: redact, cache: map[string]statusEntry{}, sched: map[string]*knet.Schedule{}}
+	return &ProviderStatus{fetch: fetch, now: now, redact: redact, cache: map[string]statusEntry{}, sched: map[string]*retry.Schedule{}}
 }
 
 func (s *ProviderStatus) clip(v any) (out string) {
@@ -479,7 +480,7 @@ func (s *ProviderStatus) MaybeFetch(provider string, recentErrorCount float64) {
 	}
 	sched := s.sched[provider]
 	if sched == nil {
-		sched = &knet.Schedule{}
+		sched = &retry.Schedule{}
 		s.sched[provider] = sched
 	}
 	due := sched.Due(t)

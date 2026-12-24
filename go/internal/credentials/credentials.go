@@ -52,7 +52,6 @@ const MaxSecurityLine = 4032
 
 const (
 	securityWriteTimeout = 10 * time.Second
-	securityReadTimeout  = 3 * time.Second
 	skewMs               = 30_000.0
 	// MaxFileBytes bounds every credentials document read or written.
 	MaxFileBytes = 256 * 1024
@@ -332,7 +331,7 @@ func ReadClaudeCredentials(o Options) (rec *Record) {
 			if ex == nil {
 				ex = defaultExec
 			}
-			out, err := ex(security, []string{"find-generic-password", "-s", "Claude Code-credentials", "-w"}, readTimeoutMs, KeychainMaxBuffer)
+			out, err := ex(security, []string{"find-generic-password", "-s", ClaudeKeychainService, "-w"}, readTimeoutMs, KeychainMaxBuffer)
 			return out, err == nil
 		}()
 		if ok && strings.TrimSpace(text) != "" {
@@ -340,7 +339,7 @@ func ReadClaudeCredentials(o Options) (rec *Record) {
 		}
 	}
 	h := o.home()
-	file := filepath.Join(absHome(h), ".claude", ".credentials.json")
+	file := credentialsFile(h)
 	if o.guard("claude-credentials", file, h) != nil {
 		return nil
 	}

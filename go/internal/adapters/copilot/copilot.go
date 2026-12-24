@@ -55,10 +55,9 @@ func (o *outModels) add(k string, v float64) {
 }
 
 type state struct {
-	hasLastTs bool
-	lastTs    float64
-	model     string
-	out       outModels
+	clock kit.Clock
+	model string
+	out   outModels
 }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
@@ -91,15 +90,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 	if dr.Truthy() {
 		d = dr.Obj()
 	}
-	ts, ok := safe.ToMs(o.Get("timestamp"))
-	if !ok {
-		if st.hasLastTs {
-			ts = st.lastTs
-		} else {
-			ts = stamp
-		}
-	}
-	st.lastTs, st.hasLastTs = ts, true
+	ts := st.clock.At(stamp, o.Get("timestamp"))
 	idk := o.Get("id").S()
 	if idk == "" {
 		idk = "o" + jsx.NumString(float64(rec.Offset))

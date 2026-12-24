@@ -5,6 +5,7 @@ package kit
 
 import (
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -16,9 +17,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// DefaultSinceMs is discover()'s default window (30 days), used when opts.SinceMs is 0.
-const DefaultSinceMs = 30 * 86400000.0
-
 // NowOf is env.now or the real clock.
 func NowOf(env harness.Env) float64 {
 	if env.Now != 0 {
@@ -27,19 +25,20 @@ func NowOf(env harness.Env) float64 {
 	return jsx.NowMs()
 }
 
-// SinceOf is opts.sinceMs ?? 30 days (0 counts as unset).
-func SinceOf(o adapters.DiscoverOpts) float64 {
-	if o.SinceMs == 0 {
-		return DefaultSinceMs
+// Limits are the oldest mtime discover() lists and the most files.
+func Limits(env harness.Env, o adapters.DiscoverOpts) (minMtime float64, maxFiles int) {
+	since, maxFiles := o.SinceMs, o.MaxFiles
+	if since == 0 {
+		since = safe.WindowMs
 	}
-	return o.SinceMs
+	if maxFiles == 0 {
+		maxFiles = safe.MaxFiles
+	}
+	return safe.CutoffMs(since, NowOf(env)), maxFiles
 }
 
-// maxDepth bounds the walk of DiscoverRoots: no accepted file lies deeper.
-const maxDepth = 6
-
 // DiscoverRoots walks the session folders of a harness and maps each file its allowlist accepts to a SourceRef
-// (nil = skip).
+// (nil = skip; it decides by the path alone).
 func DiscoverRoots(id string, env harness.Env, opts adapters.DiscoverOpts, toRef func(f safe.WalkedFile) *adapters.SourceRef) (out []adapters.SourceRef) {
 	defer func() {
 		if recover() != nil {
@@ -50,15 +49,7 @@ func DiscoverRoots(id string, env harness.Env, opts adapters.DiscoverOpts, toRef
 	if !ok || env.Home == "" {
 		return nil
 	}
-	maxFiles := opts.MaxFiles
-	if maxFiles == 0 {
-		maxFiles = 20000
-	}
-	depth := maxDepth
-	if opts.MaxDepth != 0 && opts.MaxDepth < depth {
-		depth = opts.MaxDepth
-	}
-	minMtime := safe.CutoffMs(SinceOf(opts), NowOf(env))
+	minMtime, maxFiles := Limits(env, opts)
 	for _, a := range spec.Areas {
 		if a.Aux {
 			continue
@@ -67,13 +58,14 @@ func DiscoverRoots(id string, env harness.Env, opts adapters.DiscoverOpts, toRef
 			if !safe.DirExists(root) {
 				continue
 			}
-			files := safe.WalkFiles(root, safe.WalkOpts{MaxDepth: depth, MaxFiles: maxFiles, MinMtimeMs: minMtime,
-				Accept: func(rel []string, _ string) bool { return a.Accept(rel) }})
+			files := safe.WalkFiles(root, safe.WalkOpts{MaxFiles: maxFiles, MinMtimeMs: minMtime, Accept: func(rel []string, _ string) bool {
+				// A file toRef skips must not count towards MaxFiles.
+				return a.Accept(rel) && toRef(safe.WalkedFile{Path: filepath.Join(root, filepath.Join(rel...)), Rel: rel}) != nil
+			}})
 			for _, f := range files {
-				if ref := toRef(f); ref != nil {
-					ref.Path = f.Path
-					out = append(out, *ref)
-				}
+				ref := toRef(f)
+				ref.Path = f.Path
+				out = append(out, *ref)
 			}
 		}
 	}

@@ -54,10 +54,9 @@ func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.
 }
 
 type state struct {
-	hasLastTs bool
-	lastTs    float64
-	parent    string
-	firstTs   float64 // 0 = unset (JS !st.firstTs)
+	clock   kit.Clock
+	parent  string
+	firstTs float64 // 0 = unset (JS !st.firstTs)
 }
 
 var toolArgKeys = []string{"command", "file_path", "path", "pattern", "query", "url", "description"}
@@ -122,15 +121,7 @@ func settings(events []event.Event, fs *adapters.FileState, o jv.Map, sid string
 }
 
 func record(events []event.Event, fs *adapters.FileState, st *state, o jv.Map, rec adapters.Record, sid string, stamp float64) []event.Event {
-	ts, ok := safe.ToMs(o.Get("timestamp"))
-	if !ok {
-		if st.hasLastTs {
-			ts = st.lastTs
-		} else {
-			ts = stamp
-		}
-	}
-	st.hasLastTs, st.lastTs = true, ts
+	ts := st.clock.At(stamp, o.Get("timestamp"))
 	ev := func(typ, key string) event.Event {
 		return event.Event{Harness: ID, SessionID: sid, Ts: ts, ParentSessionID: st.parent, Type: typ, Key: ID + ":" + sid + ":" + key}
 	}

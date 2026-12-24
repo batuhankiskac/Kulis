@@ -78,9 +78,10 @@ func IsDeniedPath(p string) bool {
 
 var exactIDAllowed = map[string]bool{"claude-credentials": true, "codex-auth": true, "omp-auth-db": true}
 
+// The size caps of a .git pointer or HEAD file, and of a reflog.
 const (
-	gitFileMax    = 4096
-	reflogFileMax = 512 * 1024
+	GitFileMax    = 4096
+	ReflogFileMax = 512 * 1024
 )
 
 var worktreeName = regexp.MustCompile(`^[A-Za-z0-9._+@,=-]{1,128}$`)
@@ -88,18 +89,8 @@ var worktreeName = regexp.MustCompile(`^[A-Za-z0-9._+@,=-]{1,128}$`)
 func base(p string) string { return filepath.Base(p) }
 func dir(p string) string  { return filepath.Dir(p) }
 
-func isProjectGitPath(p string) bool {
-	if !jsx.IsAbs(p) {
-		return false
-	}
-	b := base(p)
-	if b == ".git" {
-		return true
-	}
-	if b != "HEAD" {
-		return false
-	}
-	d := dir(p)
+// isGitDir: <repo>/.git or <repo>/.git/worktrees/<name>.
+func isGitDir(d string) bool {
 	if base(d) == ".git" {
 		return true
 	}
@@ -107,66 +98,37 @@ func isProjectGitPath(p string) bool {
 	return base(wt) == "worktrees" && base(dir(wt)) == ".git" && worktreeName.MatchString(base(d))
 }
 
-func isAllowedProjectGit(abs string) bool {
-	if !isProjectGitPath(abs) || strings.ContainsRune(abs, 0) {
+// gitRule is what may be read of any repository on the disk.
+type gitRule struct {
+	shape  func(p string) bool
+	folder bool // a folder of that shape may be looked at
+	max    int64
+}
+
+var gitRules = map[string]gitRule{
+	"project-git": {func(p string) bool { return base(p) == ".git" || base(p) == "HEAD" && isGitDir(dir(p)) }, true, GitFileMax},
+	"project-reflog": {func(p string) bool {
+		return base(p) == "HEAD" && base(dir(p)) == "logs" && isGitDir(dir(dir(p)))
+	}, false, ReflogFileMax},
+}
+
+func (g gitRule) allows(abs string) bool {
+	if !g.shape(abs) {
 		return false
 	}
 	lst, err := os.Lstat(abs)
 	if err != nil {
 		return true
 	}
-	m := lst.Mode()
-	if m&os.ModeSymlink != 0 || !(IsRegular(lst) || m.IsDir()) {
-		return false
-	}
-	if !m.IsDir() && lst.Size() > gitFileMax {
-		return false
-	}
-	real, err := realpath(abs)
-	if err != nil {
-		return false
-	}
-	return isProjectGitPath(real)
-}
-
-func isProjectReflogPath(p string) bool {
-	if !jsx.IsAbs(p) || strings.ContainsRune(p, 0) {
-		return false
-	}
-	if base(p) != "HEAD" {
-		return false
-	}
-	logs := dir(p)
-	if base(logs) != "logs" {
-		return false
-	}
-	gitdir := dir(logs)
-	if base(gitdir) == ".git" {
-		return true
-	}
-	wt := dir(gitdir)
-	return base(wt) == "worktrees" && base(dir(wt)) == ".git" && worktreeName.MatchString(base(gitdir))
-}
-
-func isAllowedProjectReflog(abs string) bool {
-	if !isProjectReflogPath(abs) {
-		return false
-	}
-	lst, err := os.Lstat(abs)
-	if err != nil {
-		return true
-	}
-	if lst.Mode()&os.ModeSymlink != 0 || !IsRegular(lst) {
-		return false
-	}
-	if lst.Size() > reflogFileMax {
+	if lst.IsDir() {
+		if !g.folder {
+			return false
+		}
+	} else if lst.Mode()&os.ModeSymlink != 0 || !IsRegular(lst) || lst.Size() > g.max {
 		return false
 	}
 	real, err := realpath(abs)
-	if err != nil {
-		return false
-	}
-	return isProjectReflogPath(real)
+	return err == nil && g.shape(real)
 }
 
 // resolve is path.resolve(p).
@@ -204,14 +166,12 @@ func homeFile(parts ...string) rule {
 	}
 }
 
-// ownRules are the ids that are no harness: one file each, read by the account, credentials and project packages.
+// ownRules are the ids that are no harness: one file each, read by the account and credentials packages.
 var ownRules = map[string]rule{
 	"claude-account":     homeFile(".claude.json"),
 	"claude-credentials": homeFile(".claude", ".credentials.json"),
 	"codex-auth":         homeFile(".codex", "auth.json"),
 	"omp-auth-db":        homeFile(".omp", "agent", "agent.db"),
-	"project-git":        func(p, _ string, _ harness.Env) bool { return isProjectGitPath(p) },
-	"project-reflog":     func(p, _ string, _ harness.Env) bool { return isProjectReflogPath(p) },
 }
 
 // ruleOf is the allow rule of an id (nil = none). The ids above win, so the harness table cannot redefine them.
@@ -267,11 +227,8 @@ func IsAllowedPath(id, p string, env harness.Env) (ok bool) {
 			ok = false
 		}
 	}()
-	if id == "project-git" {
-		return jsx.IsAbs(p) && !strings.ContainsRune(p, 0) && isAllowedProjectGit(resolve(p))
-	}
-	if id == "project-reflog" {
-		return jsx.IsAbs(p) && !strings.ContainsRune(p, 0) && isAllowedProjectReflog(resolve(p))
+	if g, ok := gitRules[id]; ok {
+		return jsx.IsAbs(p) && !strings.ContainsRune(p, 0) && g.allows(resolve(p))
 	}
 	exact := exactIDAllowed[id]
 	if (!exact && IsDeniedPath(p)) || (exact && (strings.ContainsRune(p, 0) || p == "")) {

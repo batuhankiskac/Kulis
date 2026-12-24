@@ -89,8 +89,8 @@ func TestCaps(t *testing.T) {
 		t.Fatal(j)
 	}
 	cl, _ := NormalizeConfig(map[string]any{"projects": []any{strings.Repeat("p", 500)}, "paths": []any{"/a/" + strings.Repeat("b", 500)}})
-	eq(t, len(cl.Projects[0]), 120)
-	eq(t, len(cl.Paths[0]), 300)
+	eq(t, len(cl.Projects[0]), 500)
+	eq(t, len(cl.Paths[0]), 503)
 	root, _ := NormalizeConfig(map[string]any{"paths": []any{"/", "/"}})
 	eq(t, root.Paths, []string{"/"})
 }

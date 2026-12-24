@@ -19,7 +19,7 @@ type Adapter interface {
 	Confidence() string // "verified" | "from docs" (shown in health; see "Confidence" below)
 	Roots(env harness.Env) []string                               // directories that hold sessions
 	Detect(env harness.Env) Detect                                // {State: "ok" | "absent" | "unknown-format", Reason}
-	Discover(env harness.Env, opts DiscoverOpts) []SourceRef      // opts: {SinceMs, MaxDepth, MaxFiles}
+	Discover(env harness.Env, opts DiscoverOpts) []SourceRef      // opts: {SinceMs, MaxFiles}
 	Parse(ref SourceRef, records []Record, ctx *ParseCtx) []event.Event
 }
 ```
@@ -36,9 +36,9 @@ processes that run but have written nothing yet; omp) and `SQLite` (read-only da
   `Platform` is `darwin`, `linux` or `win32`.
 * `Detect` must be cheap and never panic. Return `absent` when the directory does not exist and
   `unknown-format` when files exist that you cannot understand.
-* `Discover` only lists directories and stats files. It **never reads file contents**. Return
-  `SourceRef{Path, Kind: "jsonl" | "json" | "mtime", SessionHint, ParentHint, ...}`. Respect `MaxDepth` and
-  `MaxFiles`, and skip files whose mtime is older than `SinceMs` ago (`kit.DiscoverRoots` does all of this).
+* `Discover` only lists directories and stats files. It **never reads file contents**. Return `SourceRef{Path, Kind:
+  "jsonl" | "json" | "mtime", SessionHint, ParentHint, ...}`. Respect `MaxFiles`, and skip files whose mtime is older
+  than `SinceMs` ago (`kit.DiscoverRoots` does all of this).
 * `Parse(ref, records, ctx)` receives the raw JSON of each record, `[]Record{Raw []byte, Offset int64}` (the core's
   tailer reads only appended bytes and buffers partial lines; a `json` ref arrives as one record). Decode only the
   fields you need and do not keep `Raw` after returning. For `Kind: "mtime"` it is called with no records and
@@ -161,10 +161,10 @@ This is what makes rescans, file truncation and streaming duplicates safe. Rules
   or matching the global denylist (`*.key`, `auth*`, `*credential*`, `*oauth*`, `*cache.json`,
   `whoami*`, `config*.toml/json`, `.env*`), returns a `*safe.DeniedError` (`safe.IsDenied(err)`).
 * SQLite is opened read-only by the core, and only through `safe.GuardTable(name, adapterID)` plus
-  `safe.SafeSelect(db, table, columns, ...)` with an explicit column list (never `SELECT *`). Only the global tables
-  (`model_usage`, `usage_history`) and the `Tables` of the harness entry are reachable; credential-looking tables and
-  columns are refused whatever the entry says. Use `kit.ReadPaged` (a compound `(updated, rowid)` cursor) for tables
-  that are updated in place; a rowid cursor would miss those updates.
+  `safe.SafeSelect(db, table, columns, ...)` with an explicit column list (never `SELECT *`). Only the `Tables` of the
+  harness entry are reachable; credential-looking tables and columns are refused whatever the entry says. Use
+  `kit.ReadPaged` (a compound `(updated, rowid)` cursor) for tables that are updated in place; a rowid cursor would
+  miss those updates.
 * An adapter that reads sqlite implements `SQLite`: `SQLitePaths(env, cutoff)` lists the databases (Antigravity has
   one per conversation; each has its own signature, cursor and backoff) and `SQLiteRead(db, cursor, path)` reads
   one bounded batch after the cursor and returns the events and the next cursor. Return busy or locked errors

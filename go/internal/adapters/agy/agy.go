@@ -106,11 +106,7 @@ func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []ad
 	if b == "" {
 		return nil
 	}
-	minM := safe.CutoffMs(kit.SinceOf(opts), kit.NowOf(env))
-	maxFiles := opts.MaxFiles
-	if maxFiles == 0 {
-		maxFiles = 20000
-	}
+	minM, maxFiles := kit.Limits(env, opts)
 	// uuid -> newest candidate, in first-offer order (JS Map).
 	var best []cand
 	idx := map[string]int{}

@@ -379,15 +379,9 @@ type CatalogItem struct {
 	Aliases []string
 }
 
-// BuildCatalog is buildCatalog over items; extraAliases (alias -> rel) may be nil.
-func BuildCatalog(items []CatalogItem, extraAliases map[string]string) *Catalog {
+// BuildCatalog is buildCatalog over items.
+func BuildCatalog(items []CatalogItem) *Catalog {
 	c := &Catalog{paths: map[string]bool{}, byKey: map[string][]string{}, aliases: map[string]string{}, maxSegs: -1}
-	addAlias := func(alias, rel string) {
-		k := jsx.Lower(nfcJS(alias))
-		if cur, ok := c.aliases[k]; !ok || cmpPath(rel, cur) < 0 {
-			c.aliases[k] = rel
-		}
-	}
 	for _, it := range items {
 		rel := nfcJS(it.Rel)
 		if rel == "" {
@@ -397,16 +391,18 @@ func BuildCatalog(items []CatalogItem, extraAliases map[string]string) *Catalog 
 		key := jsx.Lower(nfcJS(stripNoteExt(baseOf(rel))))
 		c.byKey[key] = append(c.byKey[key], rel)
 		for _, a := range it.Aliases {
-			if t := jsx.Trim(a); t != "" {
-				addAlias(t, rel)
+			t := jsx.Trim(a)
+			if t == "" {
+				continue
+			}
+			k := jsx.Lower(nfcJS(t))
+			if cur, ok := c.aliases[k]; !ok || cmpPath(rel, cur) < 0 {
+				c.aliases[k] = rel
 			}
 		}
 	}
 	for _, list := range c.byKey {
 		sort.SliceStable(list, func(i, j int) bool { return cmpPath(list[i], list[j]) < 0 })
-	}
-	for a, rel := range extraAliases {
-		addAlias(a, nfcJS(rel))
 	}
 	return c
 }

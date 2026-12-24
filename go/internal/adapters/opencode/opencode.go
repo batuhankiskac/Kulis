@@ -19,7 +19,6 @@ package opencode
 import (
 	"database/sql"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"kulis/internal/adapters"
@@ -45,35 +44,25 @@ type Config struct {
 // Adapter is an OpenCode-schema adapter (implements adapters.Adapter and adapters.SQLite).
 type Adapter struct {
 	kit.Base
-	c    Config
-	dbRe *regexp.Regexp
+	c Config
 }
 
 var _ adapters.SQLite = (*Adapter)(nil)
 
-// asciiFold builds a case-insensitive ASCII-only pattern for s (JS /i without the u flag does not fold the
-// Kelvin sign or the long s into ASCII letters, Go (?i) would).
-func asciiFold(s string) string {
-	var sb strings.Builder
-	for _, c := range s {
-		lo, up := strings.ToLower(string(c)), strings.ToUpper(string(c))
-		if c < 0x80 && lo != up {
-			sb.WriteString("[" + lo + up + "]")
-		} else {
-			sb.WriteString(regexp.QuoteMeta(string(c)))
-		}
-	}
-	return sb.String()
-}
-
 // NewAdapter builds an OpenCode-schema adapter.
 // Its databases are named after the harness id.
 func NewAdapter(id string, c Config) *Adapter {
-	return &Adapter{Base: kit.NewBase(id, "", ""), c: c, dbRe: regexp.MustCompile(`^` + asciiFold(id) + `(-[a-zA-Z0-9]+)?\.[dD][bB]$`)}
+	return &Adapter{Base: kit.NewBase(id, "", ""), c: c}
 }
 
 // New returns the OpenCode adapter.
 func New() adapters.Adapter { return NewAdapter(ID, Config{}) }
+
+// isDB: a file of the data folder that may be read is a database or a side file of one.
+func (a *Adapter) isDB(name string) bool {
+	n := strings.ToLower(name)
+	return a.Spec.Areas[0].Accept([]string{name}) && !strings.HasSuffix(n, "-wal") && !strings.HasSuffix(n, "-shm")
+}
 
 func (a *Adapter) dbFiles(env harness.Env) (out []string) {
 	defer func() {
@@ -90,7 +79,7 @@ func (a *Adapter) dbFiles(env harness.Env) (out []string) {
 			continue
 		}
 		for _, e := range ents {
-			if a.dbRe.MatchString(e.Name()) {
+			if a.isDB(e.Name()) {
 				out = append(out, filepath.Join(root, e.Name()))
 			}
 		}

@@ -225,10 +225,10 @@ func TestWalkCaps(t *testing.T) {
 	st, _ := v.Status()
 	eq(t, "status truncated", st["truncated"], true)
 
-	_, root = mk(t, map[string]string{"top.md": "x", "a/b/c/d/deep.md": "x"})
-	ids := nodeIDs(t, New(Options{Root: root, MaxDepth: 2}))
-	idx, _ = New(Options{Root: root, MaxDepth: 2}).Index()
-	if idx["truncated"] != true || strings.Contains(strings.Join(ids, ","), "deep") || !strings.Contains(strings.Join(ids, ","), "top.md") {
+	_, root = mk(t, map[string]string{"top.md": "x", strings.Repeat("d/", 12) + "in.md": "x", strings.Repeat("d/", 13) + "deep.md": "x"})
+	ids := nodeIDs(t, New(Options{Root: root}))
+	idx, _ = New(Options{Root: root}).Index()
+	if idx["truncated"] != true || strings.Contains(strings.Join(ids, ","), "deep") || !strings.Contains(strings.Join(ids, ","), "top.md") || !strings.Contains(strings.Join(ids, ","), "in.md") {
 		t.Error("maxDepth", ids)
 	}
 	_, root = mk(t, map[string]string{"a/b.md": "x", "c.md": "x"})

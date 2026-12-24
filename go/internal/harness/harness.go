@@ -60,7 +60,7 @@ type Spec struct {
 	Areas      []Area
 	EnvVars    []string // the variables Areas reads, besides sharedEnvVars
 	HomeDirs   []string // slash paths below the home folder that belong to the agent: Kulis never writes there
-	Tables     []string // sqlite tables that may be read, besides the ones safe allows everybody
+	Tables     []string // sqlite tables that may be read
 	Commands   []string // command names that start it (spawn detection)
 	// StartMarkers: its "tool started" records prove that a call began, so an unstarted call means "awaiting approval".
 	StartMarkers bool

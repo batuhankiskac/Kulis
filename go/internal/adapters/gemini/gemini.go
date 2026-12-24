@@ -89,8 +89,7 @@ func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.
 
 type state struct {
 	sid            string
-	hasLastTs      bool
-	lastTs         float64
+	clock          kit.Clock
 	hasFirstTs     bool
 	firstTs        float64
 	sessionEmitted bool
@@ -113,13 +112,6 @@ func (p *parser) sidNow() string {
 	return p.hint
 }
 
-func (p *parser) lastOrStamp() float64 {
-	if p.st.hasLastTs {
-		return p.st.lastTs
-	}
-	return p.stamp
-}
-
 func (p *parser) meta(o jv.Map) {
 	st := p.st
 	if s := o.Get("sessionId").S(); s != "" {
@@ -131,7 +123,7 @@ func (p *parser) meta(o jv.Map) {
 		ts, ok = safe.ToMs(o.Get("lastUpdated"))
 	}
 	if !ok {
-		ts = p.lastOrStamp()
+		ts = st.clock.Last(p.stamp)
 	}
 	if !st.hasFirstTs || st.firstTs == 0 {
 		st.firstTs, st.hasFirstTs = ts, true
@@ -160,11 +152,7 @@ func (p *parser) meta(o jv.Map) {
 func (p *parser) message(o jv.Map, offset string) {
 	st := p.st
 	sid := p.sidNow()
-	ts, ok := safe.ToMs(o.Get("timestamp"))
-	if !ok {
-		ts = p.lastOrStamp()
-	}
-	st.lastTs, st.hasLastTs = ts, true
+	ts := st.clock.At(p.stamp, o.Get("timestamp"))
 	ev := func(key, typ string) event.Event {
 		return event.Event{Harness: ID, SessionID: sid, Ts: ts, ParentSessionID: p.ref.ParentHint, Key: key, Type: typ}
 	}
@@ -285,7 +273,7 @@ func (p *parser) record(rec adapters.Record) {
 		if set.IsObj() {
 			if s := set.Get("summary").S(); s != "" {
 				sid := p.sidNow()
-				p.events = append(p.events, event.Event{Harness: ID, SessionID: sid, Ts: p.lastOrStamp(), Key: ID + ":" + sid + ":title", Type: "title", Title: safe.Clip(s, 120)})
+				p.events = append(p.events, event.Event{Harness: ID, SessionID: sid, Ts: p.st.clock.Last(p.stamp), Key: ID + ":" + sid + ":title", Type: "title", Title: safe.Clip(s, 120)})
 			}
 		}
 	default:

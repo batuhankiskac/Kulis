@@ -45,7 +45,11 @@ const (
 	parseConcurrency  = 16
 	rootGroup         = "(root)"
 	fmMaxKeys         = 30
+	maxDepth          = 12 // folders below the root that are listed
 )
+
+// skipEntry: the names neither the index nor the watcher looks at.
+func skipEntry(name string) bool { return strings.HasPrefix(name, ".") || name == "node_modules" }
 
 // Error is a VaultError: Code is bad_path, not_found or too_large.
 type Error struct{ Code string }
@@ -86,7 +90,6 @@ type Options struct {
 	FS          FS // nil: the real filesystem
 	HidePrivate bool
 	MaxFiles    int // <= 0: 20000
-	MaxDepth    int // <= 0: 12
 }
 
 // Resolved is what SafeResolve reports for a valid path.
@@ -97,6 +100,7 @@ type Resolved struct {
 	Size    int64
 	MtimeMs float64
 	id      FileInfo
+	limit   int64 // the size cap of the kind
 }
 
 type walked struct {
@@ -180,7 +184,6 @@ type Vault struct {
 	fs          FS
 	hidePrivate bool
 	maxFiles    int
-	maxDepth    int
 
 	mu        sync.Mutex
 	rev       int
@@ -212,16 +215,13 @@ type pvRequest struct {
 
 // New is createVault.
 func New(o Options) *Vault {
-	v := &Vault{root: o.Root, fs: o.FS, hidePrivate: o.HidePrivate, maxFiles: o.MaxFiles, maxDepth: o.MaxDepth,
+	v := &Vault{root: o.Root, fs: o.FS, hidePrivate: o.HidePrivate, maxFiles: o.MaxFiles,
 		parsed: map[string]*entry{}, files: map[string]walked{}, dirty: true}
 	if v.fs == nil {
 		v.fs = OSFS{}
 	}
 	if v.maxFiles <= 0 {
 		v.maxFiles = 20000
-	}
-	if v.maxDepth <= 0 {
-		v.maxDepth = 12
 	}
 	return v
 }
@@ -373,20 +373,16 @@ func (v *Vault) SafeResolve(rel string) (*Resolved, error) {
 	if st.Size > limit {
 		return nil, vErr("too_large")
 	}
-	return &Resolved{Abs: real, Rel: n, Kind: kind, Size: st.Size, MtimeMs: st.MtimeMs, id: st}, nil
+	return &Resolved{Abs: real, Rel: n, Kind: kind, Size: st.Size, MtimeMs: st.MtimeMs, id: st, limit: limit}, nil
 }
 
 // readChecked reads the file SafeResolve checked, not whatever the path names by now.
 func (v *Vault) readChecked(info *Resolved) ([]byte, error) {
-	limit := int64(MaxImageBytes)
-	if info.Kind == "note" {
-		limit = MaxNoteBytes
-	}
 	cr, ok := v.fs.(CheckedReader)
 	if !ok {
 		return v.fs.ReadFile(info.Abs)
 	}
-	b, err := cr.ReadChecked(info.Abs, info.id, limit)
+	b, err := cr.ReadChecked(info.Abs, info.id, info.limit)
 	switch {
 	case errors.Is(err, errNotRegular):
 		return nil, vErr("not_found")
@@ -432,7 +428,7 @@ func (v *Vault) walk() (found map[string]walked, trunc, incomplete bool) {
 			listed += len(entries)
 			for _, e := range entries {
 				name := e.Name
-				if strings.HasPrefix(name, ".") || name == "node_modules" {
+				if skipEntry(name) {
 					continue
 				}
 				rel := nfcJS(name)
@@ -459,7 +455,7 @@ func (v *Vault) walk() (found map[string]walked, trunc, incomplete bool) {
 						continue
 					}
 				case e.IsDir:
-					if d.depth+1 > v.maxDepth {
+					if d.depth+1 > maxDepth {
 						trunc = true
 					} else {
 						nextDirs = append(nextDirs, dir{abs: abs, rel: rel, depth: d.depth + 1})
@@ -692,7 +688,7 @@ func (v *Vault) build() (s *snapshot, err error) {
 	for _, rel := range images {
 		items = append(items, CatalogItem{Rel: rel})
 	}
-	catalog := BuildCatalog(items, nil)
+	catalog := BuildCatalog(items)
 	sorted := append([]string(nil), visible...)
 	sort.Slice(sorted, func(i, j int) bool { return jsx.Less(sorted[i], sorted[j]) })
 	visibleSet := make(map[string]bool, len(sorted))

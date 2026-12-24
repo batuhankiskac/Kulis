@@ -141,7 +141,7 @@ func TestGoldenLinks(t *testing.T) {
 	}
 	cat := BuildCatalog([]CatalogItem{{Rel: "docs/Guide.md"}, {Rel: "a/b/Guide.md"}, {Rel: "a/Dup.md"}, {Rel: "b/Dup.md"},
 		{Rel: "people/Alice.md", Aliases: []string{"nick", "Project Phoenix"}}, {Rel: "unicode/Ünï.md"}, {Rel: "folder/note.md"},
-		{Rel: "dir/other.md"}, {Rel: "top.md"}, {Rel: "assets/pic.png"}, {Rel: "deep/er/Topic.md"}, {Rel: "one/Topic.md"}, {Rel: "x.markdown"}}, nil)
+		{Rel: "dir/other.md"}, {Rel: "top.md"}, {Rel: "assets/pic.png"}, {Rel: "deep/er/Topic.md"}, {Rel: "one/Topic.md"}, {Rel: "x.markdown"}})
 	for _, c := range g.Resolve {
 		want := ""
 		if c.R != nil {

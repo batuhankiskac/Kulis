@@ -6,7 +6,7 @@ func BuildCatalogPaths(paths []string) *Catalog {
 	for i, p := range paths {
 		items[i] = CatalogItem{Rel: p}
 	}
-	return BuildCatalog(items, nil)
+	return BuildCatalog(items)
 }
 
 // ParseFrontmatter is parseFrontmatter: the frontmatter object, or nil when there is none or it is unparseable.

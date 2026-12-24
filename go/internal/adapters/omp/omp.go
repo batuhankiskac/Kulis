@@ -220,7 +220,7 @@ type adapter struct{ kit.Base }
 
 // New returns the omp adapter.
 func New() adapters.Adapter {
-	return adapter{kit.NewBase(ID, "", "")}
+	return adapter{kit.NewBase(ID, "sessions directory present", "no ~/.omp/agent/sessions directory")}
 }
 
 // Interface checks for the optional parts.
@@ -228,14 +228,6 @@ var (
 	_ adapters.PendingStarter = adapter{}
 	_ adapters.SQLite         = adapter{}
 )
-
-func (a adapter) Detect(env harness.Env) adapters.Detect {
-	p := a.Root(env)
-	if p == "" || !safe.DirExists(p) {
-		return adapters.Detect{State: "absent", Reason: "no ~/.omp/agent/sessions directory"}
-	}
-	return adapters.Detect{State: "ok", Reason: "sessions directory present"}
-}
 
 func idOfName(n string) string {
 	b := strings.TrimSuffix(n, ".jsonl")
@@ -245,34 +237,19 @@ func idOfName(n string) string {
 	return b
 }
 
-func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
-	defer func() {
-		if recover() != nil {
-			out = nil
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
+		name := f.Rel[len(f.Rel)-1]
+		if len(f.Rel) < 2 || name == "changes.jsonl" {
+			return nil // no transcript
 		}
-	}()
-	root := a.Root(env)
-	if root == "" || !safe.DirExists(root) {
-		return nil
-	}
-	files := safe.WalkFiles(root, safe.WalkOpts{
-		MaxDepth:   opts.MaxDepth,
-		MaxFiles:   opts.MaxFiles,
-		MinMtimeMs: safe.CutoffMs(kit.SinceOf(opts), kit.NowOf(env)),
-		Accept: func(rel []string, name string) bool {
-			return strings.HasSuffix(name, ".jsonl") && name != "changes.jsonl" && len(rel) >= 2
-		},
-	})
-	out = make([]adapters.SourceRef, 0, len(files))
-	for _, f := range files {
-		ref := adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: idOfName(f.Rel[len(f.Rel)-1])}
+		ref := &adapters.SourceRef{Kind: "jsonl", SessionHint: idOfName(name)}
 		if len(f.Rel) >= 3 {
 			ref.ParentHint = idOfName(f.Rel[1])
 			ref.SessionHint = ref.ParentHint + ":" + strings.TrimSuffix(strings.Join(f.Rel[2:], "/"), ".jsonl")
 		}
-		out = append(out, ref)
-	}
-	return out
+		return ref
+	})
 }
 
 type ready struct {
@@ -384,8 +361,7 @@ func (a adapter) PendingStarts(env harness.Env, readJSON adapters.ReadJSON) (out
 
 type state struct {
 	sid       string
-	hasLastTs bool
-	lastTs    float64
+	clock     kit.Clock
 	firstTs   float64 // 0 = unset
 	cwd       string
 	callNames *kit.NameMap
@@ -436,21 +412,7 @@ func parseRecord(events []event.Event, id string, ref adapters.SourceRef, fs *ad
 	} else {
 		mr = nil
 	}
-	ts, ok := safe.ToMs(o.Get("timestamp"))
-	if !ok {
-		ts, ok = safe.ToMs(m.Get("timestamp"))
-	}
-	if !ok {
-		ts, ok = safe.ToMs(o.Get("updatedAt"))
-	}
-	if !ok {
-		if st.hasLastTs {
-			ts = st.lastTs
-		} else {
-			ts = fb
-		}
-	}
-	st.lastTs, st.hasLastTs = ts, true
+	ts := st.clock.At(fb, o.Get("timestamp"), m.Get("timestamp"), o.Get("updatedAt"))
 	base := event.Event{Harness: id, SessionID: sid, Ts: ts}
 	explicit := ""
 	if s, ok := o.Get("parentSession").Str(); ok {
@@ -777,10 +739,7 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string) (events []event.Even
 		}
 	}()
 	const table = "model_usage"
-	if err = safe.GuardTable(table, ""); err != nil {
-		return events, nil, err
-	}
-	cols, err := safe.SafeColumns(db, table, "")
+	cols, err := safe.SafeColumns(db, table, ID)
 	if err != nil {
 		return events, nil, err
 	}
@@ -802,7 +761,7 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string) (events []event.Even
 	if len(sel) == 0 {
 		return events, nil, nil
 	}
-	rows, err := safe.SafeSelect(db, table, sel, safe.SelectOpts{AfterRowid: rowid, Limit: 1000})
+	rows, err := safe.SafeSelect(db, table, sel, safe.SelectOpts{AfterRowid: rowid, Limit: 1000, AdapterID: ID})
 	if err != nil {
 		return events, nil, err
 	}

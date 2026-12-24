@@ -22,7 +22,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -42,7 +41,6 @@ type WatchOptions struct {
 	PollInterval time.Duration                // <= 0: 2s
 	Debounce     time.Duration                // <= 0: 500ms
 	MaxWait      time.Duration                // <= 0: max(10*Debounce, 5s)
-	MaxDepth     int                          // <= 0: 12
 	MaxListed    int                          // <= 0: 200,000 listed entries per poll
 
 	readDir func(string) ([]os.DirEntry, error) // tests only; nil: safe.ReadDir
@@ -72,9 +70,6 @@ func NewWatcher(o WatchOptions) *Watcher {
 	}
 	if o.MaxWait <= 0 {
 		o.MaxWait = time.Duration(math.Max(float64(10*o.Debounce), float64(5*time.Second)))
-	}
-	if o.MaxDepth <= 0 {
-		o.MaxDepth = 12
 	}
 	if o.MaxListed <= 0 {
 		o.MaxListed = 200_000
@@ -162,7 +157,7 @@ func (w *Watcher) scan() map[string]uint64 {
 		h := fnv.New64a() // ReadDir lists in name order, so the hash is stable
 		for _, e := range ents {
 			name := e.Name()
-			if strings.HasPrefix(name, ".") || name == "node_modules" {
+			if skipEntry(name) {
 				continue
 			}
 			abs := filepath.Join(d.abs, name)
@@ -174,7 +169,7 @@ func (w *Watcher) scan() map[string]uint64 {
 			switch {
 			case m.IsDir():
 				h.Write([]byte("d\x00" + name + "\x00"))
-				if d.depth+1 <= w.o.MaxDepth {
+				if d.depth+1 <= maxDepth {
 					queue = append(queue, dir{abs: abs, depth: d.depth + 1})
 				}
 				continue

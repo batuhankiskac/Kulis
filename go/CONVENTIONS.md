@@ -32,7 +32,7 @@ change it.
 - Loopback only: the server binds `127.0.0.1`. No outbound network except through `internal/net` (host allowlist,
   no redirects, size caps).
 - A file the user edits in `~/.config/kulis` is read with `safe.ReadConfigFile`; a date with `safe.ParseDate`; when to
-  fetch again is a `net.Schedule`.
+  fetch again is a `retry.Schedule`.
 - `internal/app` has one mutex, `a.mu`. A method of `App` expects it held; one that takes it says "Takes a.mu" in its
   comment. Nothing that can block runs under it.
 - Memory matters: stream files line by line, never hold whole transcripts, keep only the summaries the API needs,

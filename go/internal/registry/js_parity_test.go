@@ -414,9 +414,9 @@ func TestDiscoveryGetsTheCapsAndTheCapHolds(t *testing.T) {
 		jsWrite(t, d, fmt.Sprintf("f%02d.jsonl", i), 0, fmt.Sprintf("s%d", i))
 	}
 	ad := &fkAdapter{id: "caps", label: "caps", dir: d}
-	r := jsReg([]adapters.Adapter{ad}, Options{MaxDepth: 3, MaxFiles: 7})
+	r := jsReg([]adapters.Adapter{ad}, Options{MaxFiles: 7})
 	ids := jsScan(r, nil)
-	if ad.opts[0].MaxDepth != 3 || ad.opts[0].MaxFiles != 7 {
+	if ad.opts[0].MaxFiles != 7 {
 		t.Fatalf("discover options: %+v", ad.opts[0])
 	}
 	if ad.opts[0].SinceMs != 30*jsDay {
@@ -428,7 +428,7 @@ func TestDiscoveryGetsTheCapsAndTheCapHolds(t *testing.T) {
 	// Defaults.
 	ad2 := &fkAdapter{id: "d", label: "d", dir: d}
 	jsScan(jsReg([]adapters.Adapter{ad2}, Options{}), nil)
-	if o := ad2.opts[0]; o.MaxDepth != 8 || o.MaxFiles != 20000 {
+	if o := ad2.opts[0]; o.MaxFiles != 20000 {
 		t.Fatalf("default caps: %+v", o)
 	}
 }

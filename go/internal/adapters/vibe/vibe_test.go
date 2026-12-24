@@ -82,6 +82,17 @@ func TestOldLayoutShortIDMetaAndMessages(t *testing.T) {
 	}
 }
 
+// Any folder named "unified" above the session folder (a home folder, say) made every old session a unified one.
+func TestHomeNamedUnified(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "unified")
+	adaptertest.WriteFixture(t, filepath.Join(home, ".vibe", "logs", "session", "session_20260115_100000_abcdef12", "meta.json"),
+		m{"session_id": "abcdef12-0000", "start_time": iso(0), "stats": m{"session_prompt_tokens": 7}})
+	evs := adaptertest.NewScanner(New(), harness.Env{Home: home, Platform: "linux", Now: now}).Scan()
+	if u := adaptertest.LastUsage(evs); len(u) != 1 || u[0].Tokens.In != 7 {
+		t.Fatalf("events %+v", evs)
+	}
+}
+
 func TestUnifiedLayout(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, ".vibe", "logs", "session")
@@ -323,7 +334,7 @@ func TestMtimeFallbackAndGarbage(t *testing.T) {
 	junk := adaptertest.Records(`null`, `42`, `"x"`, `[]`, `[1,2]`, `{"type":7}`, `{"messages":"no"}`, `{"payload":5}`, `{"role":5,"tool_calls":[null,{"function":0,"name":"x"}]}`,
 		`{"type":"projection_delta","payload":{"delta":[null,{"op":"set_envelope","state":{"session":[]}},{"entry":{"id":"e","type":"effect","title":"a."}}]}}`)
 	for _, kind := range []string{"jsonl", "json", "mtime"} {
-		for _, p := range []string{"/tmp/x/y.jsonl", "/tmp/unified/s/journal/1.jsonl", "/tmp/unified/s/listing-summary.json", "/tmp/unified/s/meta.json"} {
+		for _, p := range []string{"/tmp/x/y.jsonl", "/tmp/.vibe/logs/session/unified/s/journal/1.jsonl", "/tmp/.vibe/logs/session/unified/s/listing-summary.json", "/tmp/.vibe/logs/session/unified/s/meta.json"} {
 			r := adapters.SourceRef{Path: p, Kind: kind, SessionHint: "h"}
 			New().Parse(r, junk, &adapters.ParseCtx{Now: n, MtimeMs: n, FileState: &adapters.FileState{}})
 			New().Parse(r, nil, nil)

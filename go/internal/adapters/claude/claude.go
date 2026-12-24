@@ -67,8 +67,7 @@ type pend struct {
 
 // state is the per-file parse state (FileState.X).
 type state struct {
-	hasLastTs      bool
-	lastTs         float64
+	clock          kit.Clock
 	hasFirstTs     bool
 	firstTs        float64
 	sessionEmitted bool
@@ -95,58 +94,26 @@ type adapter struct{ kit.Base }
 
 // New returns the Claude Code adapter.
 func New() adapters.Adapter {
-	return adapter{kit.NewBase(ID, "", "")}
-}
-
-func (a adapter) Detect(env harness.Env) adapters.Detect {
-	p := a.Root(env)
-	if p == "" || !safe.DirExists(p) {
-		return adapters.Detect{State: "absent", Reason: "no ~/.claude/projects directory"}
-	}
-	return adapters.Detect{State: "ok", Reason: "projects directory present"}
+	return adapter{kit.NewBase(ID, "projects directory present", "no ~/.claude/projects directory")}
 }
 
 func isJournalRel(rel []string) bool {
 	return len(rel) == 6 && rel[2] == "subagents" && rel[3] == "workflows" && rel[5] == "journal.jsonl"
 }
 
-func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
-	defer func() {
-		if recover() != nil {
-			out = nil
-		}
-	}()
-	root := a.Root(env)
-	if root == "" || !safe.DirExists(root) {
-		return nil
-	}
-	files := safe.WalkFiles(root, safe.WalkOpts{
-		MaxDepth:   opts.MaxDepth,
-		MaxFiles:   opts.MaxFiles,
-		MinMtimeMs: safe.CutoffMs(kit.SinceOf(opts), kit.NowOf(env)),
-		Accept: func(rel []string, name string) bool {
-			if !strings.HasSuffix(name, ".jsonl") {
-				return false
-			}
-			if len(rel) == 2 || isJournalRel(rel) {
-				return true
-			}
-			return len(rel) >= 4 && rel[2] == "subagents" && strings.HasPrefix(name, "agent-")
-		},
-	})
-	out = make([]adapters.SourceRef, 0, len(files))
-	for _, f := range files {
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
 		b := kit.BasenameExt(f.Path, ".jsonl")
 		switch {
 		case len(f.Rel) == 2:
-			out = append(out, adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: b})
+			return &adapters.SourceRef{Kind: "jsonl", SessionHint: b}
 		case isJournalRel(f.Rel):
-			out = append(out, adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: f.Rel[1], RunHint: f.Rel[4], Home: env.Home})
-		default:
-			out = append(out, adapters.SourceRef{Path: f.Path, Kind: "jsonl", SessionHint: b, ParentHint: f.Rel[1]})
+			return &adapters.SourceRef{Kind: "jsonl", SessionHint: f.Rel[1], RunHint: f.Rel[4], Home: env.Home}
+		case len(f.Rel) >= 4 && f.Rel[2] == "subagents" && strings.HasPrefix(b, "agent-"):
+			return &adapters.SourceRef{Kind: "jsonl", SessionHint: b, ParentHint: f.Rel[1]}
 		}
-	}
-	return out
+		return nil // no transcript
+	})
 }
 
 // LiveHints reads only ^\d+\.json$ files of ~/.claude/sessions through the core's guarded reader.
@@ -409,15 +376,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 			fs.Unknown++
 			continue
 		}
-		ts, ok := safe.ToMs(o.Get("timestamp"))
-		if !ok {
-			if st.hasLastTs {
-				ts = st.lastTs
-			} else {
-				ts = fb
-			}
-		}
-		st.lastTs, st.hasLastTs = ts, true
+		ts := st.clock.At(fb, o.Get("timestamp"))
 		base := event.Event{Harness: ID, SessionID: sid, Ts: ts}
 		if isSub {
 			base.ParentSessionID = ref.ParentHint

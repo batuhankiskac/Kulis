@@ -1,4 +1,5 @@
-package net
+// Package retry: when the next try of a source is due.
+package retry
 
 import (
 	"math"

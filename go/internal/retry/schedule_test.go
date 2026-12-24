@@ -1,4 +1,4 @@
-package net
+package retry
 
 import "testing"
 

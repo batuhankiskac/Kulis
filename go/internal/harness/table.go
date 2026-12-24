@@ -30,6 +30,7 @@ var All = []Spec{
 			{Dirs: home(".omp", "debug"), Accept: only(`^\d{1,10}\.ready$`), Flat: true, Aux: true}, // start markers: {pid, startedAt}
 		},
 		HomeDirs:     []string{".omp"},
+		Tables:       []string{"model_usage"},
 		Commands:     []string{"omp"},
 		StartMarkers: true,
 	},

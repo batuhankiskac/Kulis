@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"kulis/internal/jsx"
 	"kulis/internal/nfc"
@@ -31,12 +32,10 @@ import (
 )
 
 const (
-	maxConfigBytes  = 64 * 1024
-	maxProjects     = 100
-	maxPaths        = 50
-	maxProjectChars = 120
-	maxPathChars    = 300
-	matchCwdChars   = 4096
+	maxConfigBytes = 64 * 1024
+	maxProjects    = 100
+	maxPaths       = 50
+	clippedChars   = 100 // the archives keep at least this much of a longer project name (120 or 200 units, then trimmed)
 )
 
 // Config is a normalized hidden config ({projects, paths}).
@@ -100,9 +99,9 @@ func trimTrailingSlashes(s string) string {
 	return s
 }
 
-// normalizePath normalizes a filesystem path platform-independently; "" for relative/empty/NUL input. maxChars
-// clips the normalized result (0 = no clip).
-func normalizePath(p string, maxChars int) string {
+// normalizePath normalizes a filesystem path platform-independently; "" for relative/empty/NUL input. The
+// result is never cut: a shortened path matches nothing, so what it hides would be shown.
+func normalizePath(p string) string {
 	s := jsx.Trim(p)
 	if s == "" || strings.Contains(s, "\x00") {
 		return ""
@@ -128,12 +127,6 @@ func normalizePath(p string, maxChars int) string {
 	}
 	if !absStart.MatchString(out) {
 		return ""
-	}
-	if maxChars > 0 && jsx.Len(out) > maxChars {
-		out = jsx.Head(out, maxChars)
-	}
-	if len(out) > 1 && strings.HasSuffix(out, "/") && !driveRoot.MatchString(out) {
-		out = trimTrailingSlashes(out)
 	}
 	return out
 }
@@ -191,7 +184,7 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 					warnings = append(warnings, "projects["+strconv.Itoa(i)+"] is not a string; ignored")
 					continue
 				}
-				display := jsx.Head(jsx.Trim(s), maxProjectChars)
+				display := jsx.Trim(s)
 				base := projectBase(display)
 				if base == "" {
 					warnings = append(warnings, "projects["+strconv.Itoa(i)+"] is empty; ignored")
@@ -226,7 +219,7 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 					warnings = append(warnings, "paths["+strconv.Itoa(i)+"] is not a string; ignored")
 					continue
 				}
-				norm := normalizePath(s, maxPathChars)
+				norm := normalizePath(s)
 				if norm == "" {
 					warnings = append(warnings, "paths["+strconv.Itoa(i)+"] must be an absolute path; ignored")
 					continue
@@ -329,7 +322,7 @@ func NewFilter(config any) *Filter {
 		}
 	}
 	for _, p := range normalized.Paths {
-		if n := normalizePath(p, maxPathChars); n != "" {
+		if n := normalizePath(p); n != "" {
 			f.paths = append(f.paths, foldKey(n))
 		}
 		// Pathless archives only carry project names/keys: match their final path component fail-closed so a
@@ -345,7 +338,7 @@ func NewFilter(config any) *Filter {
 // AlsoPath hides one more path: another spelling of a configured one (the target of a symbolic link). It does not count
 // in HiddenCount. Not for concurrent use with the queries.
 func (f *Filter) AlsoPath(p string) {
-	n := normalizePath(p, 0)
+	n := normalizePath(p)
 	if n == "" || slices.Contains(f.paths, foldKey(n)) {
 		return
 	}
@@ -369,7 +362,7 @@ func (f *Filter) IsHiddenCwd(cwd string) bool {
 	if f == nil {
 		return false
 	}
-	norm := normalizePath(cwd, matchCwdChars)
+	norm := normalizePath(cwd)
 	if norm == "" {
 		return false
 	}
@@ -383,16 +376,35 @@ func (f *Filter) IsHiddenCwd(cwd string) bool {
 	return b != "" && f.projects[b]
 }
 
-// IsHiddenArchiveName is IsHiddenProject plus the basenames of hidden paths (for pathless archive rows).
+var cutKeySuffix = regexp.MustCompile(`#[0-9a-f]{0,5}$`)
+
+// IsHiddenArchiveName is IsHiddenProject plus the basenames of hidden paths (for pathless archive rows). A long name
+// may be the start of a longer one: it is hidden when a hidden name begins with it.
 func (f *Filter) IsHiddenArchiveName(name string) bool {
 	if f == nil {
 		return false
 	}
-	if f.IsHiddenProject(name) {
+	b := projectBase(name)
+	if b == "" {
+		return false
+	}
+	if f.projects[b] || f.pathBases[b] {
 		return true
 	}
-	b := projectBase(name)
-	return b != "" && f.pathBases[b]
+	if jsx.Len(name) < clippedChars || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	b = cutKeySuffix.ReplaceAllString(b, "")
+	_, last := utf8.DecodeLastRuneInString(b)
+	b = b[:len(b)-last] // the cut may have split the last letter
+	for _, names := range []map[string]bool{f.projects, f.pathBases} {
+		for h := range names {
+			if strings.HasPrefix(h, b) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // archived is IsHiddenArchiveName for a value read from an archive; anything but a string is not hidden.

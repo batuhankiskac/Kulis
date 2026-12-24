@@ -50,8 +50,11 @@ func (b Base) Root(env harness.Env) string {
 func (b Base) Detect(env harness.Env) adapters.Detect {
 	for _, r := range b.Roots(env) {
 		if safe.DirExists(r) {
-			short, _, _ := strings.Cut(b.Spec.Confidence, " (") // the details are in Confidence itself
-			return adapters.Detect{State: "ok", Reason: b.present + " [" + short + "]"}
+			reason := b.present
+			if short, _, _ := strings.Cut(b.Spec.Confidence, " ("); short != "verified" { // the details are in Confidence itself
+				reason += " [" + short + "]"
+			}
+			return adapters.Detect{State: "ok", Reason: reason}
 		}
 	}
 	return adapters.Detect{State: "absent", Reason: b.absent}

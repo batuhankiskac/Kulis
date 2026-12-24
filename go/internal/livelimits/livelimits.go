@@ -28,6 +28,7 @@ import (
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 	knet "kulis/internal/net"
+	"kulis/internal/retry"
 	"kulis/internal/safe"
 )
 
@@ -243,7 +244,7 @@ type Options struct {
 }
 
 type provState struct {
-	sched    knet.Schedule
+	sched    retry.Schedule
 	inflight chan struct{}
 	state    string
 	lastOkAt *float64

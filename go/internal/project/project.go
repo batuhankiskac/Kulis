@@ -39,10 +39,6 @@ const (
 	projectTTLMs = 5 * 60000
 	branchTTLMs  = 30000
 	maxDepth     = 64
-	// GitFileMax is the size cap of a .git pointer / HEAD read.
-	GitFileMax = 4096
-	// ReflogFileMax is the size cap of a reflog read.
-	ReflogFileMax = 512 * 1024
 )
 
 // Project is a resolved project. Root never leaves the process.
@@ -271,7 +267,7 @@ func (r *Resolver) safeRead(p string) (t string, ok, answered bool) {
 		if r.guard("project-git", p) != nil {
 			return optStr{}
 		}
-		t, err := r.readFile(p, GitFileMax)
+		t, err := r.readFile(p, safe.GitFileMax)
 		if err != nil || jsx.Len(t) > 8192 {
 			return optStr{}
 		}
@@ -285,8 +281,8 @@ func (r *Resolver) safeReadReflog(p string) (t string, ok bool) {
 		if r.guard("project-reflog", p) != nil {
 			return optStr{}
 		}
-		t, err := r.readFile(p, ReflogFileMax)
-		if err != nil || len(t) > ReflogFileMax && jsx.Len(t) > ReflogFileMax {
+		t, err := r.readFile(p, safe.ReflogFileMax)
+		if err != nil || len(t) > safe.ReflogFileMax && jsx.Len(t) > safe.ReflogFileMax {
 			return optStr{}
 		}
 		return optStr{t, true}

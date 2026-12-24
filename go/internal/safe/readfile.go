@@ -49,6 +49,9 @@ func readRegular(open func(string) (*os.File, error), p string, max int64) ([]by
 // ReadNoFollow reads a regular file of at most max bytes through OpenNoFollow.
 func ReadNoFollow(p string, max int64) ([]byte, error) { return readRegular(OpenNoFollow, p, max) }
 
+// ReadSharedMax reads a regular file of at most max bytes through OpenShared.
+func ReadSharedMax(p string, max int64) ([]byte, error) { return readRegular(OpenShared, p, max) }
+
 // ReadConfigFile reads one of the files the user edits in KulisStateDir: a regular file of at most max bytes, without
 // a UTF-8 BOM. followLink says whether p may be a symbolic link. Only a file that is not there gives fs.ErrNotExist.
 func ReadConfigFile(p string, max int64, followLink bool) ([]byte, error) {

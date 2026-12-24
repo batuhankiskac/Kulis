@@ -85,7 +85,7 @@ func mkenv(home string) harness.Env {
 	return harness.Env{Home: home, Platform: "darwin", Now: t0 + 3_600_000}
 }
 
-var discoverAll = adapters.DiscoverOpts{SinceMs: 1e12, MaxDepth: 12, MaxFiles: 1000}
+var discoverAll = adapters.DiscoverOpts{SinceMs: 1e12, MaxFiles: 1000}
 
 func readJSON(p string) []byte {
 	b, err := os.ReadFile(p)
@@ -394,7 +394,7 @@ func TestEmptyAndMissingHomes(t *testing.T) {
 			if d := a.Detect(env); d.State != "absent" {
 				t.Errorf("%s detect on %s = %+v", a.ID(), home, d)
 			}
-			if refs := a.Discover(env, adapters.DiscoverOpts{MaxDepth: 8, MaxFiles: 500}); len(refs) != 0 {
+			if refs := a.Discover(env, adapters.DiscoverOpts{MaxFiles: 500}); len(refs) != 0 {
 				t.Errorf("%s discovered %v", a.ID(), refs)
 			}
 		}
@@ -423,7 +423,7 @@ func TestGarbageTrees(t *testing.T) {
 		if d.State != "ok" && d.State != "absent" && d.State != "unknown-format" {
 			t.Errorf("%s detect = %+v", a.ID(), d)
 		}
-		for _, r := range a.Discover(env, adapters.DiscoverOpts{SinceMs: 1e12, MaxDepth: 8, MaxFiles: 500}) {
+		for _, r := range a.Discover(env, adapters.DiscoverOpts{SinceMs: 1e12, MaxFiles: 500}) {
 			if (r.Kind != "jsonl" && r.Kind != "sqlite" && r.Kind != "mtime" && r.Kind != "json") || r.Path == "" {
 				t.Errorf("%s ref %+v", a.ID(), r)
 			}
@@ -534,7 +534,7 @@ func TestOmpCorruptOrMissingDB(t *testing.T) {
 		env := mkenv(home)
 		a := omp.New()
 		_ = a.Detect(env)
-		refs := a.Discover(env, adapters.DiscoverOpts{SinceMs: 1e12, MaxDepth: 10, MaxFiles: 100})
+		refs := a.Discover(env, adapters.DiscoverOpts{SinceMs: 1e12, MaxFiles: 100})
 		jsonl := false
 		for _, r := range refs {
 			if r.Kind == "jsonl" {

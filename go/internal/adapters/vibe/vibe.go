@@ -30,7 +30,11 @@ import (
 // ID is the adapter id.
 const ID = "vibe"
 
-const unified = "unified"
+const (
+	unified = "unified"
+	// unifiedDir is in the path of every file of the unified layout. A bare "unified" may also be a home folder.
+	unifiedDir = "/.vibe/logs/session/" + unified + "/"
+)
 
 var (
 	notSessions = map[string]bool{"plugins": true, "continue-pointers": true}
@@ -94,113 +98,52 @@ type adapter struct{ kit.Base }
 
 // New returns the vibe adapter.
 func New() adapters.Adapter {
-	return adapter{kit.NewBase(ID, "", "")}
+	return adapter{kit.NewBase(ID, "session log directory present (older per-session layout, from source) [from docs]", "no ~/.vibe/logs/session directory")}
 }
 
 func (a adapter) Detect(env harness.Env) adapters.Detect {
-	p := a.Root(env)
-	if p == "" || !safe.DirExists(p) {
-		return adapters.Detect{State: "absent", Reason: "no ~/.vibe/logs/session directory"}
+	d := a.Base.Detect(env)
+	if d.State == "ok" && safe.DirExists(filepath.Join(a.Root(env), unified)) {
+		d.Reason = "unified session store present (verified against real sessions)"
 	}
-	if safe.DirExists(filepath.Join(p, unified)) {
-		return adapters.Detect{State: "ok", Reason: "unified session store present (verified against real sessions)"}
-	}
-	return adapters.Detect{State: "ok", Reason: "session log directory present (older per-session layout, from source) [from docs]"}
+	return d
 }
 
-func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
-	defer func() {
-		if recover() != nil {
-			out = nil
-		}
-	}()
-	root := a.Root(env)
-	if root == "" || !safe.DirExists(root) {
-		return nil
-	}
-	maxDepth := opts.MaxDepth
-	if maxDepth == 0 {
-		maxDepth = 6
-	}
-	maxFiles := opts.MaxFiles
-	if maxFiles == 0 {
-		maxFiles = 20000
-	}
-	files := safe.WalkFiles(root, safe.WalkOpts{
-		MaxDepth:   maxDepth,
-		MaxFiles:   maxFiles,
-		MinMtimeMs: safe.CutoffMs(kit.SinceOf(opts), kit.NowOf(env)),
-		Accept: func(rel []string, name string) bool {
-			for _, r := range rel {
-				if r == "active" {
-					return false
-				}
-			}
-			if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".lock.json") || strings.HasSuffix(name, ".lock") {
-				return false
-			}
-			if rel[0] == unified {
-				return isUnifiedFile(rel)
-			}
-			if notSessions[rel[0]] {
-				return false // Vibe's own plugin store / resume pointers, not sessions
-			}
-			return strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".jsonl")
-		},
-	})
-	out = make([]adapters.SourceRef, 0, len(files))
-	for _, f := range files {
-		if f.Rel[0] == unified {
-			kind := "json"
-			if strings.HasSuffix(f.Rel[len(f.Rel)-1], ".jsonl") {
-				kind = "jsonl"
-			}
-			out = append(out, adapters.SourceRef{Path: f.Path, Kind: kind, SessionHint: f.Rel[1], Extra: map[string]string{"layout": unified}})
-			continue
-		}
-		b := extRe.ReplaceAllString(filepath.Base(f.Path), "")
-		dir := b
-		if len(f.Rel) >= 2 {
-			dir = f.Rel[len(f.Rel)-2]
-		}
-		hint := dir
-		if m := shortRe.FindStringSubmatch(dir); m != nil {
-			hint = m[1]
-		}
-		// meta.json is a small whole document (kind json); any other .json stays mtime-only.
-		kind := "mtime"
-		if strings.HasSuffix(f.Path, ".jsonl") {
+func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
+		name := filepath.Base(f.Path)
+		kind := "mtime" // meta.json is a small whole document (kind json); any other .json stays mtime-only
+		if strings.HasSuffix(name, ".jsonl") {
 			kind = "jsonl"
-		} else if filepath.Base(f.Path) == "meta.json" {
+		} else if name == "meta.json" || f.Rel[0] == unified {
 			kind = "json"
 		}
-		out = append(out, adapters.SourceRef{Path: f.Path, Kind: kind, SessionHint: hint})
-	}
-	return out
+		if f.Rel[0] == unified {
+			if !isUnifiedFile(f.Rel) {
+				return nil
+			}
+			return &adapters.SourceRef{Kind: kind, SessionHint: f.Rel[1]}
+		}
+		if notSessions[f.Rel[0]] {
+			return nil // Vibe's own plugin store / resume pointers, not sessions
+		}
+		hint := extRe.ReplaceAllString(name, "")
+		if len(f.Rel) >= 2 {
+			hint = f.Rel[len(f.Rel)-2]
+		}
+		if m := shortRe.FindStringSubmatch(hint); m != nil {
+			hint = m[1]
+		}
+		return &adapters.SourceRef{Kind: kind, SessionHint: hint}
+	})
 }
 
 type state struct {
 	model          string
-	hasLastTs      bool
 	lastTs         float64
 	sessionEmitted bool
 	cwd            string
 	firstTs        float64 // 0 = unset (JS !st.firstTs)
-}
-
-func isUnifiedRef(ref adapters.SourceRef) bool {
-	if ref.Extra != nil && ref.Extra["layout"] == unified {
-		return true
-	}
-	if ref.Path == "" {
-		return false
-	}
-	for _, p := range strings.FieldsFunc(ref.Path, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if p == unified {
-			return true
-		}
-	}
-	return false
 }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
@@ -214,7 +157,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 			hint = "unknown"
 		}
 	}
-	p := &parser{ref: ref, fs: fs, st: st, stamp: stamp, hint: hint, unified: isUnifiedRef(ref)}
+	p := &parser{ref: ref, fs: fs, st: st, stamp: stamp, hint: hint, unified: strings.Contains(filepath.ToSlash(ref.Path), unifiedDir)}
 	kit.EachRecord(fs, records, func(rec adapters.Record) {
 		p.record(rec)
 	})
@@ -400,13 +343,9 @@ func (p *parser) message(o jv.Map, rec adapters.Record) {
 	case p.realInBatch:
 		ts = st.lastTs
 	default:
-		last := 0.0
-		if st.hasLastTs {
-			last = st.lastTs
-		}
-		ts = math.Max(last, p.stamp)
+		ts = math.Max(st.lastTs, p.stamp)
 	}
-	st.lastTs, st.hasLastTs = ts, true
+	st.lastTs = ts
 	idk := o.Get("message_id").S()
 	if idk == "" {
 		idk = o.Get("id").S()

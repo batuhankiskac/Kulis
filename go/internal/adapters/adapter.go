@@ -19,9 +19,8 @@ type Detect struct {
 
 // DiscoverOpts are discover()'s options. SinceMs < 1e12 is a window, larger an absolute cutoff (safe.CutoffMs).
 type DiscoverOpts struct {
-	SinceMs  float64
-	MaxDepth int
-	MaxFiles int
+	SinceMs  float64 // 0 = safe.WindowMs
+	MaxFiles int     // 0 = safe.MaxFiles
 }
 
 // SourceRef is one file an adapter wants read.
@@ -31,8 +30,7 @@ type SourceRef struct {
 	SessionHint string
 	ParentHint  string
 	RunHint     string
-	Home        string            // claude journals: the home discover() resolved the root from
-	Extra       map[string]string // adapter-specific hints (stamp, task ids, ...)
+	Home        string // claude journals: the home discover() resolved the root from
 }
 
 // Record is one parsed-later record: a JSONL line or a whole JSON document. Raw is valid JSON (the reader
