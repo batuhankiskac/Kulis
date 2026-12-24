@@ -4,6 +4,7 @@
 import { svg } from '../lib/charts.js';
 import { clip, fmtDuration, hColor, shortModel } from '../lib/format.js';
 import { cleanEvents, timeScale, findGaps, axisTicks, laneLayout } from '../lib/timeline.js';
+import { sessionEnd } from '../lib/session.js';
 import { el } from '../lib/dom.js';
 
 const W = 420, PADL = 62, PADR = 10;
@@ -72,7 +73,7 @@ export function timelineChart(detail, s, now = Date.now()) {
 }
 
 /** Text list under the chart, newest first. */
-export function timelineList(detail, now = Date.now(), n = 30) {
+export function timelineList(detail, n = 30) {
   const ul = el('ul', 'actlist');
   const ev = cleanEvents(detail?.timeline).reverse().slice(0, n);
   for (const e of ev) { const li = el('li'); li.append(el('b', '', e.type), document.createTextNode(`${hhmmss(e.ts)}  ${e.text ?? ''}`)); ul.append(li); }
@@ -93,7 +94,7 @@ export function laneChart(s, getSession, select, now = Date.now()) {
   if (!lanes.length) return null;
   const start = Math.min(s.startedAt, ...lanes.map((l) => l.start));
   const live = s.status !== 'finished';
-  const end = Math.max(live ? now : s.lastActivityAt, ...lanes.map((l) => l.end), start + 1000);
+  const end = Math.max(sessionEnd(s, now), ...lanes.map((l) => l.end), start + 1000);
   const sc = timeScale(start, end, W - PADL - PADR);
   const rowH = 17, top = 4, bottom = top + lanes.length * rowH;
   const root = svg('svg', { viewBox: `0 0 ${W} ${bottom + 18}`, class: 'tl lanes', role: 'img', 'aria-label': 'Subagent lanes' });

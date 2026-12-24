@@ -126,7 +126,8 @@ export function shortTitle(t, n = 32) {
 /** Who an agent is in plain words: its short model name, else the harness label. */
 export const who = (s) => (s?.model ? shortModel(s.model) : '') || hLabel(s?.harness);
 
-const newestAct = (s) => (s?.activity ?? []).reduce((m, a) => (!m || a.ts > m.ts ? a : m), null);
+/** The latest activity item of a session, or null. */
+export const newestAct = (s) => (s?.activity ?? []).reduce((m, a) => (!m || a.ts > m.ts ? a : m), null);
 
 /**
  * Music-stand content for an agent, or null when it has no card (idle, finished).

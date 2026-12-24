@@ -9,46 +9,36 @@
 //    CSS classes (.hm-l0..hm-l5), never inline strings built from data. No animation here; heatmap.css honours prefers-reduced-motion.
 //  - Cost is API-equivalent (list price of the same tokens), not money billed; the note says so.
 import { fmtTokens, fmtUsd } from '../lib/format.js';
-import { METRICS, RANGES, DEFAULT_DAYS, WEEKDAYS, buildHeat, level, cellLevel, hourTicks, formatValue, cellLines } from '../lib/heatmap.js';
+import { METRICS, RANGES, DEFAULT_DAYS, WEEKDAYS, LEVELS, buildHeat, cellLevel, hourTicks, formatValue, cellLines } from '../lib/heatmap.js';
 import { roundPct } from '../lib/limits.js';
-import { el } from '../lib/dom.js';
+import { el, segmented } from '../lib/dom.js';
+import { pollView } from '../lib/view.js';
 
 const fmt = { fmtTokens, fmtUsd };
 
 export function createHeatmapView(root, { fetchJson }) {
-  let days = DEFAULT_DAYS, metric = 'tokens', project = '', model = '', data = null, visible = false, gen = 0, loading = false, failed = false;
+  let days = DEFAULT_DAYS, metric = 'tokens', project = '', model = '';
 
-  const head = el('div', 'toolbar');
-  head.append(el('h2', 'view-title', 'Activity'));
-  const segOf = (items, current, pick) => {
-    const seg = el('div', 'seg');
-    for (const [k, l] of items) {
-      const b = el('button', k === current ? 'on' : '', l); b.type = 'button';
-      b.addEventListener('click', () => { pick(k); for (const x of seg.children) x.classList.toggle('on', x === b); });
-      seg.append(b);
-    }
-    return seg;
-  };
-  const rangeSeg = segOf(RANGES, days, (k) => { days = k; data = null; failed = false; draw(); refetch(); }); // R43-01: no stale failure
-  const metricSeg = segOf(METRICS, metric, (k) => { metric = k; draw(); });
-  head.append(rangeSeg, metricSeg);
-  const filters = el('div', 'hm-filters');
-  const body = el('div', 'hm-body');
+  const view = pollView(root, {
+    path: () => `/api/activity?days=${encodeURIComponent(days)}`, fetchJson,
+    title: 'Activity',
+    controls: [
+      segmented(RANGES, days, (k) => { days = k; view.reload(); }),
+      segmented(METRICS, metric, (k) => { metric = k; view.redraw(); }),
+    ],
+    bodyClass: 'hm-body',
+    errorText: 'Activity data is not available from this server.',
+    accept(d) {
+      if (!Array.isArray(d?.rows)) return null;
+      if (!d.projects.includes(project)) project = '';
+      if (!d.models.includes(model)) model = '';
+      return d;
+    },
+    onDraw() { tip.hidden = true; },
+    render,
+  });
   const tip = el('div', 'tooltip hm-tip'); tip.hidden = true;
-  root.append(head, filters, body, tip);
-
-  async function refetch() {
-    if (!visible) return;
-    const my = ++gen, d = days;
-    loading = true; failed = false;
-    let r = null;
-    try { r = await fetchJson(`/api/activity?days=${encodeURIComponent(d)}`); } catch { /* keep previous grid */ }
-    if (my !== gen) return;
-    loading = false;
-    if (r && Array.isArray(r.rows)) { data = r; project = data.projects.includes(project) ? project : ''; model = data.models.includes(model) ? model : ''; }
-    else failed = true;
-    draw();
-  }
+  root.append(tip);
 
   function select(label, items, current, set) {
     const wrap = el('label', 'hm-select', `${label} `);
@@ -56,7 +46,7 @@ export function createHeatmapView(root, { fetchJson }) {
     const all = el('option', '', 'All'); all.value = ''; s.append(all);
     for (const n of items) { const o = el('option', '', n); o.value = n; s.append(o); }
     s.value = current;
-    s.addEventListener('change', () => { set(s.value); draw(); });
+    s.addEventListener('change', () => { set(s.value); view.redraw(); });
     wrap.append(s);
     return wrap;
   }
@@ -70,12 +60,12 @@ export function createHeatmapView(root, { fetchJson }) {
     tip.style.top = `${Math.round(cr.bottom - rr.top + 6)}px`;
   }
 
-  function breakdown(title, rows, grid) {
+  function breakdown(title, rows) {
     const card = el('div', 'card hm-card');
     card.append(el('div', 'section-title', title));
     if (!rows.length) { card.append(el('div', 'empty', 'Nothing in this range.')); return card; }
     const top = rows[0].value || 1;
-    // Share of what this card lists: the other-axis list ignores the active filter, so grid.total (the selection)
+    // Share of what this card lists: the other-axis list ignores the active filter, so the grid's total (the selection)
     // is not its whole.
     const sum = rows.reduce((t, r) => t + (r.value > 0 ? r.value : 0), 0);
     const ul = el('ul', 'hm-bars');
@@ -90,16 +80,14 @@ export function createHeatmapView(root, { fetchJson }) {
     return card;
   }
 
-  function draw() {
-    filters.replaceChildren();
-    body.replaceChildren();
-    tip.hidden = true;
-    if (!data) { body.append(el('div', 'empty', failed ? 'Activity data is not available from this server.' : visible || loading ? 'Loading…' : '')); return; }
+  function render(body, data) {
+    const filters = el('div', 'hm-filters');
     filters.append(
       select('Project', data.projects, project, (v) => { project = v; }),
       select('Model', data.models, model, (v) => { model = v; }),
       el('span', 'sub', `Local time, hours of the day. Cost is API-equiv., not money billed.${data.projects.includes('other') ? ' “other” groups the smaller ones.' : ''}`),
     );
+    body.append(filters);
     const grid = buildHeat(data, { metric, project, model });
     if (grid.total <= 0 && !grid.active) { body.append(el('div', 'empty', 'No activity for this selection in the last ' + grid.days.length + ' days.')); return; }
 
@@ -136,20 +124,16 @@ export function createHeatmapView(root, { fetchJson }) {
     card.append(g);
     const legend = el('div', 'hm-legend');
     legend.append(el('span', '', 'Less'));
-    for (let l = 0; l <= 5; l++) legend.append(el('span', `hm-cell hm-l${l}`));
+    for (let l = 0; l <= LEVELS; l++) legend.append(el('span', `hm-cell hm-l${l}`));
     legend.append(el("span", "", grid.max > 0 ? `More (max ${formatValue(metric, grid.max, fmt)} per hour)` : "More"));
     card.append(legend);
     body.append(card);
 
     const two = el('div', 'hm-two');
-    two.append(breakdown(project || model ? 'Projects (for this selection)' : 'Projects', grid.byProject, grid), breakdown(project || model ? 'Models (for this selection)' : 'Models', grid.byModel, grid));
+    two.append(breakdown(project || model ? 'Projects (for this selection)' : 'Projects', grid.byProject), breakdown(project || model ? 'Models (for this selection)' : 'Models', grid.byModel));
     body.append(two);
   }
   const c0 = (v) => v > 0;
 
-  return {
-    show() { visible = true; draw(); refetch(); },
-    hide() { visible = false; tip.hidden = true; },
-    update() { /* no timer-driven refetch: data loads on show() and on range change only */ },
-  };
+  return { show: view.show, hide() { view.hide(); tip.hidden = true; } };
 }

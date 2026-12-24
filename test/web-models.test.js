@@ -53,15 +53,17 @@ class Node_ {
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
 }
 globalThis.document = { createElement: (t) => new Node_(t), createElementNS: (_, t) => new Node_(t), createTextNode: (t) => Object.assign(new Node_('#text'), { _text: t }) };
-const { createModelsView, providerTable, rowCost } = await import('../web/views/models.js');
+const { createModelsView } = await import('../web/views/models.js');
+const { providerTable } = await import('../web/views/provider-health.js');
+const { rowCost } = await import('../web/lib/session.js');
 const { ctxMeter } = await import('../web/views/sessions.js');
 const { sparkline } = await import('../web/lib/charts.js');
 
 const ROWS = {
   window: '7d',
   rows: [
-    { provider: 'nim', model: 'qwen-3-coder', harness: 'omp', calls: 40, errors: 4, errorRate: 0.1, tpsP50: 84, tpsP90: 120, speedBasis: 'measured', ttftP50: 420, cacheRatio: 0.62, cacheSavedUsd: 1.5, tokens: { in: 100, out: 50, cacheRead: 300, cacheWrite: 0 }, apiEquivalentUsd: 2.5, billedUsd: 0 },
-    { provider: 'anthropic', model: 'claude-sonnet-4-5', harness: 'claude', calls: 10, errors: 0, errorRate: 0, tpsP50: 55, tpsP90: 80, speedBasis: 'estimated', ttftP50: null, cacheRatio: 0.9, cacheSavedUsd: null, tokens: 5000, apiEquivalentUsd: null, billedUsd: null },
+    { provider: 'nim', model: 'qwen-3-coder', harnesses: ['omp'], calls: 40, errors: 4, errorRate: 0.1, tpsP50: 84, tpsP90: 120, speedBasis: 'measured', ttftP50: 420, cacheRatio: 0.62, cacheSavedUsd: 1.5, tokens: { in: 100, out: 50, cacheRead: 300, cacheWrite: 0 }, apiEquivalentUsd: 2.5, billedUsd: 0 },
+    { provider: 'anthropic', model: 'claude-sonnet-4-5', harnesses: ['claude'], calls: 10, errors: 0, errorRate: 0, tpsP50: 55, tpsP90: 80, speedBasis: 'estimated', ttftP50: null, cacheRatio: 0.9, cacheSavedUsd: null, tokens: { in: 5000, out: 0, cacheRead: 0, cacheWrite: 0, total: 5000 }, apiEquivalentUsd: null, billedUsd: 0 },
   ],
   providers: [{ provider: 'flaky', calls: 10, errors: 3, errorRate: 0.3, lastErrorAt: Date.now() - 60000, byStatus: { 530: 2, 429: 1 }, byKind: { tunnel: 2, rate_limit: 1 }, lastErrorText: 'HTML error page (status 530)' }],
 };
@@ -82,8 +84,8 @@ test('Models view renders rows, est. tag, dashes for null savings and a provider
   assert.doesNotMatch(t, /NaN|undefined|null/);
   assert.match(t, /API-equiv\. \$2\.50/);
   assert.match(t, /unpriced/);
-  v.update(); v.update(); // throttled: no refetch inside REFETCH_MS
-  assert.equal(calls.length, 1);
+  assert.equal(v.update, undefined, 'not repainted from the page state: no refetch on SSE traffic');
+  assert.deepEqual(calls, ['/api/models?window=7d', '/api/provider-status']);
   v.hide();
 });
 
@@ -96,7 +98,7 @@ test('Models view window selector refetches with the chosen window', async () =>
   const seg = root.children[0].children.find((c) => c.className === 'seg');
   seg.children[0].listeners.click();
   await new Promise((r) => setTimeout(r, 5));
-  assert.equal(calls.at(-1), '/api/models?window=today');
+  assert.deepEqual(calls.slice(-2), ['/api/models?window=today', '/api/provider-status']);
   assert.match(texts(root), /No model calls in this window/);
 });
 
@@ -104,6 +106,10 @@ test('rowCost prefers billed, then notional, never invents $0', () => {
   assert.equal(rowCost({ billedUsd: 3, apiEquivalentUsd: 4 }).basis, 'billed');
   assert.equal(rowCost({ billedUsd: 0, apiEquivalentUsd: 4 }).basis, 'notional');
   assert.equal(rowCost({ billedUsd: null, apiEquivalentUsd: null }).basis, 'unpriced');
+  assert.equal(rowCost({ billedUsd: 0, apiEquivalentUsd: null, calls: 3 }).basis, 'unpriced', 'a sum of nothing is not a bill of $0');
+  assert.equal(rowCost({ billedUsd: 0, apiEquivalentUsd: null, calls: 3, pricedCalls: 3, unpricedCalls: 0 }).basis, 'billed', 'priced calls can really cost $0');
+  assert.equal(rowCost({ billedUsd: null, apiEquivalentUsd: null, calls: 0, pricedCalls: 0, unpricedCalls: 0 }), null, 'no calls: nothing to say');
+  assert.equal(rowCost({ billedUsd: 3, apiEquivalentUsd: 4 }, { mixed: true }).basis, 'notional');
 });
 
 test('providerTable tolerates empty and partial input', () => {
@@ -161,7 +167,7 @@ test('top bar: search shrinks, chip/chime labels hide on narrow widths, dropdown
 
 test('R72-02: a stalled provider-status request does not hold the models table back', async () => {
   const root = new Node_('section');
-  const v = createModelsView(root, { fetchJson: async () => ROWS, fetchStatus: () => new Promise(() => {}) });
+  const v = createModelsView(root, { fetchJson: (p) => (p === '/api/provider-status' ? new Promise(() => {}) : Promise.resolve(ROWS)) });
   v.show();
   await new Promise((r) => setTimeout(r, 5));
   assert.match(texts(root), /84 \/ 120/);

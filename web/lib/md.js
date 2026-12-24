@@ -5,6 +5,7 @@
 // inert text. Images load only from the local vault file endpoint (via imageSrc); remote images do not load.
 // Side effects: none.
 import { elFor } from './dom.js';
+import { noteHash } from './format.js';
 
 const MAX_DEPTH = 8;
 const IMG_EXT = /\.(png|jpe?g|gif|webp)$/i;
@@ -320,7 +321,6 @@ function resolveRel(href, base) {
   return normalizePath(dir ? `${dir}/${p}` : p);
 }
 
-const defaultLink = (target) => '#brain/' + encodeURIComponent(target);
 const defaultImage = (rel) => '/api/vault/file?path=' + encodeURIComponent(rel);
 
 /**
@@ -328,7 +328,7 @@ const defaultImage = (rel) => '/api/vault/file?path=' + encodeURIComponent(rel);
  * opts: linkFor(target, kind) -> hash|null (kind 'wiki': the link target; 'md': the href as written), imageSrc(rel) -> url|null, base (rel path of the open note).
  */
 export function render(tree, doc = document, opts = {}) {
-  const linkFor = opts.linkFor ?? defaultLink;
+  const linkFor = opts.linkFor ?? noteHash;
   const imageSrc = opts.imageSrc ?? defaultImage;
   const base = opts.base ?? '';
   const mk = elFor(doc);

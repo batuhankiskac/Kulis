@@ -2,7 +2,7 @@
 // Drawer cards (summary, subagent cost tree, vault notes) are rendered by views/drawer-cards.js from lib/drawer.js models.
 // Invariants: keyed reconciliation (one <tr> per session id, reused across updates so scroll
 // position, hover and expanded state survive SSE patches); all text via textContent; read-only.
-import { sessionLabel, totalTokens } from '../lib/session.js';
+import { sessionLabel, totalTokens, costText, sessionEnd } from '../lib/session.js';
 import { harnessChip, costChip, sparkline } from '../lib/charts.js';
 import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTps, fmtMs, fmtPct, ctxLevelClass, isNum } from '../lib/format.js';
 import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence, badgesOf } from '../lib/attention.js';
@@ -14,13 +14,12 @@ import { filmCard } from './film.js';
 import { compareModel } from '../lib/compare.js';
 import { sessionCardModel, drawSessionCard, sessionMarkdown, sessionJson, downloadText } from '../lib/export.js';
 import { savePng, shareName } from '../lib/share.js';
-import { el, table } from '../lib/dom.js';
+import { newestAct } from '../lib/story.js';
+import { el, table, segmented } from '../lib/dom.js';
 import { curtainOn } from '../lib/curtain.js';
 
 const ROOT_LIMIT = 150;
-const lastAct = (s) => (s.activity ?? []).reduce((m, a) => (!m || a.ts > m.ts ? a : m), null);
-const actText = (s) => { const a = lastAct(s); return a ? `${a.type === 'tool' ? '⚙ ' : ''}${clip(a.text ?? '', 90)}` : ''; };
-
+const actText = (s) => { const a = newestAct(s); return a ? `${a.type === 'tool' ? '⚙ ' : ''}${clip(a.text ?? '', 90)}` : ''; };
 
 /**
  * One widget's access to the shared pin store: reads never throw, and its own writes do not come back to it through
@@ -70,11 +69,6 @@ function perfCell(s) {
   return box;
 }
 
-/** Cache savings are always computed from list prices (notional), whatever the session's cost basis is. */
-export function cacheSavedLabel() {
-  return 'Saved (API-equiv.)';
-}
-
 export function createSessionsView(root, { select, getSessions, pins }) {
   const state = { filter: 'active', q: '', limit: ROOT_LIMIT, compare: false, picked: [] };
   const collapsed = new Set();
@@ -85,12 +79,7 @@ export function createSessionsView(root, { select, getSessions, pins }) {
   const bar = el('div', 'toolbar');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Filter by project, title, model, harness...';
   search.addEventListener('input', () => { state.q = search.value.trim().toLowerCase(); render(); });
-  const seg = el('div', 'seg');
-  for (const [k, label] of [['active', 'Active'], ['all', 'All'], ['finished', 'Finished'], ['pinned', 'Pinned']]) {
-    const b = el('button', k === state.filter ? 'on' : '', label); b.type = 'button';
-    b.addEventListener('click', () => { state.filter = k; for (const x of seg.children) x.classList.toggle('on', x === b); render(); });
-    seg.append(b);
-  }
+  const seg = segmented([['active', 'Active'], ['all', 'All'], ['finished', 'Finished'], ['pinned', 'Pinned']], state.filter, (k) => { state.filter = k; render(); });
   const count = el('span', 'sub');
   const compareBtn = el('button', 'icon-btn compare-btn', 'Compare'); compareBtn.type = 'button'; compareBtn.setAttribute('aria-pressed', 'false');
   bar.append(search, seg, compareBtn, count);
@@ -199,7 +188,7 @@ export function createSessionsView(root, { select, getSessions, pins }) {
     const pg = renderProgress(s.progress, document, { compact: true });
     if (pg) td[3].appendChild(pg);
     td[4].replaceChildren(perfCell(s));
-    td[5].className = 'num'; td[5].textContent = fmtDuration((s.status === 'finished' ? s.lastActivityAt : now) - s.startedAt); td[5].title = td[5].textContent;
+    td[5].className = 'num'; td[5].textContent = fmtDuration(sessionEnd(s, now) - s.startedAt); td[5].title = td[5].textContent;
     td[6].className = 'num'; td[6].textContent = fmtTokens(totalTokens(s.tokens));
     td[7].replaceChildren(costChip(s.cost));
     td[8].className = 's-' + s.status; td[8].textContent = s.status === 'running' ? 'live' : fmtAgo(s.lastActivityAt, now);
@@ -301,7 +290,8 @@ function appendPerf(root, s, detail, now) {
     const card = el('div', 'card');
     card.append(el('h3', '', 'Cache'));
     const r1 = el('div', 'row'); r1.append(el('span', 'sub', 'Cache hit rate'), el('b', 'num', fmtPct(ca.ratio)));
-    const r2 = el('div', 'row'); r2.append(el('span', 'sub', cacheSavedLabel()), el('b', 'num', isNum(ca.savedUsd) ? fmtUsd(ca.savedUsd) : '\u2014'));
+    // Computed from list prices (notional), whatever the session's cost basis is.
+    const r2 = el('div', 'row'); r2.append(el('span', 'sub', 'Saved (API-equiv.)'), el('b', 'num', isNum(ca.savedUsd) ? fmtUsd(ca.savedUsd) : '\u2014'));
     card.append(r1, r2);
     if (!isNum(ca.savedUsd)) card.append(el('div', 'note', 'No cache-read price for this model in pricing.json, so no saving is estimated (not zero).'));
     root.append(card);
@@ -525,7 +515,7 @@ export function createDrawer(root, { getSession, select, request, pins, isCurtai
     add('Model', s.model);
     add('Provider', s.provider);
     add('Started', new Date(s.startedAt).toLocaleString('en-GB'));
-    add('Run time', fmtDuration((s.status === 'finished' ? s.lastActivityAt : now) - s.startedAt));
+    add('Run time', fmtDuration(sessionEnd(s, now) - s.startedAt));
     add('Last activity', fmtAgo(s.lastActivityAt, now));
     add('Session id', s.id);
     root.append(kv);
@@ -535,8 +525,8 @@ export function createDrawer(root, { getSession, select, request, pins, isCurtai
     const c = s.cost ?? {};
     const cost = el('div', 'card');
     cost.append(el('h3', '', 'Cost'));
-    const r1 = el('div', 'row'); r1.append(el('span', 'sub', 'API-equivalent'), el('b', 'num', c.basis === 'unpriced' ? 'unknown' : fmtUsd(c.apiEquivalentUsd) + (c.partial ? '+' : '')));
-    const r2 = el('div', 'row'); r2.append(el('span', 'sub', 'Actually billed'), el('b', 'num', c.billedUsd == null ? 'unknown' : fmtUsd(c.billedUsd)));
+    const r1 = el('div', 'row'); r1.append(el('span', 'sub', 'API-equivalent'), el('b', 'num', costText(c.basis === 'unpriced' ? null : c.apiEquivalentUsd, c.partial, 'unknown')));
+    const r2 = el('div', 'row'); r2.append(el('span', 'sub', 'Actually billed'), el('b', 'num', costText(c.billedUsd, false, 'unknown')));
     cost.append(r1, r2, el('div', 'note', c.basis === 'notional' ? 'Free or flat-rate provider: nothing was billed. API-equivalent is what these tokens would cost at list prices.' : c.basis === 'unpriced' ? 'This model is missing from pricing.json, so its cost is unknown (not zero).' : 'Billed costs come from paid providers only.'));
     root.append(cost);
     const ct = costTreeCard(s, getSession, select, render);
@@ -549,7 +539,7 @@ export function createDrawer(root, { getSession, select, request, pins, isCurtai
       root.append(card);
     }
     appendPerf(root, s, dd, now);
-    const fc = filmCard(dd, now);
+    const fc = filmCard(dd);
     if (fc) root.append(fc);
     if (s.parentId) {
       const p = el('div', 'section-title', 'Parent'); root.append(p);
@@ -573,7 +563,7 @@ export function createDrawer(root, { getSession, select, request, pins, isCurtai
       root.append(timelineChart(dd, s, now));
       const key = el('div', 'tl-key');
       for (const [c, l] of [['tl-k-user', 'you'], ['tl-k-msg', 'agent message'], ['tl-k-tool', 'tool call'], ['tl-k-gap', 'quiet stretch']]) { const sp = el('span'); sp.append(el('i', c), document.createTextNode(l)); key.append(sp); }
-      root.append(key, timelineList(dd, now));
+      root.append(key, timelineList(dd));
     } else {
       root.append(el('div', 'section-title', 'Recent activity'));
       const ul = el('ul', 'actlist');

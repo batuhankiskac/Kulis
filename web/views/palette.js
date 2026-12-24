@@ -7,7 +7,7 @@
 //  - Under Curtain: local pin notes and vault note results are never requested/rendered; a notice explains why.
 //  - Pure catalog/filter helpers are exported for Node tests; the DOM layer only wires state and events.
 import { sessionLabel } from '../lib/session.js';
-import { clip, shortModel, hLabel } from '../lib/format.js';
+import { clip, shortModel, hLabel, noteHash } from '../lib/format.js';
 import { attentionKind, needsUser } from '../lib/attention.js';
 import { el } from '../lib/dom.js';
 import { curtainOn } from '../lib/curtain.js';
@@ -208,8 +208,6 @@ export function buildResults({
   };
 }
 
-const KINDS = { command: 'command', session: 'session', pin: 'pin', note: 'note' };
-
 export function createPalette({
   root,
   getSessions = () => new Map(),
@@ -312,14 +310,14 @@ export function createPalette({
       list.append(empty);
     } else {
       items.forEach((it, i) => {
-        const row = el('div', `palette-item kind-${KINDS[it.kind] ?? 'command'}${i === active ? ' active' : ''}`);
+        const row = el('div', `palette-item kind-${it.kind}${i === active ? ' active' : ''}`);
         row.id = `palette-opt-${i}`;
         row.setAttribute('id', row.id);
         row.setAttribute('role', 'option');
         row.setAttribute('aria-selected', String(i === active));
         row.append(el('span', 'palette-label', clip(it.label ?? '', 120)));
         if (it.sub) row.append(el('span', 'palette-sub', clip(it.sub, 180)));
-        row.append(el('span', 'palette-kind', KINDS[it.kind] ?? 'command'));
+        row.append(el('span', 'palette-kind', it.kind));
         row._item = it;
         row.addEventListener('click', () => runItem(it));
         row.addEventListener('mousemove', () => { if (active !== i) { active = i; paintActive(); } });
@@ -372,7 +370,7 @@ export function createPalette({
       } else if (it.action === 'session' || it.action === 'pin' || it.action === 'waiting') {
         if (it.sessionId && typeof openSession === 'function') openSession(it.sessionId);
       } else if (it.action === 'note') {
-        const hash = '#brain/' + encodeURIComponent(String(it.path ?? ''));
+        const hash = noteHash(String(it.path ?? ''));
         if (typeof navigate === 'function') navigate(hash);
         else setHash(hash);
       }

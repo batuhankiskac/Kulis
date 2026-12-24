@@ -1,6 +1,7 @@
 // timeline.js - pure geometry for the drawer's session timeline and subagent lanes (no DOM, tested from Node).
 // Invariant: bad or missing timestamps are skipped, never throw; output is bounded (event cap, lane cap).
-import { isNum } from './format.js';
+import { isNum, num } from './format.js';
+import { sessionEnd } from './session.js';
 
 export const EVENT_CAP = 400;
 export const LANE_CAP = 12;
@@ -46,9 +47,7 @@ export function laneLayout(session, getSession, now = Date.now()) {
   for (const id of session?.children ?? []) {
     const c = getSession(id);
     if (!c || !isNum(c.startedAt)) continue;
-    const live = c.status !== 'finished';
-    const end = live ? now : (isNum(c.lastActivityAt) ? c.lastActivityAt : c.startedAt);
-    lanes.push({ id, s: c, start: c.startedAt, end: Math.max(end, c.startedAt), live });
+    lanes.push({ id, s: c, start: c.startedAt, end: Math.max(num(sessionEnd(c, now)) ?? c.startedAt, c.startedAt), live: c.status !== 'finished' });
   }
   lanes.sort((a, b) => a.start - b.start);
   return { lanes: lanes.slice(0, LANE_CAP), hidden: Math.max(0, lanes.length - LANE_CAP) };

@@ -34,7 +34,8 @@ globalThis.document = {
   createTextNode: (t) => Object.assign(new Node_('#text'), { _text: String(t) }),
 };
 const { createRunsView, runProgress } = await import('../web/views/runs.js');
-const { createBudgetView, fmtUsedPct, spentText } = await import('../web/views/budget.js');
+const { createBudgetView, fmtUsedPct } = await import('../web/views/budget.js');
+const { costText } = await import('../web/lib/session.js');
 const { createWaitingView, kindLabel } = await import('../web/views/waiting.js');
 
 const NOW = 1_800_000_000_000;
@@ -232,9 +233,9 @@ test('budget helpers: percentages are 0..100, null spend is never $0', () => {
   assert.equal(fmtUsedPct(50), '50%');
   assert.equal(fmtUsedPct(null), '—');
   assert.equal(fmtUsedPct(NaN), '—');
-  assert.equal(spentText(1.2, true), '$1.20+');
-  assert.equal(spentText(null, false), '—');
-  assert.equal(spentText(0, false), '$0.00');
+  assert.equal(costText(1.2, true, '—'), '$1.20+');
+  assert.equal(costText(null, false, '—'), '—');
+  assert.equal(costText(0, false, '—'), '$0.00');
 });
 
 test('Budget view renders gauges, anomaly, project table, warnings and polls', async () => {

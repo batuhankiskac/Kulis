@@ -204,15 +204,16 @@ test('archive: loads on show, renders capped rows with costs, caches on update a
     const calls = [];
     const baseTs = Date.UTC(2026, 11, 10, 12, 0, 0);
     const sessions = Array.from({ length: 55 }, (_, i) => ({
-      h: 'codex', ts: baseTs - i * 86400e3, end: baseTs - i * 86400e3 + 1000,
-      harness: 'claude', model: 'claude-sonnet-4', project: i === 1 ? undefined : 'proj',
-      tokens: i === 0 ? { in: 1000, out: 500 } : 1500,
-      apiEquivalentUsd: i === 2 ? null : 1.25,
-      billedUsd: i === 0 ? 0.9 : 0.5,
-      basis: i === 0 ? 'billed' : i === 2 ? 'unpriced' : 'notional',
-      partial: i === 0,
+      // The record as go/internal/sessionarchive writes it: h is the hash of the session id.
+      h: i.toString(16).padStart(12, '0'), ts: baseTs - i * 86400e3, end: baseTs - i * 86400e3 + 1000,
+      harness: 'codex', model: 'claude-sonnet-4', project: i === 1 ? null : 'proj',
+      tokens: 1500,
+      api: i === 2 || i === 3 ? null : 1.25,
+      billed: i === 0 ? 0.9 : i === 2 || i === 3 ? null : 0,
+      basis: i === 0 ? 'billed' : i === 2 ? 'unpriced' : i === 3 ? null : 'notional',
+      partial: i === 4,
     }));
-    sessions[0].harness = undefined; // falls back to h
+    sessions[1].harness = null;
     const payload = { days: 30, sessions };
     let secondResolve;
     let fetchCount = 0;
@@ -248,10 +249,13 @@ test('archive: loads on show, renders capped rows with costs, caches on update a
     assert.equal(row0[4], '1.5k');
     assert.equal(row0[5], `Billed ${fmtUsd(0.9)}`);
     const row1 = tbody.children[1].children.map((c) => c.textContent);
+    assert.equal(row1[1], '—', 'the hash never stands in for the harness');
     assert.equal(row1[3], '—');
     assert.equal(row1[5], `API-equiv. ${fmtUsd(1.25)}`);
     const row2 = tbody.children[2].children.map((c) => c.textContent);
-    assert.equal(row2[5], '—');
+    assert.equal(row2[5], 'unpriced');
+    assert.equal(tbody.children[3].children[5].textContent, '—', 'no basis: nothing to say');
+    assert.equal(tbody.children[4].children[5].textContent, `API-equiv. ${fmtUsd(1.25)}+`);
 
     // Cached archive is drawn on update without another fetch.
     view.update(baseStats());
@@ -271,7 +275,6 @@ test('archive: loads on show, renders capped rows with costs, caches on update a
     assert.equal(calls.length, 2);
     assert.ok(dom.whereText(root, 'No archived sessions yet.', 'div').length >= 1);
 
-    view.hide();
   } finally {
     Date.now = realNow;
     restore();
@@ -302,7 +305,7 @@ test('archive: empty, malformed, failure and kept previous data', async () => {
       calls++;
       if (mode === 'throw') throw new Error('offline');
       if (mode === 'null') return null;
-      return { days: 30, sessions: [{ h: 'claude', ts: Date.now() - 1000, model: 'm', project: 'p', tokens: 100, apiEquivalentUsd: 0.5, basis: 'notional' }] };
+      return { days: 30, sessions: [{ h: '0123456789ab', ts: Date.now() - 1000, harness: 'claude', model: 'm', project: 'p', tokens: 100, api: 0.5, billed: 0, basis: 'notional', partial: false }] };
     };
     const view = createStatsView(root, { fetchJson });
     view.update(baseStats());
@@ -325,12 +328,11 @@ test('archive: empty, malformed, failure and kept previous data', async () => {
     assert.ok(dom.whereText(root, 'Could not load the archive.', 'div').length >= 1);
     assert.equal(dom.all(root, (n) => n.tag === 'tbody')[0].children.length, 1);
 
-    // No fetchJson: no archive card and show/hide stay harmless.
+    // No fetchJson: no archive card and show stays harmless.
     const plainRoot = dom.makeNode('div');
     const plain = createStatsView(plainRoot);
     plain.update(baseStats());
     plain.show();
-    plain.hide();
     assert.equal(dom.whereText(plainRoot, 'Session archive', 'h3').length, 0);
   } finally {
     Date.now = realNow;

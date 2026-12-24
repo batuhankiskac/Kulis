@@ -1,7 +1,7 @@
 // app.js - browser entry: SSE client, state, router, KPI strip, burn-rate KPIs.
 //
 // Invariants (for the AI maintainer):
-//  - Read-only dashboard: the only network calls are same-origin GETs to /api/* (EventSource here for
+//  - Read-only dashboard: the only network calls are same-origin GETs under /api/ (EventSource here for
 //    /api/events, every fetch in lib/api.js). No external origins, no telemetry.
 //  - Every payload, fetched or pushed, passes lib/api.js, which masks it under Curtain.
 //  - The views come from the registry (views/index.js, the contract is there); nothing here names one of them, except
@@ -13,13 +13,13 @@
 import { REGISTRY } from './views/index.js';
 import { parseHash, initNav, mountViews } from './views/nav.js';
 import { createDrawer } from './views/sessions.js';
-import { tokensOf, apiOf, billedOf, unpricedOf } from './views/stats.js';
 import { createPalette } from './views/palette.js';
+import { totalTokens, apiOf, billedOf, unpricedOf } from './lib/session.js';
 import { createPinStore } from './lib/pins.js';
 import { createCurtain } from './lib/curtain.js';
 import { createApi } from './lib/api.js';
 import { countNeedingUser, kindOfNotice } from './lib/attention.js';
-import { mostUrgent, fmtReset, fullestWindow, topIndicator, fmtPctUsed } from './lib/limits.js';
+import { mostUrgent, fmtReset, pctLevel, fmtPctUsed } from './lib/limits.js';
 import { highlight, debounce, KIND_LABEL } from './lib/search.js';
 import { initToasts, toast } from './lib/toast.js';
 import { createSound } from './lib/sound.js';
@@ -114,7 +114,7 @@ function renderKpis() {
   renderLimitKpi(); renderTopLimit(); renderUpdate();
   kpiEls.burn.b.textContent = fmtUsd(b.api); kpiEls.burn.s.textContent = `API-equiv. · billed ${fmtUsd(b.billed)}/min`;
   kpiEls.tps.b.textContent = fmtTokens(Math.round(decode ?? b.tps)); kpiEls.tps.s.textContent = decode !== null ? 'decode tok/s, measured' : 'in + out, last 30 s';
-  kpiEls.tok.b.textContent = today ? fmtTokens(tokensOf(today)) : '-'; kpiEls.tok.s.textContent = 'all harnesses';
+  kpiEls.tok.b.textContent = today ? fmtTokens(totalTokens(today.tokens)) : '-'; kpiEls.tok.s.textContent = 'all harnesses';
   kpiEls.cost.b.textContent = today ? (unpricedOf(today) ? 'unpriced' : fmtUsd(apiOf(today))) : '-'; kpiEls.cost.s.textContent = today ? `API-equiv. · billed ${fmtUsd(billedOf(today))}` : '';
 }
 
@@ -140,19 +140,19 @@ function renderUpdate() {
   a.href = n.href;
 }
 
-// Compact limit gauge in the top bar, on every view: the fullest window, amber from 80%, red from 95%.
-// Hidden when no provider reports a reading. Same data as the KPI above, just always in sight.
+// Compact limit gauge in the top bar, on every view: the same window as the KPI above, amber from 80%, red from 95%.
+// Hidden when no provider reports a reading.
 function renderTopLimit() {
   const a = $('top-limit');
-  const best = fullestWindow(state.limits);
-  a.hidden = !best;
-  if (!best) return;
-  const ind = topIndicator(state.limits);
-  const w = best.item;
-  $('top-limit-pct').textContent = `${w.estimated ? '~' : ''}${fmtPctUsed(ind.pct)}`;
-  $('top-limit-text').textContent = String(w.label ?? '').replace(/\s*·\s*/, ' ');
-  a.className = `top-limit lvl-${ind.level}`;
-  a.title = `Closest limit: ${w.label ?? ''} at ${fmtPctUsed(ind.pct)}${w.estimated ? ' (estimated)' : ''} · ${fmtReset(w.resetsAt, Date.now())}`;
+  const u = mostUrgent(state.limits);
+  a.hidden = !u;
+  if (!u) return;
+  const w = u.window;
+  const provider = u.provider.label ?? u.provider.id, label = w.label ?? w.id;
+  $('top-limit-pct').textContent = `${w.estimated ? '~' : ''}${fmtPctUsed(u.pct)}`;
+  $('top-limit-text').textContent = `${provider} ${label}`;
+  a.className = `top-limit lvl-${pctLevel(u.pct)}`;
+  a.title = `Closest limit: ${provider} · ${label} at ${fmtPctUsed(u.pct)}${w.estimated ? ' (estimated)' : ''} · ${fmtReset(w.resetsAt, Date.now())}`;
 }
 
 let dirtyViews = true, lastRender = 0, timer = 0;

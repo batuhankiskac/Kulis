@@ -124,7 +124,7 @@ function makeNote(rel) {
   return { path: rel, rel, title, body, text: body, content: body, markdown: body, frontmatter: {}, tags: [], links: [], backlinks: ['Home.md'] };
 }
 
-function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vault', hidePrivate: false }, index = makeIndex(), storage = null, note = makeNote, api = null, onSession } = {}) {
+function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vault', hidePrivate: false }, index = makeIndex(), storage = null, note = makeNote, api = null, select } = {}) {
   const saved = {};
   for (const k of ['document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver', 'devicePixelRatio']) saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
   const doc = makeDoc();
@@ -148,7 +148,7 @@ function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vaul
   };
   const navs = [];
   const root = doc.createElement('section'); root.setAttribute('id', 'view-brain'); root.className = 'view'; root.hidden = true;
-  const view = createBrainView(root, { fetchJson, navigate: (h) => navs.push(h), storage, onSession });
+  const view = createBrainView(root, { fetchJson, navigate: (h) => navs.push(h), storage, select });
   const restore = () => { for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } };
   return { root, view, calls, navs, state, restore, doc };
 }
@@ -451,7 +451,7 @@ test('an open note lists the sessions that edited it; a click opens that session
     }
     return undefined;
   };
-  const s = setup({ api, onSession: (id) => opened.push(id) });
+  const s = setup({ api, select: (id) => opened.push(id) });
   try {
     await s.view.show('Projects/Alpha note.md'); await flush();
     assert.ok(s.calls.includes('/api/vault/sessions?path=' + encodeURIComponent('Projects/Alpha note.md')));
@@ -476,9 +476,12 @@ test('without a sessions answer the note still renders and shows no writers sect
 });
 
 test('the page wires the Brain view to the session drawer', async () => {
-  const { readFileSync } = await import('node:fs');
-  const registry = readFileSync(new URL('../web/views/index.js', import.meta.url), 'utf8');
-  assert.match(registry, /id: 'brain'.*createBrainView\(.*onSession: ctx\.select/);
+  const { REGISTRY } = await import('../web/views/index.js');
+  const { createBrainView } = await import('../web/views/brain.js');
+  assert.equal(REGISTRY.find((v) => v.id === 'brain').create, createBrainView, 'the view gets ctx as it is, select included');
+  const app = (await import('node:fs')).readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  assert.match(app, /const select = \(id\) => drawer\.open\(id\);/);
+  assert.match(app, /const viewCtx = \{[^}]*\bselect\b/);
 });
 
 test('R9-01 after a server restart (SSE hello -> resync) vault events with a restarted rev are not dropped', async () => {

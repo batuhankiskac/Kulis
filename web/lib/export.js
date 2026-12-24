@@ -7,7 +7,8 @@
 //  - Every builder tolerates null/garbage input, clips strings/lists, never returns NaN/undefined, and treats
 //    unknown cost as unpriced (null), never $0.
 //  - Canvas drawing uses system fonts only, fixed 1200x630, guards every ctx call; downloadText is local only.
-import { totalTokens } from './session.js';
+import { totalTokens, costText, rowCost } from './session.js';
+import { download } from './share.js';
 import { fmtUsd, fmtTokens, fmtDuration, fmtPct, fmtTps, fmtLocalDate, hLabel, shortModel, clip, head, isNum, DASH, lastSegment } from './format.js';
 
 export const CARD_W = 1200;
@@ -35,8 +36,7 @@ export function eventLabel(type) {
 }
 
 function tokenTotalOf(t) {
-  if (isNum(t)) return Math.max(0, t);
-  return t && typeof t === 'object' ? totalTokens(t) : null;
+  return isNum(t) || (t && typeof t === 'object') ? totalTokens(t) : null;
 }
 
 function costModel(c) {
@@ -92,17 +92,6 @@ export function sessionCardModel(session, detail) {
   };
 }
 
-function topFromList(list) {
-  const rows = Array.isArray(list) ? list.filter((r) => r && typeof r === 'object' && typeof r.name === 'string' && r.name) : [];
-  if (!rows.length) return null;
-  let best = null, bestVal = -1;
-  for (const r of rows) {
-    const val = isNum(r.tokens?.total) ? r.tokens.total : isNum(r.tokens) ? r.tokens : isNum(r.tokens?.in) ? r.tokens.in : 0;
-    if (val > bestVal) { bestVal = val; best = r.name; }
-  }
-  return str(best, 80);
-}
-
 function topFromEvents(events, field) {
   const counts = new Map();
   for (const e of events) {
@@ -117,25 +106,16 @@ function topFromEvents(events, field) {
   return str(best, 80);
 }
 
+/** /api/today totals; every figure null when the payload has none. */
 function totalsFromPayload(p) {
-  // Primary shape: /api/today totals {sessions, tokens, apiEquivalentUsd, billedUsd, partial}.
-  // Fallbacks accept stats-like windows for tolerance (stats.windows.today, or legacy today field).
-  const cand = p.totals && typeof p.totals === 'object' ? p.totals
-    : p.today && typeof p.today === 'object' ? p.today
-      : p.stats?.windows?.today && typeof p.stats.windows.today === 'object' ? p.stats.windows.today
-        : null;
-  if (!cand) return { sessions: null, tokensTotal: null, apiEquivalentUsd: null, billedUsd: null, partial: false };
-  const tokensRaw = cand.tokens;
-  const tokensTotal = tokenTotalOf(tokensRaw);
-  const basis = cand.basis === 'unpriced' ? 'unpriced' : null;
-  const api = basis === 'unpriced' ? null : (isNum(cand.apiEquivalentUsd) ? Math.max(0, cand.apiEquivalentUsd) : null);
-  const billed = isNum(cand.billedUsd) ? Math.max(0, cand.billedUsd) : null;
+  const t = p.totals && typeof p.totals === 'object' ? p.totals : {};
+  const sessions = nonNeg(t.sessions);
   return {
-    sessions: nonNeg(cand.sessions) !== null ? Math.floor(cand.sessions) : nonNeg(cand.sessionCount) !== null ? Math.floor(cand.sessionCount) : null,
-    tokensTotal,
-    apiEquivalentUsd: api,
-    billedUsd: billed,
-    partial: cand.partial === true,
+    sessions: sessions === null ? null : Math.floor(sessions),
+    tokensTotal: tokenTotalOf(t.tokens),
+    apiEquivalentUsd: nonNeg(t.apiEquivalentUsd),
+    billedUsd: nonNeg(t.billedUsd),
+    partial: t.partial === true,
   };
 }
 
@@ -148,9 +128,8 @@ export function dayCardModel(todayPayload) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(p.day ?? '')) ? p.day : isNum(p.generatedAt) ? fmtLocalDate(p.generatedAt) || null : null;
   const totals = totalsFromPayload(p);
   const topRaw = p.top && typeof p.top === 'object' ? p.top : {};
-  const statsTop = p.stats?.byWindow?.today && typeof p.stats.byWindow.today === 'object' ? p.stats.byWindow.today : null;
-  const topModel = str(topRaw.model, 80) || topFromList(statsTop?.model) || topFromEvents(events, 'model');
-  const topHarness = str(topRaw.harness, 40) || topFromList(statsTop?.harness) || topFromEvents(events, 'harness');
+  const topModel = str(topRaw.model, 80) || topFromEvents(events, 'model');
+  const topHarness = str(topRaw.harness, 40) || topFromEvents(events, 'harness');
   return {
     kind: 'day',
     anonymous: true,
@@ -262,8 +241,8 @@ function sessionCostTile(cost) {
   const c = cost ?? {};
   let value = DASH, sub = 'unknown';
   if (c.basis === 'unpriced') { value = 'unpriced'; sub = 'unknown, not zero'; }
-  else if (c.basis === 'billed' && c.billedUsd !== null) { value = fmtUsd(c.billedUsd) + (c.partial ? '+' : ''); sub = 'billed'; }
-  else if (c.apiEquivalentUsd !== null) { value = fmtUsd(c.apiEquivalentUsd) + (c.partial ? '+' : ''); sub = c.basis === 'billed' ? 'billed (API-equiv.)' : 'API-equiv.'; }
+  else if (c.basis === 'billed' && c.billedUsd !== null) { value = costText(c.billedUsd, c.partial); sub = 'billed'; }
+  else if (c.apiEquivalentUsd !== null) { value = costText(c.apiEquivalentUsd, c.partial); sub = c.basis === 'billed' ? 'billed (API-equiv.)' : 'API-equiv.'; }
   else if (c.basis === 'billed') { value = DASH; sub = 'billed unknown'; }
   return { label: 'Cost', value, sub };
 }
@@ -295,12 +274,12 @@ export function drawSessionCard(canvas, model) {
   } catch { return false; }
 }
 
-function dayCostTile(totals) {
-  const t = totals ?? {};
-  if (t.apiEquivalentUsd !== null && t.apiEquivalentUsd !== undefined) return { label: 'Today cost', value: fmtUsd(t.apiEquivalentUsd) + (t.partial ? '+' : ''), sub: 'API-equiv.' };
-  if (t.billedUsd !== null && t.billedUsd !== undefined) return { label: 'Today cost', value: fmtUsd(t.billedUsd) + (t.partial ? '+' : ''), sub: 'billed' };
-  if (t.tokensTotal !== null) return { label: 'Today cost', value: 'unpriced', sub: 'unknown, not zero' };
-  return { label: 'Today cost', value: DASH, sub: 'unknown' };
+/** A day's cost as the Today view and the day card show it: {value, sub}. */
+export function dayCost(totals) {
+  const c = rowCost(totals, { mixed: true });
+  if (!c) return { value: DASH, sub: 'unknown' };
+  if (c.basis === 'unpriced') return { value: 'unpriced', sub: 'unknown, not zero' };
+  return c.basis === 'billed' ? { value: costText(c.billedUsd, c.partial), sub: 'billed' } : { value: costText(c.apiEquivalentUsd, c.partial), sub: 'API-equiv.' };
 }
 
 /** Draw a day share card (1200x630). Returns true when a 2d context was drawn. */
@@ -324,7 +303,7 @@ export function drawDayCard(canvas, model) {
       { label: 'Records', value: countText(c.records), sub: c.records === null ? 'unknown' : 'new records' },
       { label: 'Sessions', value: countText(m.totals?.sessions), sub: 'seen today' },
       { label: 'Tokens', value: m.totals?.tokensTotal === null || m.totals?.tokensTotal === undefined ? DASH : fmtTokens(m.totals.tokensTotal) },
-      dayCostTile(m.totals),
+      { label: 'Today cost', ...dayCost(m.totals?.tokensTotal === null ? null : m.totals) },
     ]);
     drawFooter(ctx, 'Kulis · anonymous day card', m.day ? `Today · ${m.day}` : 'Today');
     return true;
@@ -361,6 +340,7 @@ function sessionExportData(session, detail) {
   const stuckLast = d.stuckLast && typeof d.stuckLast === 'object' && typeof d.stuckLast.reason === 'string'
     ? { reason: clip(d.stuckLast.reason, 24), since: numOrNull(d.stuckLast.since), until: numOrNull(d.stuckLast.until), episodes: nonNeg(d.stuckLast.episodes) }
     : null;
+  const agents = s.progress?.subagents && typeof s.progress.subagents === 'object' ? s.progress.subagents : null;
   const data = {
     v: 1,
     kind: 'session',
@@ -393,14 +373,14 @@ function sessionExportData(session, detail) {
     stuckLast,
     attention: s.attention && typeof s.attention === 'object' ? { kind: str(s.attention.kind, 24), since: numOrNull(s.attention.since) } : null,
     progress: s.progress && typeof s.progress === 'object'
-      ? { done: nonNeg(s.progress.done), total: nonNeg(s.progress.total), source: str(s.progress.source, 24), agents: nonNeg(s.progress.subagents) }
+      ? { done: nonNeg(s.progress.done), total: nonNeg(s.progress.total), source: str(s.progress.source, 24), agents: agents && { running: nonNeg(agents.running), finished: nonNeg(agents.finished) } }
       : null,
     errors: isNum(s.errors?.count) ? { count: Math.max(0, Math.floor(s.errors.count)) } : null,
   };
   return data;
 }
 
-function costText(c) {
+function costSentence(c) {
   if (!c || !c.basis) return '—';
   if (c.basis === 'unpriced') return 'unpriced (unknown, not zero)';
   if (c.basis === 'billed') {
@@ -426,7 +406,7 @@ export function sessionMarkdown(session, detail) {
   kv('Started', iso(d.startedAt));
   kv('Last activity', iso(d.lastActivityAt));
   kv('Run time', d.durationMs === null ? DASH : fmtDuration(d.durationMs));
-  kv('Cost', costText(d.cost));
+  kv('Cost', costSentence(d.cost));
   if (d.speed) kv('Speed', d.speed.tps !== null ? fmtTps(d.speed.tps, d.speed.basis) : DASH);
   if (d.cache) kv('Cache', d.cache.ratio !== null ? fmtPct(d.cache.ratio) : DASH);
   if (d.context) kv('Context', d.context.pct !== null ? `${Math.round(d.context.pct * 10) / 10}%` : d.context.tokens !== null ? fmtTokens(d.context.tokens) : DASH);
@@ -503,7 +483,7 @@ function dayExportData(todayPayload) {
     summary: model.counts,
     totals: {
       sessions: model.totals.sessions,
-      tokens: exportTokens(totalsTokens(p)),
+      tokens: exportTokens(p.totals?.tokens),
       apiEquivalentUsd: model.totals.apiEquivalentUsd,
       billedUsd: model.totals.billedUsd,
       partial: model.totals.partial,
@@ -511,13 +491,6 @@ function dayExportData(todayPayload) {
     top: { model: model.top.model, harness: model.top.harness },
     events,
   };
-}
-
-function totalsTokens(p) {
-  const cand = p.totals && typeof p.totals === 'object' ? p.totals : p.today && typeof p.today === 'object' ? p.today : null;
-  const t = cand?.tokens;
-  if (t && typeof t === 'object') return t;
-  return isNum(t) ? { total: t } : {};
 }
 
 function eventLine(e) {
@@ -560,8 +533,8 @@ export function dayMarkdown(todayPayload) {
   lines.push('');
   lines.push(`- Sessions: ${d.totals.sessions === null ? DASH : d.totals.sessions}`);
   lines.push(`- Tokens: ${fmtTokens(d.totals.tokens.total)}`);
-  lines.push(`- API-equivalent cost: ${d.totals.apiEquivalentUsd === null ? 'unpriced' : fmtUsd(d.totals.apiEquivalentUsd) + (d.totals.partial ? '+' : '')}`);
-  lines.push(`- Billed: ${d.totals.billedUsd === null ? DASH : fmtUsd(d.totals.billedUsd) + (d.totals.partial ? '+' : '')}`);
+  lines.push(`- API-equivalent cost: ${costText(d.totals.apiEquivalentUsd, d.totals.partial)}`);
+  lines.push(`- Billed: ${costText(d.totals.billedUsd, d.totals.partial, DASH)}`);
   lines.push(`- Top model: ${d.top.model ? shortModel(d.top.model) : DASH}`);
   lines.push(`- Top harness: ${d.top.harness ? hLabel(d.top.harness) : DASH}`);
   lines.push('');
@@ -588,21 +561,6 @@ function safeFileName(name) {
 /** Save text as a local download (Blob URL + temporary anchor). Returns false when the browser lacks support. */
 export function downloadText(name, text, mime = 'text/plain;charset=utf-8') {
   try {
-    const doc = globalThis.document;
-    const Blob_ = globalThis.Blob;
-    const URL_ = globalThis.URL;
-    if (!doc || typeof doc.createElement !== 'function' || typeof Blob_ !== 'function' || typeof URL_?.createObjectURL !== 'function') return false;
-    const blob = new Blob_([String(text ?? '')], { type: mime || 'text/plain;charset=utf-8' });
-    const url = URL_.createObjectURL(blob);
-    const a = doc.createElement('a');
-    a.href = url;
-    a.download = safeFileName(name);
-    a.rel = 'noopener';
-    (doc.body ?? doc.documentElement)?.append?.(a);
-    a.click?.();
-    a.remove?.();
-    const handle = setTimeout(() => { try { URL_.revokeObjectURL?.(url); } catch { /* already gone */ } }, 10_000);
-    if (handle && typeof handle.unref === 'function') handle.unref();
-    return true;
+    return download(new Blob([String(text ?? '')], { type: mime || 'text/plain;charset=utf-8' }), safeFileName(name));
   } catch { return false; }
 }

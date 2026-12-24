@@ -1,7 +1,7 @@
 // views/health.js - adapter health, indexing progress, 'Needs pricing' panel.
 // Invariant: shows adapter state only (never file paths); text via textContent; read-only.
 import { totalTokens } from '../lib/session.js';
-import { providerTable, incidentList } from './models.js';
+import { providerCard } from './provider-health.js';
 import { fmtAgo, fmtTokens, fmtDuration, hColor } from '../lib/format.js';
 import { claudeAuthText } from '../lib/limits.js';
 import { el, table } from '../lib/dom.js';
@@ -33,17 +33,15 @@ function liveCard(live) {
   return c.childElementCount ? c : null;
 }
 
-const SETUP_STATE = { ok: 'ok', missing: 'missing', 'optional-missing': 'optional-missing' };
-
 /** Setup rows ({id,label,state,detail,hint}) from health.setup; plain DOM, a lamp class per state. Null when there are none. */
 function setupCard(setup) {
   const rows = Array.isArray(setup?.rows) ? setup.rows : [];
   if (!rows.length) return null;
   const c = el('div', 'card setup-card');
   for (const r of rows) {
-    const st = SETUP_STATE[r?.state] ? r.state : 'missing';
-    const line = el('div', `row setup-row setup-${SETUP_STATE[st]}`);
-    line.append(el('i', `lamp lamp-${SETUP_STATE[st]}`), el('b', '', String(r?.label ?? r?.id ?? '')), el('span', 'sub', ` ${String(r?.detail ?? '')}`));
+    const st = r?.state === 'ok' || r?.state === 'optional-missing' ? r.state : 'missing';
+    const line = el('div', `row setup-row setup-${st}`);
+    line.append(el('i', `lamp lamp-${st}`), el('b', '', String(r?.label ?? r?.id ?? '')), el('span', 'sub', ` ${String(r?.detail ?? '')}`));
     if (st !== 'ok' && r?.hint) line.append(el('div', 'note', String(r.hint)));
     c.append(line);
   }
@@ -108,9 +106,7 @@ export function createHealthView(root) {
       }
 
       body.append(el('div', 'section-title', 'Provider errors (last 7 days)'));
-      const pe = el('div', 'card');
-      pe.append(providerTable(providers ?? health.providerHealth, Date.now(), status));
-      const inc = incidentList(status); if (inc) pe.append(inc);
+      const pe = providerCard(providers ?? health.providerHealth, Date.now(), status);
       if (health.network) pe.append(el('div', 'sub', `Network: live limits ${health.network.live ? 'on' : 'off'} · price auto-fill ${health.network.prices ? 'on' : 'off'} · status pages ${health.network.status ? 'on' : 'off'}. Status pages are only asked during an error spike.`));
       pe.append(el('div', 'note', 'Failed calls per provider. Error text is shortened and redacted; raw response bodies are never shown.'));
       body.append(pe);
@@ -121,7 +117,7 @@ export function createHealthView(root) {
       if (!un.length) np.append(el('div', 'empty', 'Every model seen so far has a price. Nothing to do.'));
       else {
         np.append(el('div', 'note', 'These models are not in pricing.json, so their cost shows as "unpriced" (never as $0). Add them to ~/.config/kulis/pricing.json.'));
-        const trs = un.map((u) => { const tr = el('tr'); tr.append(el('td', 'mono', u.model ?? '?'), el('td', '', u.provider ?? '?'), el('td', 'num', fmtTokens(typeof u.tokens === 'object' ? totalTokens(u.tokens) : u.tokens))); return tr; });
+        const trs = un.map((u) => { const tr = el('tr'); tr.append(el('td', 'mono', u.model ?? '?'), el('td', '', u.provider ?? '?'), el('td', 'num', fmtTokens(totalTokens(u.tokens)))); return tr; });
         np.append(table('tbl', ['Model', 'Provider', 'Tokens'], trs));
       }
       body.append(np);

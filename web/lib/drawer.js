@@ -1,11 +1,11 @@
 // lib/drawer.js - pure models for the session drawer: summary card, subagent cost tree, vault note links.
 // Invariants (for the AI maintainer): no DOM, no clock (now is passed in), importable from Node (tested); never throws
 // on missing or odd fields, and returns plain strings/numbers only. File names come from the server already shortened;
-// lastSegment() keeps only the last segment so nothing path-like is shown. Vault links use the Brain view's own
-// '#brain/<encodeURIComponent(rel)>' hash (see views/nav.js parseHash), never a raw path in the text. Tree walks are
+// lastSegment() keeps only the last segment so nothing path-like is shown. Vault links are the Brain view's own hash
+// (noteHash), never a raw path in the text. Tree walks are
 // bounded (TREE_MAX nodes, visited set) so a cycle or a huge fan-out cannot hang the drawer.
-import { fmtDuration, fmtAgo, isNum, lastSegment } from './format.js';
-import { sessionLabel, costUsd, costText } from './session.js';
+import { fmtDuration, fmtAgo, isNum, lastSegment, noteHash } from './format.js';
+import { sessionLabel, costUsd, costText, sessionEnd } from './session.js';
 import { stuckText, needsUser, attentionSentence } from './attention.js';
 
 export const TREE_MAX = 200;
@@ -118,7 +118,7 @@ export function stuckLine(s, detail, now) {
 export function summaryModel(s, detail, getSession, now) {
   if (!s) return null;
   const live = s.status !== 'finished';
-  const end = live ? now : s.lastActivityAt;
+  const end = sessionEnd(s, now);
   const dur = isNum(s.startedAt) && isNum(end) ? fmtDuration(Math.max(0, end - s.startedAt)) : fmtDuration(null);
   const tree = costTree(s.id, getSession);
   const ownCost = costUsd(s);
@@ -154,7 +154,7 @@ export function vaultLinks(detail) {
     if (!n || typeof n.path !== 'string' || !n.path) continue;
     const parts = n.path.split('/');
     const name = parts.pop().replace(/\.(md|markdown)$/i, '');
-    out.push({ href: '#brain/' + encodeURIComponent(n.path), name, folder: parts.join('/'), edits: isNum(n.edits) ? n.edits : 0 });
+    out.push({ href: noteHash(n.path), name, folder: parts.join('/'), edits: isNum(n.edits) ? n.edits : 0 });
   }
   return out;
 }

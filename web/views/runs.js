@@ -12,6 +12,7 @@
 //    counter so a response still in flight is dropped. Stale responses are ignored.
 //  - Missing/garbage payload keeps the previous data; with no data it degrades to a message, never a throw.
 //  - Missing numbers render as an em dash, never 'NaN'/'undefined'. A run with no sessionId gets no button.
+import { rowCost } from '../lib/session.js';
 import { harnessChip, costChip } from '../lib/charts.js';
 import { fmtDuration, fmtAgo, shortModel, clip, fmtTokens, num } from '../lib/format.js';
 import { el, emptyCard } from '../lib/dom.js';
@@ -54,21 +55,6 @@ function phaseEconOf(run) {
   return null;
 }
 
-/** Build a costChip-compatible cost from per-phase aggregates; unknown stays null (never fake $0). */
-function phaseCost(row) {
-  const billed = num(row.billedUsd);
-  const api = num(row.apiEquivalentUsd);
-  const priced = num(row.pricedCalls) ?? 0;
-  const unpriced = num(row.unpricedCalls) ?? 0;
-  const calls = num(row.calls) ?? 0;
-  const partial = unpriced > 0;
-  if (billed !== null && billed > 0) return { basis: 'billed', billedUsd: billed, partial };
-  if (api !== null) return { basis: 'notional', apiEquivalentUsd: api, partial };
-  if (billed !== null) return { basis: 'billed', billedUsd: billed, partial };
-  if (priced === 0 && (unpriced > 0 || calls > 0)) return { basis: 'unpriced' };
-  return null;
-}
-
 function phaseEconSection(pe, run) {
   const rows = pe.phases.filter((p) => p && typeof p === 'object');
   if (!rows.length) return null;
@@ -99,7 +85,7 @@ function phaseEconSection(pe, run) {
     const duration = num(row.durationMs);
     line.append(el('span', 'run-econ-dur mono', fmtDuration(duration)));
 
-    const cost = phaseCost(row);
+    const cost = rowCost(row);
     const costEl = el('span', 'run-econ-cost');
     if (cost) costEl.append(costChip(cost));
     else costEl.append(el('span', 'sub', '\u2014'));

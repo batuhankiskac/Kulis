@@ -19,6 +19,7 @@ const SESSION = {
   ctx: { tokens: 80_000, pct: 40, window: 200_000, level: 'ok' },
   children: ['a', 'b'], stuck: { reason: 'repeat', since: NOW - 1000 }, attention: { kind: 'permission', since: NOW - 500, tool: 'bash' },
   activity: [{ ts: NOW, type: 'tool', text: 'SECRET activity line with args --token=abc' }],
+  progress: { done: 2, total: 5, current: 'SECRET phase', source: 'workflow', subagents: { running: 1, finished: 3 } },
   errors: { count: 2, recent: [{ status: 500, text: 'raw error secret' }] },
 };
 
@@ -101,11 +102,6 @@ test('dayCardModel uses /api/today totals/summary/top and never exposes project 
   assert.equal(fallback.top.harness, 'claude');
   assert.equal(fallback.counts.started, null);
   assert.equal(fallback.totals.tokensTotal, null);
-  // Legacy stats-like window fallback.
-  const legacy = dayCardModel({ today: { tokens: 42, apiEquivalentUsd: 0.5 }, summary: { started: 0 } });
-  assert.equal(legacy.totals.tokensTotal, 42);
-  assert.equal(legacy.totals.apiEquivalentUsd, 0.5);
-  assert.equal(legacy.counts.started, 0);
   assert.equal(dayCardModel(null).day, null);
 });
 
@@ -154,6 +150,21 @@ test('drawSessionCard/drawDayCard use 1200x630, guard missing contexts, and draw
   assert.equal(drawDayCard({ getContext: () => ({}) }, dayCardModel(TODAY)), true);
 });
 
+// The totals of a day whose calls were all unpriced: billedUsd is a plain sum on the server, so it is 0, not null.
+const UNPRICED_DAY = { sessions: 1, tokens: { in: 10, out: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, apiEquivalentUsd: null, billedUsd: 0, partial: false };
+const drawnDay = (totals) => {
+  const ctx = fakeCtx();
+  drawDayCard({ getContext: () => ctx }, dayCardModel({ ...TODAY, totals }));
+  return ctx.calls.filter((c) => c[0] === 'fillText').map((c) => c[1]).join(' | ');
+};
+
+test('day card: a day with only unpriced calls reads "unpriced", never $0.00 billed', () => {
+  assert.match(drawnDay(UNPRICED_DAY), /Today cost \| unpriced \| unknown, not zero/);
+  assert.match(drawnDay({ ...UNPRICED_DAY, billedUsd: 0.4 }), /Today cost \| \$0\.40 \| billed/);
+  assert.match(drawnDay({ ...UNPRICED_DAY, apiEquivalentUsd: 2, billedUsd: 0.4, partial: true }), /Today cost \| \$2\.00\+ \| API-equiv\./);
+  assert.match(drawnDay(undefined), /Today cost \| — \| unknown/);
+});
+
 test('sessionMarkdown/sessionJson summarize visible fields without transcript, tool args or raw paths', () => {
   const md = sessionMarkdown(SESSION, DETAIL);
   assert.match(md, /^# Refactor secret billing flow/);
@@ -176,6 +187,7 @@ test('sessionMarkdown/sessionJson summarize visible fields without transcript, t
   assert.equal(obj.files[0].name, 'secret-billing.js', 'only the basename survives');
   assert.equal(obj.filesEdited, 2);
   assert.equal(obj.stuckLast.reason, 'error');
+  assert.deepEqual(obj.progress, { done: 2, total: 5, source: 'workflow', agents: { running: 1, finished: 3 } });
   assert.equal(obj.attention.tool, undefined, 'attention tool name is not exported');
   const json = JSON.stringify(obj);
   for (const forbidden of ['SECRET activity', 'SECRET transcript', 'raw error secret', '/work/secret/work']) {

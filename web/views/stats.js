@@ -1,57 +1,26 @@
 // views/stats.js - totals by window, breakdowns (rendered under Trends; the heatmap and streak live in Activity).
-// Invariant: the StatsPayload shape comes from go/internal/stats; this view normalises it
-// defensively (numbers or {in,out,..} token objects, arrays or keyed maps) so a small shape
-// change degrades to empty cards instead of a blank page. Read-only; text via textContent.
-import { totalTokens } from '../lib/session.js';
+// Invariant: the StatsPayload shape comes from go/internal/stats, the archive rows from go/internal/sessionarchive;
+// missing parts degrade to empty cards instead of a blank page. Read-only; text via textContent.
+import { totalTokens, rowCost, apiOf, billedOf, unpricedOf } from '../lib/session.js';
 import { barList, donut, costChip } from '../lib/charts.js';
 import { fmtTokens, fmtUsd, fmtPct, hColor, hLabel, fmtLocalDate } from '../lib/format.js';
 import { drawCard, cardBlob } from './weekly.js';
-import { el, table } from '../lib/dom.js';
+import { el, table, segmented } from '../lib/dom.js';
 
-const first = (o, ...ks) => { for (const k of ks) if (o && o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
 const n = (v) => (Number.isFinite(v) ? v : 0);
-export function tokensOf(w) {
-  const t = first(w, 'tokens', 'totalTokens');
-  return t && typeof t === 'object' ? totalTokens(t) : n(t);
-}
-export const apiOf = (w) => n(first(w, 'apiEquivalentUsd', 'apiUsd', 'apiEquivalent', 'costUsd', 'cost'));
-/** True when the server says nothing in this group was priced (apiEquivalentUsd null): unknown, never $0. */
-export const unpricedOf = (w) => !!w && typeof w === 'object' && w.apiEquivalentUsd === null && n(w.calls) > 0;
-export const billedOf = (w) => n(first(w, 'billedUsd', 'billed'));
-function entries(by) {
-  if (!by) return [];
-  const list = Array.isArray(by) ? by : Object.entries(by).map(([k, v]) => (v && typeof v === 'object' ? { key: k, ...v } : { key: k, tokens: v }));
-  return list.map((e) => ({
-    label: String(first(e, 'key', 'name', 'label', 'model', 'provider', 'project', 'harness') ?? '?'),
-    tokens: tokensOf(e), api: apiOf(e), unpriced: unpricedOf(e), billed: billedOf(e), sessions: n(first(e, 'sessions', 'sessionCount')),
-  }));
-}
+const entries = (by) => (Array.isArray(by) ? by : []).map((e) => ({
+  label: String(e.name ?? '?'), tokens: totalTokens(e.tokens), api: apiOf(e), unpriced: unpricedOf(e), billed: billedOf(e), sessions: n(e.sessions),
+}));
 
 export function createStatsView(root, { fetchJson } = {}) {
   let metric = 'cost';
   let cardWindow = 'd7'; // 'd7' weekly card or 'd30' monthly card
   let last = null;
   let lastModels = null; // kept so a metric toggle (draw) redraws the cache line too
-  let visible = false; // archive refresh runs on show(), never on update()
 
   const head = el('div', 'toolbar');
-  const seg = el('div', 'seg');
-  for (const [k, l] of [['cost', 'By API-equiv. cost'], ['tokens', 'By tokens']]) {
-    const b = el('button', k === metric ? 'on' : '', l); b.type = 'button';
-    b.addEventListener('click', () => { metric = k; for (const x of seg.children) x.classList.toggle('on', x === b); if (last) draw(last); });
-    seg.append(b);
-  }
-  const periodSeg = el('div', 'seg');
-  for (const [k, l] of [['d7', '7 days'], ['d30', '30 days']]) {
-    const b = el('button', k === cardWindow ? 'on' : '', l); b.type = 'button';
-    b.addEventListener('click', () => {
-      cardWindow = k;
-      for (const x of periodSeg.children) x.classList.toggle('on', x === b);
-      syncCardButton();
-      if (last) draw(last);
-    });
-    periodSeg.append(b);
-  }
+  const seg = segmented([['cost', 'By API-equiv. cost'], ['tokens', 'By tokens']], metric, (k) => { metric = k; if (last) draw(last); });
+  const periodSeg = segmented([['d7', '7 days'], ['d30', '30 days']], cardWindow, (k) => { cardWindow = k; syncCardButton(); if (last) draw(last); });
   const histNote = el('span', 'sub');
   const cardBtn = el('button', 'icon-btn', 'Weekly card'); cardBtn.type = 'button';
   function syncCardButton() {
@@ -99,13 +68,13 @@ export function createStatsView(root, { fetchJson } = {}) {
   function winCard(title, w) {
     const c = el('div', 'card');
     c.append(el('h3', '', title));
-    c.append(el('div', 'big', fmtTokens(tokensOf(w))), el('div', 'sub', 'tokens'));
+    c.append(el('div', 'big', fmtTokens(totalTokens(w?.tokens))), el('div', 'sub', 'tokens'));
     const r = el('div', 'row'); r.style.marginTop = '10px';
-    r.append(unpricedOf(w) ? costChip({ basis: 'unpriced' }) : costChip({ basis: 'notional', apiEquivalentUsd: apiOf(w) }));
-    if (billedOf(w) > 0) r.append(costChip({ basis: 'billed', billedUsd: billedOf(w) }));
+    const cost = rowCost(w, { mixed: true });
+    r.append(costChip(cost));
+    if (billedOf(w) > 0 && cost.basis !== 'billed') r.append(costChip({ basis: 'billed', billedUsd: billedOf(w) }));
     c.append(r);
-    const sN = first(w, 'sessions', 'sessionCount'), aN = first(w, 'agents', 'agentCount');
-    c.append(el('div', 'sub', `${sN ?? 0} sessions · ${aN ?? 0} agents`));
+    c.append(el('div', 'sub', `${w?.sessions ?? 0} sessions · ${w?.agents ?? 0} agents`));
     return c;
   }
 
@@ -195,10 +164,7 @@ export function createStatsView(root, { fetchJson } = {}) {
   }
   function archiveCost(s) {
     const cell = el('td');
-    if (Number.isFinite(s.apiEquivalentUsd)) {
-      const basis = s.basis === 'billed' ? 'billed' : s.basis === 'notional' ? 'notional' : 'unpriced';
-      cell.append(costChip({ basis, apiEquivalentUsd: s.apiEquivalentUsd, billedUsd: s.billedUsd, partial: s.partial }));
-    } else cell.append(el('span', 'sub', '—'));
+    cell.append(costChip({ basis: s.basis, apiEquivalentUsd: s.api, billedUsd: s.billed, partial: s.partial }));
     return cell;
   }
   function archiveCard() {
@@ -215,15 +181,14 @@ export function createStatsView(root, { fetchJson } = {}) {
     const list = Array.isArray(data.sessions) ? data.sessions.filter((r) => r && typeof r === 'object') : [];
     if (!list.length) { card.append(el('div', 'empty', 'No archived sessions yet.')); return card; }
     const trs = list.slice(0, 50).map((s) => {
-      const hu = first(s, 'harness', 'h');
       const project = s.project === undefined || s.project === null || s.project === '' ? '—' : String(s.project);
       const tr = el('tr');
       tr.append(
         el('td', '', archiveDay(s.ts)),
-        el('td', '', hu === undefined || hu === null || hu === '' ? '—' : hLabel(hu)),
+        el('td', '', s.harness ? hLabel(s.harness) : '—'),
         el('td', '', s.model === undefined || s.model === null || s.model === '' ? '—' : String(s.model)),
         el('td', '', project),
-        el('td', 'num', fmtTokens(tokensOf({ tokens: s.tokens }))),
+        el('td', 'num', fmtTokens(totalTokens(s.tokens))),
         archiveCost(s),
       );
       return tr;
@@ -232,12 +197,9 @@ export function createStatsView(root, { fetchJson } = {}) {
     card.append(t);
     return card;
   }
-  function show() { visible = true; refreshArchive(); }
-  function hide() { visible = false; }
 
   return {
     update(s, models) { if (!s) return; last = s; lastModels = models; draw(s); },
-    show,
-    hide,
+    show: refreshArchive, // never on update()
   };
 }

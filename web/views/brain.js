@@ -4,7 +4,7 @@
 // endpoints; no note text is kept outside this page; no writes to the vault.
 // The search box filters titles at once and, debounced, asks /api/vault/search for note text (stale answers
 // are dropped by a generation counter); hits light up in the graph and clearing the box restores the view.
-// An open note lists the agent sessions that edited it (/api/vault/sessions); a click calls onSession(id).
+// An open note lists the agent sessions that edited it (/api/vault/sessions); a click calls select(id).
 // A live write of at most WRITER_MAX notes asks the same endpoint and tags the flash with the writer's harness.
 // Side effects: fetches through the injected fetchJson; navigation goes through the injected navigate();
 // two document-level pointer listeners (pane splitter) that live as long as the page;
@@ -13,7 +13,7 @@ import { sessionLabel } from '../lib/session.js';
 import { parse, render } from '../lib/md.js';
 import { createGraph, groupColor, FORCES } from '../lib/graph.js';
 import { cleanRanges } from '../lib/search.js';
-import { hColor, hLabel, fmtAgo, fmtLocalDate, nfc } from '../lib/format.js';
+import { hColor, hLabel, fmtAgo, fmtLocalDate, nfc, noteHash } from '../lib/format.js';
 import { savePng, shareName } from '../lib/share.js';
 import { elFor } from '../lib/dom.js';
 
@@ -65,7 +65,7 @@ export function snippetNodes(doc, snippet, ranges) {
   return out;
 }
 
-export function createBrainView(root, { fetchJson, navigate = () => {}, onSession = () => {}, storage } = {}) {
+export function createBrainView(root, { fetchJson, navigate = () => {}, select = () => {}, storage } = {}) {
   const doc = root.ownerDocument ?? document;
   const el = elFor(doc);
 
@@ -146,7 +146,6 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     };
     if (index?.tree) walk(index.tree);
   }
-  const hashFor = (rel) => '#brain/' + enc(rel);
   const fileSrc = (rel) => (rel ? '/api/vault/file?path=' + enc(rel) : null);
   /** linkFor and imageSrc for one note, read from the targets the server resolved for it. */
   function linkTargets(note) {
@@ -164,7 +163,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     return {
       linkFor: (target, kind) => {
         const rel = kind === 'md' ? at('md', mdKey(target)) : at('wiki', wikiKey(target));
-        return rel && NOTE_EXT.test(rel) ? hashFor(rel) : null;
+        return rel && NOTE_EXT.test(rel) ? noteHash(rel) : null;
       },
       // A Markdown image is not a link of the graph: md.js has already made its path relative to the vault.
       imageSrc: (target, kind) => {
@@ -178,10 +177,10 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     };
   }
 
-  const goto = (rel) => navigate(hashFor(rel));
+  const goto = (rel) => navigate(noteHash(rel));
   function link(rel, label, cls) {
     const a = el('a', cls, label);
-    a.setAttribute('href', hashFor(rel));
+    a.setAttribute('href', noteHash(rel));
     a.addEventListener('click', (e) => { e.preventDefault?.(); goto(rel); });
     return a;
   }
@@ -350,7 +349,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
       dot.style.background = hColor(r.harness);
       b.append(dot, el('b', '', hLabel(r.harness)), el('span', 'brain-wtitle', sessionLabel(r, { model: false })),
         el('span', 'sub', Number.isFinite(r.ts) ? fmtAgo(r.ts, now) : ''));
-      b.addEventListener('click', () => { try { onSession(r.id); } catch { /* the drawer is optional */ } });
+      b.addEventListener('click', () => { try { select(r.id); } catch { /* the drawer is optional */ } });
       sec.append(b);
     }
     return sec;

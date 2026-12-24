@@ -11,7 +11,8 @@ export const svg = (tag, attrs = {}, children = []) => {
 };
 const finite = (n) => (Number.isFinite(n) ? n : 0);
 
-import { fmtUsd, hColor, hLabel } from './format.js';
+import { fmtUsd, hColor, hLabel, DASH } from './format.js';
+import { costText } from './session.js';
 import { el } from './dom.js';
 
 export function harnessChip(id) {
@@ -27,7 +28,7 @@ export function harnessChip(id) {
  *  - dashed amber 'API-equiv.': what the tokens WOULD cost at API prices (free/subscription)
  *  - dotted grey 'unpriced' : model missing from pricing.json (cost unknown, NOT zero)
  */
-export function costChip(cost, { both = false } = {}) {
+export function costChip(cost) {
   const c = cost ?? {};
   if (c.basis === 'billed') {
     const e = el('span', 'chip chip-billed', `Billed ${fmtUsd(c.billedUsd)}`);
@@ -35,7 +36,7 @@ export function costChip(cost, { both = false } = {}) {
     return e;
   }
   if (c.basis === 'notional') {
-    const e = el('span', 'chip chip-notional', `API-equiv. ${fmtUsd(c.apiEquivalentUsd)}${c.partial ? '+' : ''}`);
+    const e = el('span', 'chip chip-notional', `API-equiv. ${costText(c.apiEquivalentUsd, c.partial, DASH)}`);
     e.title = 'Notional: this provider is free or flat-rate. This is what the same tokens would cost at API prices.' + (c.partial ? ' Some calls are unpriced, so this is a lower bound.' : '');
     return e;
   }
@@ -44,7 +45,7 @@ export function costChip(cost, { both = false } = {}) {
     e.title = 'Model not found in pricing.json. Cost unknown (not zero).';
     return e;
   }
-  return el('span', 'sub', '\u2014');
+  return el('span', 'sub', DASH);
 }
 
 /** Smooth area sparkline. values: number[]. */

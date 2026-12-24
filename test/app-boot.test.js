@@ -114,6 +114,19 @@ test('the page boots, shows exactly one section per hash, and shows no raw name 
     await settle();
     assert.match(byId('toasts').textContent, /waiting for approval/);
 
+    // The fullest window is not always the closest limit: the top bar and the KPI name the same one.
+    const now = Date.now(), H = 3_600_000;
+    send('limits', { generatedAt: now, providers: [
+      { id: 'a', label: 'Full', windows: [{ id: 'w', label: 'weekly', usedPct: 75, resetsAt: now + 48 * H }] },
+      { id: 'b', label: 'Fast', windows: [{ id: 'h', label: '5-hour', usedPct: 60, resetsAt: now + 3 * H, projection: { pctPerHour: 40, fullAt: now + H } }] },
+    ] });
+    await settle();
+    const kpiText = byId('kpis').childNodes.at(-1).textContent;
+    assert.match(kpiText, /Closest limit 60% Fast 5-hour/);
+    assert.equal(byId('top-limit-pct').textContent, '60%');
+    assert.match(byId('top-limit').title, /^Closest limit: Fast · 5-hour at 60%/);
+    assert.equal(byId('top-limit').className, 'top-limit lvl-ok', 'the top bar keeps its own colour scale');
+
     const sections = byId('views').childNodes;
     assert.deepEqual(sections.map((n) => n.id), ['live', 'today', 'sessions', 'waiting', 'projects', 'brain', 'limits', 'budget', 'runs', 'tools', 'tests', 'waste', 'trends', 'commits', 'models', 'heatmap', 'health'].map((v) => `view-${v}`));
     assert.deepEqual(byId('subtabs').childNodes.map((g) => [g.attrs['data-section'], ...g.childNodes.map((a) => `${a.attrs.href} ${a.textContent}`)]), [

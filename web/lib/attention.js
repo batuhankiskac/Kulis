@@ -81,7 +81,8 @@ export function countNeedingUser(sessions) {
 
 // ---- insight badges: same-file conflicts and stuck loops -----------------------------------------------
 // These are server-computed hints on the session ({conflicts:[{peer,path,lastTs}], stuck:{reason,since}}), both optional.
-// They never change needsUser()/countNeedingUser(): a stuck or conflicting agent may be running fine from the
+// They never change needsUser()/countNeedingUser(): a stuck or conflicting agent may be running fine
+// and is not waiting for an answer.
 
 const STUCK_TEXT = {
   repeat: 'repeating the same tool call',

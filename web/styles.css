@@ -12,7 +12,7 @@
  *  - Radius scale: --r-ctl for controls and chips, --r-card for panels, --r-score for the live Score panel only.
  */
 :root {
-  --bg: #0a0910; --bg2: #100e18; --panel: #15121f; --panel2: #1b1728; --well: #0d0b14; --line: #2a2438; --line2: #382f4d; --line3: #5a4a70;
+  --bg: #0a0910; --bg2: #100e18; --panel: #15121f; --well: #0d0b14; --line: #2a2438; --line2: #382f4d; --line3: #5a4a70;
   --text: #ece8f5; --dim: #9a93b0; --faint: #6a6382;
   --curtain: #c8344a; --accent: #f08a5d;
   --ok: #4fe3b0; --warn: #ffd166; --bad: #ff6b7d;
@@ -21,7 +21,6 @@
   --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   --display: "Bodoni 72", "Didot", "Bodoni MT", "Playfair Display", "Libre Bodoni", Georgia, serif;
   --r-ctl: 3px; --r-card: 8px; --r-score: 14px;
-  --radius: var(--r-card);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -102,11 +101,6 @@ main { flex: 1; min-height: 0; position: relative; }
 .tooltip { position: absolute; z-index: 3; background: #120f1bf2; border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 9px 12px; font-size: 12px; max-width: 320px; pointer-events: none; box-shadow: 0 10px 30px #000a; }
 .tooltip b { display: block; font-size: 13px; margin-bottom: 2px; }
 .tooltip .act { color: var(--dim); font-family: var(--mono); font-size: 11px; margin-top: 4px; word-break: break-word; }
-.tooltip .tip-acts { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); display: grid; gap: 2px; }
-.tooltip .tip-act { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; font: 11px var(--mono); color: var(--dim); }
-.tooltip .tip-act:first-child { color: var(--text); }
-.tooltip .tip-act .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tooltip .tip-act .ago { color: var(--faint); font-size: 10.5px; }
 
 .chip { display: inline-flex; align-items: center; gap: 6px; font: 600 11.5px var(--mono); padding: 1px 7px; border-radius: var(--r-ctl); white-space: nowrap; }
 .chip-billed { color: var(--ok); border: 1px solid #4fe3b0aa; }
@@ -244,7 +238,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tbl tr.s:has(.dot.needs) td:first-child { box-shadow: inset 2px 0 0 var(--warn); }
 .attn-banner { margin: 12px 0 4px; padding: 8px 12px; border: 1px solid var(--line2); border-left: 2px solid var(--faint); border-radius: var(--r-ctl); font-size: 12.5px; background: var(--well); color: var(--text); }
 .attn-banner.attn-input { border-left-color: var(--warn); } .attn-banner.attn-permission { border-left-color: var(--bad); } .attn-banner.attn-stalled { border-left-color: var(--dim); }
-.tooltip .tip-attn { margin-top: 4px; font-weight: 600; font-size: 12px; }
 
 .lim-card .lim-title { color: var(--text); font-size: 14px; justify-content: flex-start; }
 .lim-title::before { content: ""; width: 8px; height: 8px; border-radius: 1px; background: var(--hc, var(--faint)); flex: none; }

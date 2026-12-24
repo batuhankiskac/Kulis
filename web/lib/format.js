@@ -124,6 +124,9 @@ export function shortModel(m) {
   return s;
 }
 
+/** The hash that opens a note in the Brain view (views/nav.js parseHash reads it back). */
+export const noteHash = (rel) => `#brain/${encodeURIComponent(rel)}`;
+
 export const clip = (s, n) => (typeof s !== 'string' ? '' : s.length > n ? (n <= 0 ? '' : head(s, n - 1) + '…') : s);
 
 // ---- token speed, context fill (Models tab, session rows) ---------------------------------

@@ -14,7 +14,7 @@ export function createTrendsPage(root, { fetchJson, invalidate }) {
 
   return {
     show() { refreshModels30(); trends.show(); stats.show(); },
-    hide() { trends.hide(); stats.hide(); },
+    hide: trends.hide,
     update(state) { stats.update(state.stats, models30); },
     resync() { refreshModels30(); },
   };

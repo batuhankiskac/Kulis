@@ -1,28 +1,19 @@
-// views/models.js - model comparison table + provider health block.
+// views/models.js - model comparison table + provider health block (views/provider-health.js).
 // Data: GET /api/models?window=today|7d|30d -> {window, rows[], providers[]} (shape defined by go/internal/stats).
 // Invariants (for the AI maintainer):
-//  - Read-only; same-origin fetch through the injected fetchJson; text only via textContent (error text comes from the
-//    server already sanitised, but is still never put in innerHTML).
+//  - Read-only; same-origin fetch through the injected fetchJson; text only via textContent.
 //  - Every optional field may be missing: absent numbers render as an em dash, never 'NaN'/'undefined'.
 //  - Speeds with basis 'estimated' or 'mixed' carry an 'est.' tag: they are lower bounds derived from timestamps.
 //  - cacheSavedUsd null means the model has no cache-read price: shown as a dash, never $0.
 //  - The view fetches on show() and on window change only (no polling).
-import { totalTokens } from '../lib/session.js';
+import { totalTokens, rowCost } from '../lib/session.js';
 import { harnessChip, costChip } from '../lib/charts.js';
-import { fmtTokens, fmtUsd, fmtPct, fmtTps, fmtMs, fmtAgo, shortModel, DASH, num } from '../lib/format.js';
-import { el, table } from '../lib/dom.js';
+import { fmtTokens, fmtUsd, fmtPct, fmtTps, fmtMs, shortModel, DASH, num } from '../lib/format.js';
+import { el, table, segmented } from '../lib/dom.js';
+import { pollView } from '../lib/view.js';
+import { providerCard } from './provider-health.js';
 
-const REFETCH_MS = 10_000;
 const WINDOWS = [['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days']];
-const tokTotal = (t) => (t && typeof t === 'object' ? totalTokens(t) : num(t));
-
-/** Cost chip kind from a comparison row: billed money wins, then notional API-equivalent, else unpriced (never $0). */
-export function rowCost(r) {
-  const partial = r.partial === true;
-  if (num(r.billedUsd) > 0) return { basis: 'billed', billedUsd: r.billedUsd, partial };
-  if (num(r.apiEquivalentUsd) !== null) return { basis: 'notional', apiEquivalentUsd: r.apiEquivalentUsd, partial };
-  return { basis: 'unpriced' };
-}
 
 /** Speed cell: 'p50 / p90' with an est. tag for estimated and mixed bases. */
 function speedCell(r) {
@@ -38,100 +29,26 @@ function speedCell(r) {
   return td;
 }
 
-const STATUS_LEVEL = { none: 'ok', minor: 'warn', major: 'bad', critical: 'bad' };
-const clipText = (v, n) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-
-/**
- * Public status-page chip for one provider ({indicator, description, incidents, fetchedAt} from GET /api/provider-status),
- * or null when there is nothing for it. The status page is only asked when the provider shows an error spike, so a
- * missing entry means "not checked", never "all good". Text via textContent only; clipped again here.
- */
-export function statusChip(st, now = Date.now()) {
-  if (!st || typeof st !== 'object') return null;
-  const level = STATUS_LEVEL[st.indicator] ?? 'unknown';
-  const label = st.indicator === 'none' ? 'status page: operational' : `status page: ${clipText(st.description || st.indicator || 'unknown', 60)}`;
-  const c = el('span', `status-chip st-${level}`, label);
-  const n = Array.isArray(st.incidents) ? st.incidents.length : 0;
-  c.title = `${n} open incident${n === 1 ? '' : 's'}${num(st.fetchedAt) ? ` · checked ${fmtAgo(st.fetchedAt, now)}` : ''}. Source: the provider's public status page.`;
-  return c;
-}
-
-/** Open incidents of every provider status, as a small list under the error table; null when none. */
-export function incidentList(statuses, now = Date.now()) {
-  const items = [];
-  for (const [prov, st] of Object.entries(statuses && typeof statuses === 'object' ? statuses : {})) {
-    for (const i of Array.isArray(st?.incidents) ? st.incidents : []) items.push({ prov, ...i });
-  }
-  if (!items.length) return null;
-  const ul = el('ul', 'incidents');
-  for (const i of items.slice(0, 8)) {
-    const li = el('li');
-    li.append(el('b', '', clipText(i.prov, 20)), el('span', `st-${STATUS_LEVEL[i.impact] ?? 'warn'}`, ` ${clipText(i.name, 120)}`), el('small', '', ` · ${clipText(i.status, 24)}${num(i.updatedAt) ? ` · ${fmtAgo(i.updatedAt, now)}` : ''}`));
-    ul.append(li);
-  }
-  return ul;
-}
-
-/** Provider health table. Shared with views/health.js. providers: [{provider, calls, errors, errorRate, lastErrorAt, byStatus, byKind, lastErrorText}]. statuses: optional /api/provider-status payload. */
-export function providerTable(providers, now = Date.now(), statuses = null) {
-  const list = Array.isArray(providers) ? providers : [];
-  if (!list.length) return el('div', 'empty', 'No provider calls in this window.');
-  const trs = list.map((p) => {
-    const tr = el('tr');
-    const rate = num(p.errorRate);
-    const rateTd = el('td', `num${rate > 0.1 ? ' lv-hot' : rate > 0 ? ' lv-warn' : ''}`, `${fmtPct(rate)}${num(p.errors) !== null ? ` (${p.errors})` : ''}`);
-    const codes = Object.entries(p.byStatus ?? {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}×${v}`).join(' ');
-    const kinds = Object.entries(p.byKind ?? {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}×${v}`).join(' ');
-    const codeTd = el('td', 'mono', codes || DASH); if (kinds) codeTd.title = kinds;
-    const provTd = el('td', '', String(p.provider ?? '?'));
-    const chip = statusChip(statuses?.[p.provider], now);
-    if (chip) provTd.append(' ', chip);
-    tr.append(provTd, el('td', 'num', String(num(p.calls) ?? DASH)), rateTd,
-      el('td', '', num(p.lastErrorAt) ? fmtAgo(p.lastErrorAt, now) : DASH), codeTd, el('td', 'err-text', p.lastErrorText ? String(p.lastErrorText) : DASH));
-    return tr;
+export function createModelsView(root, { fetchJson }) {
+  let win = '7d', status = null;
+  const view = pollView(root, {
+    path: () => `/api/models?window=${encodeURIComponent(win)}`, fetchJson,
+    title: 'Models',
+    controls: [segmented(WINDOWS, win, (k) => { win = k; view.reload(); refreshStatus(); })],
+    sub: 'Speed is decode tok/s per call (p50 / p90). Cost is API-equiv. unless billed. Est. = derived from timestamps.',
+    errorText: 'Could not load. Choose it again to retry.',
+    accept: (d) => (Array.isArray(d?.rows) ? d : null),
+    render,
   });
-  const t = table('tbl', ['Provider', 'Calls', 'Error rate', 'Last error', 'Status codes', 'Last error text'], trs);
-  return t;
-}
 
-export function createModelsView(root, { fetchJson, fetchStatus = null }) {
-  let win = '7d', data = null, failed = false, status = null, lastFetch = 0, inflight = false, visible = false, gen = 0;
-
-  const head = el('div', 'toolbar');
-  head.append(el('h2', 'view-title', 'Models'));
-  const seg = el('div', 'seg');
-  for (const [k, l] of WINDOWS) {
-    const b = el('button', k === win ? 'on' : '', l); b.type = 'button';
-    b.addEventListener('click', () => { win = k; for (const x of seg.children) x.classList.toggle('on', x === b); data = null; failed = false; draw(); refetch(true); });
-    seg.append(b);
-  }
-  head.append(seg, el('span', 'sub', 'Speed is decode tok/s per call (p50 / p90). Cost is API-equiv. unless billed. Est. = derived from timestamps.'));
-  const body = el('div');
-  root.append(head, body);
-
-  async function refetch(force) {
-    const now = Date.now();
-    if (!visible || inflight || (!force && now - lastFetch < REFETCH_MS)) return;
-    inflight = true; lastFetch = now;
-    const my = ++gen, w = win;
-    let d = null;
-    try { d = await fetchJson(`/api/models?window=${encodeURIComponent(w)}`); } catch { /* keep the previous table */ }
-    // Best-effort and independent: the endpoint may be absent (older server) or have nothing cached yet.
-    // It never holds the table back: a stalled status request would otherwise leave "Loading…" up for good.
-    if (fetchStatus) {
-      Promise.resolve().then(fetchStatus).then((st) => { if (st && typeof st === 'object') { status = st; if (data) draw(); } }, () => { /* no chip */ });
-    }
-    inflight = false;
-    if (my === gen && w === win && d && Array.isArray(d.rows)) { data = d; failed = false; draw(); }
-    else if (w !== win) refetch(true);
-    // A failed load after a switch (data was cleared) must not leave "Loading…" up for good.
-    else if (my === gen && !data) { failed = true; draw(); }
+  // Best-effort and apart from the table: a stalled status request must not leave "Loading…" up for good.
+  async function refreshStatus() {
+    let st = null;
+    try { st = await fetchJson('/api/provider-status'); } catch { /* no chip */ }
+    if (st && typeof st === 'object') { status = st; if (view.data) view.redraw(); }
   }
 
-  function draw() {
-    body.replaceChildren();
-    if (!data) { body.append(el('div', 'empty', !visible ? '' : failed ? 'Could not load. Choose it again to retry.' : 'Loading…')); return; }
-    const now = Date.now();
+  function render(body, data) {
     const rows = [...data.rows].sort((a, b) => (num(b.calls) ?? 0) - (num(a.calls) ?? 0));
     const card = el('div', 'card');
     if (!rows.length) card.append(el('div', 'empty', 'No model calls in this window.'));
@@ -139,7 +56,7 @@ export function createModelsView(root, { fetchJson, fetchStatus = null }) {
       const trs = rows.map((r) => {
         const tr = el('tr');
         const name = el('td'); const w = el('div', 'name');
-        const hs = Array.isArray(r.harnesses) ? r.harnesses : r.harness ? [r.harness] : [];
+        const hs = Array.isArray(r.harnesses) ? r.harnesses : [];
         for (const h of hs) w.append(harnessChip(h));
         const label = el('span', 't', shortModel(r.model)); label.title = [r.provider, r.model].filter(Boolean).join(' / ');
         w.append(label, el('span', 'sub', String(r.provider ?? '')));
@@ -147,26 +64,18 @@ export function createModelsView(root, { fetchJson, fetchStatus = null }) {
         const err = num(r.errorRate);
         tr.append(name, el('td', 'num', String(num(r.calls) ?? DASH)), speedCell(r), el('td', 'num', fmtMs(r.ttftP50)),
           el('td', `num${err > 0.1 ? ' lv-hot' : err > 0 ? ' lv-warn' : ''}`, num(r.errors) ? `${fmtPct(err)} (${r.errors})` : '0%'),
-          el('td', 'num', fmtPct(r.cacheRatio)), el('td', 'num', fmtTokens(tokTotal(r.tokens))));
+          el('td', 'num', fmtPct(r.cacheRatio)), el('td', 'num', fmtTokens(totalTokens(r.tokens))));
         const cost = el('td'); cost.append(costChip(rowCost(r)));
         const sav = el('td', 'num', num(r.cacheSavedUsd) === null ? DASH : fmtUsd(r.cacheSavedUsd));
         if (num(r.cacheSavedUsd) !== null) sav.title = 'API-equiv.: notional saving, not necessarily real money.';
         tr.append(cost, sav);
         return tr;
       });
-      const t = table('tbl', [['Model', ''], ['Calls', ''], ['tok/s p50 / p90', 'Decode tokens per second per call'], ['TTFT p50', 'Median time to first token'], ['Errors', 'Failed calls / calls'], ['Cache hit', 'cacheRead / (input + cacheRead + cacheWrite)'], ['Tokens', ''], ['Cost', ''], ['Cache savings', 'Notional: cache reads priced as fresh input minus the cache-read price']], trs);
-      card.append(t);
+      card.append(table('tbl', [['Model', ''], ['Calls', ''], ['tok/s p50 / p90', 'Decode tokens per second per call'], ['TTFT p50', 'Median time to first token'], ['Errors', 'Failed calls / calls'], ['Cache hit', 'cacheRead / (input + cacheRead + cacheWrite)'], ['Tokens', ''], ['Cost', ''], ['Cache savings', 'Notional: cache reads priced as fresh input minus the cache-read price']], trs));
     }
     body.append(card);
-    body.append(el('div', 'section-title', 'Provider health'));
-    const pc = el('div', 'card'); pc.append(providerTable(data.providers, now, status));
-    const inc = incidentList(status, now); if (inc) pc.append(inc);
-    body.append(pc);
+    body.append(el('div', 'section-title', 'Provider health'), providerCard(data.providers, Date.now(), status));
   }
 
-  return {
-    show() { visible = true; draw(); refetch(true); },
-    hide() { visible = false; },
-    update() { /* no timer-driven refetch: data loads on show() and on window change only */ },
-  };
+  return { show() { view.show(); refreshStatus(); }, hide: view.hide };
 }

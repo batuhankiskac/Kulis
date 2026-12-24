@@ -3,7 +3,7 @@
 // paths, session titles or ids, because the card is meant to be posted publicly; every number is optional
 // and a missing one is drawn as a dash. Fonts are system serif/sans stacks, no external origins.
 import { fmtTokens, fmtUsd, fmtDuration, hColor, hLabel, shortModel, fmtLocalDate } from '../lib/format.js';
-import { tokensOf, apiOf, unpricedOf } from './stats.js';
+import { totalTokens, apiOf, unpricedOf } from '../lib/session.js';
 import { roundPct } from '../lib/limits.js';
 
 export const CARD_W = 1200, CARD_H = 630;
@@ -26,7 +26,7 @@ export function cardModel(stats, windowKey = 'd7') {
   const w = stats?.windows?.[monthly ? 'd30' : 'd7'] ?? {};
   const bw = stats?.byWindow?.[monthly ? 'd30' : 'd7'] ?? {};
   const rank = (list) => (Array.isArray(list) ? list : [])
-    .map((e) => ({ name: String(e.name ?? e.key ?? '?'), tokens: tokensOf(e), usd: apiOf(e) }))
+    .map((e) => ({ name: String(e.name ?? '?'), tokens: totalTokens(e.tokens), usd: apiOf(e) }))
     .filter((e) => e.tokens > 0)
     // Tokens first: the number printed and the bar drawn; an unpriced model (usd 0) must not drop off the card.
     .sort((a, b) => b.tokens - a.tokens || b.usd - a.usd);
@@ -38,18 +38,18 @@ export function cardModel(stats, windowKey = 'd7') {
   // stats.records are ALL-TIME bests (not the last 7 days): the labels say so, the strip never implies a week.
   const rec = stats?.records ?? {};
   const facts = [];
-  const longest = rec.longestSession?.durationMs ?? rec.longestSession?.ms;
+  const longest = rec.longestSession?.durationMs;
   if (Number.isFinite(longest)) facts.push({ label: 'Longest ever', value: fmtDuration(longest) });
-  const peak = rec.peakParallel?.count ?? rec.peakParallel?.value ?? (typeof rec.peakParallel === 'number' ? rec.peakParallel : null);
+  const peak = rec.peakParallel?.count;
   if (Number.isFinite(peak)) facts.push({ label: 'Peak agents ever', value: String(peak) });
   const big = rec.biggestCall?.tokens;
   if (Number.isFinite(big)) facts.push({ label: 'Biggest call ever', value: `${fmtTokens(big)} tokens` });
-  const orch = rec.mostSubagents?.count ?? rec.mostSubagents?.value;
+  const orch = rec.mostSubagents?.count;
   if (Number.isFinite(orch)) facts.push({ label: 'Top orchestra ever', value: `${orch} subagents` });
   return {
     range: covered === days ? `Last ${days} days` : `Last ${covered} day${covered === 1 ? '' : 's'}`,
-    tokens: tokensOf(w), usd: unpricedOf(w) ? null : apiOf(w), sessions: n(w.sessions), agents: n(w.agents),
-    busiestHour: typeof stats?.busiestHour === 'object' ? stats.busiestHour?.hour : stats?.busiestHour,
+    tokens: totalTokens(w.tokens), usd: unpricedOf(w) ? null : apiOf(w), sessions: n(w.sessions), agents: n(w.agents),
+    busiestHour: stats?.busiestHour,
     streak: stats?.streak?.current, bestStreak: stats?.streak?.best,
     models: rank(bw.model).slice(0, 3).map((m) => ({ ...m, name: shortModel(m.name) })),
     harnesses: rank(bw.harness).slice(0, 5).map((h) => ({ ...h, id: h.name, name: hLabel(h.name) })),

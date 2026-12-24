@@ -11,7 +11,7 @@
 //  - Null metrics are em dashes; never NaN, never $0 for unknown cost.
 import { svg } from '../lib/charts.js';
 import { fmtUsd, fmtTokens, fmtPct, fmtTps, clip, DASH, num, str, count } from '../lib/format.js';
-import { el, table, emptyCard } from '../lib/dom.js';
+import { el, table, emptyCard, segmented } from '../lib/dom.js';
 import { pollView } from '../lib/view.js';
 
 const POLL_MS = 10000;
@@ -177,31 +177,6 @@ function render(body, data, metric) {
 
 export function createTrendsView(root, { fetchJson } = {}) {
   let metric = 'tokens';
-  const metricButtons = [];
-
-  const seg = el('div', 'seg trend-seg');
-  seg.setAttribute('role', 'group');
-  seg.setAttribute('aria-label', 'Chart metric');
-  for (const m of METRICS) {
-    const btn = el('button', null, m.label);
-    btn.type = 'button';
-    btn.addEventListener('click', () => {
-      if (metric === m.id) return;
-      metric = m.id;
-      syncSeg();
-      view.redraw();
-    });
-    metricButtons.push([m.id, btn]);
-    seg.append(btn);
-  }
-
-  function syncSeg() {
-    for (const [id, btn] of metricButtons) {
-      btn.className = id === metric ? 'on' : '';
-      btn.setAttribute('aria-pressed', String(id === metric));
-    }
-  }
-  syncSeg();
 
   const view = pollView(root, {
     path: '/api/trends', ms: POLL_MS, fetchJson,
@@ -212,6 +187,6 @@ export function createTrendsView(root, { fetchJson } = {}) {
       && (Array.isArray(d.series) || (d.comparisons && typeof d.comparisons === 'object')) ? d : null),
     render: (body, data) => render(body, data, metric),
   });
-  view.head.append(seg);
+  view.head.append(segmented(METRICS.map((m) => [m.id, m.label]), metric, (k) => { metric = k; view.redraw(); }, { cls: 'trend-seg', label: 'Chart metric' }));
   return view;
 }

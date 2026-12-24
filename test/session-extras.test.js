@@ -254,3 +254,35 @@ test('drawer: detail data is masked where it is fetched and the film card uses t
     drawer.close();
   } finally { dom.restore(); }
 });
+
+test('drawer: cache savings are always labelled API-equiv., also when the session itself was billed', async () => {
+  const dom = setupDom();
+  try {
+    const { createDrawer } = await import('../web/views/sessions.js');
+    const s = { id: 's1', status: 'finished', harness: 'claude', startedAt: NOW - 60_000, lastActivityAt: NOW, tokens: { in: 10, out: 5, cacheRead: 0, cacheWrite: 0 },
+      cost: { basis: 'billed', apiEquivalentUsd: 2, billedUsd: 1, partial: true }, cache: { ratio: 0.5, savedUsd: 1 } };
+    const root = dom.mk('div');
+    const drawer = createDrawer(root, { getSession: () => s, select() {}, request: async () => ({ ok: false, status: 404 }), pins: createPinStore(null), isCurtainActive: () => false });
+    drawer.open('s1');
+    assert.match(root.textContent, /Saved \(API-equiv\.\)\s*\$1\.00/);
+    assert.match(root.textContent, /API-equivalent\s*\$2\.00\+\s*Actually billed\s*\$1\.00/);
+    drawer.close();
+  } finally { dom.restore(); }
+});
+
+test('segmented: one button is on, aria-pressed follows, and a click on the chosen one still picks', async () => {
+  const dom = setupDom();
+  try {
+    const { segmented } = await import('../web/lib/dom.js');
+    const picked = [];
+    const seg = segmented([['a', 'A'], ['b', 'B']], 'a', (k) => picked.push(k), { label: 'Which' });
+    const state = () => seg.childNodes.map((b) => `${b.className}/${b.getAttribute('aria-pressed')}`);
+    assert.equal(seg.className, 'seg');
+    assert.equal(seg.getAttribute('aria-label'), 'Which');
+    assert.deepEqual(state(), ['on/true', '/false']);
+    seg.childNodes[1].dispatch('click');
+    seg.childNodes[1].dispatch('click');
+    assert.deepEqual(state(), ['/false', 'on/true']);
+    assert.deepEqual(picked, ['b', 'b']);
+  } finally { dom.restore(); }
+});

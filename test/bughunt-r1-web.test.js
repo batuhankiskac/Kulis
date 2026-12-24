@@ -129,7 +129,7 @@ function makeNote(rel) {
   return { path: rel, rel, title, body, text: body, content: body, markdown: body, frontmatter: {}, tags: [], links: [], backlinks: ['Home.md'] };
 }
 
-function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vault', hidePrivate: false }, index = makeIndex(), storage = null, note = makeNote, api = null, onSession } = {}) {
+function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vault', hidePrivate: false }, index = makeIndex(), storage = null, note = makeNote, api = null, select } = {}) {
   const saved = {};
   for (const k of ['document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver', 'devicePixelRatio']) saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
   const doc = makeDoc();
@@ -153,7 +153,7 @@ function setup({ vault = { connected: true, name: 'demo-vault', root: 'demo-vaul
   };
   const navs = [];
   const root = doc.createElement('section'); root.setAttribute('id', 'view-brain'); root.className = 'view'; root.hidden = true;
-  const view = createBrainView(root, { fetchJson, navigate: (h) => navs.push(h), storage, onSession });
+  const view = createBrainView(root, { fetchJson, navigate: (h) => navs.push(h), storage, select });
   const restore = () => { for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } };
   return { root, view, calls, navs, state, restore, doc };
 }

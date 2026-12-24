@@ -27,6 +27,21 @@ export function table(cls, headers, rows) {
   return t;
 }
 
+/** A row of buttons of which one is on. items: [[key, label]]; pick(key) runs on every click, also on the one that is on. */
+export function segmented(items, current, pick, { cls = '', label } = {}) {
+  const seg = el('div', `seg ${cls}`.trim());
+  if (label) { seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', label); }
+  const buttons = items.map(([key, text]) => {
+    const b = el('button', '', text); b.type = 'button';
+    b.addEventListener('click', () => { mark(key); pick(key); });
+    return b;
+  });
+  const mark = (on) => buttons.forEach((b, i) => { b.className = items[i][0] === on ? 'on' : ''; b.setAttribute('aria-pressed', String(items[i][0] === on)); });
+  mark(current);
+  seg.append(...buttons);
+  return seg;
+}
+
 /** A headline figure: label, value and an optional line under it. `part` prefixes the class of label and value. */
 export function statCard(cls, part, label, value, sub, subCls = 'sub') {
   const card = el('div', cls);

@@ -77,7 +77,7 @@ function windowRow(w, now, generatedAt) {
 
 function rateRow(r) {
   const pct = Number.isFinite(r.used) && Number.isFinite(r.cap) && r.cap > 0 ? clampPct((r.used / r.cap) * 100) : null;
-  const level = pct === null ? 'unknown' : pct >= 90 ? 'hot' : pct >= 70 ? 'warn' : 'ok';
+  const level = windowLevel({ usedPct: pct });
   const row = el('div', 'lim-win');
   const head = el('div', 'lim-head');
   head.append(el('span', 'lim-label', r.label ?? r.id ?? 'Rate'), el('b', `num lim-pct lv-${level}`, Number.isFinite(r.used) && Number.isFinite(r.cap) ? `${r.used} / ${r.cap}` : '—'));
@@ -114,7 +114,7 @@ function providerCard(p, now, authNote = null, generatedAt = null) {
   c.append(h);
   if (!hasLimitData(p)) {
     c.append(el('div', 'lim-none', 'No limit data on this machine.'));
-    c.append(el('div', 'note', p.note || 'This provider does not write usage limits to local files, so Kulis cannot show how full it is. Token totals for it are still on the Stats tab.'));
+    c.append(el('div', 'note', p.note || 'This provider does not write usage limits to local files, so Kulis cannot show how full it is. Token totals for it are still under History > Trends.'));
     if (authNote) c.append(el('div', `note${authNote.warn ? ' warn' : ''}`, authNote.text));
     return c;
   }

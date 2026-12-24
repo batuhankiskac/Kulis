@@ -7,9 +7,10 @@
 //  - Polls every 5 s only while visible (setTimeout chain + generation guard); hide() clears the timer.
 //  - Missing/garbage payload keeps previous data; with no data it shows a loading/error card, never throws.
 //  - The day PNG card is anonymous (lib/export.js dayCardModel); Curtain masking happens at the fetch boundary.
+import { totalTokens } from '../lib/session.js';
 import { harnessChip } from '../lib/charts.js';
-import { fmtUsd, fmtTokens, fmtDuration, clip, shortModel, num, str, count, pad2, DASH } from '../lib/format.js';
-import { dayCardModel, drawDayCard, dayMarkdown, dayJson, eventLabel, downloadText } from '../lib/export.js';
+import { fmtTokens, fmtDuration, clip, shortModel, num, str, count, pad2, DASH } from '../lib/format.js';
+import { dayCost, dayCardModel, drawDayCard, dayMarkdown, dayJson, eventLabel, downloadText } from '../lib/export.js';
 import { savePng, shareName } from '../lib/share.js';
 import { el, statCard } from '../lib/dom.js';
 import { pollView } from '../lib/view.js';
@@ -38,22 +39,10 @@ function summaryCards(data) {
   );
   const totals = data.totals && typeof data.totals === 'object' ? data.totals : null;
   if (totals) {
-    const tokens = totals.tokens;
-    const total = typeof tokens === 'number' ? tokens : num(tokens?.total) ?? (() => {
-      if (!tokens || typeof tokens !== 'object') return null;
-      let s = 0, any = false;
-      for (const k of ['in', 'out', 'cacheRead', 'cacheWrite']) { const v = num(tokens[k]); if (v !== null && v > 0) { s += v; any = true; } }
-      return any ? s : null;
-    })();
     if (num(totals.sessions) !== null) grid.append(stat('Sessions today', count(totals.sessions)));
-    if (total !== null) grid.append(stat('Tokens today', fmtTokens(total)));
-    const api = num(totals.apiEquivalentUsd);
-    const billed = num(totals.billedUsd);
-    let costValue = DASH, costSub = 'unknown';
-    if (api !== null) { costValue = fmtUsd(api) + (totals.partial === true ? '+' : ''); costSub = 'API-equiv.'; }
-    else if (billed !== null) { costValue = fmtUsd(billed) + (totals.partial === true ? '+' : ''); costSub = 'billed'; }
-    else if (tokens !== undefined || totals.apiEquivalentUsd === null) { costValue = 'unpriced'; costSub = 'unknown, not zero'; }
-    grid.append(stat('Cost today', costValue, costSub));
+    if (totals.tokens) grid.append(stat('Tokens today', fmtTokens(totalTokens(totals.tokens))));
+    const cost = dayCost(totals);
+    grid.append(stat('Cost today', cost.value, cost.sub));
   }
   return grid;
 }

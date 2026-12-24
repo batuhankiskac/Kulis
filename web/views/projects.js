@@ -10,11 +10,12 @@
 //  - Fetches on show() and on range change only (no polling), like the Models view; stale responses are dropped.
 //  - Hot files are fetched on demand per project (GET /api/hotspots?key=...), cached per project for the current range,
 //    and the cache is cleared on range change. Responses from a previous selection/range are dropped.
-import { fmtTokens, fmtUsd, fmtAgo, DASH, num } from '../lib/format.js';
-import { el, table } from '../lib/dom.js';
+import { fmtTokens, fmtAgo, DASH, num } from '../lib/format.js';
+import { el, table, segmented } from '../lib/dom.js';
+import { costText } from '../lib/session.js';
+import { pollView } from '../lib/view.js';
 
 const RANGES = [['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['all', 'All history']];
-const REFETCH_MS = 10_000;
 
 /** Active time as a compact string: '<1m', '42m', '3h 5m', '12h'. A dash when unknown. */
 export function fmtActive(ms) {
@@ -27,19 +28,11 @@ export function fmtActive(ms) {
   return h >= 10 || m % 60 === 0 ? `${h}h` : `${h}h ${m % 60}m`;
 }
 
-/** Cost text: 'unpriced' for null (never $0), '$1.20+' when some calls were unpriced (lower bound). */
-export function usdText(usd, partial) {
-  const v = num(usd);
-  if (v === null) return 'unpriced';
-  return `${fmtUsd(v)}${partial ? '+' : ''}`;
-}
-
 function rowOf(x, label) {
   const usd = num(x?.usd);
-  const text = usdText(usd, !!x?.partial);
   return {
     name: label,
-    usd: text, usdText: text, usdRaw: usd, unpriced: usd === null, partial: usd !== null && !!x?.partial,
+    usd: costText(usd, !!x?.partial), usdRaw: usd, unpriced: usd === null, partial: usd !== null && !!x?.partial,
     tokens: fmtTokens(num(x?.tokens)), tokensRaw: num(x?.tokens),
     sessions: num(x?.sessions) ?? 0,
     active: fmtActive(x?.activeMs), activeMs: num(x?.activeMs),
@@ -87,7 +80,7 @@ export function projectRows(payload) {
 }
 
 export function createProjectsView(root, { fetchJson }) {
-  let range = '7d', data = null, failed = false, lastFetch = 0, inflight = false, visible = false, gen = 0;
+  let range = '7d';
   const collapsed = new Set();
   let hotKey = null, hotLabel = '', hotState = 'idle', hotPayload = null, hotGen = 0;
   const hotCache = new Map();
@@ -99,7 +92,7 @@ export function createProjectsView(root, { fetchJson }) {
 
   function closeHot() {
     clearHot();
-    draw();
+    view.redraw();
   }
 
   async function openHot(key, label) {
@@ -108,11 +101,11 @@ export function createProjectsView(root, { fetchJson }) {
     const my = ++hotGen;
     if (hotCache.has(key)) {
       hotState = 'ok'; hotPayload = hotCache.get(key);
-      draw();
+      view.redraw();
       return;
     }
     hotState = 'loading'; hotPayload = null;
-    draw();
+    view.redraw();
     let d = null;
     try { d = await fetchJson(`/api/hotspots?key=${encodeURIComponent(key)}`); } catch { /* fall through to error state */ }
     if (my !== hotGen || hotKey !== key) return; // stale: another project/range/hide won
@@ -122,34 +115,18 @@ export function createProjectsView(root, { fetchJson }) {
     } else {
       hotPayload = null; hotState = 'error';
     }
-    draw();
+    view.redraw();
   }
 
-  const head = el('div', 'toolbar');
-  head.append(el('h2', 'view-title', 'Projects'));
-  const seg = el('div', 'seg');
-  for (const [k, l] of RANGES) {
-    const b = el('button', k === range ? 'on' : '', l); b.type = 'button';
-    b.addEventListener('click', () => { range = k; for (const x of seg.children) x.classList.toggle('on', x === b); data = null; failed = false; hotCache.clear(); clearHot(); draw(); refetch(true); });
-    seg.append(b);
-  }
-  head.append(seg, el('span', 'sub', 'Cost is API-equiv. (what the same tokens would cost at list prices), not money billed. Repo = git top-level of the session directory.'));
-  const body = el('div');
-  root.append(head, body);
-
-  async function refetch(force) {
-    const now = Date.now();
-    if (!visible || inflight || (!force && now - lastFetch < REFETCH_MS)) return;
-    inflight = true; lastFetch = now;
-    const my = ++gen, r = range;
-    let d = null;
-    try { d = await fetchJson(`/api/projects?range=${encodeURIComponent(r)}`); } catch { /* keep the previous table */ }
-    inflight = false;
-    if (my === gen && r === range && d && Array.isArray(d.projects)) { data = d; failed = false; draw(); }
-    else if (r !== range) refetch(true);
-    // A failed load after a switch (data was cleared) must not leave "Loading…" up for good.
-    else if (my === gen && !data) { failed = true; draw(); }
-  }
+  const view = pollView(root, {
+    path: () => `/api/projects?range=${encodeURIComponent(range)}`, fetchJson,
+    title: 'Projects',
+    controls: [segmented(RANGES, range, (k) => { range = k; hotCache.clear(); clearHot(); view.reload(); })],
+    sub: 'Cost is API-equiv. (what the same tokens would cost at list prices), not money billed. Repo = git top-level of the session directory.',
+    errorText: 'Could not load. Choose it again to retry.',
+    accept: (d) => (Array.isArray(d?.projects) ? d : null),
+    render,
+  });
 
   function rowEl(r, { branch, hasKids, open }) {
     const tr = el('tr', branch ? 'proj-branch' : 'proj-repo');
@@ -173,9 +150,7 @@ export function createProjectsView(root, { fetchJson }) {
     return tr;
   }
 
-  function draw() {
-    body.replaceChildren();
-    if (!data) { body.append(el('div', 'empty', !visible ? '' : failed ? 'Could not load. Choose it again to retry.' : 'Loading…')); return; }
+  function render(body, data) {
     const rows = projectRows(data);
     const card = el('div', 'card');
     if (!rows.length) card.append(el('div', 'empty', 'No usage attributed to a project in this range yet.'));
@@ -184,7 +159,7 @@ export function createProjectsView(root, { fetchJson }) {
       for (const r of rows) {
         const open = !collapsed.has(r.key), hasKids = r.branches.length > 0;
         const tr = rowEl(r, { branch: false, hasKids, open });
-        if (hasKids) { tr.classList.add('s'); tr.addEventListener('click', () => { collapsed.has(r.key) ? collapsed.delete(r.key) : collapsed.add(r.key); draw(); }); }
+        if (hasKids) { tr.classList.add('s'); tr.addEventListener('click', () => { collapsed.has(r.key) ? collapsed.delete(r.key) : collapsed.add(r.key); view.redraw(); }); }
         trs.push(tr);
         if (open) for (const b of r.branches) trs.push(rowEl(b, { branch: true }));
       }
@@ -233,8 +208,7 @@ export function createProjectsView(root, { fetchJson }) {
   }
 
   return {
-    show() { visible = true; draw(); refetch(true); },
-    hide() { visible = false; clearHot(); },
-    update() { /* no timer-driven refetch: data loads on show() and on range change only */ },
+    show: view.show,
+    hide() { view.hide(); clearHot(); },
   };
 }

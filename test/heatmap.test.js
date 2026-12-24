@@ -92,7 +92,7 @@ test('view: fetches on show only, renders 24 cells per day with aria labels, tex
   const root = new Node_('section');
   const urls = [];
   const v = createHeatmapView(root, { fetchJson: async (u) => { urls.push(u); return PAYLOAD; } });
-  v.update(); assert.equal(urls.length, 0);
+  assert.equal(v.update, undefined); assert.equal(urls.length, 0);
   v.show(); await tick(); await tick();
   assert.deepEqual(urls, ['/api/activity?days=28']);
   const cells = root.all((n) => n.className.includes('hm-cell') && n.attrs.role === 'gridcell');

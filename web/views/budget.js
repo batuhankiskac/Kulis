@@ -12,6 +12,7 @@
 //  - Polls with a setTimeout chain only while visible (10 s); stale responses are dropped by a generation counter.
 //  - Missing/garbage payload keeps the previous data; with no data it degrades to a message, never a throw.
 import { fmtUsd, fmtLocalDate, DASH, num } from '../lib/format.js';
+import { costText } from '../lib/session.js';
 import { el, table } from '../lib/dom.js';
 import { pollView } from '../lib/view.js';
 
@@ -26,13 +27,6 @@ export function fmtUsedPct(p) {
   if (n === null) return DASH;
   const r = Math.round(n * 10) / 10;
   return `${Number.isInteger(r) ? r : r.toFixed(1)}%`;
-}
-
-/** '$1.20+' for a partial total, '—' for null (unpriced), never $0 for null. */
-export function spentText(v, partial) {
-  const n = num(v);
-  if (n === null) return DASH;
-  return `${fmtUsd(n)}${partial ? '+' : ''}`;
 }
 
 const levelOf = (v) => (LEVELS.has(v) ? v : 'none');
@@ -55,7 +49,7 @@ function gaugeCard(label, w) {
   if (budget !== null) h.append(el('small', '', `budget ${fmtUsd(budget)}`));
   card.append(h);
 
-  const big = el('div', 'bud-spent mono', spentText(spent, partial));
+  const big = el('div', 'bud-spent mono', costText(spent, partial, DASH));
   if (spent === null) big.title = 'Unpriced: no priced calls in this window (not zero).';
   else if (partial) big.title = 'Partial: some calls are unpriced, so this is a lower bound.';
   card.append(big);
@@ -117,7 +111,7 @@ function projectTable(projects) {
     const level = levelOf(p.level);
     const spent = num(p.spentUsd);
     const remaining = num(p.remainingUsd);
-    const spentCell = el('td', 'num', spentText(spent, p.partial === true));
+    const spentCell = el('td', 'num', costText(spent, p.partial === true, DASH));
     if (spent === null) spentCell.title = 'Unpriced (not zero)';
     const remCell = el('td', 'num', remaining === null ? DASH : fmtUsd(remaining));
     tr.append(

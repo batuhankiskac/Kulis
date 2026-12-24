@@ -152,8 +152,22 @@ test('Today view: fetches /api/today, renders summary/feed, selects sessions and
     v.hide();
     assert.equal(root.hidden, true);
     assert.equal(timers.pending().length, 0);
-    v.update();
-    assert.equal(calls.length, 2, 'update does not refetch');
+    assert.equal(v.update, undefined, 'not repainted from the page state: no refetch on SSE traffic');
+  } finally { timers.restore(); }
+});
+
+test('Today view: a day with only unpriced calls reads "unpriced", never $0.00 billed', async () => {
+  const timers = captureTimers();
+  try {
+    const root = new Node_('section');
+    const totals = { sessions: 1, tokens: { in: 10, out: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, apiEquivalentUsd: null, billedUsd: 0, partial: false };
+    const v = createTodayView(root, { fetchJson: async () => ({ ...PAYLOAD, totals }) });
+    v.show();
+    await tick();
+    const cost = byClass(root, 'today-stat').find((c) => c.textContent.includes('Cost today')).textContent;
+    assert.match(cost, /unpriced.*unknown, not zero/);
+    assert.doesNotMatch(cost, /\$0/);
+    v.hide();
   } finally { timers.restore(); }
 });
 

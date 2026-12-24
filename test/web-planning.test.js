@@ -1,7 +1,7 @@
-// Limit provenance labels, planning text and the top-bar indicator thresholds (web/lib/limits.js).
+// Limit provenance labels, planning text and the top-bar thresholds (web/lib/limits.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { windowSourceText, planningRows, topIndicator, fullestWindow } from '../web/lib/limits.js';
+import { windowSourceText, planningRows, pctLevel, mostUrgent } from '../web/lib/limits.js';
 
 const NOW = 1_800_000_000_000;
 
@@ -38,19 +38,12 @@ test('planningText: null budget fields are omitted, never rendered as $0 or 0 se
   assert.match(planningText({ remainingPct: 5, typicalSessions: 1 }, NOW), /1 typical session$/);
 });
 
-test('topIndicator: amber at 80, red at 95, from summary items, wrapped list or a limits payload', () => {
-  assert.deepEqual(topIndicator([{ usedPct: 40 }, { usedPct: 79.9 }]), { pct: 79.9, level: 'ok' });
-  assert.deepEqual(topIndicator([{ usedPct: 80 }]), { pct: 80, level: 'warn' });
-  assert.deepEqual(topIndicator([{ usedPct: 94.9 }, { usedPct: 10 }]), { pct: 94.9, level: 'warn' });
-  assert.deepEqual(topIndicator([{ usedPct: 95 }]), { pct: 95, level: 'crit' });
-  assert.deepEqual(topIndicator({ limits: [{ usedPct: 97 }] }), { pct: 97, level: 'crit' });
-  assert.deepEqual(topIndicator({ providers: [{ id: 'a', windows: [{ usedPct: 85 }] }, { id: 'b', windows: [{ usedPct: null }] }] }), { pct: 85, level: 'warn' });
-  assert.deepEqual(topIndicator([{ usedPct: 250 }]), { pct: 100, level: 'crit' }, 'percentages are clamped');
+test('pctLevel and mostUrgent: the top bar turns amber at 80 and red at 95 for the closest limit', () => {
+  for (const [p, level] of [[79.9, 'ok'], [80, 'warn'], [94.9, 'warn'], [95, 'crit'], [100, 'crit'], [null, 'ok'], [NaN, 'ok']]) assert.equal(pctLevel(p), level, String(p));
+  assert.equal(mostUrgent({ providers: [{ id: 'a', windows: [{ usedPct: 85 }] }, { id: 'b', windows: [{ usedPct: null }] }] }, NOW).pct, 85);
+  assert.equal(mostUrgent({ providers: [{ id: 'a', windows: [{ usedPct: 250 }] }] }, NOW).pct, 100, 'percentages are clamped');
 });
 
-test('topIndicator: nothing to show is ok and fullestWindow is null', () => {
-  for (const x of [null, undefined, [], {}, [{ usedPct: null }, { usedPct: NaN }, null]]) {
-    assert.equal(topIndicator(x).level, 'ok');
-    assert.equal(fullestWindow(x), null);
-  }
+test('mostUrgent: nothing to show is null', () => {
+  for (const x of [null, undefined, {}, { providers: [] }, { providers: [{ id: 'a', windows: [{ usedPct: null }, { usedPct: NaN }] }] }]) assert.equal(mostUrgent(x, NOW), null);
 });

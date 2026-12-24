@@ -84,43 +84,33 @@ export function createCurtain({ storage = null, follow = false } = {}) {
   function maskSession(s) {
     if (!isObj(s)) return s;
     const out = cloneDeep(s);
-    if (Object.hasOwn(out, 'title') && typeof out.title === 'string' && out.title !== '') {
+    if (typeof out.title === 'string' && out.title !== '') {
       const key = typeof s.id === 'string' && s.id !== '' ? s.id : out.title;
       out.title = agentAlias(key);
     }
     if (Object.hasOwn(out, 'project')) out.project = projectAlias(out.project);
-    if (Object.hasOwn(out, 'cwd') && out.cwd != null && out.cwd !== '') out.cwd = null;
-    if (Object.hasOwn(out, 'activity')) {
+    if (out.cwd != null && out.cwd !== '') out.cwd = null;
+    if (out.activity != null) {
       out.activity = Array.isArray(out.activity)
         ? out.activity.map((a) => (isObj(a) ? { ...a, text: '[hidden]' } : a == null ? a : { text: '[hidden]' }))
-        : (out.activity == null ? out.activity : []);
+        : [];
     }
-    if (Object.hasOwn(out, 'attention')) {
-      const a = out.attention;
-      if (isPlainObj(a)) {
-        if (Object.hasOwn(a, 'tool') && a.tool != null && a.tool !== '') a.tool = 'tool';
-      } else if (a != null) out.attention = null;
+    for (const k of ['attention', 'stuck']) {
+      const v = out[k];
+      if (isPlainObj(v)) {
+        if (v.tool != null && v.tool !== '') v.tool = 'tool';
+      } else if (v != null) out[k] = null;
     }
-    if (Object.hasOwn(out, 'stuck')) {
-      const st = out.stuck;
-      if (isPlainObj(st)) {
-        if (Object.hasOwn(st, 'tool') && st.tool != null && st.tool !== '') st.tool = 'tool';
-      } else if (st != null) out.stuck = null;
-    }
-    if (Object.hasOwn(out, 'conflicts')) {
+    if (out.conflicts != null) {
       out.conflicts = Array.isArray(out.conflicts)
         ? out.conflicts.map((c) => (isObj(c) ? { ...c, path: fileAlias(c.path) } : c))
-        : (out.conflicts == null ? out.conflicts : []);
+        : [];
     }
-    if (Object.hasOwn(out, 'progress')) {
-      const p = out.progress;
-      if (isPlainObj(p)) {
-        if (Array.isArray(p.steps)) {
-          p.steps = p.steps.map((st, i) => (isObj(st) ? { ...st, text: `Step ${i + 1}` } : { text: `Step ${i + 1}` }));
-        }
-        if (Object.hasOwn(p, 'current') && p.current != null && p.current !== '') p.current = 'current step';
-      } else if (p != null) out.progress = null;
-    }
+    const p = out.progress;
+    if (isPlainObj(p)) {
+      if (Array.isArray(p.steps)) p.steps = p.steps.map((st, i) => (isObj(st) ? { ...st, text: `Step ${i + 1}` } : { text: `Step ${i + 1}` }));
+      if (p.current != null && p.current !== '') p.current = 'current step';
+    } else if (p != null) out.progress = null;
     if (Object.hasOwn(out, 'errors')) out.errors = maskErrors(out.errors);
     return out;
   }

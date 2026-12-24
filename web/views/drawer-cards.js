@@ -2,7 +2,8 @@
 // Invariants (for the AI maintainer): render only, all logic lives in lib/drawer.js (tested in Node); text reaches the
 // DOM only through el()/textContent; file names are the server-shortened ones cut to their last segment; vault links are
 // plain <a href="#brain/..."> anchors so the router (views/nav.js parseHash) opens the Brain view; read-only.
-import { fmtUsd, fmtPct } from '../lib/format.js';
+import { fmtUsd, fmtPct, DASH } from '../lib/format.js';
+import { costText } from '../lib/session.js';
 import { summaryModel, costTree, vaultLinks } from '../lib/drawer.js';
 import { el } from '../lib/dom.js';
 
@@ -58,7 +59,7 @@ export function costTreeCard(s, getSession, select, onChange) {
     const share = el('span', 'num dr-share');
     const bar = el('i'); bar.style.width = `${r.share === null ? 0 : Math.max(0, Math.min(100, r.share * 100))}%`;
     share.append(bar, el('span', '', r.share === null ? '—' : fmtPct(r.share)));
-    row.append(name, el('span', 'num', fmtUsd(r.own)), el('span', 'num', fmtUsd(r.total) + (r.partial ? '+' : '')), share);
+    row.append(name, el('span', 'num', fmtUsd(r.own)), el('span', 'num', costText(r.total, r.partial, DASH)), share);
     card.append(row);
   }
   const cut = all ? 0 : Math.max(0, t.rows.length - TREE_ROWS);

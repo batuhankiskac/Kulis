@@ -27,8 +27,7 @@ function linePath(frames, pick, max) {
 const list = (v) => (typeof v === 'string' && v ? v : '—');
 
 /** Film card for the session drawer, or null when the detail has no usable timeline/usage frames. */
-export function filmCard(detail, now = Date.now()) {
-  void now;
+export function filmCard(detail) {
   const film = buildFilm(detail);
   if (!film) return null;
   const frames = film.frames;

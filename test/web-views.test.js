@@ -144,13 +144,6 @@ test('drawer: reopening the same session while a detail fetch is in flight keeps
   }
 });
 
-test('sessions view: cache savings are always labelled API-equiv., even when the session cost basis is billed', async () => {
-  const { cacheSavedLabel } = await import('../web/views/sessions.js');
-  assert.match(cacheSavedLabel({ basis: 'billed', savedUsd: 1 }), /API-equiv/);
-  assert.match(cacheSavedLabel({ basis: 'notional', savedUsd: 1 }), /API-equiv/);
-  assert.doesNotMatch(cacheSavedLabel({ basis: 'billed', savedUsd: 1 }), /billed/i);
-});
-
 test('R68-01: a drawer refresh keeps keyboard focus, and a missing detail endpoint shows "—" files, not "…" forever', async () => {
   const { summaryModel } = await import('../web/lib/drawer.js');
   const s0 = { id: 's1', harness: 'claude', status: 'done', startedAt: NOW - 60_000, lastActivityAt: NOW, tokens: {}, cost: {}, activity: [] };

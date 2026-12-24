@@ -4,10 +4,10 @@
 import { fmtDuration, fmtTokens, fmtTps, fmtPct, shortModel, hLabel, isNum, DASH } from './format.js';
 import { fmtPctUsed } from './limits.js';
 import { badgesOf } from './attention.js';
-import { totalTokens, costText } from './session.js';
+import { totalTokens, costText, sessionEnd } from './session.js';
 
 function durationOf(s, now) {
-  const end = s.status === 'finished' ? s.lastActivityAt : now;
+  const end = sessionEnd(s, now);
   if (!isNum(s.startedAt) || !isNum(end)) return DASH;
   return fmtDuration(Math.max(0, end - s.startedAt));
 }

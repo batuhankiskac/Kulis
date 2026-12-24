@@ -35,7 +35,7 @@ export const REGISTRY = [
   { id: 'sessions', section: 'sessions', label: 'All sessions', paletteLabel: 'Sessions', palettePlace: 2, create: createSessionsView },
   { id: 'waiting', section: 'sessions', label: 'Waiting', palettePlace: 3, create: createWaitingView },
   { id: 'projects', section: 'projects', label: 'Projects', palettePlace: 4, create: createProjectsView },
-  { id: 'brain', section: 'brain', label: 'Brain', palettePlace: 5, create: (root, ctx) => createBrainView(root, { ...ctx, onSession: ctx.select }) },
+  { id: 'brain', section: 'brain', label: 'Brain', palettePlace: 5, create: createBrainView },
   { id: 'limits', section: 'usage', label: 'Limits', palettePlace: 7, create: createLimitsView },
   { id: 'budget', section: 'usage', label: 'Budget', palettePlace: 8, create: createBudgetView },
   { id: 'runs', section: 'sessions', label: 'Workflows', palettePlace: 9, create: createRunsView },
@@ -44,7 +44,7 @@ export const REGISTRY = [
   { id: 'waste', section: 'usage', label: 'Waste', palettePlace: 15, create: createWasteView },
   { id: 'trends', section: 'history', label: 'Trends', palettePlace: 16, create: createTrendsPage },
   { id: 'commits', section: 'projects', label: 'Commits', palettePlace: 17, create: createCommitsView },
-  { id: 'models', section: 'usage', label: 'Models', palettePlace: 10, create: (root, ctx) => createModelsView(root, { ...ctx, fetchStatus: () => ctx.fetchJson('/api/provider-status') }) },
+  { id: 'models', section: 'usage', label: 'Models', palettePlace: 10, create: createModelsView },
   { id: 'heatmap', section: 'history', label: 'Activity', palettePlace: 11, create: createActivityPage },
   { id: 'health', section: 'health', label: 'Adapters', paletteLabel: 'Health', palettePlace: 12, create: createHealthPage },
 ];

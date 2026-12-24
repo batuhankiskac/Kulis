@@ -11,16 +11,14 @@
 //  - Polls only while visible (10 s) with a generation guard; hide() clears the timer, stale responses drop.
 //  - The window segmented control is local state: switching rerenders from the last payload, no fetch.
 //  - Unknown costs are em dashes, never $0; categories may overlap (the copy says so).
-import { fmtUsd, fmtTokens, fmtAgo, clip, DASH, num, str, count } from '../lib/format.js';
-import { el, statCard, table, emptyCard } from '../lib/dom.js';
+import { fmtTokens, fmtAgo, clip, DASH, num, str, count } from '../lib/format.js';
+import { costText } from '../lib/session.js';
+import { el, statCard, table, emptyCard, segmented } from '../lib/dom.js';
 import { pollView } from '../lib/view.js';
 
 const POLL_MS = 10000;
 const WINDOWS = [['today', 'Today'], ['d7', '7d'], ['d30', '30d']];
-const usd = (v, partial) => {
-  const n = num(v);
-  return n === null ? DASH : `${fmtUsd(n)}${partial === true ? '+' : ''}`;
-};
+const usd = (v, partial = false) => costText(v, partial, DASH);
 
 const kpiCard = (label, value, sub) => statCard('card an-stat waste-kpi', 'an-stat', label, value, sub);
 
@@ -43,7 +41,7 @@ function categoriesCard(categories) {
       td,
       el('td', 'num', count(row.calls)),
       el('td', 'num', fmtTokens(row.tokens)),
-      el('td', 'num', usd(row.apiUsd, false)),
+      el('td', 'num', usd(row.apiUsd)),
     );
     return tr;
   });
@@ -72,9 +70,9 @@ function entityTable(title, rows) {
       el('td', 'num', fmtTokens(row.failedTokens)),
       el('td', 'num', usd(row.failedApiUsd, row.failedPartial)),
       el('td', 'num', count(row.retryCalls)),
-      el('td', 'num', usd(row.retryApiUsd, false)),
+      el('td', 'num', usd(row.retryApiUsd)),
       el('td', 'num', count(row.stuckCalls)),
-      el('td', 'num', usd(row.stuckApiUsd, false)),
+      el('td', 'num', usd(row.stuckApiUsd)),
       el('td', 'num', count(row.totalCalls)),
     );
     return tr;
@@ -114,7 +112,7 @@ function stuckCard(stuck, now) {
     );
     const since = num(s.since);
     if (since !== null) li.append(el('span', 'sub', `since ${fmtAgo(since, now)}`));
-    li.append(el('span', 'sub', `cost ${usd(s.cost, false)}`));
+    li.append(el('span', 'sub', `cost ${usd(s.cost)}`));
     ul.append(li);
   }
   card.append(ul);
@@ -133,8 +131,8 @@ function render(body, data, win) {
     kpis.append(
       kpiCard('Failed calls', count(w.failedCalls), `${fmtTokens(w.failedTokens)} tokens`),
       kpiCard('Failed API-equiv. USD', usd(w.failedApiUsd, w.failedPartial), w.failedPartial === true ? 'partial pricing' : ''),
-      kpiCard('Retry calls', count(w.retryCalls), `${fmtTokens(w.retryTokens)} tokens \u00b7 ${usd(w.retryApiUsd, false)}`),
-      kpiCard('Stuck calls', count(w.stuckCalls), `${fmtTokens(w.stuckTokens)} tokens \u00b7 ${usd(w.stuckApiUsd, false)}`),
+      kpiCard('Retry calls', count(w.retryCalls), `${fmtTokens(w.retryTokens)} tokens \u00b7 ${usd(w.retryApiUsd)}`),
+      kpiCard('Stuck calls', count(w.stuckCalls), `${fmtTokens(w.stuckTokens)} tokens \u00b7 ${usd(w.stuckApiUsd)}`),
     );
     body.append(kpis);
     const cats = (Array.isArray(w.categories) ? w.categories : []);
@@ -153,31 +151,6 @@ function render(body, data, win) {
 
 export function createWasteView(root, { fetchJson } = {}) {
   let win = 'today';
-  const segButtons = [];
-
-  const seg = el('div', 'seg waste-seg');
-  seg.setAttribute('role', 'group');
-  seg.setAttribute('aria-label', 'Waste window');
-  for (const [id, label] of WINDOWS) {
-    const btn = el('button', null, label);
-    btn.type = 'button';
-    btn.addEventListener('click', () => {
-      if (win === id) return;
-      win = id;
-      syncSeg();
-      view.redraw();
-    });
-    segButtons.push([id, btn]);
-    seg.append(btn);
-  }
-
-  function syncSeg() {
-    for (const [id, btn] of segButtons) {
-      btn.className = id === win ? 'on' : '';
-      btn.setAttribute('aria-pressed', String(id === win));
-    }
-  }
-  syncSeg();
 
   const view = pollView(root, {
     path: '/api/waste', ms: POLL_MS, fetchJson,
@@ -188,6 +161,6 @@ export function createWasteView(root, { fetchJson } = {}) {
       && ((d.windows && typeof d.windows === 'object') || (d.rows && typeof d.rows === 'object')) ? d : null),
     render: (body, data) => render(body, data, win),
   });
-  view.head.append(seg);
+  view.head.append(segmented(WINDOWS, win, (k) => { win = k; view.redraw(); }, { cls: 'waste-seg', label: 'Waste window' }));
   return view;
 }

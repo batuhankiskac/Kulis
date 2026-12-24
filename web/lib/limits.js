@@ -99,7 +99,7 @@ export function mostUrgent(limits, now = Date.now()) {
   return best;
 }
 
-// ---- live / cached / estimated labelling, planning and the top-bar indicator ------------------------
+// ---- live / cached / estimated labelling and planning ------------------------
 
 const SOURCE_WORD = { live: 'Live', cached: 'Cached', estimated: 'Estimated' };
 
@@ -133,32 +133,6 @@ export function planningRows(planning, now = Date.now()) {
   if (isNum(planning.remainingUsd)) rows.push({ key: 'usd', label: 'Budget left', text: `about ${fmtUsd(planning.remainingUsd)} API-equiv.` });
   if (isNum(planning.typicalSessions)) rows.push({ key: 'sessions', label: 'Typical sessions', text: `about ${Math.max(0, Math.floor(planning.typicalSessions))} typical session${Math.floor(planning.typicalSessions) === 1 ? '' : 's'}` });
   return rows;
-}
-
-function indicatorItems(summary) {
-  let items = Array.isArray(summary) ? summary : Array.isArray(summary?.limits) ? summary.limits : null;
-  if (!items && Array.isArray(summary?.providers)) items = summary.providers.flatMap((p) => (p.windows ?? []).map((w) => ({ ...w, label: `${p.label ?? p.id} · ${w.label ?? w.id}` })));
-  return items ?? [];
-}
-
-/** The fullest window of a limits summary: {pct, item} or null. Accepts the /api/summary list, {limits:[...]} or a /api/limits payload. */
-export function fullestWindow(summary) {
-  let best = null;
-  for (const it of indicatorItems(summary)) {
-    const pct = clampPct(it?.usedPct);
-    if (pct !== null && (!best || pct > best.pct)) best = { pct, item: it };
-  }
-  return best;
-}
-
-/**
- * Compact top-bar indicator: the highest used percent and its level. ok (<80), warn (>=80, amber), crit (>=95, red).
- * pct is 0 when nothing has a reading (callers hide the indicator via fullestWindow() === null).
- */
-export function topIndicator(summary) {
-  const b = fullestWindow(summary);
-  const pct = b ? b.pct : 0;
-  return { pct, level: pctLevel(pct) };
 }
 
 /**

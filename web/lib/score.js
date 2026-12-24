@@ -12,7 +12,8 @@
 //    (a category per time step, up to 24 h back). Coarse dots are only drawn before a row's first exact event.
 import { parseActivity, NOTE_CATS } from './story.js';
 import { needsUser } from './attention.js';
-import { isNum } from './format.js';
+import { isNum, num } from './format.js';
+import { sessionEnd } from './session.js';
 
 export const WINDOWS = [
   { ms: 60_000, label: '1 min' },
@@ -96,7 +97,7 @@ export function coarseEvents(frames, { cap = 2000 } = {}) {
   return out;
 }
 
-const endOf = (s, now) => (s.status === 'finished' ? (isNum(s.lastActivityAt) ? s.lastActivityAt : s.startedAt) : now);
+const endOf = (s, now) => num(sessionEnd(s, now)) ?? s.startedAt;
 
 /**
  * Which sessions get a line, in a stable order: roots by start time, each followed by its children.

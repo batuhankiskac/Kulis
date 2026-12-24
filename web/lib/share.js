@@ -18,7 +18,8 @@ export function shareName(what, ext, now = new Date()) {
 /** Neutral names for a shared frame: "Agent 1", "Agent 2", ... and "Subagent" below them. */
 export function anonLabel(index, depth = 0) { return depth > 0 ? 'Subagent' : `Agent ${index + 1}`; }
 
-function download(doc, blob, name) {
+/** Start a local download of a Blob. False when the browser lacks support. */
+export function download(blob, name, doc = globalThis.document) {
   const URL_ = globalThis.URL;
   if (!doc?.createElement || !URL_?.createObjectURL || !blob) return false;
   const url = URL_.createObjectURL(blob);
@@ -35,7 +36,7 @@ function download(doc, blob, name) {
 export function savePng(canvas, name) {
   return new Promise((resolve) => {
     if (typeof canvas?.toBlob !== 'function') { resolve(false); return; }
-    try { canvas.toBlob((blob) => resolve(download(canvas.ownerDocument ?? globalThis.document, blob, name)), 'image/png'); } catch { resolve(false); }
+    try { canvas.toBlob((blob) => resolve(download(blob, name, canvas.ownerDocument ?? undefined)), 'image/png'); } catch { resolve(false); }
   });
 }
 
@@ -54,7 +55,7 @@ export function recordCanvas(canvas, name, ms = 8000) {
       rec.onerror = () => { release(); resolve(false); };
       rec.onstop = () => {
         release();
-        resolve(chunks.length ? download(canvas.ownerDocument ?? globalThis.document, new Blob(chunks, { type: 'video/webm' }), name) : false);
+        resolve(chunks.length ? download(new Blob(chunks, { type: 'video/webm' }), name, canvas.ownerDocument ?? undefined) : false);
       };
       rec.start();
     } catch { release(); resolve(false); return; }

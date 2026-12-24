@@ -13,7 +13,8 @@ class Node_ {
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(' '); }
 }
 globalThis.document = { createElement: (t) => new Node_(t), createElementNS: (_, t) => new Node_(t), createTextNode: (t) => Object.assign(new Node_('#text'), { _text: t }) };
-const { projectRows, fmtActive, createProjectsView, usdText } = await import('../web/views/projects.js');
+const { projectRows, fmtActive, createProjectsView } = await import('../web/views/projects.js');
+const { costText } = await import('../web/lib/session.js');
 
 const PAYLOAD = {
   range: '7d',
@@ -34,7 +35,7 @@ test('projectRows: null usd is "unpriced", partial totals are marked as lower bo
   assert.equal(rows[1].usd, 'unpriced');
   assert.doesNotMatch(JSON.stringify(rows), /\$0\.00/);
   assert.equal(rows[0].branches[0].name, 'main');
-  assert.equal(usdText(0, false), '$0.00', 'a real zero stays a zero; only null is unpriced');
+  assert.equal(costText(0, false), '$0.00', 'a real zero stays a zero; only null is unpriced');
 });
 
 test('projectRows tolerates garbage', () => {
@@ -68,7 +69,7 @@ test('Projects view fetches on show and on range change, shows unpriced and nest
   assert.match(t, /unpriced/);
   assert.match(t, /\$12\.50\+/);
   assert.doesNotMatch(t, /NaN|undefined|null/);
-  v.update(); v.update();
+  assert.equal(v.update, undefined);
   assert.equal(calls.length, 1, 'no timer-driven refetch');
   const seg = root.children[0].children.find((c) => c.className === 'seg');
   assert.deepEqual(seg.children.map((b) => b.textContent), ['Today', 'Last 7 days', 'Last 30 days', 'All history']);

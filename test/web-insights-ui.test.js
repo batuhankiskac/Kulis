@@ -56,7 +56,7 @@ test('statusChip / incidentList: level colours, clipping, null when nothing know
   const mk = (tag) => { const n = { tag, children: [], className: '', style: {}, title: '', append(...c) { this.children.push(...c); }, set textContent(v) { this._t = String(v); this.children = []; }, get textContent() { return (this._t ?? '') + this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join(''); }, setAttribute() {}, addEventListener() {} }; return n; };
   globalThis.document = { createElement: mk, createElementNS: (_, t) => mk(t) };
   try {
-    const { statusChip, incidentList } = await import('../web/views/models.js');
+    const { statusChip, incidentList } = await import('../web/views/provider-health.js');
     assert.equal(statusChip(null), null);
     assert.equal(statusChip(undefined), null);
     const ok = statusChip({ indicator: 'none', description: 'All Systems Operational', incidents: [] }, NOW);

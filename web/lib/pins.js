@@ -29,9 +29,9 @@ export function sanitizeNote(text) {
   return head(s, MAX_NOTE);
 }
 
-/** Keep the newest MAX_PINS entries; equal timestamps drop the earliest mutation first (seq). */
-function trim(map) {
-  while (map.size > MAX_PINS) {
+/** Keep the newest `max` entries; equal timestamps drop the earliest mutation first (seq). */
+function trim(map, max = MAX_PINS) {
+  while (map.size > max) {
     let oldestKey = null, oldestAt = Infinity, oldestSeq = Infinity;
     for (const [id, item] of map) {
       if (item.at < oldestAt || (item.at === oldestAt && (item.seq ?? 0) < oldestSeq)) {
@@ -97,17 +97,6 @@ export function createPinStore(storage, { now = Date.now } = {}) {
     }
   }
 
-  function evictIfFull() {
-    if (items.size < MAX_PINS) return;
-    let oldestKey = null, oldestAt = Infinity, oldestSeq = Infinity;
-    for (const [id, item] of items) {
-      if (item.at < oldestAt || (item.at === oldestAt && (item.seq ?? 0) < oldestSeq)) {
-        oldestAt = item.at; oldestSeq = item.seq ?? 0; oldestKey = id;
-      }
-    }
-    if (oldestKey !== null) items.delete(oldestKey);
-  }
-
   const copy = (id, it) => ({ id, note: it.note, at: it.at });
 
   return {
@@ -137,7 +126,7 @@ export function createPinStore(storage, { now = Date.now } = {}) {
         notify({ type: 'unpin', id: k, pinned: false });
         return false;
       }
-      evictIfFull();
+      trim(items, MAX_PINS - 1);
       items.set(k, { note: '', at: stamp(), seq: ++seq });
       persist();
       notify({ type: 'pin', id: k, pinned: true });
@@ -149,7 +138,7 @@ export function createPinStore(storage, { now = Date.now } = {}) {
       if (!k) return false;
       const note = sanitizeNote(text);
       const prev = items.get(k);
-      if (!prev) evictIfFull();
+      if (!prev) trim(items, MAX_PINS - 1);
       items.set(k, { note, at: stamp(), seq: ++seq });
       persist();
       notify({ type: 'note', id: k, pinned: true, created: !prev });
