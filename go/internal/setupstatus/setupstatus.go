@@ -34,8 +34,8 @@ const (
 
 var helpers = [][2]string{{"agy", "agy (Antigravity CLI)"}, {"omp", "omp (oh-my-pi CLI)"}, {"ffmpeg", "ffmpeg"}}
 
-// FS is the file access readSetup uses (injectable for tests). Executable reports whether the current user may
-// execute name (accessSync X_OK); it is never called on Windows.
+// FS is the file access ReadSetup uses (injectable for tests). Executable reports whether the current user may execute
+// name; it is never called on Windows.
 type FS interface {
 	Stat(name string) (fs.FileInfo, error)
 	Lstat(name string) (fs.FileInfo, error)
@@ -52,7 +52,6 @@ func (osFS) Realpath(n string) (string, error)   { return safe.CanonicalPath(n) 
 func (osFS) ReadFile(n string) ([]byte, error)   { return safe.ReadShared(n) }
 func (osFS) Executable(n string) error           { return executable(n) }
 
-// OSFS is the real file system.
 var OSFS FS = osFS{}
 
 func row(id, label, state, detail, hint string) map[string]any {
@@ -150,7 +149,7 @@ func pluginVersion(v any) string {
 				best = v
 			}
 		case []any:
-			seen = true // an array is an object to the JS check; it has no version
+			seen = true // an array counts as installed; it has no version
 		}
 	}
 	if !seen {
@@ -291,15 +290,14 @@ func found(f FS, file string, win bool) (ok bool) {
 	return true
 }
 
-// Options are readSetup's. Platform "" = this OS (JS names: linux, darwin, win32).
-// FS nil = OSFS.
+// Options of ReadSetup. Platform is linux, darwin or win32; "" = this OS. FS nil = OSFS.
 type Options struct {
 	Home, PathEnv, PathExt, Platform string
 	VaultConnected                   bool
 	FS                               FS
 }
 
-// ReadSetup is readSetup(): {rows:[{id,label,state,detail,hint}]} with state ok|missing|optional-missing.
+// ReadSetup returns {rows:[{id,label,state,detail,hint}]} with state ok|missing|optional-missing.
 func ReadSetup(o Options) map[string]any {
 	f := o.FS
 	if f == nil {
@@ -326,7 +324,7 @@ func ReadSetup(o Options) map[string]any {
 	return map[string]any{"rows": rows}
 }
 
-// DemoSetup is demoSetup(): fixed synthetic rows for demo mode; reads nothing.
+// DemoSetup is fixed synthetic rows for demo mode; reads nothing.
 func DemoSetup() map[string]any {
 	return map[string]any{"rows": []any{
 		row("skills", "Skills plugin", "ok", "installed, version 1.0.0", ""),

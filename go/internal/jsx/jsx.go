@@ -74,7 +74,6 @@ func clampRange(a, b, n int) (int, int) {
 	return a, b
 }
 
-// Head is s.slice(0, n).
 func Head(s string, n int) string {
 	if n < 0 || !utf8.ValidString(s) {
 		return Slice(s, 0, n)
@@ -124,7 +123,6 @@ func MustReNoECMA(src, flags string) *Re {
 	return &Re{r}
 }
 
-// Test is re.test(s).
 func (re *Re) Test(s string) bool {
 	ok, err := re.r.MatchString(s)
 	return err == nil && ok
@@ -137,7 +135,6 @@ type Match struct {
 	Index  int // rune index (regexp2 works on runes)
 }
 
-// Exec returns the first match or nil.
 func (re *Re) Exec(s string) *Match {
 	m, err := re.r.FindStringMatch(s)
 	if err != nil || m == nil {
@@ -158,7 +155,6 @@ func toMatch(m *regexp2.Match) *Match {
 	return out
 }
 
-// All returns every non-overlapping match (like matchAll with /g).
 func (re *Re) All(s string) []*Match {
 	var out []*Match
 	m, err := re.r.FindStringMatch(s)
@@ -169,7 +165,6 @@ func (re *Re) All(s string) []*Match {
 	return out
 }
 
-// ReplaceFunc is s.replace(/re/g, fn).
 func (re *Re) ReplaceFunc(s string, fn func(m *Match) string) string {
 	out, err := re.r.ReplaceFunc(s, func(m regexp2.Match) string { return fn(toMatch(&m)) }, -1, -1)
 	if err != nil {
@@ -183,5 +178,4 @@ func (re *Re) Replace(s, lit string) string {
 	return re.ReplaceFunc(s, func(*Match) string { return lit })
 }
 
-// Raw exposes the underlying regexp2 value.
 func (re *Re) Raw() *regexp2.Regexp { return re.r }

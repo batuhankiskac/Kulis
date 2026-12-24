@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R98-D7: the session cap drops the least recently active session by its events; the first scan reads the newest files
+// The session cap drops the least recently active session by its events; the first scan reads the newest files
 // first, so the first observed one is not the oldest.
 func TestSessionCapKeepsNewest(t *testing.T) {
 	m := make1(nil)

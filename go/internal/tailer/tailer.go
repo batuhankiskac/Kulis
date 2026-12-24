@@ -13,8 +13,8 @@
 //     that are not valid JSON. Whitespace-only lines are ignored; a UTF-8 BOM at offset 0 is stripped.
 //   - Record.Offset = byte offset of the START of the line.
 //   - At most ~MaxBytes are consumed per call (Result.More = true when the cap stopped it); the caller delivers the
-//     batch and calls again. Unlike the JS, records are handed out in sub-batches through the onBatch callback
-//     (at most BatchBytes of raw lines each), so a 32 MiB read never holds 32 MiB of parsed records at once.
+//     batch and calls again. Records are handed out in sub-batches through the onBatch callback (at most BatchBytes
+//     of raw lines each), so a 32 MiB read never holds 32 MiB of parsed records at once.
 //   - A missing file returns an empty result (Reset when we had state for it).
 package tailer
 
@@ -34,7 +34,6 @@ import (
 
 const tailLen = 32
 
-// Options configure a Tailer.
 type Options struct {
 	MaxChunk   int                                // read size (default 1 MiB)
 	MaxLine    int                                // longest accepted line (default 8 MiB)
@@ -43,7 +42,6 @@ type Options struct {
 	Guard      func(adapterID, path string) error // may this adapter read this file
 }
 
-// Result of one Read.
 type Result struct {
 	BadLines int
 	Reset    bool
@@ -60,7 +58,6 @@ type state struct {
 	tail     []byte
 }
 
-// Tailer reads JSONL files incrementally.
 type Tailer struct {
 	o      Options
 	mu     sync.Mutex
@@ -73,7 +70,6 @@ type Tailer struct {
 	join      []byte
 }
 
-// New creates a Tailer.
 func New(o Options) *Tailer {
 	if o.MaxChunk <= 0 {
 		o.MaxChunk = 1 << 20
@@ -193,7 +189,7 @@ func (t *Tailer) read(adapterID, path string, onBatch func([]adapters.Record, bo
 	}
 	// Deferred delivery: the tail re-check below may still reject this read, so lines are delivered only after it.
 	// To keep memory bounded we deliver eagerly and, on a rejected read, report Reset (the store replaces by key, so
-	// replayed records are harmless) — the same outcome the JS reaches by re-reading.
+	// replayed records are harmless).
 	handleLine := func(data []byte, off int64) {
 		e := len(data)
 		if e > 0 && data[e-1] == '\r' {
@@ -320,7 +316,6 @@ func (t *Tailer) read(adapterID, path string, onBatch func([]adapters.Record, bo
 	return Result{BadLines: bad, Reset: reset, More: capped}, nil
 }
 
-// Forget drops the state of path.
 func (t *Tailer) Forget(path string) {
 	t.mu.Lock()
 	delete(t.states, path)
@@ -336,7 +331,6 @@ type State struct {
 	BadLines int
 }
 
-// StateOf returns the state of path, or nil.
 func (t *Tailer) StateOf(path string) *State {
 	t.mu.Lock()
 	defer t.mu.Unlock()

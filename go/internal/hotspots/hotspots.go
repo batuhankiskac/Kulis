@@ -23,21 +23,19 @@ const (
 	maxFiles   = 120
 )
 
-// Session is one input row: a session and the files it edited.
 type Session struct {
 	ID      string
 	Harness string
 	Files   []insights.FileEdit
 }
 
-// Options are the buildHotspots arguments.
 type Options struct {
 	Sessions  []Session
 	Conflicts []insights.Conflict   // e.g. ins.RawConflicts(now)
 	Shorten   func(p string) string // default: identity
 }
 
-// Build is buildHotspots(o): {files: [{path, edits, sessions, conflicts, firstTs, lastTs, harnesses}], totalFiles,
+// Build returns {files: [{path, edits, sessions, conflicts, firstTs, lastTs, harnesses}], totalFiles,
 // truncated}. firstTs/lastTs are nil when no valid timestamp was seen.
 func Build(o Options) map[string]any { return build(o, maxFiles) }
 

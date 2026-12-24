@@ -26,7 +26,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "gemini"
 
 var msgTypes = map[string]bool{"user": true, "info": true, "error": true, "warning": true, "gemini": true}
@@ -62,7 +61,6 @@ func textOf(c jv.Raw) string {
 
 type adapter struct{ kit.Base }
 
-// New returns the gemini adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID,
 		"Gemini CLI tmp directory present (JSONL envelope verified on real files; assistant token fields from docs)",

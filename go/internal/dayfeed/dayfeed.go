@@ -31,7 +31,7 @@ const (
 	maxRecordKeys    = 50
 	staleSessionMs   = 2 * calendar.DayMs
 	maxEvents        = 500
-	// The feed must remember every session of the store: one it has forgotten counts as started now (R99-A3).
+	// The feed must remember every session of the store: one it has forgotten counts as started now.
 	maxSess        = 100_000
 	statusFinished = "finished"
 	statusActive   = "active"
@@ -112,12 +112,11 @@ type known struct {
 
 type sessCtx struct{ sid, harness, project, model, title string }
 
-// Options configures New.
 type Options struct {
 	Now func() float64
 }
 
-// Feed is the day feed. Not safe for concurrent use.
+// Feed is not safe for concurrent use.
 type Feed struct {
 	now                func() float64
 	capEvents, capSess int
@@ -129,7 +128,6 @@ type Feed struct {
 	recordsSeeded      bool
 }
 
-// New is createDayFeed.
 func New(o Options) *Feed {
 	now := o.Now
 	if now == nil {
@@ -266,9 +264,9 @@ func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun
 	}
 }
 
-// Observe feeds the current live store sessions (nil = JS null: nothing is scanned and the feed is not seeded).
+// Observe feeds the current live store sessions (nil: nothing is scanned and the feed is not seeded).
 // The first call with a list seeds today's started/finished events without flooding older sessions.
-// A non-finite at uses now(). (app.js: dayFeed.observe(store.list(), at))
+// A non-finite at uses now().
 func (f *Feed) Observe(sessions []*store.Session, at float64) {
 	defer func() { _ = recover() }()
 	t := f.resolveAt(at)
@@ -301,7 +299,6 @@ type Alert struct {
 }
 
 // AddAlert adds an alert event (kind clipped to 40, default "alert"; level clipped to 20) and returns its view.
-// (app.js: dayFeed.addAlert({kind, level, at}))
 func (f *Feed) AddAlert(info Alert) (res map[string]any) {
 	defer func() {
 		if recover() != nil {
@@ -338,8 +335,8 @@ func recordValue(raw any) (float64, bool) {
 }
 
 // ObserveRecords baselines the stats records on the first call; later improvements (nightOwlHour: any change)
-// emit record events. records nil = JS null (ignored, not a baseline). Records are handled in the order
-// of their names (Go maps have no insertion order). (app.js: dayFeed.observeRecords(records, at))
+// emit record events. nil records are ignored (not a baseline). Records are handled in the order
+// of their names (Go maps have no insertion order).
 func (f *Feed) ObserveRecords(records map[string]any, at float64) {
 	defer func() { _ = recover() }()
 	if records == nil {
@@ -398,7 +395,7 @@ func emptySummary() map[string]any {
 }
 
 // Snapshot is the Today feed view {generatedAt, day, events (newest first, <= 200), summary}.
-// A non-finite at uses now(). (app.js: dayFeed.snapshot(at); the app adds totals/top)
+// A non-finite at uses now(). The app adds totals/top.
 func (f *Feed) Snapshot(at float64) (res map[string]any) {
 	defer func() {
 		if recover() != nil {

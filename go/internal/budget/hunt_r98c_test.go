@@ -6,7 +6,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// R98-C3: a number beyond float64 drops that value only.
+// A number beyond float64 drops that value only.
 func TestHugeNumberKeepsTheConfig(t *testing.T) {
 	v, err := jsx.ParseJSONText([]byte(`{"dailyUsd":1e999,"weeklyUsd":5}`))
 	if err != nil {

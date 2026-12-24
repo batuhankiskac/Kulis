@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// R98-D2: where daylight saving starts at midnight, the day starts at the first existing moment, as in JS, not in the
-// last hour of the day before.
+// Where daylight saving starts at midnight, the day starts at the first existing moment, as in JS, not in the last
+// hour of the day before.
 func TestLocalMidnightInDSTGap(t *testing.T) {
 	old := time.Local
 	defer func() { time.Local = old }()

@@ -88,7 +88,7 @@ func (a *App) slowTick() {
 		return
 	}
 	// The 2 s memo starts again here: a request may have filled it before the latest usage, and sending that one would
-	// leave the clients behind until the next change (R100-C1).
+	// leave the clients behind until the next change.
 	a.statsMemoAt = jsx.NowMs()
 	a.statsMemo = a.stats.Compute(a.statsMemoAt)
 	sv := a.statsMemo

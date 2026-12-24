@@ -35,7 +35,6 @@ func (f *FM) set(k string, v any) {
 	f.vals[k] = v
 }
 
-// Get returns the value of key k.
 func (f *FM) Get(k string) (any, bool) {
 	if f == nil {
 		return nil, false
@@ -44,7 +43,6 @@ func (f *FM) Get(k string) (any, bool) {
 	return v, ok
 }
 
-// Len is the number of keys.
 func (f *FM) Len() int {
 	if f == nil {
 		return 0
@@ -76,7 +74,7 @@ func (f *FM) Map() map[string]any {
 
 var errBad = errors.New("bad frontmatter")
 
-// foldCase is v.normalize('NFKC').replace(/[İı]/g, 'i').toLowerCase().
+// foldCase: NFKC, İ and ı to 'i', then lower case.
 func foldCase(v string) string {
 	s := nfc.NFKC(v)
 	if strings.ContainsRune(s, 0x130) || strings.ContainsRune(s, 0x131) {
@@ -353,7 +351,7 @@ func isBlockIndicator(s string) bool {
 	return false
 }
 
-func isCommentLine(l string) bool { // /^\s*#/
+func isCommentLine(l string) bool {
 	t := l[spaceRunLen(l):]
 	return t != "" && t[0] == '#'
 }
@@ -372,7 +370,7 @@ func listItem(l string) (string, bool) {
 	return t[n:], true
 }
 
-func splitLines(s string) []string { // split(/\r?\n/)
+func splitLines(s string) []string {
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
 		if i < len(lines)-1 && strings.HasSuffix(l, "\r") {
@@ -699,8 +697,8 @@ func jsonObjectEnd(text string) int {
 	return -1
 }
 
-// parseJSONObject is JSON.parse(s) when the result is a plain object (ordered top-level keys); ok is false when
-// JSON.parse would throw, isObj false when it parsed to something else.
+// parseJSONObject parses a JSON object (ordered top-level keys); ok is false when s is not valid JSON, isObj false when
+// it is something else.
 func parseJSONObject(s string) (fm *FM, ok bool, isObj bool) {
 	dec := json.NewDecoder(strings.NewReader(s))
 	tok, err := dec.Token()
@@ -853,7 +851,6 @@ func splitFrontmatter(input string) (sp split) {
 	return split{rest: text}
 }
 
-// asList is asList: a list of trimmed non-empty strings from a list or a comma/newline separated string.
 func asList(v any) []string {
 	switch x := v.(type) {
 	case []any:

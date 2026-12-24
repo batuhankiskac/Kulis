@@ -14,7 +14,7 @@ import (
 	"kulis/internal/jv"
 )
 
-// CountRaw is safeCount() of an untrusted JSON value: numbers and numeric strings; anything else is 0.
+// CountRaw is SafeCount of an untrusted JSON value: numbers and numeric strings; anything else is 0.
 func CountRaw(r jv.Raw) int64 {
 	switch r.Kind() {
 	case jv.Num:
@@ -30,7 +30,7 @@ func CountRaw(r jv.Raw) int64 {
 	return 0
 }
 
-// CountAny is safeCount() of a database value (int64, float64, numeric string; anything else 0).
+// CountAny is SafeCount of a database value (int64, float64, numeric string; anything else 0).
 func CountAny(v any) int64 {
 	switch x := v.(type) {
 	case int64:
@@ -48,7 +48,7 @@ func CountAny(v any) int64 {
 	return 0
 }
 
-// CostRaw is safeCost() of a JSON value (numbers only).
+// CostRaw is SafeCost of a JSON value (numbers only).
 func CostRaw(r jv.Raw) *float64 {
 	f, ok := r.Num()
 	if !ok {
@@ -57,7 +57,7 @@ func CostRaw(r jv.Raw) *float64 {
 	return SafeCost(&f)
 }
 
-// CostAny is safeCost() of a database value (int64/float64 only).
+// CostAny is SafeCost of a database value (int64/float64 only).
 func CostAny(v any) *float64 {
 	switch x := v.(type) {
 	case int64:
@@ -144,7 +144,7 @@ func ParseDate(s string) float64 {
 	return float64(t.UnixMilli()) - float64(float64(off)*1000)
 }
 
-// ToMs is the JS toMs(v): epoch ms from an ISO string / epoch seconds / epoch ms (number or digit string);
+// ToMs is epoch ms from an ISO string / epoch seconds / epoch ms (number or digit string);
 // ok=false when unparseable, <= 0, or more than maxAhead (default MaxFutureMs) beyond the real clock.
 // v may be jv.Raw, string, float64, int64, int or nil.
 func ToMs(v any, maxAhead ...float64) (float64, bool) {
@@ -186,7 +186,7 @@ func ToMs(v any, maxAhead ...float64) (float64, bool) {
 			t = n
 		}
 	} else if isStr && s != "" {
-		if sqlNaive.MatchString(s) { // SQLite datetime('now') text has no zone and is UTC (JS SQL_NAIVE)
+		if sqlNaive.MatchString(s) { // SQLite datetime('now') text has no zone and is UTC
 			s = strings.Replace(s, " ", "T", 1) + "Z"
 		}
 		t = ParseDate(s)
@@ -217,7 +217,6 @@ func CutoffMs(sinceMs, now float64) float64 {
 	return sinceMs
 }
 
-// WalkOpts are WalkFiles' options.
 type WalkOpts struct {
 	MaxDepth   int // 0 = 8
 	MaxFiles   int // 0 = the constant
@@ -312,7 +311,6 @@ func WalkFiles(root string, o WalkOpts) []WalkedFile {
 	return out
 }
 
-// regularEntry is IsRegular for a folder entry.
 func regularEntry(e os.DirEntry) bool {
 	if e.Type() != os.ModeIrregular {
 		return e.Type().IsRegular()

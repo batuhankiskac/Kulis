@@ -34,14 +34,14 @@ func readFixture(t *testing.T, name string, v any) {
 	}
 }
 
-// sanitizeReal reports whether perf.SanitizeError is the real port (not the pass-through stub); with the stub,
-// errorText cannot match the JS and is left out of the comparison.
+// sanitizeReal reports whether perf.SanitizeError replaces an HTML error page; if not, errorText cannot match the
+// recorded fixtures and is left out of the comparison.
 func sanitizeReal() bool {
 	st := 530
 	return perf.SanitizeError("<html>x</html>", &st) == "HTML error page (status 530)"
 }
 
-// jsShape converts a Go event to the JSON object the JS demo emits (absent fields left out).
+// jsShape converts a Go event to the JSON object shape of the recorded fixtures (absent fields left out).
 func jsShape(e event.Event, withErrText bool) map[string]any {
 	m := map[string]any{"key": e.Key, "harness": e.Harness, "sessionId": e.SessionID, "ts": e.Ts, "type": e.Type}
 	str := func(k, v string) {

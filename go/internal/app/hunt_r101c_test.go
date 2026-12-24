@@ -16,8 +16,6 @@ import (
 	"kulis/internal/jsx"
 )
 
-// Regression tests for bug-hunt round 101 (reviewer C), see .bughunt/ledger.md.
-
 // askJSON asks the running server; it reports a problem without ending the test (OnListening runs inside Start).
 func askJSON(t *testing.T, port int, path string) map[string]any {
 	t.Helper()
@@ -42,7 +40,7 @@ func claudeLine(sid, id string, ts float64) string {
 		id, sid, time.UnixMilli(int64(ts)).UTC().Format("2006-01-02T15:04:05.000Z"), id)
 }
 
-// R101-C1: a dashboard with the Today view open asks before the first scan is through. The feed took the sessions read
+// A dashboard with the Today view open asks before the first scan is through. The feed took the sessions read
 // after that for new ones.
 func TestTodayDuringTheFirstScanInventsNoStarts(t *testing.T) {
 	home := realTemp(t)
@@ -63,7 +61,7 @@ func TestTodayDuringTheFirstScanInventsNoStarts(t *testing.T) {
 	}
 }
 
-// R101-C2: the same moment for the limits: with only a part of the usage read, the current window is not known yet, and
+// The same moment for the limits: with only a part of the usage read, the current window is not known yet, and
 // recording it replaced the saved samples of the real one.
 func TestLimitsDuringTheFirstScanKeepSavedSamples(t *testing.T) {
 	home := realTemp(t)
@@ -89,7 +87,7 @@ func TestLimitsDuringTheFirstScanKeepSavedSamples(t *testing.T) {
 	}
 }
 
-// R101-C4: when a session moves into a hidden project, only its own test runs go, not those of the other sessions of the
+// When a session moves into a hidden project, only its own test runs go, not those of the other sessions of the
 // project it came from.
 func TestMovedSessionTakesOnlyItsOwnTestRuns(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)

@@ -107,7 +107,6 @@ func allViews(s *Stats, at float64) map[string]any {
 	}
 }
 
-// roundTrip is JSON.parse(JSON.stringify(v)).
 func roundTrip(t testing.TB, v any) any {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -121,7 +120,6 @@ func roundTrip(t testing.TB, v any) any {
 	return out
 }
 
-// diff lists the differences between two JSON trees (numbers within 1e-9 relative).
 func diff(path string, a, b any, out *[]string) {
 	if len(*out) > 30 {
 		return

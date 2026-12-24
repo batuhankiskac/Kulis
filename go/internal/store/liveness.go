@@ -36,13 +36,12 @@ type Config struct {
 	PendingHoldMs float64
 }
 
-// DefaultCfg is DEFAULT_CFG.
 var DefaultCfg = Config{IdleMs: 90_000, FinishMs: 300_000, GraceMs: 20_000, PermissionMs: 45_000, StallMs: 600_000, SpawnWindowMs: 120_000, PendingHoldMs: 1_800_000}
 
 // IsTerminalStop: stop reasons that mean "the model ended its turn and now waits for the human".
 func IsTerminalStop(r string) bool { return r == "end_turn" || r == "stop" || r == "stop_sequence" }
 
-// StatusInput is computeStatus's input. PidAlive nil = unknown (JS null).
+// PidAlive nil = unknown.
 type StatusInput struct {
 	PidAlive       *bool
 	RegistryStatus string
@@ -91,20 +90,18 @@ func ComputeStatus(in StatusInput, now float64, cfg Config) string {
 	if dead && age >= cfg.IdleMs {
 		return "finished"
 	}
-	// Live process is never "finished".
 	if alive && status == "finished" {
 		return "idle"
 	}
 	return status
 }
 
-// Hint is a per-session liveness hint.
 type Hint struct {
 	PidAlive       bool
 	RegistryStatus string
 }
 
-// HintEntry is one registry entry (registry.liveHints()).
+// HintEntry is one pid registry entry.
 type HintEntry struct {
 	SessionID      string
 	Pid            int
@@ -152,7 +149,6 @@ func MergeHints(list []HintEntry, alive func(pid int) bool) map[string]Hint {
 	return res
 }
 
-// PidAlive is an existence probe for a pid (see pid_unix.go / pid_windows.go).
 func PidAlive(pid int) bool {
 	if pid <= 0 {
 		return false

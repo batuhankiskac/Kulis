@@ -1,7 +1,5 @@
 package copilot
 
-// Ports of the copilot cases in the original JS test adapters-more and the original JS test bughunt-r2-adapters.
-
 import (
 	"path/filepath"
 	"testing"
@@ -79,7 +77,7 @@ func parse(records []adapters.Record, fs *adapters.FileState) []event.Event {
 		&adapters.ParseCtx{MtimeMs: 1.7e12, Now: 1.7e12, FileState: fs})
 }
 
-// D2: streamed output keyed by selectedModel 'auto' is not counted again under the metrics key.
+// streamed output keyed by selectedModel 'auto' is not counted again under the metrics key.
 func TestStreamedOutputUnderOtherModelName(t *testing.T) {
 	evs := parse(recs(
 		m{"type": "session.start", "id": "e0", "data": m{"selectedModel": "auto"}},
@@ -97,7 +95,7 @@ func TestStreamedOutputUnderOtherModelName(t *testing.T) {
 	}
 }
 
-// R74-02: a rewritten events.jsonl starts the adapter state fresh, so the shutdown remainder is not lost.
+// A rewritten events.jsonl starts the adapter state fresh, so the shutdown remainder is not lost.
 func TestRewrittenFileStartsFresh(t *testing.T) {
 	home := t.TempDir()
 	f := filepath.Join(home, ".copilot", "session-state", "sess-r74", "events.jsonl")
@@ -133,7 +131,7 @@ func TestGarbageNeverPanics(t *testing.T) {
 	}
 }
 
-// Object.entries order: integer-like model keys come first, ascending.
+// integer-like model keys come first, ascending.
 func TestShutdownEntryOrder(t *testing.T) {
 	evs := parse(recs(m{"type": "session.shutdown", "id": "e", "data": m{"modelMetrics": m{"b": m{"usage": m{"inputTokens": 1}}, "10": m{"usage": m{"inputTokens": 1}}, "2": m{"usage": m{"inputTokens": 1}}}}}), &adapters.FileState{})
 	var models []string

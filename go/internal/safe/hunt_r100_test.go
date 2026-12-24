@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestPlainPath(t *testing.T) { // R100-D3
+func TestPlainPath(t *testing.T) {
 	for in, want := range map[string]string{
 		`\\?\C:\a\b`: `C:\a\b`, `//?/c:/a`: `c:/a`, `\\.\C:\a`: `C:\a`, `\\?\UNC\srv\share\a`: `\\srv\share\a`,
 		`\\?\Volume{1}\a`: `\\?\Volume{1}\a`, `\\srv\share`: `\\srv\share`, `/a/b`: `/a/b`, `C:\a`: `C:\a`, ``: ``,
@@ -18,7 +18,7 @@ func TestPlainPath(t *testing.T) { // R100-D3
 	}
 }
 
-// R100-D6: Go marks a file in a cloud folder on Windows irregular; a junction gets the same mode and is not a file.
+// Go marks a file in a cloud folder on Windows irregular; a junction gets the same mode and is not a file.
 func TestRegularOn(t *testing.T) {
 	for _, c := range []struct {
 		goos   string
@@ -36,7 +36,7 @@ func TestRegularOn(t *testing.T) {
 	}
 }
 
-// R100-D2: links are followed as far as they can be; the rest of a path that is not there is kept.
+// links are followed as far as they can be; the rest of a path that is not there is kept.
 func TestFollowLinks(t *testing.T) {
 	w, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

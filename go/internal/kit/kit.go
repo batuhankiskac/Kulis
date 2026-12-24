@@ -17,7 +17,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// NowOf is env.now or the real clock.
 func NowOf(env harness.Env) float64 {
 	if env.Now != 0 {
 		return env.Now
@@ -119,7 +118,6 @@ type NameMap struct {
 	m   ordmap.Map[string, string]
 }
 
-// NewNameMap returns an empty map bounded to cap entries.
 func NewNameMap(cap int) *NameMap { return &NameMap{cap: cap} }
 
 // Set stores v under k and drops the oldest names beyond the bound.
@@ -128,7 +126,6 @@ func (n *NameMap) Set(k, v string) {
 	n.m.Trim(n.cap)
 }
 
-// Get is the name of k ("" when absent).
 func (n *NameMap) Get(k string) string {
 	if n == nil {
 		return ""

@@ -11,7 +11,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// adapters-more: v7 kilo.db through the opencode reader and legacy task files through the cline parser.
+// v7 kilo.db through the opencode reader and legacy task files through the cline parser.
 func TestDBAndLegacyTasks(t *testing.T) {
 	home := t.TempDir()
 	now := int64(jsx.NowMs())

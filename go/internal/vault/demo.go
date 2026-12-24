@@ -21,7 +21,7 @@ var demoPNG, _ = base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAA
 
 var demoT0 = float64(time.Date(2026, 1, 15, 9, 0, 0, 0, time.UTC).UnixMilli())
 
-// demoNotes keeps the reference's order (mtimes are assigned in this order).
+// The order matters: mtimes are assigned in it.
 var demoNotes = []struct{ rel, data string }{
 	{"Welcome.md", "# Welcome\n\nThis is an invented demo vault. Start with [[Projects/Lighthouse/Overview]] or the [[Reference/Glossary]].\n\n- [[Journal/2026-01-12]]\n- [[Journal/2026-01-13]]\n- [[Düşünceler/Slow notes]]\n- [[🌱 Garden/Seedlings]]\n"},
 	{"Projects/Lighthouse/Overview.md", "---\ntitle: Lighthouse overview\ntags: [demo, project]\naliases: [Beacon]\nstatus: active\n---\n# Lighthouse overview\n\nA made-up project about signalling.\n\n## Parts\n\n- [[Lamp design]]\n- [[Projects/Lighthouse/Tasks]]\n- [[Lens notes#Fresnel|the lens]]\n\n```\n[[Not a link in code]]\n```\n"},
@@ -61,7 +61,6 @@ type demoFS struct {
 	dirs  map[string]bool
 }
 
-// DemoVaultFS builds the in-memory demo filesystem.
 func DemoVaultFS() FS {
 	d := &demoFS{files: map[string]demoFile{}, dirs: map[string]bool{DemoVaultRoot: true}}
 	for i, n := range demoNotes {

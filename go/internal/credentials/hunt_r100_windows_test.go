@@ -8,7 +8,7 @@ import (
 	"kulis/internal/safe"
 )
 
-// R100-D5, Windows: the claude CLI replaces its login file by a rename; reading it here must not make that fail.
+// Windows: the claude CLI replaces its login file by a rename; reading it here must not make that fail.
 func TestLoginCanBeReplacedWhileRead(t *testing.T) {
 	p := filepath.Join(t.TempDir(), ".credentials.json")
 	for _, n := range []string{p, p + ".new"} {

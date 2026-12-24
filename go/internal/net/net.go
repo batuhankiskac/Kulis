@@ -52,10 +52,8 @@ type Doer interface {
 // DoerFunc adapts a function to Doer.
 type DoerFunc func(*http.Request) (*http.Response, error)
 
-// Do calls f(r).
 func (f DoerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
 
-// Options are fetchJson's options.
 type Options struct {
 	Headers   map[string]string
 	JSON      any            // non-nil: POST this value as a JSON body
@@ -65,7 +63,7 @@ type Options struct {
 	Now       func() float64 // epoch ms, for an HTTP-date Retry-After; nil: wall clock
 }
 
-// Result is fetchJson's result: {ok:true,status,json} or {ok:false,kind,status?,retryAfterS?}.
+// Result is {ok:true,status,json} or {ok:false,kind,status?,retryAfterS?}.
 // Kind is one of blocked|timeout|network|http|badjson|toolarge.
 type Result struct {
 	OK          bool
@@ -75,7 +73,6 @@ type Result struct {
 	RetryAfterS *float64
 }
 
-// Map is the JS object view of r.
 func (r Result) Map() map[string]any {
 	if r.OK {
 		return map[string]any{"ok": true, "status": r.Status, "json": r.JSON}
@@ -90,7 +87,6 @@ func (r Result) Map() map[string]any {
 	return m
 }
 
-// MarshalJSON encodes the JS shape.
 func (r Result) MarshalJSON() ([]byte, error) { return json.Marshal(r.Map()) }
 
 // Fetch is the function type the network consumers take (livelimits, claudeauth, extras, updatecheck): either
@@ -100,7 +96,7 @@ type Fetch func(url string, o Options) Result
 var errRedirect = errors.New("redirect refused")
 
 // DefaultClient is the client used when Options.Doer is nil: redirects are refused (the request fails as
-// kind network, like fetch's redirect:'error'), no cookies, and no proxy (Node's fetch uses none either).
+// kind network), no cookies, and no proxy.
 func DefaultClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
@@ -308,15 +304,13 @@ type Config struct {
 	Env  map[string]string // KULIS_NET=0 (EnvOff) blocks every request
 }
 
-// Client binds a Doer and a clock (and the KULIS_NET off switch) to FetchJSON; app.js's
-// `(url, o) => netFetchJson(url, {...o, fetchImpl, now: clock})`.
+// Client binds a Doer and a clock (and the KULIS_NET off switch) to FetchJSON.
 type Client struct {
 	doer Doer
 	now  func() float64
 	off  bool
 }
 
-// New builds a Client.
 func New(c Config) *Client {
 	return &Client{doer: c.Doer, now: c.Now, off: c.Env != nil && EnvOff(c.Env["KULIS_NET"])}
 }

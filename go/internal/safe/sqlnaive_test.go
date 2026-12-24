@@ -7,7 +7,7 @@ import (
 	"kulis/internal/jv"
 )
 
-// R5-05 class: toMs reads SQLite naive datetime text as UTC whatever the local zone.
+// toMs reads SQLite naive datetime text as UTC whatever the local zone.
 func TestToMsNaiveIsUTC(t *testing.T) {
 	prev := time.Local
 	time.Local = time.FixedZone("EST", -5*3600)

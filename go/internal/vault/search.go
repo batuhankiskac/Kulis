@@ -3,8 +3,8 @@ package vault
 // Search: pure, bounded full-text search over vault notes (title, path and body).
 //
 // Invariants: pure (no I/O, no clock); FoldText is length-preserving in UTF-16 units, so an index into the folded
-// text is the same index into the original. All indexes and ranges this file reports are UTF-16 code units, as
-// in the original JS code. Bounds: MaxQuery chars, MaxTerms terms, MaxLimit results, about SnippetChars per snippet,
+// text is the same index into the original. All indexes and ranges this file reports are UTF-16 code units. Bounds:
+// MaxQuery chars, MaxTerms terms, MaxLimit results, about SnippetChars per snippet,
 // at most maxCount occurrences counted per note. Snippets are plain text.
 
 import (
@@ -25,7 +25,7 @@ const (
 	maxCount     = 99
 )
 
-// FoldText is foldText: NFC, then U+0130 to 'i', then the JS lower case (length-preserving).
+// FoldText is NFC, then U+0130 to 'i', then the JS lower case (length-preserving).
 func FoldText(s string) string {
 	s = nfcJS(s)
 	if strings.ContainsRune(s, 0x130) {
@@ -38,8 +38,8 @@ func isCJK(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }
 
-// ParseQuery is parseQuery: distinct folded terms (longest first, at most MaxTerms), or nil when the query is too
-// short (one Latin letter; one Han/kana/Hangul character is a whole word).
+// ParseQuery returns the distinct folded terms (longest first, at most MaxTerms), or nil when the query is too short
+// (one Latin letter; one Han/kana/Hangul character is a whole word).
 func ParseQuery(q string) []string {
 	s := jsx.Trim(FoldText(jsx.WholeHead(q, MaxQuery)))
 	if jsx.Len(s) < 2 {
@@ -81,7 +81,7 @@ func countOf(hay, term string) int {
 	return n
 }
 
-// RangesIn is rangesIn: sorted, merged [start, end) UTF-16 ranges of every term inside text.
+// RangesIn returns the sorted, merged [start, end) UTF-16 ranges of every term inside text.
 func RangesIn(text string, terms []string) [][2]int {
 	hay := FoldText(text)
 	var out [][2]int
@@ -124,7 +124,7 @@ type Snippet struct {
 	Ranges  [][2]int
 }
 
-// MakeSnippet is makeSnippet(text, at, terms, width): a whitespace-collapsed window of text around UTF-16 index at.
+// MakeSnippet returns a whitespace-collapsed window of text around UTF-16 index at.
 func MakeSnippet(text string, at int, terms []string, width int) Snippet {
 	if width <= 0 {
 		width = SnippetChars
@@ -145,7 +145,7 @@ func MakeSnippet(text string, at int, terms []string, width int) Snippet {
 	if b > srcLen {
 		b = srcLen
 	}
-	// Work on the raw window [a, b) only (a few hundred units), as UTF-16 like the reference.
+	// Work on the raw window [a, b) only (a few hundred units), as UTF-16.
 	lead := a > 0
 	winStart := unitsToByte(text, a)
 	if lead {
@@ -213,7 +213,7 @@ type SearchResult struct {
 	Truncated bool
 }
 
-// SearchNotes is searchNotes(notes, q, {limit}); limit <= 0 means the default.
+// limit <= 0 means the default.
 func SearchNotes(notes []SearchNote, q string, limit int) SearchResult {
 	terms := ParseQuery(q)
 	lim := DefaultLimit

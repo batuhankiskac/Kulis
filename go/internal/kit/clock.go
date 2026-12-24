@@ -8,7 +8,6 @@ import (
 // Clock gives a record without a time the time of the record before it.
 type Clock struct{ last float64 } // 0 = none yet: safe.ToMs gives no such time
 
-// Last is the time of the last record, stamp when there was none.
 func (c *Clock) Last(stamp float64) float64 {
 	if c.last != 0 {
 		return c.last

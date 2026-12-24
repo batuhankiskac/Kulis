@@ -12,9 +12,7 @@ import (
 	"kulis/internal/server"
 )
 
-// Regression tests for bug-hunt round 100, correctness over time (see .bughunt/ledger.md).
-
-// R100-C1: the statistics sent after a change must hold that change, also when a request computed them just before it.
+// The statistics sent after a change must hold that change, also when a request computed them just before it.
 func TestStatsEventHoldsTheChange(t *testing.T) {
 	a := startHidden(t, `{}`)
 	var mu sync.Mutex
@@ -46,7 +44,7 @@ func TestStatsEventHoldsTheChange(t *testing.T) {
 	}
 }
 
-// R100-C2: usage belongs to the branch and folder the session was in at the time. A start reads the whole transcript as one
+// Usage belongs to the branch and folder the session was in at the time. A start reads the whole transcript as one
 // batch and must give the same split as reading it line by line.
 func TestUsageKeepsItsBranchAndFolder(t *testing.T) {
 	now := jsx.NowMs()
@@ -83,7 +81,7 @@ func TestUsageKeepsItsBranchAndFolder(t *testing.T) {
 	}
 }
 
-// R100-C3: a price list that arrives after the first scan must price all the usage that waited for it.
+// A price list that arrives after the first scan must price all the usage that waited for it.
 func TestLatePriceReachesAllUsage(t *testing.T) {
 	t.Setenv("KULIS_RELEASES_URL", "")
 	t.Setenv("KULIS_LIVE_LIMITS", "0")
@@ -145,7 +143,7 @@ func (a *App) netTickForTest() {
 	a.networkTick()
 }
 
-// R100-C4: the waste report must use a call's final tokens, model and price, not those of its first version.
+// The waste report must use a call's final tokens, model and price, not those of its first version.
 func TestWasteUsesTheFinalCall(t *testing.T) {
 	a := startHidden(t, `{}`)
 	code := 500
@@ -167,7 +165,7 @@ func TestWasteUsesTheFinalCall(t *testing.T) {
 	getJSON(t, a.Port(), "/api/waste")
 }
 
-// R100-C5: only calls made while a session was stuck count as such, also when a start reads the transcript as one batch.
+// Only calls made while a session was stuck count as such, also when a start reads the transcript as one batch.
 func TestStuckCallsAfterAStart(t *testing.T) {
 	now := jsx.NowMs()
 	var evs []event.Event
@@ -205,7 +203,7 @@ func TestStuckCallsAfterAStart(t *testing.T) {
 	}
 }
 
-// R100-C6: a child session without a model shows the one of its parent, so clients need it again when that changes.
+// A child session without a model shows the one of its parent, so clients need it again when that changes.
 func TestChildIsSentWhenItsParentGetsAModel(t *testing.T) {
 	a := startHidden(t, `{}`)
 	now := jsx.NowMs()

@@ -19,7 +19,6 @@ func EachRecord(fs *adapters.FileState, records []adapters.Record, fn func(adapt
 	}
 }
 
-// MtimeEvent is the mtime-only fallback session event.
 func MtimeEvent(id, sessionID string, stamp float64) event.Event {
 	return event.Event{Harness: id, SessionID: sessionID, Ts: stamp, Key: id + ":" + sessionID + ":mtime", Type: "session"}
 }

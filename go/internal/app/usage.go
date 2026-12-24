@@ -19,7 +19,6 @@ import (
 	"kulis/internal/waste"
 )
 
-// modelOf is the model of a call: its own, else its session's, else that of the session that started it.
 func (a *App) modelOf(ev *event.Event, s *store.Session) string {
 	switch {
 	case ev.Model != "":

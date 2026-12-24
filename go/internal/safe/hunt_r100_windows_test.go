@@ -51,7 +51,7 @@ func tree(t *testing.T, files ...string) string {
 	return w
 }
 
-// R100-D1, Windows: filepath.EvalSymlinks fails below a junction, which read as "no such file": the check of the real
+// Windows: filepath.EvalSymlinks fails below a junction, which read as "no such file": the check of the real
 // target was skipped, and folders that had to be resolved counted as missing.
 func TestJunctions(t *testing.T) {
 	w := tree(t, "home/.claude/projects/p/a.jsonl", "other/b.jsonl", "home/repo/.git/HEAD")
@@ -92,8 +92,8 @@ func TestJunctions(t *testing.T) {
 	}
 }
 
-// R100-D1, Windows: a home folder in another case or as a short name is still the home folder: the login can be read and
-// written back, as in the Node server.
+// Windows: a home folder in another case or as a short name is still the home folder: the login can be read and
+// written back.
 func TestHomeSpelling(t *testing.T) {
 	w := tree(t, "home folder with a long name/.claude/.credentials.json", "home folder with a long name/.codex/auth.json")
 	long := filepath.Join(w, "home folder with a long name")

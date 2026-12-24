@@ -1,6 +1,6 @@
 package vault
 
-// Differential tests against outputs recorded from the original JS implementation (testdata/golden.json; frozen).
+// Differential tests against recorded outputs of the original JS implementation (testdata/golden.json; frozen).
 
 import (
 	"encoding/json"

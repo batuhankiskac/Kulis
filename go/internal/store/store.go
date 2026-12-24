@@ -57,7 +57,7 @@ package store
 //     collection). Plan events are applied once per key per stream, and a finished session never shows running
 //     subagents or a running workflow.
 //   - Returned sessions are the live objects: callers must treat them as read-only.
-//   - NOT safe for concurrent use: the caller serialises all calls (the JS store is single-threaded too).
+//   - NOT safe for concurrent use: the caller serialises all calls.
 
 import (
 	"crypto/sha1"
@@ -82,19 +82,16 @@ const (
 	// Per-session detail ring served by /api/session (not part of snapshots).
 	timelineMax = 600
 	// Sessions quiet for longer than this lose their timeline (the detail view then falls back to activity[]).
-	timelineKeepMs = 86_400_000
-	// Upper bound for timeline entries over ALL sessions.
+	timelineKeepMs   = 86_400_000
 	timelineTotalMax = 60_000
 	// Pending calls tracked per session, and finished call ids remembered (so a replayed tool event stays resolved).
 	pendingMax   = 64
 	doneCallsMax = 256
 	// Slot for tool / progress events that carry no call id.
-	anon = ""
-	// Perf ring (valid speed samples) and recent-failure list exposed per session; derived views, both bounded.
+	anon            = ""
 	perfRingMax     = 24
 	errorsRecentMax = 5
-	// A live tok/s reading older than this is no longer "live".
-	liveTpsMs = 60_000
+	liveTpsMs       = 60_000
 	// Spawn hints kept per harness (the oldest by ts are dropped after the pass; links they made stay).
 	spawnMax = 300
 	// Remembered spawn event keys (claimed or evicted): a replayed spawn must never adopt a second session.
@@ -263,13 +260,12 @@ func (c *changeSet) adoptH(h string) {
 	}
 }
 
-// Store is the in-memory session reducer.
 type Store struct {
 	now          func() float64
 	conf         Config
 	redact       func(string) string
 	sessions     map[string]*Session
-	order        []string // insertion order of sessions (JS Map order)
+	order        []string // insertion order of sessions
 	meta         map[string]*meta
 	usages       map[string]*UsageRecord
 	parked       map[string][]string // parentId -> child ids waiting for the parent to exist (insertion order)
@@ -284,7 +280,6 @@ type Store struct {
 	interned     map[string]string
 }
 
-// New creates a store (JS createStore).
 func New(opts Options) *Store {
 	st := &Store{
 		now: opts.Now, conf: DefaultCfg, redact: opts.Redact,
@@ -732,7 +727,6 @@ func (st *Store) adopt(changed *changeSet) {
 	for k, x := range all {
 		sp := x.sp
 		cands := byH[x.h]
-		// first candidate with startedAt >= sp.ts - 2 s (binary search)
 		lo, hi := 0, len(cands)
 		for lo < hi {
 			mid := (lo + hi) >> 1
@@ -989,8 +983,6 @@ func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, change
 	s.ReportedCost = float64(sm.costMicro) / micro
 	changed.add(s.ID)
 }
-
-// ---------------------------------------------------------------- pipeline progress
 
 func (st *Store) red(v string, max int) (out string) {
 	defer func() {
@@ -1821,7 +1813,6 @@ func (st *Store) Tick(at float64, hints map[string]Hint) []Transition {
 			}
 		}
 
-		// ---- attention: does this session need the human? ----
 		kind := ""
 		var pend *pendCall // the pending call the attention is about
 		if next != "finished" && !orchestrating {
@@ -1956,7 +1947,7 @@ func (st *Store) PerfOf(id string) *Perf {
 			if recs[a].Ts != recs[b].Ts {
 				return recs[a].Ts < recs[b].Ts
 			}
-			return recs[a].seq < recs[b].seq // JS: stable sort over Map insertion order
+			return recs[a].seq < recs[b].seq // ties keep insertion order
 		})
 		var ring []PerfSample
 		var errs []PerfError
@@ -1999,7 +1990,6 @@ func (st *Store) PerfOf(id string) *Perf {
 	return out
 }
 
-// Get returns the live session or nil.
 func (st *Store) Get(id string) *Session { return st.sessions[id] }
 
 // List returns the live sessions in insertion order.
@@ -2011,12 +2001,10 @@ func (st *Store) List() []*Session {
 	return out
 }
 
-// ParkedChildren returns the child ids waiting for parentID to appear.
 func (st *Store) ParkedChildren(parentID string) []string {
 	return append([]string{}, st.parked[parentID]...)
 }
 
-// OnChange registers a listener for Apply/Tick changes and returns its unsubscribe function.
 func (st *Store) OnChange(fn func(ids map[string]struct{})) func() {
 	p := &fn
 	st.listeners = append(st.listeners, p)
@@ -2061,8 +2049,6 @@ func (st *Store) ForgetSession(id string) {
 		for k := range m.recs {
 			delete(st.usages, k)
 		}
-		// JS keeps tlTotal as is here; Go releases the forgotten timeline from the total (the JS drift only made
-		// the global cap trigger early).
 		st.tlTotal -= len(m.timeline)
 	}
 	delete(st.meta, id)

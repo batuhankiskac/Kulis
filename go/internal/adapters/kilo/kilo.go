@@ -17,7 +17,6 @@ import (
 	"kulis/internal/kit"
 )
 
-// ID is the adapter id.
 const ID = "kilo"
 
 type adapter struct{ *opencode.Adapter }
@@ -27,7 +26,6 @@ var (
 	_ adapters.SQLite  = adapter{}
 )
 
-// New returns the Kilo Code adapter.
 func New() adapters.Adapter {
 	legacy := kit.NewBase(ID, "Kilo legacy task storage present (Cline-style files, parser written from source)", "no Kilo storage")
 	return adapter{opencode.NewAdapter(ID, opencode.Config{
@@ -44,7 +42,6 @@ func New() adapters.Adapter {
 	})}
 }
 
-// Parse reads legacy task files with the shared Cline parser.
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) []event.Event {
 	return cline.ParseTask(ID, ref, records, ctx)
 }

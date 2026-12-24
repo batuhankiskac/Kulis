@@ -64,7 +64,7 @@ func sessionEvents(evs []event.Event) []event.Event {
 
 const small = "create table session(id text, title text, time_created integer, time_updated integer)"
 
-// adapters-more: v1 schema, messages carry usage, parts carry tools, parent_id links, updates re-read by time_updated.
+// v1 schema, messages carry usage, parts carry tools, parent_id links, updates re-read by time_updated.
 func TestV1Schema(t *testing.T) {
 	home := t.TempDir()
 	dbp := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
@@ -116,7 +116,7 @@ func TestV1Schema(t *testing.T) {
 	}
 }
 
-// adapters-more: v2 schema, session_v2 token columns become one replace-by-key aggregate; message is ignored.
+// v2 schema, session_v2 token columns become one replace-by-key aggregate; message is ignored.
 func TestV2Schema(t *testing.T) {
 	home := t.TempDir()
 	now := int64(jsx.NowMs())
@@ -131,7 +131,7 @@ func TestV2Schema(t *testing.T) {
 	}
 }
 
-// R60-01: a session without time_created starts at its last update, not now.
+// A session without time_created starts at its last update, not now.
 func TestNoTimeCreated(t *testing.T) {
 	db := memDB(t, "create table session(id text,parent_id text,directory text,title text,time_created int,time_updated int)",
 		"create table message(id text,session_id text,time_created int,time_updated int,data text)",
@@ -149,7 +149,7 @@ func TestNoTimeCreated(t *testing.T) {
 	t.Fatal("no session start event")
 }
 
-// D4 / bughunt-r3: a 2500-row tie is read fully, each row exactly once across reads.
+// A 2500-row tie is read fully, each row exactly once across reads.
 func TestTieReadOnce(t *testing.T) {
 	db := memDB(t, small, fill(2500, T))
 	var cur any
@@ -171,7 +171,7 @@ func TestTieReadOnce(t *testing.T) {
 	}
 }
 
-// bughunt-r3: an update to an already-read row between reads of a multi-read tie scan is delivered.
+// An update to an already-read row between reads of a multi-read tie scan is delivered.
 func TestUpdateDuringTieScan(t *testing.T) {
 	db := memDB(t, small, fill(10000, T))
 	_, cur := read(t, db, nil)
@@ -189,7 +189,7 @@ func TestUpdateDuringTieScan(t *testing.T) {
 	}
 }
 
-// bughunt-r3: an idle poll after everything is read emits nothing, even with a tie at the newest timestamp.
+// An idle poll after everything is read emits nothing, even with a tie at the newest timestamp.
 func TestIdlePoll(t *testing.T) {
 	db := memDB(t, small, fill(1500, T))
 	var cur any
@@ -207,7 +207,7 @@ func TestIdlePoll(t *testing.T) {
 	}
 }
 
-// bughunt-r3: a legacy cursor without rowid fields still works.
+// A legacy cursor without rowid fields still works.
 func TestLegacyCursor(t *testing.T) {
 	db := memDB(t, small, fill(3, T), fmt.Sprintf("update session set title='X', time_updated=%d where id='s1'", T+2000))
 	evs, _ := read(t, db, map[string]any{"s": float64(T)})
@@ -220,7 +220,7 @@ func TestLegacyCursor(t *testing.T) {
 	}
 }
 
-// bughunt-r3: a same-timestamp row written behind the cursor while the timestamp is recent is still delivered.
+// A same-timestamp row written behind the cursor while the timestamp is recent is still delivered.
 func TestRecentSameTick(t *testing.T) {
 	now := int64(jsx.NowMs())
 	db := memDB(t, small, fmt.Sprintf("insert into session values('a','a',%d,%d)", now, now), fmt.Sprintf("insert into session values('b','b',%d,%d)", now-10, now-10))

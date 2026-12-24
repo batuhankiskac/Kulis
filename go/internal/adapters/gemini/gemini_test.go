@@ -1,7 +1,5 @@
 package gemini
 
-// Ports of the gemini cases in the original JS test adapters-more.
-
 import (
 	"path/filepath"
 	"testing"
@@ -105,7 +103,7 @@ func TestEnvelopeDuplicatesSubagentLegacy(t *testing.T) {
 	}
 }
 
-// R75-02: a file seen truncated to empty mid-rewrite does not spawn a phantom short-id session.
+// A file seen truncated to empty mid-rewrite does not spawn a phantom short-id session.
 func TestTruncatedRewriteNoPhantom(t *testing.T) {
 	home := t.TempDir()
 	f := filepath.Join(home, ".gemini", "tmp", "proj", "chats", "session-2026-12-08T10-00-abcd1234.jsonl")

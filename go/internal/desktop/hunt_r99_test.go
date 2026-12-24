@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// R99-D1: a second window with a server of its own is handed to the browser that is already open; the wait for its end
+// A second window with a server of its own is handed to the browser that is already open; the wait for its end
 // must cover that browser.
 func TestWaitProfileFree(t *testing.T) {
 	home := t.TempDir()

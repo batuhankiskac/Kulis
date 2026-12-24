@@ -44,7 +44,7 @@ func TestNothingConfiguredHidesNothing(t *testing.T) {
 	}
 }
 
-// R98-A2: a name on the way to the home folder says nothing about the project.
+// A name on the way to the home folder says nothing about the project.
 func TestHomeFolderIsNoProject(t *testing.T) {
 	g := newGate(t, "/home/open", project.Options{NoFsAccess: true}, hidden.Config{Projects: []string{"open"}})
 	if g.underHiddenName("/home/open/gone/sub") || !g.underHiddenName("/home/open/open/sub") {
@@ -52,7 +52,7 @@ func TestHomeFolderIsNoProject(t *testing.T) {
 	}
 }
 
-// R100-A2: an answer without the repository of the folder is not kept.
+// An answer without the repository of the folder is not kept.
 func TestUnsureAnswerIsNotKept(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
@@ -85,7 +85,7 @@ func TestPanicWhileMatchingHides(t *testing.T) {
 	}
 }
 
-// R101-D2: the disk of a hidden path did not answer at the start. Its link is followed later, and answers given before
+// The disk of a hidden path did not answer at the start. Its link is followed later, and answers given before
 // that do not stay.
 func TestHiddenLinkIsFollowedLater(t *testing.T) {
 	w, err := filepath.EvalSymlinks(t.TempDir())

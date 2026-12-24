@@ -9,9 +9,10 @@ import (
 	"kulis/internal/jsx"
 )
 
-// The redactor works on JS strings: sequences of UTF-16 code units. Every text is held as a []rune whose elements
-// are code units (a surrogate pair is two elements), so indexes, lengths and the bounded scans below count exactly
-// what the original JS implementation counts, and regexp2 (which matches over []rune) sees the same characters a non-unicode JS
+// The redactor works like JS on sequences of UTF-16 code units. Every text is held as a []rune whose elements are code
+// units (a surrogate pair is two elements), so indexes, lengths and the bounded scans below count exactly what the
+// original JS implementation counts (the recorded corpus depends on it), and regexp2 (which matches over []rune) sees
+// the same characters a non-unicode JS regex sees.
 // regex sees.
 type units = []rune
 
@@ -79,7 +80,7 @@ func cat(parts ...units) units {
 	return out
 }
 
-// sl is s.slice(a, b) with JS clamping (a, b >= 0 here).
+// sl clamps like JS slice (a, b >= 0 here).
 func sl(s units, a, b int) units {
 	if a < 0 {
 		a = 0
@@ -287,7 +288,7 @@ func (m *match) g(s units, i int) units {
 
 func (m *match) has(i int) bool { return i < len(m.groups) && m.groups[i][0] >= 0 }
 
-// exec is re.exec(s) with lastIndex = from (nil when no match, like JS once lastIndex passed the end).
+// exec matches from `from`; nil when there is no match or from is past the end.
 func (r rx) exec(s units, from int) *match {
 	if from > len(s) {
 		return nil
@@ -311,7 +312,6 @@ func (r rx) exec(s units, from int) *match {
 
 func (r rx) test(s units) bool { return r.exec(s, 0) != nil }
 
-// replaceAll is s.replace(/re/g, fn).
 func (r rx) replaceAll(s units, fn func(m *match) units) units {
 	var out units
 	last, pos := 0, 0

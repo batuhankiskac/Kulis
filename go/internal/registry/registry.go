@@ -89,7 +89,6 @@ type adapterState struct {
 	recent      []adapters.SourceRef // files written shortly before the last full scan (see ScanRecent)
 }
 
-// Registry hosts the adapters.
 type Registry struct {
 	o           Options
 	list        []*adapterState
@@ -107,7 +106,6 @@ type Registry struct {
 	pendingVal []adapters.PendingStart
 }
 
-// New creates a registry over the given adapters.
 func New(list []adapters.Adapter, o Options) *Registry {
 	if o.SinceMs == 0 {
 		o.SinceMs = safe.WindowMs
@@ -176,7 +174,6 @@ func (r *Registry) degrade(a *adapterState, reason string) {
 	r.backOff(&a.retry, t)
 }
 
-// call runs fn and converts a panic into an error.
 func call(fn func()) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -195,13 +192,13 @@ type workItem struct {
 
 const (
 	groupEventsMax = 20_000    // events of one session held back until all of its files are read
-	groupBytesMax  = 512 << 10 // above this the small files of a session (its settings) are read first; less text than this never makes groupEventsMax events (R100-A1)
+	groupBytesMax  = 512 << 10 // above this the small files of a session (its settings) are read first; less text than this never makes groupEventsMax events
 )
 
 // bySession puts the files of one session next to each other, at the place of the first one. Some agents keep the
-// folder and the model of a session in another file than its messages. The original JS implementation applies a whole scan at once;
-// here the files are streamed, and usage read before its model or folder stayed unpriced and without a project, and a
-// session was listed before the file that hides it was read (R99-C3).
+// folder and the model of a session in another file than its messages. The files are streamed, so usage read before
+// its model or folder stayed unpriced and without a project, and a session was listed before the file that hides it
+// was read.
 func bySession(plans []workItem) [][]workItem {
 	type key struct {
 		a    *adapterState
@@ -420,7 +417,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 				return // empty reset: keep the old state until the re-read brings lines
 			}
 			if !gotRecords && n == 0 && !res.More {
-				// Nothing new: still give stateful adapters an empty parse (JS calls parse with []).
+				// Nothing new: still give stateful adapters an empty parse.
 				parse(nil)
 			}
 			if !res.More || (n > 0 && res.Reset) {
@@ -728,7 +725,7 @@ func (r *Registry) ScanRecent(deliver func([]event.Event)) bool {
 			}
 			plans = append(plans, workItem{a, ref, st})
 		}
-		// The newest file first, as Discover lists them: a.recent has the order of the last full scan (R99-C3).
+		// The newest file first, as Discover lists them: a.recent has the order of the last full scan.
 		items := plans[from:]
 		sort.SliceStable(items, func(i, j int) bool {
 			if x, y := safe.MtimeMs(items[i].st), safe.MtimeMs(items[j].st); x != y {
@@ -828,7 +825,6 @@ func (r *Registry) PendingStarts() []adapters.PendingStart {
 	return out
 }
 
-// Health returns one JSON view per adapter.
 func (r *Registry) Health() []map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()

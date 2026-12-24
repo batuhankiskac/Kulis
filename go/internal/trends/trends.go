@@ -248,7 +248,6 @@ func pointDelta(cur, prev opt) any {
 	return jsx.RoundTo(v, 100)
 }
 
-// tail is rows.slice(-n); window is rows.slice(-2n, -n) when len > n.
 func tail(rows []*row, n int) []*row {
 	if len(rows) <= n {
 		return rows
@@ -385,10 +384,9 @@ func emptyResult(at float64) map[string]any {
 	}
 }
 
-// seriesDays is how many of the newest days the series has.
 const seriesDays = 30
 
-// Build is buildTrends(daily): {generatedAt, series, comparisons:{d7,d30}, models}. at is the generation time in epoch
+// Build returns {generatedAt, series, comparisons:{d7,d30}, models}. at is the generation time in epoch
 // ms (NaN/Inf = now).
 func Build(daily any, at float64) (out map[string]any) {
 	if !jsx.IsFinite(at) {

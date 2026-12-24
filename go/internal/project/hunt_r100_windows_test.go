@@ -28,7 +28,7 @@ func repo(t *testing.T) (w, dir string) {
 	return w, dir
 }
 
-// R100-D1, Windows: the repository of a folder below a junction was not found, so the sub-folder became the project.
+// Windows: the repository of a folder below a junction was not found, so the sub-folder became the project.
 func TestProjectBelowAJunction(t *testing.T) {
 	w, _ := repo(t)
 	j := filepath.Join(w, "dev")
@@ -45,7 +45,7 @@ func TestProjectBelowAJunction(t *testing.T) {
 	}
 }
 
-// R100-D3, D8, Windows: one folder in the forms agents report it is one project.
+// Windows: one folder in the forms agents report it is one project.
 func TestProjectPathForms(t *testing.T) {
 	w, dir := repo(t)
 	r := New(Options{Env: harness.Env{Home: w}})
@@ -67,7 +67,7 @@ func TestProjectPathForms(t *testing.T) {
 	}
 }
 
-// R100-D5, Windows: git replaces HEAD by a rename, which must work while it is read here.
+// Windows: git replaces HEAD by a rename, which must work while it is read here.
 func TestHeadCanBeReplacedWhileOpen(t *testing.T) {
 	_, dir := repo(t)
 	head := filepath.Join(dir, ".git", "HEAD")

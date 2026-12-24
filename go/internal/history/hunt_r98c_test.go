@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// R98-C2: a number beyond float64 is null in every section, so the sections still encode.
+// A number beyond float64 is null in every section, so the sections still encode.
 func TestHugeNumberIsNull(t *testing.T) {
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Dir(Path(home)), 0o700); err != nil {

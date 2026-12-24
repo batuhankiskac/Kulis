@@ -39,8 +39,6 @@ func (a *App) sendHealth() {
 	a.emit("health", a.healthView())
 }
 
-// ---- setup ------------------------------------------------------------------------------------------------------
-
 // setupWait bounds how long a request waits for a running setup read.
 const setupWait = 2 * time.Second
 

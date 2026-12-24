@@ -2,11 +2,10 @@ package hiding
 
 import "kulis/internal/event"
 
-// The original JS implementation hands the whole first scan to one ingest, so a session is matched against hidden.json with
-// everything known about it. Here the scan is streamed, file by file: a session whose folder (or whose parent) is still
-// unread would be listed until the file that hides it is reached. While hidden.json is in use, the events of such
-// sessions wait here during the first scan. Later scans do the same for sessions that are new in them (R99-C4): the
-// file of a child is often read before the one of its parent.
+// The first scan is streamed, file by file: a session whose folder (or whose parent) is still unread would be listed
+// until the file that hides it is reached. While hidden.json is in use, the events of such sessions wait here during
+// the first scan. Later scans do the same for sessions that are new in them: the file of a child is often read before
+// the one of its parent.
 
 // placeHold keeps the events of sessions that cannot be matched against hidden.json yet.
 type placeHold struct {

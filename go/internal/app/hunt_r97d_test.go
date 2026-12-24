@@ -20,8 +20,6 @@ import (
 	"kulis/internal/setupstatus"
 )
 
-// Regression tests for bug-hunt round 97, network features and setup status (see .bughunt/ledger.md).
-
 // fakeNet answers every network feature from memory; nothing leaves the process.
 type fakeNet struct {
 	mu     sync.Mutex
@@ -50,7 +48,7 @@ func (f *fakeNet) Do(r *http.Request) (*http.Response, error) {
 
 func (f *fakeNet) count(host string) int { f.mu.Lock(); defer f.mu.Unlock(); return f.hits[host] }
 
-// R97-D1. Usage that arrived unpriced waits for the price catalogue. When its session turned out to be hidden meanwhile, the
+// Usage that arrived unpriced waits for the price catalogue. When its session turned out to be hidden meanwhile, the
 // later re-price must not put it back into the statistics.
 func TestRepriceLeavesPurgedSessionsOut(t *testing.T) {
 	home := t.TempDir()
@@ -108,7 +106,7 @@ type stuckFS struct {
 
 func (s stuckFS) Stat(n string) (fs.FileInfo, error) { <-s.gate; return nil, fs.ErrNotExist }
 
-// R97-D2. A PATH folder on a dead network share blocks stat for minutes. The dashboard must keep answering meanwhile.
+// A PATH folder on a dead network share blocks stat for minutes. The dashboard must keep answering meanwhile.
 func TestStuckSetupReadDoesNotStallRequests(t *testing.T) {
 	real, gate := setupstatus.OSFS, make(chan struct{})
 	a, err := Start(Options{Home: t.TempDir(), RepoRoot: repoRoot(t), NoNetwork: true, Adapters: []adapters.Adapter{}})

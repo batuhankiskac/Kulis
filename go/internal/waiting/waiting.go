@@ -77,14 +77,13 @@ func (r resolvedEp) view() map[string]any {
 	return map[string]any{"id": r.id, "harness": jsx.StrOrNull(r.harness), "kind": r.kind, "since": r.since, "resolvedAt": r.resolvedAt, "waitedMs": r.waitedMs}
 }
 
-// Tracker is the wait tracker. Not safe for concurrent use.
+// Tracker is not safe for concurrent use.
 type Tracker struct {
 	capResolved, capRecent int
 	active                 *ordmap.Map[string, episode]
 	resolved               []resolvedEp
 }
 
-// New is createWaitTracker.
 func New() *Tracker {
 	return &Tracker{capResolved: maxResolved, capRecent: maxRecent, active: &ordmap.Map[string, episode]{}}
 }
@@ -170,7 +169,6 @@ func median(xs []float64) float64 {
 }
 
 // Snapshot is the waiting-room view {now, queue, totals, byHarness, recent}. It observes first.
-// (app.js: waitTracker.snapshot(store.list(), clock()))
 func (w *Tracker) Snapshot(sessions []*store.Session, at float64) map[string]any {
 	queue := w.observe(sessions, at)
 	today, _ := calendar.Day(at)

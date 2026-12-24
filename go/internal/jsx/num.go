@@ -8,7 +8,6 @@ import (
 	"strings"
 )
 
-// IsFinite is Number.isFinite(f).
 func IsFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
 // Round is Math.round: halves go toward +Infinity (math.Round takes them away from zero). floor(x + 0.5) is not the same:

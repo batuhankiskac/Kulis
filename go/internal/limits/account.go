@@ -14,11 +14,8 @@ import (
 	"kulis/internal/safe"
 )
 
-// ---------------------------------------------------------------- small JS-like helpers
-
 var nan = math.NaN()
 
-// numOf is JS num(v): the finite number v, else NaN (strings and other types are not numbers).
 func numOf(v any) float64 {
 	if f, ok := jsx.Finite(v); ok {
 		return f
@@ -26,7 +23,6 @@ func numOf(v any) float64 {
 	return nan
 }
 
-// truthy reports JS truthiness of num(v) (finite and not 0).
 func truthy(f float64) bool { return jsx.IsFinite(f) && f != 0 }
 
 func norm(v any) string {
@@ -42,8 +38,6 @@ func asMap(v any) map[string]any {
 	return m
 }
 
-// ---------------------------------------------------------------- Claude readings
-
 // ClaudeWindow is one window of a Claude plan-usage reading. ResetsAt NaN = null; StartedAt NaN = absent.
 type ClaudeWindow struct {
 	Pct       float64
@@ -51,7 +45,6 @@ type ClaudeWindow struct {
 	StartedAt float64
 }
 
-// Map is the JSON view ({pct, resetsAt, startedAt?}).
 func (w ClaudeWindow) Map() map[string]any {
 	m := map[string]any{"pct": w.Pct, "resetsAt": jsx.NumOrNull(w.ResetsAt)}
 	if jsx.IsFinite(w.StartedAt) {
@@ -69,7 +62,6 @@ type ClaudeReading struct {
 	Origin      string
 }
 
-// Map is the JSON view.
 func (r *ClaudeReading) Map() map[string]any {
 	if r == nil {
 		return nil
@@ -88,7 +80,7 @@ func (r *ClaudeReading) Map() map[string]any {
 	return m
 }
 
-// Account is parseClaudeAccount()'s result: the rate-limit tier id ("" = null) and the cached reading.
+// Account is the rate-limit tier id ("" = null) and the cached reading.
 type Account struct {
 	Tier    string
 	Reading *ClaudeReading
@@ -96,8 +88,8 @@ type Account struct {
 
 var tierRe = regexp.MustCompile(`(?i)^[a-z0-9_.-]{1,64}$`)
 
-// ParseClaudeAccount is parseClaudeAccount(j): the parsed ~/.claude.json reduced to the plan-usage reading
-// (numbers, timestamps) and the tier id. nil when there is neither.
+// ParseClaudeAccount reduces the parsed ~/.claude.json to the plan-usage reading (numbers, timestamps) and the tier
+// id. nil when there is neither.
 func ParseClaudeAccount(j any) *Account {
 	o := asMap(j)
 	if o == nil {
@@ -173,7 +165,6 @@ func ParseClaudeAccount(j any) *Account {
 	return &Account{Tier: tier, Reading: reading}
 }
 
-// AccountReaderOptions configure NewClaudeAccountReader.
 type AccountReaderOptions struct {
 	Home          string
 	Env           *harness.Env   // nil: {Home}
@@ -183,9 +174,9 @@ type AccountReaderOptions struct {
 
 const maxAccountBytes = 16 * 1024 * 1024
 
-// NewClaudeAccountReader is createClaudeAccountReader({home, env, minIntervalMs, now}): a reader for
-// <home>/.claude.json with an mtime cache. Goes through the path guard; refuses files over 16 MiB. Returns
-// ParseClaudeAccount's value or nil; never panics. Only the two needed top-level keys are decoded.
+// NewClaudeAccountReader returns a reader for <home>/.claude.json with an mtime cache. Goes through the path guard;
+// refuses files over 16 MiB. Returns ParseClaudeAccount's value or nil; never panics. Only the two needed top-level
+// keys are decoded.
 func NewClaudeAccountReader(o AccountReaderOptions) func() *Account {
 	home, _ := filepath.Abs(o.Home)
 	file := filepath.Join(home, ".claude.json")
@@ -258,7 +249,7 @@ func readAccountKeys(file string) (map[string]any, error) {
 		return nil, err
 	}
 	if d, ok := tok.(json.Delim); !ok || d != '{' {
-		// valid JSON but not an object: JS parses it and parseClaudeAccount yields null
+		// valid JSON but not an object: no account, and not an error
 		var v any
 		if err := json.Unmarshal(b, &v); err != nil {
 			return nil, err
@@ -286,7 +277,7 @@ func readAccountKeys(file string) (map[string]any, error) {
 		return nil, err
 	}
 	if len(bytes.TrimSpace(b[dec.InputOffset():])) > 0 {
-		return nil, errNotObject // trailing data: JSON.parse would throw
+		return nil, errNotObject // trailing data makes the file invalid
 	}
 	return out, nil
 }

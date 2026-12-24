@@ -1,9 +1,9 @@
-// Package nfc is the one Unicode normalizer (String.prototype.normalize with 'NFC', 'NFD', 'NFKC' and 'NFKD') without external
+// Package nfc is the one Unicode normalizer (NFC, NFD, NFKC and NFKD) without external
 // dependencies. The tables (tables.go) are generated from the Unicode character database and are plain static data, so
 // nothing is parsed at start-up; Hangul syllables are composed and decomposed algorithmically.
 //
 // The vault, the hidden names, the search index and the session-facts helpers share it so that a decomposed é (macOS
-// file names) matches the precomposed é a user types, exactly as the original JS implementation does.
+// file names) matches the precomposed é a user types.
 //
 // Cost: String's quick check returns the input unchanged (no allocation) for text that is already NFC, which is nearly
 // all text; only text with a non-NFC or possibly-composing character takes the full decompose/reorder/compose path.
@@ -32,7 +32,6 @@ func inTab(tab []uint32, r rune) bool {
 	return i < len(tab) && tab[i] == uint32(r)
 }
 
-// ccc is the canonical combining class of r.
 func ccc(r rune) uint8 {
 	if r < 0x300 {
 		return 0

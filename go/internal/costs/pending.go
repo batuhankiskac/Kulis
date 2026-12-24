@@ -55,7 +55,6 @@ func (p *Pending) Done(key string) {
 	}
 }
 
-// Len is the number of calls that wait for one reason.
 func (p *Pending) Len(why Reason) int { return p.calls[why].Len() }
 
 // List returns the calls that wait for one reason: NoModel in the order they came, NoPrice oldest first (one without a
@@ -73,7 +72,7 @@ func (p *Pending) List(why Reason) []event.Event {
 	return out
 }
 
-// forget drops the calls of one session: applied later, they would bring its cost back into every view (R97-A3).
+// forget drops the calls of one session: applied later, they would bring its cost back into every view.
 func (p *Pending) forget(sid string) {
 	for r := range p.calls {
 		for k, ev := range p.calls[r].All() {

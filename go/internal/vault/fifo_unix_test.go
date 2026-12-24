@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func TestFIFOSwapDoesNotBlock(t *testing.T) { // R18-03
+func TestFIFOSwapDoesNotBlock(t *testing.T) {
 	_, root := mk(t, map[string]string{"a.md": "# a\n"})
 	p := filepath.Join(root, "a.md")
 	var once sync.Once

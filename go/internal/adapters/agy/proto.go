@@ -9,7 +9,7 @@ import (
 	"kulis/internal/safe"
 )
 
-// maxFields bounds one decoded message (JS MAX_FIELDS).
+// maxFields bounds one decoded message.
 const maxFields = 4096
 
 // field is one protobuf field: a varint (val) or a length-delimited payload (bytes).
@@ -17,7 +17,7 @@ type field struct {
 	num     float64
 	isBytes bool
 	bytes   []byte
-	val     float64 // Number(BigInt) of the varint (exact below 2^53; larger values are capped by safeCount anyway)
+	val     float64 // exact below 2^53; larger values are capped by safeCount anyway
 }
 
 type fields []field
@@ -96,7 +96,6 @@ func (fs fields) sub(n float64) (fields, bool) {
 	return pbFields(f.bytes), true
 }
 
-// int is safeCount of the first varint field n (0 when absent).
 func (fs fields) int(n float64) int64 {
 	f, ok := fs.find(n, false)
 	if !ok {
@@ -114,7 +113,6 @@ func (fs fields) text(n float64) (string, bool) {
 	return decodeUTF8(f.bytes), true
 }
 
-// tsAt reads a {seconds, nanos} timestamp message at field n as epoch ms.
 func tsAt(fs fields, n float64) (float64, bool) {
 	t, ok := fs.sub(n)
 	if !ok {

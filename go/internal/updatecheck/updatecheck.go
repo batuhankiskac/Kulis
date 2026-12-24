@@ -103,7 +103,6 @@ type Options struct {
 	Now     func() float64
 }
 
-// Check is createUpdateCheck.
 type Check struct {
 	o      Options
 	mu     sync.Mutex
@@ -113,7 +112,6 @@ type Check struct {
 	sched  retry.Schedule
 }
 
-// New is createUpdateCheck.
 func New(o Options) *Check {
 	if o.Now == nil {
 		o.Now = jsx.NowMs
@@ -122,7 +120,7 @@ func New(o Options) *Check {
 }
 
 func (c *Check) doFetch() {
-	defer func() { _ = recover() }() // silent
+	defer func() { _ = recover() }()
 	r := c.o.Fetch(c.o.URL, knet.Options{})
 	if !r.OK {
 		return

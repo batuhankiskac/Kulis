@@ -76,13 +76,12 @@ type projectState struct {
 // counts are the runs of one session in a project.
 type counts struct{ pass, fail, unknown int }
 
-// Meta is the session context of an observed event (app.js: {project, harness}). "" = unknown.
+// Meta is the session context of an observed event. "" = unknown.
 type Meta struct {
 	Project string
 	Harness string
 }
 
-// Options configures New.
 type Options struct {
 	Now func() float64
 }
@@ -97,7 +96,6 @@ type Health struct {
 	seen                         ordmap.Map[string, struct{}]
 }
 
-// New is createTestHealth.
 func New(o Options) *Health {
 	now := o.Now
 	if now == nil {
@@ -378,7 +376,7 @@ func emptyTotals() map[string]any {
 }
 
 // Snapshot is the API view {generatedAt, projects: [...], totals: {runs, pass, fail, projects}}.
-// A non-finite at falls back to now(). (app.js: testHealth.snapshot(Date.now()))
+// A non-finite at falls back to now().
 func (h *Health) Snapshot(at float64) (res map[string]any) {
 	t := at
 	if !jsx.IsFinite(t) {

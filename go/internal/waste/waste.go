@@ -50,7 +50,7 @@ func label(v string) string {
 	return jsx.Head(v, maxLabel)
 }
 
-// Obs is one usage observation (app.js waste.observe({...}) fields). Optional strings: "" = null.
+// Obs is one usage observation. Optional strings: "" = null.
 type Obs struct {
 	Key              string
 	Sid              string
@@ -87,7 +87,7 @@ type sessState struct {
 	lastFailed bool
 }
 
-// Tracker is the waste tracker. Not safe for concurrent use.
+// Tracker is not safe for concurrent use.
 type Tracker struct {
 	rowsCap, sessCap, keysCap int
 	retryMs                   float64
@@ -97,7 +97,6 @@ type Tracker struct {
 	sessions                  ordmap.Map[string, sessState] // least recently active first
 }
 
-// New is createWasteTracker.
 func New() *Tracker {
 	return &Tracker{rowsCap: maxRows, sessCap: maxSessions, keysCap: maxKeys, retryMs: retryWindowMs, held: map[string]int{}}
 }
@@ -157,7 +156,6 @@ func amounts(info *Obs) (tokens, api, billed float64) {
 	return tokens, api, finNonNeg(info.BilledUsd)
 }
 
-// outcome tells whether the call failed, and how.
 func outcome(info *Obs) (failed bool, kind string) {
 	if (info.ErrorStatus != nil && *info.ErrorStatus != 0) || info.StopReason == "error" {
 		return true, perf.ClassifyError("error", info.ErrorStatus, info.ErrorText).Kind
@@ -167,7 +165,7 @@ func outcome(info *Obs) (failed bool, kind string) {
 
 // amend gives an already counted call its newer owner, labels, tokens, cost, time and outcome: a call is written again
 // while its answer grows, and its model or price can arrive later. A start sees only the last version, so the report must
-// not depend on the first one (R101-B1). Whether it was a retry stays as first observed. The stuck state changes only
+// not depend on the first one. Whether it was a retry stays as first observed. The stuck state changes only
 // with the time: a call that is applied again for its price comes without one. False when the call is not in the list.
 func (w *Tracker) amend(info Obs) bool {
 	i, ok := w.held[jsx.Head(info.Key, maxKey)]
@@ -241,7 +239,6 @@ func (s *sum) add(r *record) {
 	}
 }
 
-// partial: some of the calls have no known cost.
 func (s *sum) partial() bool { return s.priced < s.calls }
 
 func (s *sum) apiUsd() any { return usd(s.api, s.priced) }

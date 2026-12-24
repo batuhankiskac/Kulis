@@ -6,8 +6,6 @@ import (
 	"unicode/utf16"
 )
 
-// Port of the sanitizeError parts of the original JS test perf, plus outputs taken from the JS implementation.
-
 func ip(v int) *int { return &v }
 
 func u16len(s string) int { return len(utf16.Encode([]rune(s))) }

@@ -58,7 +58,7 @@ func seed(t *testing.T) string {
 	return home
 }
 
-// R100-D4, Windows: another program holds the file for itself when Kulis starts.
+// Windows: another program holds the file for itself when Kulis starts.
 func TestHistoryHeldAtStart(t *testing.T) {
 	home := seed(t)
 	release := lock(t, Path(home))
@@ -83,7 +83,7 @@ func TestHistoryHeldAtStart(t *testing.T) {
 	}
 }
 
-// R100-D5, Windows: a scanner or a backup has the file open for a moment during the last save.
+// Windows: a scanner or a backup has the file open for a moment during the last save.
 func TestSaveWhileAnotherProgramReadsTheFile(t *testing.T) {
 	home := seed(t)
 	h := New(home, func() float64 { return 7 })

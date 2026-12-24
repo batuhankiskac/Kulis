@@ -103,7 +103,7 @@ func countBuckets(rows []any) (calls, tokens float64) {
 	return calls, tokens
 }
 
-// FilterArchivedStats is filterArchivedStats(stats, filter): a pure scrub of a stats archive
+// FilterArchivedStats is a pure scrub of a stats archive
 // (stats.ExportArchive / history.json `stats`). It drops bucket rows whose project is hidden, day/harness cells
 // that become empty (recomputing calls/tokens from kept buckets), project cells of hidden projects, archived model
 // cells for any day where a hidden project had activity, and records naming a hidden project. Everything else is
@@ -280,8 +280,8 @@ func FilterArchivedStats(stats any, f *Filter) (result map[string]any) {
 	return out
 }
 
-// FilterSessionArchive is filterSessionArchive(list, filter): drops session-archive records (sessionarchive
-// ExportState shape) whose project, projectName, projectKey or cwd is hidden; returns copies, never mutates.
+// FilterSessionArchive drops session-archive records (sessionarchive ExportState shape) whose project, projectName,
+// projectKey or cwd is hidden; returns copies, never mutates.
 func FilterSessionArchive(list any, f *Filter) (out []any) {
 	defer func() {
 		if recover() != nil {

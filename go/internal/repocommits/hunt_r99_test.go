@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R99-A7: with more sessions than are looked at, the newest count; sessions that start after the first scan come last.
+// With more sessions than are looked at, the newest count; sessions that start after the first scan come last.
 func TestSessionCapKeepsNewest(t *testing.T) {
 	in := SnapshotInput{At: baseMs + 3600_000, Projects: []ProjectIn{{Key: "k#1", Name: "k", Root: "/w/k", LastTs: baseMs}},
 		ReadReflog: func(string) (string, bool) {

@@ -22,7 +22,7 @@ func TestNameMapCap(t *testing.T) {
 	for _, k := range []string{"a", "b", "c"} {
 		m.Set(k, k+"!")
 	}
-	m.Set("a", "A") // updating keeps the position (JS Map.set)
+	m.Set("a", "A") // updating keeps the position
 	m.Set("d", "d!")
 	if m.m.Len() != 3 || m.Get("a") != "" || m.Get("b") != "b!" || m.Get("d") != "d!" {
 		t.Errorf("len=%d a=%q b=%q d=%q", m.m.Len(), m.Get("a"), m.Get("b"), m.Get("d"))

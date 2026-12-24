@@ -13,7 +13,6 @@ import (
 	"kulis/internal/redact"
 )
 
-// Plan limits.
 const (
 	PlanStepsMax = 50
 	PlanTextMax  = 120
@@ -24,7 +23,7 @@ var stepStatusOK = map[string]bool{"pending": true, "in_progress": true, "comple
 
 // CleanPlanText strips control characters (tabs/newlines become spaces), collapses whitespace and clips to max
 // UTF-16 chars (never ending on half a surrogate pair). max <= 0 means PlanTextMax.
-// Secrets are scrubbed first: the first half of one that was cut matches no pattern any more (R100-B6).
+// Secrets are scrubbed first: the first half of one that was cut matches no pattern any more.
 func CleanPlanText(v string, max int) string {
 	if max <= 0 {
 		max = PlanTextMax
@@ -79,7 +78,6 @@ func cleanPlan(v string, max int) string {
 	return string(utf16.Decode(u))
 }
 
-// CleanPlanRaw is cleanPlanText for a JSON value ("" unless a string).
 func CleanPlanRaw(r jv.Raw, max int) string {
 	s, ok := r.Str()
 	if !ok {
@@ -155,7 +153,6 @@ func stepsOf(list jv.Raw, textKeys []string) []event.PlanStep {
 	return out
 }
 
-// firstDefined is `a ?? b`.
 func firstDefined(a, b jv.Raw) jv.Raw {
 	if !a.Nullish() {
 		return a
@@ -245,15 +242,13 @@ func NormalizePlan(toolName string, input jv.Raw) (p *event.Plan) {
 	return nil
 }
 
-// ---------------------------------------------------------------- workflow script meta (read as text only)
-
 func isIdentStart(c rune) bool {
 	return c == '_' || c == '$' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
 }
 
 func isIdentChar(c rune) bool { return isIdentStart(c) || (c >= '0' && c <= '9') }
 
-// at is s[i] or 0 (JS undefined) out of range.
+// at is s[i] or 0 out of range.
 func at(s []rune, i int) rune {
 	if i < 0 || i >= len(s) {
 		return 0

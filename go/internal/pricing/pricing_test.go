@@ -11,8 +11,8 @@ import (
 	"kulis/internal/event"
 )
 
-// Ports of the original JS pricing tests, plus a parity replay of price and context verdicts over the bundled
-// tables (testdata/parity.json, recorded from the original JS implementation; frozen).
+// A parity replay of price and context verdicts over the bundled tables is part of these tests (testdata/parity.json,
+// recorded from the original JS implementation; frozen).
 
 const bundledPath = "../../../pricing/pricing.json"
 
@@ -316,7 +316,7 @@ func TestPrepareWarnings(t *testing.T) {
 		tbl.Warnings[3] != "bundled: models[4] skipped (inputPerM/outputPerM must be numbers)" {
 		t.Fatalf("%q", tbl.Warnings)
 	}
-	// The entry's own "source" is hidden in the view (pricing.js redefines it as non-enumerable).
+	// The entry's own "source" is hidden in the view.
 	if !reflect.DeepEqual(tbl.ModelsView(), []any{map[string]any{"match": "ok", "inputPerM": 1.0, "outputPerM": 1.0}}) || tbl.Models[0].Source != "bundled" {
 		t.Fatalf("%v", tbl.ModelsView())
 	}
@@ -352,7 +352,7 @@ type parityRow struct {
 	Window   *float64 `json:"window"`
 }
 
-// TestParityWithJS replays pricing.js verdicts over the bundled table (windows are checked in ctxwin's tests).
+// Context windows of the same file are checked in ctxwin's tests.
 func TestParityWithJS(t *testing.T) {
 	raw, err := os.ReadFile("testdata/parity.json")
 	if err != nil {

@@ -10,7 +10,7 @@ import (
 	"kulis/internal/harness"
 )
 
-// R99-C1: reading a conversation database leaves an empty -wal file next to it, stamped with the time of the read. It
+// Reading a conversation database leaves an empty -wal file next to it, stamped with the time of the read. It
 // must not count as activity of the conversation; one with content does.
 func TestEmptyWalIsNoActivity(t *testing.T) {
 	home := t.TempDir()

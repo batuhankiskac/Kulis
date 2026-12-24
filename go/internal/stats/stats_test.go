@@ -13,9 +13,6 @@ import (
 	"kulis/internal/jsx"
 )
 
-// Ports of the original JS tests stats, stats-daily, stats-models, stats-projects, heatmap (stats parts), history-models
-// (stats parts) and the stats cases of the bughunt / open-findings suites.
-
 const (
 	tH = 3600000.0
 	tD = 24 * tH
@@ -44,7 +41,6 @@ var seq int
 
 func nextKey(p string) string { seq++; return fmt.Sprintf("%s%d", p, seq) }
 
-// base usage of the original stats tests
 func usage(mod func(*Usage)) Usage {
 	u := Usage{Key: nextKey("k"), Ts: tNOW - tH, Harness: "claude", Provider: "anthropic", Model: "m-a", Project: "proj-a", Tokens: tok(100, 50, 0, 0), ApiEquivalentUsd: f(1), BilledUsd: f(0)}
 	if mod != nil {
@@ -53,7 +49,6 @@ func usage(mod func(*Usage)) Usage {
 	return u
 }
 
-// rt is JSON.parse(JSON.stringify(v)).
 func rt(t testing.TB, v any) any { return roundTrip(t, v) }
 
 func js(t testing.TB, v any) string {
@@ -108,8 +103,6 @@ func deepEq(t *testing.T, got, want any, msg string) {
 		t.Fatalf("%s: %s", msg, strings.Join(d, "\n"))
 	}
 }
-
-// ---------------------------------------------------------------- original JS test stats
 
 func TestEmptyPayloadShape(t *testing.T) {
 	p := mk().Compute(tNOW)
@@ -194,7 +187,6 @@ func TestBreakdowns(t *testing.T) {
 	if find(by["model"], "name", "nonexistent") != nil {
 		t.Fatal("unexpected")
 	}
-	// sorted by api desc
 	if m(a(by["model"])[0])["name"] != "m3" {
 		t.Fatal("order")
 	}
@@ -332,8 +324,6 @@ func TestComputeDeterministic(t *testing.T) {
 	deepEq(t, x, y, "deterministic")
 	eq(t, m(m(x)["records"])["mostTokensDay"].(map[string]any)["day"], "2025-06-15") // tie: first inserted day wins
 }
-
-// ---------------------------------------------------------------- original JS test stats-models
 
 func use(st *Stats, daysAgo float64, mod func(*Usage)) {
 	u := Usage{Key: nextKey("k"), Ts: tNOW - daysAgo*tD - tH, Harness: "omp", Provider: "nim", Model: "big", Project: "p",
@@ -537,8 +527,6 @@ func TestCompareApiNullAndArchive(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- original JS test stats-daily
-
 func useD(st *Stats, daysAgo float64, mod func(*Usage)) {
 	u := Usage{Key: nextKey("d"), Ts: tNOW - daysAgo*tD - tH, Harness: "omp", Provider: "nim", Model: "big", Project: "p",
 		Tokens: tok(100, 50, 30, 10), ApiEquivalentUsd: f(1), BilledUsd: f(0.25), CacheSavedUsd: f(0.1), DurationMs: f(3000), TtftMs: f(1000), SpeedBasis: "measured"}
@@ -710,8 +698,6 @@ func TestDailyModelsTop8(t *testing.T) {
 	eq(t, len(m(a(m(a(c.Daily(1.0, tNOW)["rows"])[0])["models"])[0])["model"].(string)), 120)
 }
 
-// ---------------------------------------------------------------- original JS test stats-projects
-
 func usageP(mod func(*Usage)) Usage {
 	u := Usage{Key: nextKey("pk"), Ts: tNOW - tH, Harness: "claude", Provider: "anthropic", Model: "m-a", Project: "legacy",
 		Tokens: tok(100, 50, 0, 0), ApiEquivalentUsd: f(1), BilledUsd: f(0), SessionID: "s1", ProjectKey: "alpha#aaaaaa", ProjectName: "alpha", Branch: "main"}
@@ -864,7 +850,6 @@ func TestProjectsArchive(t *testing.T) {
 	c.LoadArchive(arch2)
 	close9(t, find(c.Projects("all", tNOW), "key", "alpha#aaaaaa")["usd"], 5)
 
-	// archives without projects
 	noP := m(rt(t, arch2))
 	delete(noP, "projects")
 	e := mk()
@@ -899,8 +884,6 @@ func TestProjectsArchiveCap(t *testing.T) {
 		t.Fatal(other, tokens, usd)
 	}
 }
-
-// ---------------------------------------------------------------- original JS test heatmap (stats.activity)
 
 func useH(mod func(*Usage)) Usage {
 	u := Usage{Key: nextKey("h"), Ts: tNOW, Harness: "claude", Provider: "anthropic", Model: "m-a", Project: "alpha", Tokens: tok(100, 50, 0, 0), ApiEquivalentUsd: f(1), BilledUsd: f(0), SessionID: "s"}
@@ -972,7 +955,7 @@ func TestActivityTopAndOther(t *testing.T) {
 	e.AddUsage(useH(nil))
 	eq(t, e.Activity(7.0, tNOW)["projects"], []any{"alpha"})
 
-	// S5: a project literally named "other" keeps labels unique
+	// A project literally named "other" keeps labels unique
 	o := mk()
 	for i := 0; i < 13; i++ {
 		name := fmt.Sprintf("p%d", i)
@@ -990,8 +973,6 @@ func TestActivityTopAndOther(t *testing.T) {
 	}
 	eq(t, cnt, 1)
 }
-
-// ---------------------------------------------------------------- original JS test history-models (stats parts)
 
 func TestOldArchiveWithoutModels(t *testing.T) {
 	raw := []byte(`{"days":{"2025-06-10":{"claude":{"calls":3,"tokens":300,"roots":1,"agents":1,"buckets":[[10,"anthropic","m","p",100,10,0,0,1,0,3]]}}},"records":{}}`)
@@ -1024,8 +1005,6 @@ func TestLargeArchiveHoldsNoPaths(t *testing.T) {
 		t.Fatal("models section leaks or is too big", len(models))
 	}
 }
-
-// ---------------------------------------------------------------- bughunt / open-findings stats cases
 
 func TestR7_04UnpricedNullAndBp(t *testing.T) {
 	now := float64(time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC).UnixMilli())
@@ -1152,8 +1131,6 @@ func TestF10FutureUsageDoesNotSplitWindows(t *testing.T) {
 	eq(t, sum(m(m(r["byWindow"])["today"])["harness"]), 1)
 }
 
-// ---------------------------------------------------------------- Go-specific
-
 func TestForgetSession(t *testing.T) {
 	s := mk()
 	s.AddUsage(usageP(func(u *Usage) { u.SessionID = "A" }))
@@ -1195,7 +1172,7 @@ func TestHelpers(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
-	// Node: ["_x","-x",".x","@","/","~","$","1","10","9","a","A","a_b","a-b","ab","aB","Ab","b","B","z","Z"]
+	// The order of Node's localeCompare: ["_x","-x",".x","@","/","~","$","1","10","9","a","A","a_b","a-b","ab","aB","Ab","b","B","z","Z"]
 	want := []string{"_x", "-x", ".x", "@", "/", "~", "$", "1", "10", "9", "a", "A", "a_b", "a-b", "ab", "aB", "Ab", "b", "B", "z", "Z"}
 	for i := 0; i+1 < len(want); i++ {
 		if localeCompare(want[i], want[i+1]) >= 0 {

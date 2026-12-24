@@ -46,7 +46,6 @@ type Config struct {
 
 func emptyConfig() Config { return Config{Projects: []string{}, Paths: []string{}} }
 
-// Map is the JSON view {projects, paths}.
 func (c Config) Map() map[string]any {
 	p := make([]any, len(c.Projects))
 	for i, v := range c.Projects {
@@ -143,8 +142,7 @@ func pathCovers(prefix, target string) bool {
 	return target == prefix || strings.HasPrefix(target, prefix+"/")
 }
 
-// NormalizeConfig is normalizeHiddenConfig(raw): raw is {projects, paths} (map[string]any or Config), a bare
-// projects array ([]any), or nil.
+// NormalizeConfig takes {projects, paths} (map[string]any or Config), a bare projects array ([]any), or nil.
 func NormalizeConfig(raw any) (config Config, warnings []string) {
 	warnings = []string{}
 	config = emptyConfig()
@@ -243,7 +241,7 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 	return config, warnings
 }
 
-// LoadResult is loadHiddenConfig()'s {config, warnings, error}; Error "" is JS null.
+// LoadResult's Error is "" when there is none.
 type LoadResult struct {
 	Config   Config
 	Warnings []string
@@ -256,7 +254,7 @@ type LoadOptions struct {
 	Home         string
 }
 
-// LoadConfig is loadHiddenConfig(): read-only bounded loader. Never panics.
+// LoadConfig is a read-only bounded loader. Never panics.
 func LoadConfig(o LoadOptions) (res LoadResult) {
 	fail := func(msg string) LoadResult {
 		return LoadResult{Config: emptyConfig(), Warnings: []string{msg}, Error: msg}
@@ -303,7 +301,7 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 	return LoadResult{Config: cfg, Warnings: warnings}
 }
 
-// Filter is createHiddenFilter()'s result. Safe for concurrent reads.
+// Filter is safe for concurrent reads.
 type Filter struct {
 	projects  map[string]bool
 	paths     []string // lowercased normalized prefixes
@@ -312,7 +310,7 @@ type Filter struct {
 	HiddenCount int
 }
 
-// NewFilter is createHiddenFilter(config): config is anything NormalizeConfig accepts.
+// NewFilter takes anything NormalizeConfig accepts.
 func NewFilter(config any) *Filter {
 	normalized, _ := NormalizeConfig(config)
 	f := &Filter{projects: map[string]bool{}, pathBases: map[string]bool{}}

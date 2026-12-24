@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R98-D1: ForgetSession must drop every snippet, also when the session list is compacted while it is being emptied.
+// ForgetSession must drop every snippet, also when the session list is compacted while it is being emptied.
 func TestForgetSessionDropsLongSessions(t *testing.T) {
 	for _, n := range []int{1, 60, 65, 66, 130, 283, 500, 900} {
 		s := New(Options{})
@@ -28,7 +28,7 @@ func TestForgetSessionDropsLongSessions(t *testing.T) {
 	}
 }
 
-// R98-D5: the global cap drops the oldest snippets by their time, so an old transcript that is read last does not push
+// The global cap drops the oldest snippets by their time, so an old transcript that is read last does not push
 // a recent session out of the index.
 func TestGlobalCapKeepsNewest(t *testing.T) {
 	for _, global := range []int{10, 200, 2048} {
@@ -50,7 +50,7 @@ func TestGlobalCapKeepsNewest(t *testing.T) {
 	}
 }
 
-// R98-D5: a transcript that is read again, after its keys left the bounded set, neither repeats its snippets nor
+// A transcript that is read again, after its keys left the bounded set, neither repeats its snippets nor
 // pushes its newest ones out.
 func TestReplayAfterManyOthers(t *testing.T) {
 	s := capped(5, 100, Options{})

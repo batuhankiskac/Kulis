@@ -10,8 +10,6 @@ import (
 	"kulis/internal/jsx"
 )
 
-// Regression tests for bug-hunt round 101, reviewer A (see .bughunt/ledger.md).
-
 // testRun is one test command with its result, in cwd.
 func testRun(sid, call, cwd, command string, ts float64, ok bool) []event.Event {
 	ev := func(typ string) event.Event {
@@ -38,7 +36,7 @@ func testRows(t *testing.T, a *App) map[string]string {
 	return out
 }
 
-// R101-A1: a session that moves into a hidden project takes its own test runs along, those of every folder it was in,
+// A session that moves into a hidden project takes its own test runs along, those of every folder it was in,
 // and leaves the runs of the other sessions there.
 func TestHiddenSessionTakesOnlyItsOwnTestRuns(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
@@ -56,7 +54,7 @@ func TestHiddenSessionTakesOnlyItsOwnTestRuns(t *testing.T) {
 	assertNoTrace(t, a, "zzmarker", "secretproj", "hid-c1")
 }
 
-// R101-A2: test runs and search hits belong to the folder the session was in at that time, also when a start reads the
+// Test runs and search hits belong to the folder the session was in at that time, also when a start reads the
 // whole transcript in one batch.
 func TestTestRunsAndSearchKeepTheirFolder(t *testing.T) {
 	now := jsx.NowMs()
@@ -78,7 +76,7 @@ func TestTestRunsAndSearchKeepTheirFolder(t *testing.T) {
 	}
 }
 
-// R101-A3: a worktree of a submodule belongs to that submodule, not only to the repository around it.
+// A worktree of a submodule belongs to that submodule, not only to the repository around it.
 func TestWorktreeOfAHiddenSubmoduleIsHidden(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	w := realTemp(t)
@@ -92,7 +90,7 @@ func TestWorktreeOfAHiddenSubmoduleIsHidden(t *testing.T) {
 	assertShown(t, a, map[string]bool{"hid": false, "vis": true})
 }
 
-// R101-A3: a hidden path inside a repository is hidden in the worktrees of that repository too.
+// A hidden path inside a repository is hidden in the worktrees of that repository too.
 func TestHiddenPathInAWorktreeIsHidden(t *testing.T) {
 	w := realTemp(t)
 	main, wt := filepath.Join(w, "open"), filepath.Join(w, "wt", "fix-a")
@@ -106,7 +104,7 @@ func TestHiddenPathInAWorktreeIsHidden(t *testing.T) {
 	assertShown(t, a, map[string]bool{"hid": false, "hid-src": false, "hid-sub": false, "vis": true, "vis-root": true})
 }
 
-// R101-A4: leaving out the sessions of a hidden project must not cost a walk over all calls each.
+// Leaving out the sessions of a hidden project must not cost a walk over all calls each.
 func TestManyHiddenSessionsNextToMuchUsage(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	now := jsx.NowMs()

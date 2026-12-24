@@ -26,7 +26,7 @@ type DirEntry struct {
 	IsDir, IsFile, IsSymlink bool
 }
 
-// FS is the read-only filesystem subset createVault uses (readFile, readdir, stat, lstat, realpath). The real
+// FS is the read-only filesystem subset the vault reads through. The real
 // vault uses OSFS; the demo vault an in-memory implementation. Errors are opaque: any error is "unreadable". ReadDir
 // may return the entries it got together with an error.
 type FS interface {

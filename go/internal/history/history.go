@@ -1,4 +1,4 @@
-// Package history is Kulis' own persistent state, ~/.config/kulis/history.json: the ONLY file Kulis writes
+// Package history is Kulis' own persistent state, ~/.config/kulis/history.json: the only state Kulis keeps
 //
 // Content: {v:1, savedAt, stats, limits, net?, alerts?, budget?, prices?, limitSamples?, sessions?}. Numbers, names
 // and timestamps only: never transcripts, prompts, paths or credentials. Writes go through safe.AssertKulisWritable,
@@ -65,10 +65,8 @@ type History struct {
 	saveFailed   string // "", "failed", "too large"
 }
 
-// Path is the history file of a home.
 func Path(home string) string { return filepath.Join(safe.KulisStateDir(home), fileName) }
 
-// New creates a history for home.
 func New(home string, now func() float64) *History {
 	return &History{home: home, file: Path(home), now: now}
 }
@@ -142,7 +140,7 @@ func decode(b []byte) (any, error) {
 	return normNumbers(v), nil
 }
 
-// normNumbers turns json.Number into float64 (the JS number model). A number beyond float64 is null, as JSON.stringify
+// normNumbers turns json.Number into float64. A number beyond float64 is null, as JSON.stringify
 // writes it: no reader uses an infinite value, and one would make the sections that go through encoding/json fail whole.
 func normNumbers(v any) any {
 	switch x := v.(type) {
@@ -277,8 +275,8 @@ func (h *History) stillUnusable() bool {
 	return !ok
 }
 
-// marshal is JSON.stringify. A value that cannot be encoded panics, so that Save fails and keeps the last file instead of
-// writing an empty section over it.
+// marshal panics on a value that cannot be encoded, so that Save fails and keeps the last file instead of writing an
+// empty section over it.
 func marshal(v any) []byte {
 	b, err := jsx.Stringify(v)
 	if err != nil {

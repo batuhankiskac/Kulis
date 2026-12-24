@@ -135,7 +135,7 @@ func TestRealHomeSessionCostAndHistory(t *testing.T) {
 	if err := json.Unmarshal(b, &hist); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"stats", "limits", "alerts"} { // limitSamples is left out until a window has samples, as in Node
+	for _, k := range []string{"stats", "limits", "alerts"} { // limitSamples is left out until a window has samples
 		if hist[k] == nil {
 			t.Fatalf("history.json has no %q", k)
 		}

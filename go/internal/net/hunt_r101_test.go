@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// R101-C6: a byte order mark, or one number beyond float64, does not make a document unreadable (JSON.parse after a text
+// A byte order mark, or one number beyond float64, does not make a document unreadable (JSON.parse after a text
 // decoder accepts both).
 func TestToleratedJSONBodies(t *testing.T) {
 	for _, body := range []string{"\uFEFF" + `{"a":1}`, `{"a":1,"b":1e999}`} {

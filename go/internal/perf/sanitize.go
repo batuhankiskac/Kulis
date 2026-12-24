@@ -16,7 +16,6 @@ var (
 	redactor     *redact.Redactor
 )
 
-// getRedactor is the lazily created redactor built from the process environment, like the perf package.
 func getRedactor() *redact.Redactor {
 	redactorOnce.Do(func() {
 		home := os.Getenv("HOME")
@@ -40,7 +39,7 @@ var (
 )
 
 // SanitizeError is a short, safe error summary (<= 120 UTF-16 chars, no '<', secrets and home paths redacted),
-// or "" for empty input (JS null). Raw HTML bodies collapse to "HTML error page (status N)". status may be nil.
+// or "" for empty input. Raw HTML bodies collapse to "HTML error page (status N)". status may be nil.
 func SanitizeError(text string, status *int) string {
 	t := jsx.Trim(text)
 	if t == "" {

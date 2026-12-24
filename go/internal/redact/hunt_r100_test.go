@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R100-B7: credential formats that the general rules do not recognise. The values are made up.
+// Credential formats that the general rules do not recognise. The values are made up.
 func TestMoreCredentialFormats(t *testing.T) {
 	r := New("/home/demo", "demo", false)
 	hex := strings.Repeat("0a1b2c3d", 4)
@@ -36,7 +36,7 @@ func TestMoreCredentialFormats(t *testing.T) {
 	}
 }
 
-// R100-B5: a text that ends inside the home path, and the other spellings of a Windows home folder.
+// A text that ends inside the home path, and the other spellings of a Windows home folder.
 func TestCutAndRespelledHome(t *testing.T) {
 	r := New("/home/alexandra", "", false)
 	for in, want := range map[string]string{
@@ -58,7 +58,7 @@ func TestCutAndRespelledHome(t *testing.T) {
 	}
 }
 
-// R101-D1: a home folder that holds more than the user's name, cut after that name.
+// A home folder that holds more than the user's name, cut after that name.
 func TestCutHomeThatExtendsTheUserName(t *testing.T) {
 	r := New("/home/alexandra.office", "alexandra", false)
 	if got := r.Str("see /home/alexandra.off…"); got != "see ~…" {

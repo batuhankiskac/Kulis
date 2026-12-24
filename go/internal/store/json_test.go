@@ -29,7 +29,6 @@ type sessionJSON struct {
 	Progress       *Progress       `json:"progress,omitempty"`
 }
 
-// MarshalJSON writes the exact JS session shape.
 func (s *Session) MarshalJSON() ([]byte, error) {
 	act := s.Activity
 	if act == nil {
@@ -43,7 +42,6 @@ func (s *Session) MarshalJSON() ([]byte, error) {
 		jsx.NonEmpty(s.Provider), jsx.NonEmpty(s.Title), s.StartedAt, s.LastActivityAt, s.Status, act, s.Tokens, s.ReportedCost, ch, s.Attention, s.Progress})
 }
 
-// MarshalJSON writes the JS transition shape.
 func (t Transition) MarshalJSON() ([]byte, error) {
 	m := map[string]any{"id": t.ID, "from": t.From, "to": t.To, "isRoot": t.IsRoot, "lastActivityAt": t.LastActivityAt}
 	if t.To == "attention" {
@@ -57,7 +55,6 @@ func (t Transition) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// Totals are the snapshot totals.
 type Totals struct {
 	Sessions     int     `json:"sessions"`
 	Running      int     `json:"running"`
@@ -65,13 +62,11 @@ type Totals struct {
 	ReportedCost float64 `json:"reportedCost"`
 }
 
-// Snapshot is snapshot(): the live session objects plus totals.
 type Snapshot struct {
 	Sessions []*Session `json:"sessions"`
 	Totals   Totals     `json:"totals"`
 }
 
-// Snapshot returns the live sessions (insertion order) plus totals.
 func (st *Store) Snapshot() Snapshot {
 	all := st.List()
 	var tokens Tokens

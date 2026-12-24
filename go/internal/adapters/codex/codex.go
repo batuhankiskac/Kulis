@@ -1,9 +1,9 @@
 // Package codex: the OpenAI Codex CLI / Codex Desktop adapter (pure parser, tolerant).
 //
 // Source layout (read-only): ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl. Record shapes are
-// {timestamp, ordinal, type, payload}; see the JS file for the full list. No double counting: once a file has a
-// token_usage_record, token_count usage is ignored for that file. A file that yields nothing recognisable (or an
-// mtime ref) emits an mtime-only session event so the session still shows up.
+// {timestamp, ordinal, type, payload}. No double counting: once a file has a token_usage_record, token_count usage
+// is ignored for that file. A file that yields nothing recognisable (or an mtime ref) emits an mtime-only session
+// event so the session still shows up.
 package codex
 
 import (
@@ -20,7 +20,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "codex"
 
 var knownTypes = map[string]bool{"session_meta": true, "turn_context": true, "event_msg": true, "response_item": true, "compacted": true, "token_usage_record": true, "world_state": true, "inter_agent_communication_metadata": true}
@@ -67,7 +66,7 @@ type state struct {
 	provider   string
 	cwd        string
 	parent     string
-	firstTs    float64 // 0 = unset (JS !st.firstTs)
+	firstTs    float64 // 0 = unset
 	hasModel   bool
 	model      string
 	hasRecords bool
@@ -84,7 +83,6 @@ type state struct {
 
 type adapter struct{ kit.Base }
 
-// New returns the Codex adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID, "sessions directory present (record types verified against real rollouts)", "no ~/.codex/sessions directory")}
 }
@@ -627,8 +625,8 @@ func tokenCountShape(p jv.Map) bool {
 	return x.IsObjLike()
 }
 
-// isAgentsMD is the JS AGENTS_MD test (Go's regexp caps repeat counts at 1000, so the {0,1024} bound is checked
-// here: the directory part may be at most 1024 chars, not counting a trailing CR).
+// isAgentsMD matches the AGENTS.md header. Go's regexp caps repeat counts at 1000, so the 1024 bound of the
+// directory part (not counting a trailing CR) is checked here.
 func isAgentsMD(s string) bool {
 	m := agentsMD.FindStringSubmatch(s)
 	if m == nil {

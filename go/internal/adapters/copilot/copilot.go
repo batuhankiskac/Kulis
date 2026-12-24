@@ -18,14 +18,12 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "copilot"
 
 var argKeys = []string{"command", "path", "file_path", "pattern", "query", "url", "prompt", "description"}
 
 type adapter struct{ kit.Base }
 
-// New returns the copilot adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID,
 		"Copilot session-state directory present (schema from docs, never run against real data)",
@@ -38,7 +36,7 @@ func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.
 	})
 }
 
-// outModels is the JS st.outByModel object: streamed output per model, in insertion order.
+// outModels is streamed output per model, in insertion order.
 type outModels struct {
 	keys []string
 	m    map[string]float64
@@ -86,7 +84,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 		fs.Unknown++
 		return events
 	}
-	var d jv.Map // o.data || {}
+	var d jv.Map
 	if dr.Truthy() {
 		d = dr.Obj()
 	}
@@ -228,8 +226,8 @@ type entry struct {
 	val jv.Raw
 }
 
-// objectEntries is Object.entries(JSON.parse(r)): duplicate keys keep their first position with the last
-// value, and integer-like keys come first in ascending order.
+// objectEntries lists an object's members: duplicate keys keep their first position with the last value, and
+// integer-like keys come first in ascending order.
 func objectEntries(r jv.Raw) []entry {
 	var out []entry
 	pos := map[string]int{}

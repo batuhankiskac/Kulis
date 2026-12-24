@@ -39,7 +39,7 @@ const (
 	mcpSeparator        = "__"
 )
 
-// Class is the result of ClassifyTool. Mcp "" = not an MCP tool (JS null).
+// Class is the result of ClassifyTool. Mcp "" = not an MCP tool.
 type Class struct {
 	Name string
 	Mcp  string
@@ -56,7 +56,7 @@ func ClassifyTool(name string) Class {
 	if strings.HasPrefix(raw, mcpPrefix) {
 		rest := raw[len(mcpPrefix):]
 		i := strings.Index(rest, mcpSeparator)
-		// JS: i > 0 && i < rest.length - 2 (UTF-16 units); the separator is ASCII so byte offsets agree on the left.
+		// Lengths are UTF-16 units; the separator is ASCII so byte offsets agree on the left.
 		if i > 0 && jsx.Len(rest[:i]) < jsx.Len(rest)-2 {
 			if server := jsx.Trim(rest[:i]); server != "" {
 				mcp = jsx.Head(server, mcpServerMax)
@@ -100,7 +100,7 @@ type doneCall struct {
 	errorTs      float64
 }
 
-// Options configures New. Nil caps use the JS defaults (200 tools, 100 MCP servers, 4000 pending, 20000 keys).
+// Options configures New. Nil caps use the defaults (200 tools, 100 MCP servers, 4000 pending, 20000 keys).
 type Options struct {
 	Now func() float64
 	// TrackSessions remembers which sessions called a tool, which ForgetSession needs.
@@ -119,7 +119,6 @@ type Health struct {
 	seen                                  ordmap.Map[string, struct{}]
 }
 
-// New is createToolHealth.
 func New(o Options) *Health {
 	now := o.Now
 	if now == nil {
@@ -432,7 +431,7 @@ func (h *Health) generatedAt(at float64) float64 {
 }
 
 // Snapshot is the API view: {generatedAt, tools: [...], mcp: [...], totals: {calls, errors, latencySamples}}.
-// A non-finite at falls back to now(). (app.js: toolHealth.snapshot(Date.now()))
+// A non-finite at falls back to now().
 func (h *Health) Snapshot(at float64) (res map[string]any) {
 	ga := h.generatedAt(at)
 	defer func() {

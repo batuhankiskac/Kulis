@@ -23,7 +23,6 @@ type DiscoverOpts struct {
 	MaxFiles int     // 0 = safe.MaxFiles
 }
 
-// SourceRef is one file an adapter wants read.
 type SourceRef struct {
 	Path        string
 	Kind        string // jsonl | json | mtime
@@ -40,7 +39,7 @@ type Record struct {
 	Offset int64 // byte offset of the start of the line (0 for json documents)
 }
 
-// FileState is the per-file parse state the registry keeps between reads .
+// FileState is the per-file parse state the registry keeps between reads.
 // Unknown counts unrecognised records (added to the adapter's badLines). X is adapter-private state.
 type FileState struct {
 	Unknown    int
@@ -55,7 +54,6 @@ type ForkHead struct {
 	Ts     float64
 }
 
-// ParseCtx is parse()'s context.
 type ParseCtx struct {
 	Now       float64
 	MtimeMs   float64
@@ -90,7 +88,6 @@ func (c *ParseCtx) Stamp() float64 {
 	return jsx.NowMs()
 }
 
-// Adapter is implemented by every harness parser.
 type Adapter interface {
 	ID() string
 	Label() string
@@ -113,7 +110,6 @@ type LiveHint struct {
 // ReadJSON is the core's guarded, size-capped (64 KiB) JSON file reader: raw bytes or nil.
 type ReadJSON func(path string) []byte
 
-// LiveHinter is optional.
 type LiveHinter interface {
 	LiveHints(env harness.Env, readJSON ReadJSON) []LiveHint
 }

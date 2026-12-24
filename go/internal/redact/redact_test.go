@@ -9,8 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// Ports of the original JS test redact and the redact parts of bughunt-r1-adapters, r2-redact, r3-redact and
-// r4-redact. Secret-looking samples are assembled at runtime (repo-guard scans every tracked file).
+// Secret-looking samples are assembled at runtime, so that no tracked file holds one.
 
 func j(a ...string) string { return strings.Join(a, "") }
 

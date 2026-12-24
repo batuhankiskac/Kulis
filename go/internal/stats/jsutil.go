@@ -15,9 +15,6 @@ import (
 	"kulis/internal/jsx"
 )
 
-// ---------------------------------------------------------------- numbers
-
-// pos is the reference's `num`/`fin`: a finite positive number, else 0.
 func pos(v float64) float64 {
 	if jsx.IsFinite(v) && v > 0 {
 		return v
@@ -25,8 +22,6 @@ func pos(v float64) float64 {
 	return 0
 }
 
-// clampDays is the days parameter rule of activity()/daily(): nil/blank string = default, else Number(), NaN =
-// default, then floor and clamp to 1..90.
 func clampDays(days any, def int) int {
 	var dn float64
 	switch v := days.(type) {
@@ -62,8 +57,6 @@ func clampDays(days any, def int) int {
 	}
 	return int(math.Min(90, math.Max(1, math.Floor(dn))))
 }
-
-// ---------------------------------------------------------------- strings
 
 // asciiCollation is the order ICU's root collation (Node's localeCompare) gives printable ASCII; letters share a
 // primary weight per case pair.
@@ -135,15 +128,12 @@ func localeCompare(a, b string) int {
 	return 0
 }
 
-// ---------------------------------------------------------------- untrusted JSON (archive)
-
 // jobj is a JSON object with JS property order (integer-like keys ascending first, then insertion order).
 type jobj struct {
 	keys []string
 	vals map[string]any
 }
 
-// MarshalJSON writes the object in its JS order.
 func (o *jobj) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
@@ -231,7 +221,6 @@ type kv struct {
 	v any
 }
 
-// isObject is `v && typeof v === 'object'` (arrays included).
 func isObject(v any) bool {
 	switch x := v.(type) {
 	case map[string]any:
@@ -246,7 +235,6 @@ func isObject(v any) bool {
 
 func isArray(v any) bool { _, ok := v.([]any); return ok }
 
-// entries is Object.entries(v) for an object (arrays give their index keys).
 func entries(v any) []kv {
 	switch x := v.(type) {
 	case *jobj:
@@ -280,7 +268,6 @@ func entries(v any) []kv {
 	return nil
 }
 
-// prop is v[k] for a plain object (undefined -> nil, absent reported by ok).
 func prop(v any, k string) (any, bool) {
 	switch x := v.(type) {
 	case *jobj:
@@ -298,7 +285,6 @@ func prop(v any, k string) (any, bool) {
 
 func get(v any, k string) any { r, _ := prop(v, k); return r }
 
-// fin is the archive's `fin`: a finite positive number, else 0.
 func fin(v any) float64 {
 	f, ok := jsx.Finite(v)
 	if !ok || f <= 0 {
@@ -307,7 +293,6 @@ func fin(v any) float64 {
 	return f
 }
 
-// plain converts a decoded JSON tree to map[string]any / []any (for values handed back to callers).
 func plain(v any) any {
 	switch x := v.(type) {
 	case *jobj:

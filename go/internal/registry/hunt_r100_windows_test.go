@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// R100-D7, Windows: a database deleted and created again at once gets the creation time of the old one; it is still
+// Windows: a database deleted and created again at once gets the creation time of the old one; it is still
 // another file, whose rows start over.
 func TestRecreatedFileHasANewIdentity(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "agent.db")

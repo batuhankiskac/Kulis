@@ -30,7 +30,7 @@ func (d *pairAdapter) Parse(ref adapters.SourceRef, recs []adapters.Record, _ *a
 	return []event.Event{{SessionID: ref.SessionHint, Key: filepath.Base(ref.Path), Type: "session"}}
 }
 
-// R99-C3: the files of one session arrive as one batch, the newest first, in a full scan and in the quick tick.
+// The files of one session arrive as one batch, the newest first, in a full scan and in the quick tick.
 func TestFilesOfOneSessionArriveTogether(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now()

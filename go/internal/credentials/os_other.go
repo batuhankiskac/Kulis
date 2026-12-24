@@ -29,7 +29,7 @@ func canWriteCredentials(file string) bool {
 
 // inPlaceOK: does a failed rename-replace leave an in-place write as the way out? Windows refuses to replace a file
 // another program has open with its own codes, which never equal syscall.EACCES and friends: access denied (5),
-// not same device (17), sharing violation (32), lock violation (33); Node reports them as EPERM, EXDEV and EBUSY.
+// not same device (17), sharing violation (32), lock violation (33).
 func inPlaceOK(err error) bool {
 	var n syscall.Errno
 	if !errors.As(err, &n) {

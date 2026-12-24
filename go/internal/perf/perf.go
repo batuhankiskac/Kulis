@@ -22,7 +22,6 @@ const (
 	maxErrChars      = 120
 )
 
-// SpeedInput is the subset of a usage record callSpeed reads.
 type SpeedInput struct {
 	In, Out     int64
 	DurationMs  *float64
@@ -32,7 +31,6 @@ type SpeedInput struct {
 	ErrorStatus *int
 }
 
-// Speed is one call's speed sample.
 type Speed struct {
 	Tps        float64
 	TtftMs     *float64
@@ -40,7 +38,6 @@ type Speed struct {
 	Basis      string
 }
 
-// CallSpeed returns the speed of one call or nil.
 func CallSpeed(r SpeedInput) *Speed {
 	basis := r.SpeedBasis
 	if basis != "measured" && basis != "estimated" {
@@ -80,7 +77,6 @@ func CallSpeed(r SpeedInput) *Speed {
 	return s
 }
 
-// ErrClass is an error classification.
 type ErrClass struct {
 	Kind   string
 	Status *int
@@ -197,8 +193,6 @@ func ContextFill(tokens float64, window *float64) map[string]any {
 	return map[string]any{"tokens": tk, "window": *window, "pct": pct, "level": level}
 }
 
-// ---------------------------------------------------------------- histograms
-
 const (
 	TpsBins  = 24
 	TtftBins = 24
@@ -235,7 +229,6 @@ func BinOf(kind string, v float64) int {
 	return b
 }
 
-// HistAddBin adds sign to bin (deleting it at <= 0) and returns bin.
 func HistAddBin(h Hist, bin int, sign int64) int {
 	next := h[bin] + sign
 	if next > 0 {
@@ -279,7 +272,6 @@ func HistQuantile(h Hist, kind string, p float64) *float64 {
 	return &v
 }
 
-// HistMerge returns a + b (new map).
 func HistMerge(a, b Hist) Hist {
 	out := Hist{}
 	for k, v := range a {
@@ -291,7 +283,7 @@ func HistMerge(a, b Hist) Hist {
 	return out
 }
 
-// HistFromJSON validates a persisted {binIndex: positive integer} object (JS histValid) and converts it.
+// HistFromJSON validates a persisted {binIndex: positive integer} object and converts it.
 func HistFromJSON(obj any) (Hist, bool) {
 	m, ok := obj.(map[string]any)
 	if !ok {

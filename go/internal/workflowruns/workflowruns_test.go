@@ -268,8 +268,6 @@ func TestDerivePhases(t *testing.T) {
 	}, "listed")
 }
 
-// ---- phase timeline / economics ----
-
 func TestPhaseTimeline(t *testing.T) {
 	wr := New(Options{})
 	wr.Observe(wf("s1", T0, withPhases("r1", "a", "b", "c")))

@@ -108,7 +108,7 @@ func writeInPlaceForTest(home, text string) bool {
 	return writeInPlace(file, text, st)
 }
 
-// ReadClaudeToken is readClaudeToken(o): the Claude Code OAuth access token, nil when missing, unusable or expired
+// ReadClaudeToken is the Claude Code OAuth access token, nil when missing, unusable or expired
 // (expiresAt <= now + 30 s). Never panics.
 func ReadClaudeToken(o Options) (tok *Token) {
 	defer func() {
@@ -277,7 +277,7 @@ func TestTokenNeverPrints(t *testing.T) {
 	}
 }
 
-// R26-03: a Keychain document a write accepts (over 64 KiB) can be read back.
+// A Keychain document a write accepts (over 64 KiB) can be read back.
 func TestR26_03LargeKeychainDoc(t *testing.T) {
 	doc, _ := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{"accessToken": "kc-tok-12345678"}, "mcpOAuth": map[string]any{"pad": strings.Repeat("x", 70_000)}})
 	ex := func(name string, args []string, timeoutMs, maxBuffer int) (string, error) {
@@ -301,7 +301,7 @@ func realTemp(t *testing.T) string {
 	return r
 }
 
-// R56-03: a FIFO at the credentials path is refused instead of blocking forever.
+// A FIFO at the credentials path is refused instead of blocking forever.
 func TestR56_03Fifo(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no FIFOs")
@@ -323,7 +323,7 @@ func TestR56_03Fifo(t *testing.T) {
 	}
 }
 
-// R56-04/R57-01: a stale temp is retried atomically; the in-place writer is all-or-nothing; canWrite gates refresh.
+// A stale temp is retried atomically; the in-place writer is all-or-nothing; canWrite gates refresh.
 func TestR56_04FileWrites(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX")
@@ -489,8 +489,6 @@ func TestClaudeOauthFields(t *testing.T) {
 		t.Fatal(f)
 	}
 }
-
-// ---------------------------------------------------------------- OpenCode Go key
 
 func makeDB(t *testing.T, h string, rows []map[string]any) string {
 	dir := filepath.Join(h, ".omp", "agent")

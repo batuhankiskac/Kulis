@@ -7,7 +7,7 @@ import (
 	"kulis/internal/calendar"
 )
 
-// R98-D3: the row cap keeps the newest calls, not the ones that were read last: the first scan reads the newest files first.
+// The row cap keeps the newest calls, not the ones that were read last: the first scan reads the newest files first.
 // A call that is still counted is not counted again when its transcript is read again.
 func TestRowCapKeepsNewestCalls(t *testing.T) {
 	w := New()

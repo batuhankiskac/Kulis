@@ -56,7 +56,7 @@ type StatInfo struct {
 	IsFile bool
 }
 
-// Options configures New. Zero fields take the JS defaults.
+// Options configures New. Zero fields take the defaults.
 type Options struct {
 	// Guard returns an error to deny a read; default safe.AssertReadable(id, p, Env).
 	Guard func(id, p string) error
@@ -67,13 +67,13 @@ type Options struct {
 	// Stat follows links like fs.statSync; default os.Stat.
 	Stat       func(p string) (StatInfo, error)
 	Now        func() float64
-	NoFsAccess bool // JS fsAccess:false
+	NoFsAccess bool
 	// Wait bounds one filesystem call; default fsWait.
 	Wait time.Duration
 }
 
-// readGitFile reads a tiny .git pointer/HEAD or a reflog: no leaf turned into a link or a FIFO after the guard's lstat
-// (R80-01), and shared, so that git can replace HEAD (a rename over it) meanwhile.
+// readGitFile reads a tiny .git pointer/HEAD or a reflog: no leaf turned into a link or a FIFO after the guard's lstat,
+// and shared, so that git can replace HEAD (a rename over it) meanwhile.
 func readGitFile(p string, max int) (string, error) {
 	b, err := safe.ReadNoFollow(p, int64(max))
 	return string(b), err
@@ -89,7 +89,7 @@ func osStat(p string) (StatInfo, error) {
 
 var driveRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 
-// MakeProject is makeProject(root): key `<basename>#<6 hex of sha256(root)>`. A Windows drive letter is upper-cased
+// MakeProject keys a root as `<basename>#<6 hex of sha256(root)>`. A Windows drive letter is upper-cased
 // first, so C:\Repo and c:\Repo give one key.
 func MakeProject(root string) Project {
 	id := root
@@ -106,7 +106,7 @@ func MakeProject(root string) Project {
 
 var detachedRe = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 
-// ParseHead is parseHead(text): the branch of a HEAD file ("" = JS null).
+// ParseHead is the branch of a HEAD file ("" = none).
 func ParseHead(text string) string {
 	t := jsx.Trim(text)
 	if t == "" {
@@ -144,7 +144,6 @@ func cleanAbs(p string) string {
 	return filepath.Clean(p)
 }
 
-// resolvePath is path.resolve(dir, p).
 func resolvePath(dir, p string) string {
 	if jsx.IsAbs(p) {
 		return cleanAbs(p)
@@ -157,7 +156,7 @@ type optStr struct {
 	ok bool
 }
 
-// Resolver is createProjectResolver. Not safe for concurrent use (the app serializes calls).
+// Resolver resolves projects. Not safe for concurrent use (the app serializes calls).
 type Resolver struct {
 	guard    func(id, p string) error
 	readFile func(p string, max int) (string, error)
@@ -223,7 +222,6 @@ func bounded[T any](r *Resolver, p string, read func() T) (v T, ok bool) {
 	return v, false
 }
 
-// New is createProjectResolver(o).
 func New(o Options) *Resolver {
 	r := &Resolver{guard: o.Guard, readFile: o.ReadFile, stat: o.Stat, now: o.Now, fs: !o.NoFsAccess, wait: o.Wait, stuck: map[string]bool{}}
 	if r.wait <= 0 {
@@ -385,7 +383,7 @@ func (r *Resolver) walk(cwd string) (root string, ok, answered bool) {
 	return "", false, true
 }
 
-// ResolveProject is resolveProject(cwd): nil for bad input (empty, NUL, relative). Returns a fresh copy.
+// ResolveProject is nil for bad input (empty, NUL, relative). Returns a fresh copy.
 func (r *Resolver) ResolveProject(cwd string) (p *Project) {
 	defer func() {
 		if recover() != nil {
@@ -436,7 +434,7 @@ func (r *Resolver) gitdirFor(root string) string {
 	return gitdir
 }
 
-// ResolveBranch is resolveBranch(root, hint): ok=false is JS null.
+// ResolveBranch: ok=false when there is no branch.
 func (r *Resolver) ResolveBranch(root, hint string) (b string, ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -462,9 +460,8 @@ func (r *Resolver) ResolveBranch(root, hint string) (b string, ok bool) {
 	return res.s, res.ok
 }
 
-// ReadReflog is readReflog(root): the raw reflog text (`<gitdir>/logs/HEAD`) or ok=false. The root is only used to
-// locate the file and is never part of the result. Not cached: repocommits keeps what it
-// parses from it.
+// ReadReflog returns the raw reflog text (`<gitdir>/logs/HEAD`) or ok=false. The root is only used to locate the
+// file and is never part of the result. Not cached: repocommits keeps what it parses from it.
 func (r *Resolver) ReadReflog(root string) (t string, ok bool) {
 	defer func() {
 		if recover() != nil {

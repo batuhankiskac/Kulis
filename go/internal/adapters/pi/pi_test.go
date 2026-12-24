@@ -1,7 +1,5 @@
 package pi
 
-// Ports of the pi cases in the original JS test adapters-more and the original JS test bughunt-r25 (R27-04, R30-03, R31-02).
-
 import (
 	"path/filepath"
 	"strings"
@@ -105,7 +103,7 @@ func usageOf(evs []event.Event) map[string]event.Event {
 	return out
 }
 
-// R27-04 / R30-03: a fork copies the parent's entries; their usage keys are shared and the copies are marked.
+// A fork copies the parent's entries; their usage keys are shared and the copies are marked.
 func TestForkCopiesShareKeys(t *testing.T) {
 	eo := parse("ORIG", adaptertest.Objs(head("ORIG", "2026-01-01T00:00:00Z", ""), msg("a1", "2026-01-01T00:01:00Z"), msg("a2", "2026-01-01T00:02:00Z")))
 	ef := parse("FORK", adaptertest.Objs(head("FORK", "2026-01-01T05:00:00Z", "/x/2026_ORIG.jsonl"), msg("a1", "2026-01-01T00:01:00Z"), msg("a2", "2026-01-01T00:02:00Z"), msg("b1", "2026-01-01T05:01:00Z")))
@@ -133,7 +131,7 @@ func TestForkCopiesShareKeys(t *testing.T) {
 	}
 }
 
-// R31-02: copied compaction/usage entries share the original key too.
+// Copied compaction/usage entries share the original key too.
 func TestForkCompactionSharesKey(t *testing.T) {
 	ent := m{"type": "compaction", "id": "c1", "timestamp": "2026-01-01T00:02:00Z", "usage": m{"input": 1000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": m{"total": 0.01}}}
 	ko := usageOf(parse("ORIG", adaptertest.Objs(head("ORIG", "2026-01-01T00:00:00Z", ""), ent)))

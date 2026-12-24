@@ -8,9 +8,7 @@ import (
 	"kulis/internal/adapters/adaptertest"
 )
 
-// testdata/golden.json.gz was recorded from the original JS implementation; frozen
-// (JS test calls, synthetic and mutated records, sqlite scripts); every case must give the same events (and
-// cursors).
+// testdata/golden.json.gz is frozen; every case must give the same events (and cursors).
 func TestGolden(t *testing.T) {
 	g := adaptertest.LoadGroupGolden(t, filepath.Join("testdata", "golden.json.gz"))
 	adaptertest.CheckParseGolden(t, New(), g, 100)

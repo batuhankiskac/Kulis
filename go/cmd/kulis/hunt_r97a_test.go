@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// R97-A6: the second signal must end the process while the first one still waits for the shutdown.
+// The second signal must end the process while the first one still waits for the shutdown.
 func TestSecondSignalQuitsAtOnce(t *testing.T) {
 	sig, ready, code := make(chan os.Signal, 2), make(chan struct{}), make(chan int, 1)
 	close(ready)

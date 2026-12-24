@@ -23,7 +23,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// R99-D4: the server outlives the reader of its output.
+// The server outlives the reader of its output.
 func TestServeSurvivesAClosedOutputPipe(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no SIGPIPE on Windows")

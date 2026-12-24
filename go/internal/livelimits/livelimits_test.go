@@ -468,8 +468,6 @@ func TestStatusShape(t *testing.T) {
 	}
 }
 
-// ---- parsers
-
 func TestParseClaudeUsageMatchesAccount(t *testing.T) {
 	body := claudeBody(45, 43, T0+2*3_600_000)
 	live := ParseClaudeUsage(body)
@@ -530,7 +528,6 @@ func TestParseClaudeUsageFilters(t *testing.T) {
 	}
 }
 
-// ids are the window ids of a reading, sorted.
 func ids(ws map[string]event.PlanWindow) []string { return slices.Sorted(maps.Keys(ws)) }
 
 func lw(usedPct, mins, resets float64) string {
@@ -576,7 +573,7 @@ func TestParseCodexUsage(t *testing.T) {
 	}
 }
 
-// R55-01: an unparseable codex reset_at falls back to reset_after_seconds.
+// An unparseable codex reset_at falls back to reset_after_seconds.
 func TestR55_01ResetAfterFallback(t *testing.T) {
 	at := 1_800_000_000_000.0
 	for _, ra := range []any{0.0, "1780000000", "soon"} {
@@ -596,8 +593,6 @@ func TestParsersPure(t *testing.T) {
 		t.Fatal()
 	}
 }
-
-// ---- OpenCode Go
 
 const HOUR = 3_600_000.0
 const DAY = 86_400_000.0
@@ -728,7 +723,7 @@ func TestReadingsFeedLimits(t *testing.T) {
 	}
 }
 
-// R12-07 (live-limits part) and R13-10: a clock stepped back (weeks, or less than a day) does not freeze polling.
+// A clock stepped back (weeks, or less than a day) does not freeze polling.
 func TestClockStepBack(t *testing.T) {
 	for _, step := range []float64{30 * DAY, 20 * HOUR} {
 		tm := 1_800_000_000_000.0 + step

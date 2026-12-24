@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// Ports of the callSpeed / classifyError / cache / context / histogram cases of the removed Node perf test.
-
 func fp(v float64) *float64 { return &v }
 
 func meas(out, in int64, dur, ttft float64) SpeedInput {
@@ -239,7 +237,6 @@ func lcg(seed int64) func() float64 {
 	}
 }
 
-// histAdd adds v's bin.
 func histAdd(h Hist, kind string, v float64, sign int64) int {
 	return HistAddBin(h, BinOf(kind, v), sign)
 }

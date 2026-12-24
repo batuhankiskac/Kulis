@@ -79,7 +79,6 @@ func winNormalize(p string) string {
 	return out
 }
 
-// winResolve is path.win32.resolve(cwd, p) for an absolute Windows cwd.
 func winResolve(cwd, p string) string {
 	p = strings.ReplaceAll(p, "/", `\`)
 	var joined string
@@ -172,7 +171,6 @@ var (
 	pathKeys   = []string{"file_path", "path", "notebook_path", "filePath", "filepath", "file"}
 )
 
-// JoinArr is Array.prototype.join(sep) of a JSON array.
 func JoinArr(r jv.Raw, sep string) string {
 	var sb strings.Builder
 	r.Each(func(i int, v jv.Raw) bool {
@@ -237,7 +235,6 @@ func FilesFromToolInput(name string, input jv.Raw, cwd string) (out []string) {
 	return []string{}
 }
 
-// FilesFromToolInputString is filesFromToolInput(name, s) for an input that is a JS string.
 func FilesFromToolInputString(name, s, cwd string) []string {
 	b, _ := json.Marshal(s)
 	return FilesFromToolInput(name, jv.Raw(b), cwd)

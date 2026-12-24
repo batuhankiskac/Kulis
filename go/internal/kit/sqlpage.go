@@ -28,7 +28,6 @@ const (
 	GraceMs  = 5000
 )
 
-// NumOr0 is `Number(v) || 0`.
 func NumOr0(v any) float64 {
 	f := jsx.Number(v)
 	if math.IsNaN(f) {
@@ -49,7 +48,7 @@ func bindable(v any) bool {
 // ReadPaged reads up to MaxPages pages of table after the compound cursor (t, r), hands each row to each and returns
 // the advanced cursor (unchanged when nothing was read). Rows are not kept: part rows carry whole tool outputs, so
 // holding 8 pages of them cost hundreds of MB on a first read. Any error (denied table or column, query failure)
-// aborts the whole read: the caller must then drop what each collected, like the JS throw.
+// aborts the whole read: the caller must then drop what each collected.
 func ReadPaged(db *sql.DB, table string, cols []string, tcol string, t any, r float64, adapterID string, isRecent func(any) bool, each func(safe.Row)) (nt any, nr float64, err error) {
 	if err = safe.GuardTable(table, adapterID); err != nil {
 		return t, r, err
@@ -76,7 +75,7 @@ func ReadPaged(db *sql.DB, table string, cols []string, tcol string, t any, r fl
 	}
 	parts := make([]string, len(cols))
 	for i, c := range cols {
-		// Unary plus drops the declared type, so the driver returns the stored value (as node:sqlite does)
+		// Unary plus drops the declared type, so the driver returns the stored value
 		// instead of converting a DATETIME column to time.Time.
 		parts[i] = `+"` + c + `" AS "` + c + `"`
 	}
@@ -176,7 +175,7 @@ func DBString(v any, present bool) string {
 	return ""
 }
 
-// JSONText is the JS json(s): JSON.parse(s) for a string value, nil otherwise or when it throws.
+// JSONText parses a string value as JSON; nil for anything else.
 func JSONText(v any) jv.Raw {
 	s, ok := v.(string)
 	if !ok {

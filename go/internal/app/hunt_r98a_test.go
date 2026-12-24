@@ -13,7 +13,7 @@ import (
 	"kulis/internal/project"
 )
 
-// R98-A2: the repository of a session is found through its folder. When that is gone (deleted, moved, a disk that is not
+// The repository of a session is found through its folder. When that is gone (deleted, moved, a disk that is not
 // there), a session from a folder inside a hidden project must stay hidden.
 func TestHiddenProjectWhoseFolderIsGone(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj","open"]}`)
@@ -50,7 +50,7 @@ func TestHiddenProjectWhoseFolderIsGone(t *testing.T) {
 	}
 }
 
-// R98-A3: a session folder on a network share that does not answer must not stall the dashboard, and a hidden project
+// A session folder on a network share that does not answer must not stall the dashboard, and a hidden project
 // there stays hidden.
 func TestDeadSessionFolderDoesNotStallRequests(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
@@ -81,7 +81,7 @@ func TestDeadSessionFolderDoesNotStallRequests(t *testing.T) {
 	}
 }
 
-// R98-A4: the eviction order of the branch hints must not keep sessions that are gone.
+// The eviction order of the branch hints must not keep sessions that are gone.
 func TestForgottenSessionsLeaveNoBranchOrder(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	a.mu.Lock()

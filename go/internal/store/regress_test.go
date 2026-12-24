@@ -11,9 +11,6 @@ import (
 	"kulis/internal/jsx"
 )
 
-// Store/liveness cases from the original JS tests bughunt-r1-server, bughunt-r2-core, bughunt-r3-core, bughunt-r5-core,
-// bughunt-r25, review-fixes, review-round2 and open-findings.
-
 func TestS1OneFinishPerLastActivity(t *testing.T) {
 	tt := 1_000_000.0
 	st := New(Options{Now: func() float64 { return tt }})
@@ -309,8 +306,6 @@ func TestR27_04ForkCopiesOwnedByParent(t *testing.T) {
 	}
 }
 
-// review-fixes
-
 func TestGlobalUsageKeyCountedOnce(t *testing.T) {
 	st := mkAt(T0)
 	ap(st, ev("sess-A", T0, "usage", key("claude:msg_1"), toks(100, 5, 0, 0)))
@@ -332,8 +327,6 @@ func TestLivePidFinishOnce(t *testing.T) {
 		eq(t, len(st.Tick(T0+500_000, hints)), 0)
 	}
 }
-
-// review-round2
 
 func TestSpawnCwdTieBreak(t *testing.T) {
 	s := mkA()
@@ -458,8 +451,6 @@ func TestTimelineTotalCap(t *testing.T) {
 	eq(t, len(s.Detail("S0").Timeline), 0)
 	eq(t, len(s.Detail("S159").Timeline), 600)
 }
-
-// open-findings
 
 func TestF1SanitiseTokens(t *testing.T) {
 	st := mkAt(1000)

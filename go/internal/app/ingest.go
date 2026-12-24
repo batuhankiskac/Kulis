@@ -80,7 +80,8 @@ func (a *App) ingest(events []event.Event) {
 		a.applyUsageEvent(u, stuck[i])
 	}
 	a.retryNoModel()
-	// JS iterates the changed Set in insertion order (roughly event order); stats tie-breaks depend on the order
+	// Tie-breaks in the stats depend on the order sessions were first upserted: follow the batch's event order, then
+	// any remaining ids sorted.
 	// sessions were first upserted, so follow the batch's event order, then any remaining ids sorted.
 	order := make([]string, 0, len(changed))
 	seen := make(map[string]bool, len(changed))
@@ -127,7 +128,7 @@ type places map[string]place
 // placesBefore returns where the sessions of a batch were before it. Usage belongs to the folder and branch at its own
 // point of the transcript: with the session's latest ones, a start (which reads a transcript in one batch) would move
 // all earlier usage of a session to the branch it ended on. A session without a known place gets the first one that the
-// batch names, for the usage before it (R101-B2).
+// batch names, for the usage before it.
 func (a *App) placesBefore(events []event.Event) places {
 	ps := places{}
 	for i := range events {
@@ -227,7 +228,7 @@ type sessionForgetter interface{ ForgetSession(id string) }
 
 // sessionParts lists every part with a memory of single sessions; one that is not here would go on naming a hidden
 // session (TestDroppedSessionLeavesNoTrace). Each tells itself, cheaply, whether it knows the session: most sessions of a
-// hidden project were never listed or counted (R101-A4).
+// hidden project were never listed or counted.
 func (a *App) sessionParts() []sessionForgetter {
 	return []sessionForgetter{a.stats, a.store, a.usage, a.costs, a.limits, a.prices, a.hide, a.insights, a.search, a.runs, a.tools,
 		a.tests, a.waste, a.wait, a.feed, a.archive}

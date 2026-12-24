@@ -11,7 +11,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// R99-D2: the program without its web and pricing folders must say so instead of serving empty pages and no prices.
+// The program without its web and pricing folders must say so instead of serving empty pages and no prices.
 func TestStartNeedsItsFiles(t *testing.T) {
 	a, err := Start(Options{Home: t.TempDir(), Demo: true, NoNetwork: true}) // neither the test binary nor this folder has them
 	if err == nil {
@@ -20,7 +20,7 @@ func TestStartNeedsItsFiles(t *testing.T) {
 	}
 }
 
-// R99-D5: a quiet time of 0 is a value (`--idle-ms 0`), not a request for the default.
+// A quiet time of 0 is a value (`--idle-ms 0`), not a request for the default.
 func TestZeroQuietTimes(t *testing.T) {
 	zero := 0.0
 	a, err := Start(Options{Home: t.TempDir(), RepoRoot: repoRoot(t), NoNetwork: true, Adapters: []adapters.Adapter{}, IdleMs: &zero, FinishMs: &zero})
@@ -40,7 +40,7 @@ func TestZeroQuietTimes(t *testing.T) {
 	}
 }
 
-// R99-D6: a source checkout compares its own version, as in package.json, with the latest release.
+// A source checkout compares its own version, as in package.json, with the latest release.
 func TestUpdateCheckUsesTheCheckoutVersion(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(repoRoot(t), "package.json"))
 	if err != nil {

@@ -41,7 +41,6 @@ func (a *App) branchOf(sid string, proj *project.Project) (string, bool) {
 	return a.branchFor(proj, hint, has)
 }
 
-// branchFor is the hint, else the branch the repository is on now.
 func (a *App) branchFor(proj *project.Project, hint string, has bool) (string, bool) {
 	if proj == nil || proj.Root == "" {
 		return hint, has
@@ -68,7 +67,7 @@ func (a *App) branchOfUsage(ev *event.Event, proj *project.Project) (string, boo
 }
 
 // maxBranchHints is more than the sessions of any scan: the first scan reads the newest sessions first, so a cap within
-// reach would drop the branches of the sessions in use (R100-A4).
+// reach would drop the branches of the sessions in use.
 const maxBranchHints = 100_000
 
 func (a *App) projectsView(q url.Values) any {

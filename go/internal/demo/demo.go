@@ -1,10 +1,10 @@
 // Package demo: the deterministic synthetic scenario for --demo, screenshots and tests.
 //
 // Invariants: no fs, no os, no env, no home-directory access; everything is fictional
-// (/home/demo/...). History depends only on (seed, now() sampled ONCE at New, time zone). Live ticks use a second
-// PRNG stream (seed + 1) and the injected now() for timestamps only. With the same seed and clock, History() and
-// the Start()/Step() emissions equal the original JS ones event for event (pinned by the parity test against testdata
-// recorded from the original JS implementation; frozen). The live scene is bounded by LiveCap.
+// (/home/demo/...). History depends only on (seed, now() sampled ONCE at New, time zone). Live ticks use a second PRNG
+// stream (seed + 1) and the injected now() for timestamps only. With the same seed and clock, History() and the
+// Start()/Step() emissions equal those of the original JS implementation event for event (pinned by the parity test
+// against recorded testdata; frozen). The live scene is bounded by LiveCap.
 package demo
 
 import (
@@ -19,17 +19,16 @@ import (
 	"kulis/internal/planning"
 )
 
-// Hints is the live-hint sink the app's liveness reads (the JS liveHints Map): the demo sets
-// {pidAlive:true, registryStatus:'busy'|'waiting'} for the sessions it drives and deletes the entry when a
-// session ends. Implementations must be safe for concurrent use (Step runs on the ticker goroutine).
+// Hints is the live-hint sink the app's liveness reads: the demo sets {pidAlive:true, registryStatus:'busy'|'waiting'}
+// for the sessions it drives and deletes the entry when a session ends. Implementations must be safe for concurrent use
+// (Step runs on the ticker goroutine).
 type Hints interface {
 	Set(id string, pidAlive bool, registryStatus string)
 	Delete(id string)
 }
 
-// Options configure New. Zero values take the JS defaults: Seed 0 is a valid seed, so callers pass 42 for the
-// JS default; Now defaults to the wall clock; IntervalMs to 1200; Location (the "local time" of the calendar
-// days in History) to time.Local.
+// Options configure New. Zero values take the defaults (Now: the wall clock, IntervalMs: 1200, Location, the "local
+// time" of the calendar days in History: time.Local), except Seed: 0 is a valid seed, and the usual one is 42.
 type Options struct {
 	Seed       int
 	Now        func() float64
@@ -39,7 +38,7 @@ type Options struct {
 	Location   *time.Location
 }
 
-// FallbackPrice is a public-catalog price in USD per 1M tokens (OpenrouterPrices).
+// FallbackPrice is a public-catalog price in USD per 1M tokens.
 type FallbackPrice struct {
 	In         float64  `json:"in"`
 	Out        float64  `json:"out"`
@@ -72,7 +71,6 @@ type pendingSpawn struct {
 	kind string
 }
 
-// Demo is one demo instance (createDemo).
 type Demo struct {
 	seed  int
 	now   func() float64
@@ -107,7 +105,6 @@ type Demo struct {
 	}
 }
 
-// New is createDemo(opts).
 func New(o Options) *Demo {
 	if o.Now == nil {
 		o.Now = jsx.NowMs
@@ -129,7 +126,6 @@ func New(o Options) *Demo {
 // the caller owns the events and nothing stays cached.
 func (d *Demo) History() []event.Event { return genHistory(d.seed, d.t0, d.loc) }
 
-// LiveCount is the number of live sessions the demo drives (roots + subagents).
 func (d *Demo) LiveCount() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -243,7 +239,6 @@ func (d *Demo) wfJournal(em *emitter, ts float64, j *event.Journal) event.Event 
 	return d.planEv(em, ts, &event.Plan{Source: "workflow", Op: "phase", RunID: wfRun, Journal: j})
 }
 
-// Step advances the live scene by one tick and emits its events (if any).
 func (d *Demo) Step() {
 	evs := d.step()
 	if len(evs) > 0 {
@@ -531,7 +526,6 @@ func (d *Demo) Start() {
 	}()
 }
 
-// Stop halts the ticker (idempotent).
 func (d *Demo) Stop() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -616,7 +610,6 @@ func (d *Demo) Limits(at float64) map[string]any {
 	}
 }
 
-// ProviderStatus is the fictional status-page summary (one incident on the Anthropic page).
 func (d *Demo) ProviderStatus(at float64) map[string]any {
 	return map[string]any{
 		"anthropic": map[string]any{
@@ -634,7 +627,6 @@ func (d *Demo) OpenrouterPrices() map[string]FallbackPrice {
 	return map[string]FallbackPrice{"cirrus-2-large": {In: 0.9, Out: 3.6}}
 }
 
-// ProjectOf is the project resolver stand-in (no fs).
 func (d *Demo) ProjectOf(cwd string) *Project {
 	return &Project{Key: projectKeyOf(cwd), Name: lastSegment(cwd)}
 }

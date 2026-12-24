@@ -59,7 +59,6 @@ func Of(b []byte) Raw {
 	return Raw(t)
 }
 
-// Kind reports the JSON type.
 func (r Raw) Kind() Kind {
 	if len(r) == 0 {
 		return Undefined
@@ -79,28 +78,20 @@ func (r Raw) Kind() Kind {
 	return Num
 }
 
-// Defined is r !== undefined.
 func (r Raw) Defined() bool { return len(r) > 0 }
 
-// Nullish is r === null || r === undefined.
 func (r Raw) Nullish() bool { k := r.Kind(); return k == Undefined || k == Null }
 
-// IsObj is a plain object (not null, not an array).
 func (r Raw) IsObj() bool { return r.Kind() == Obj }
 
-// IsArr is Array.isArray(r).
 func (r Raw) IsArr() bool { return r.Kind() == Arr }
 
-// IsObjLike is `r && typeof r === 'object'` (objects and arrays).
 func (r Raw) IsObjLike() bool { k := r.Kind(); return k == Obj || k == Arr }
 
-// True is r === true.
 func (r Raw) True() bool { return len(r) == 4 && string(r) == "true" }
 
-// False is r === false.
 func (r Raw) False() bool { return len(r) == 5 && string(r) == "false" }
 
-// Str returns the string value when r is a JSON string.
 func (r Raw) Str() (string, bool) {
 	if r.Kind() != Str {
 		return "", false
@@ -108,16 +99,13 @@ func (r Raw) Str() (string, bool) {
 	return decodeString(r), true
 }
 
-// S is the string value, or "" when r is not a string.
 func (r Raw) S() string { s, _ := r.Str(); return s }
 
-// NonEmpty is the value of a non-empty JSON string.
 func (r Raw) NonEmpty() (string, bool) {
 	s := r.S()
 	return s, s != ""
 }
 
-// IsStr is typeof r === 'string'.
 func (r Raw) IsStr() bool { return r.Kind() == Str }
 
 func decodeString(r Raw) string {
@@ -142,7 +130,7 @@ func decodeString(r Raw) string {
 	return s
 }
 
-// Num returns the number value when r is a JSON number (may be ±Inf for 1e999, like JSON.parse).
+// Num returns the number value when r is a JSON number (may be ±Inf for 1e999).
 func (r Raw) Num() (float64, bool) {
 	if r.Kind() != Num {
 		return 0, false
@@ -157,7 +145,6 @@ func (r Raw) Num() (float64, bool) {
 	return f, true
 }
 
-// Finite returns the number when r is a finite number (Number.isFinite).
 func (r Raw) Finite() (float64, bool) {
 	f, ok := r.Num()
 	if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
@@ -166,7 +153,6 @@ func (r Raw) Finite() (float64, bool) {
 	return f, true
 }
 
-// IsInteger is Number.isInteger(r).
 func (r Raw) IsInteger() (int64, bool) {
 	f, ok := r.Finite()
 	if !ok || f != math.Trunc(f) {
@@ -175,7 +161,6 @@ func (r Raw) IsInteger() (int64, bool) {
 	return int64(f), true
 }
 
-// Truthy is JS truthiness.
 func (r Raw) Truthy() bool {
 	switch r.Kind() {
 	case Undefined, Null:
@@ -362,7 +347,6 @@ func (r Raw) Each(fn func(i int, v Raw) bool) {
 	}
 }
 
-// Len is the array length (0 for non-arrays).
 func (r Raw) Len() int {
 	n := 0
 	r.Each(func(int, Raw) bool { n++; return true })
@@ -392,7 +376,6 @@ func (r Raw) Obj() Map {
 	return m
 }
 
-// OK reports whether the source was an object.
 func (m Map) OK() bool { return m.ok }
 
 // Get is m[key] (last duplicate wins).
@@ -405,7 +388,6 @@ func (m Map) Get(key string) Raw {
 	return nil
 }
 
-// JSString is String(r) (template-literal conversion) for a JSON value.
 func (r Raw) JSString() string {
 	switch r.Kind() {
 	case Undefined:
@@ -453,7 +435,6 @@ func arrString(r Raw) string {
 	return sb.String()
 }
 
-// ToNumber is JS Number(r).
 func (r Raw) ToNumber() float64 {
 	switch r.Kind() {
 	case Undefined:

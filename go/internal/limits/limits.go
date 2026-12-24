@@ -1,6 +1,6 @@
 // Package limits: plan limits from LOCAL data only (official readings where a
 // harness stores one, calibrated estimates where it does not, request-rate counters for capped free providers, and
-// plan value), plus loadLimitsConfig, the ~/.claude.json account reader, the network switches and the
+// plan value), plus LoadConfig, the ~/.claude.json account reader, the network switches and the
 // /api/summary flattening.
 //
 // This package never fetches and never reads credentials: live readings are fetched by internal/livelimits and
@@ -39,7 +39,7 @@ const (
 	maxRecent      = 200
 )
 
-// Usage is one priced usage record (stats.addUsage's input): idempotent per Key (replace semantics).
+// Usage is one priced usage record: idempotent per Key (replace semantics).
 type Usage struct {
 	Key              string
 	Ts               float64
@@ -48,7 +48,6 @@ type Usage struct {
 	APIEquivalentUsd float64
 }
 
-// Options configure New (createLimits).
 type Options struct {
 	Now               func() float64
 	Config            *Config
@@ -57,7 +56,6 @@ type Options struct {
 	DataSince         *float64 // oldest instant the local usage ledger is complete from; nil: now - 30 d
 }
 
-// ComputeOptions are compute()'s options.
 type ComputeOptions struct {
 	Present          func(harness string) bool // the harness is installed (adapter not absent)
 	MedianSessionUsd map[string]float64        // typical priced session cost per provider ("claude", "codex")
@@ -177,7 +175,6 @@ func offer[R official](l *Limits, o *readings[R], r R) bool {
 	return true
 }
 
-// Limits is createLimits()'s engine.
 type Limits struct {
 	mu          sync.Mutex
 	now         func() float64
@@ -216,7 +213,6 @@ type matcher struct {
 	rules []map[string]any
 }
 
-// New is createLimits({now, config, state, readClaudeAccount, dataSince}).
 func New(o Options) *Limits {
 	l := &Limits{now: o.Now, readAccount: o.ReadClaudeAccount, usage: map[string]*usageRec{}, groupsMemo: map[string][]string{}}
 	if l.now == nil {
@@ -263,7 +259,7 @@ func New(o Options) *Limits {
 
 // loadState validates a persisted state (our own file, but still untrusted input).
 func (l *Limits) loadState(state any) {
-	defer func() { _ = recover() }() // ignore a bad state
+	defer func() { _ = recover() }()
 	if state == nil {
 		return
 	}
@@ -355,8 +351,6 @@ func (l *Limits) loadState(state any) {
 	}
 }
 
-// ---------------------------------------------------------------- readings
-
 func codexWinOf(x *event.LimitWindow, strict bool) *codexWin {
 	if x == nil || !jsx.IsFinite(x.UsedPct) || !jsx.IsFinite(x.WindowMinutes) || x.WindowMinutes <= 0 {
 		return nil
@@ -367,7 +361,6 @@ func codexWinOf(x *event.LimitWindow, strict bool) *codexWin {
 	return &codexWin{usedPct: x.UsedPct, windowMinutes: x.WindowMinutes, resetsAt: numOf(x.ResetsAt)}
 }
 
-// savedCodexWin reads a window from a persisted state.
 func savedCodexWin(v any) *codexWin {
 	x := asMap(v)
 	if x == nil {
@@ -401,7 +394,6 @@ func goWindowsOf(ws map[string]event.PlanWindow) map[string]goWin {
 
 func validPct(p float64) bool { return p >= 0 && p <= 100 }
 
-// savedGoWindows reads the windows from a persisted state.
 func savedGoWindows(v any) map[string]goWin {
 	ws := map[string]event.PlanWindow{}
 	for id, x := range asMap(v) {
@@ -499,8 +491,6 @@ func (l *Limits) replaces(next, cur float64, orEqual bool) bool {
 	return !l.future(next) && newer
 }
 
-// ---------------------------------------------------------------- usage ledger
-
 func (l *Limits) groupsOf(harness, provider string) []string {
 	h, pv := norm(harness), norm(provider)
 	key := h + "\x00" + pv
@@ -524,7 +514,6 @@ func (l *Limits) groupsOf(harness, provider string) []string {
 	return out
 }
 
-// AddUsage is addUsage(u): idempotent per key (replace semantics), like stats.addUsage.
 func (l *Limits) AddUsage(u Usage) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -544,7 +533,7 @@ func (l *Limits) AddUsage(u Usage) {
 	rec := &usageRec{ts: u.Ts, groups: l.groupsOf(u.Harness, u.Provider), provider: norm(u.Provider), api: api}
 	old, replaced := l.usage[key]
 	if replaced {
-		rec.seq = old.seq // a JS Map keeps the position of a re-set key
+		rec.seq = old.seq // a re-recorded key keeps its position
 	} else {
 		l.seq++
 		rec.seq = l.seq
@@ -623,7 +612,7 @@ func lowerBound(arr []float64, x float64) int {
 	return sort.Search(len(arr), func(i int) bool { return arr[i] >= x })
 }
 
-// usd is the counted USD with from <= ts <= to (both ends inclusive at epoch-ms magnitude, see the JS note R86-01).
+// usd is the counted USD with from <= ts <= to (both ends inclusive).
 func (l *Limits) usd(group string, from, to float64) float64 {
 	s := l.series(group)
 	i := lowerBound(s.ts, from+1e-6)
@@ -651,9 +640,7 @@ func (l *Limits) firstAfter(group string, t float64) float64 {
 	return nan
 }
 
-// ---------------------------------------------------------------- ingest
-
-// Observe is observe(ev): a `limits` event payload from an adapter (currently codex). Keeps the newest reading.
+// Observe takes a `limits` event payload from an adapter (currently codex). Keeps the newest reading.
 func (l *Limits) Observe(ev event.Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -736,7 +723,7 @@ func (l *Limits) ingestClaude(r event.LiveReading, atMs float64) bool {
 	return true
 }
 
-// MarkReady is markReady(): the initial scan is complete (calibration may start).
+// MarkReady: the initial scan is complete (calibration may start).
 func (l *Limits) MarkReady() {
 	l.mu.Lock()
 	l.ready = true

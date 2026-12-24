@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Ports of test/e2e.test.js (AC18): the whole app over a synthetic home, observed only through HTTP and SSE.
+// The whole app over a synthetic home, observed only through HTTP and SSE.
 
 func e2eLine(id string) string {
 	return fmt.Sprintf(`{"type":"assistant","sessionId":"e2e-sess","cwd":"/work/demo-proj","timestamp":"%s","requestId":"req-%s","message":{"id":"msg-%s","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":10,"cache_creation_input_tokens":5}}}`+"\n",

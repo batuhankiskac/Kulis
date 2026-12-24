@@ -25,7 +25,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "pi"
 
 func idOf(name string) string {
@@ -98,7 +97,6 @@ func translate(r jv.Raw) []byte {
 
 type adapter struct{ kit.Base }
 
-// New returns the pi adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID,
 		"pi sessions directory present (parser written from docs, shared with omp)",

@@ -6,8 +6,7 @@ import (
 	"kulis/internal/harness"
 )
 
-// A failing dependency carrying token text must neither escape as a panic nor change the answer to nil (JS: "neither
-// reader leaks token text through thrown values or errors").
+// A failing dependency carrying token text must neither escape as a panic nor change the answer to nil.
 func TestReadersSwallowFailuresThatMentionTheToken(t *testing.T) {
 	leak := func(string) (string, error) { panic("tok-claude leak") }
 	if tk := ReadClaudeToken(Options{Platform: "linux", ReadFile: leak, Guard: (&fakeFS{}).guard, Home: home, Now: nowF}); tk != nil {
@@ -23,7 +22,6 @@ func TestReadersSwallowFailuresThatMentionTheToken(t *testing.T) {
 	if tk := ReadCodexToken(Options{ReadFile: errLeak, Guard: (&fakeFS{}).guard, Home: home, Now: nowF}); tk != nil {
 		t.Fatalf("codex (error): %v", tk)
 	}
-	// Every dependency of the Codex reader failing at once.
 	boom := func() { panic("boom") }
 	if tk := ReadCodexToken(Options{ReadFile: func(string) (string, error) { boom(); return "", nil },
 		Guard: func(string, string, harness.Env) error { boom(); return nil }, Home: home, Now: func() float64 { boom(); return 0 }}); tk != nil {

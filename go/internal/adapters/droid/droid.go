@@ -24,7 +24,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "droid"
 
 // stemOf is basename(p) minus a trailing .settings.json, then minus a trailing .jsonl.
@@ -36,7 +35,6 @@ func stemOf(p string) string {
 
 type adapter struct{ kit.Base }
 
-// New returns the Factory Droid adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID,
 		"Factory sessions directory present (layout from community parsers, not run against real files)",
@@ -56,7 +54,7 @@ func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.
 type state struct {
 	clock   kit.Clock
 	parent  string
-	firstTs float64 // 0 = unset (JS !st.firstTs)
+	firstTs float64 // 0 = unset
 }
 
 var toolArgKeys = []string{"command", "file_path", "path", "pattern", "query", "url", "description"}

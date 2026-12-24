@@ -35,7 +35,7 @@ type corpusGroup struct {
 	Rows       [][2]string `json:"rows"`
 }
 
-// TestCorpusParity replays input -> output pairs produced by the JS redactor (the reference).
+// TestCorpusParity replays input -> output pairs recorded from the original JS redactor.
 func TestCorpusParity(t *testing.T) {
 	raw, err := os.ReadFile("testdata/corpus.json")
 	if err != nil {

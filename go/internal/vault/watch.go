@@ -2,8 +2,8 @@ package vault
 
 // Live-update hint for the vault (by polling).
 //
-// The reference uses a recursive fs.watch plus a periodic root-identity check. Go's standard library has no
-// file-change notification, so this watcher polls instead: every PollInterval it lists the vault (same skips and
+// Go's standard library has no file-change notification, so this watcher polls: every PollInterval it lists the vault
+// (same skips and
 // bounds as the index walk: dot entries, node_modules, depth, a listing budget) and keeps ONE 64-bit fingerprint
 // per folder (names, kinds, sizes, mtimes and change times of its notes, images and subfolders). A listing that takes
 // long is repeated less often (at most about 5% of the time goes into it). When any fingerprint changes,
@@ -60,7 +60,7 @@ type Watcher struct {
 	burstAt time.Time
 }
 
-// NewWatcher starts polling root (createVaultWatcher). The first poll only records the baseline.
+// NewWatcher starts polling root. The first poll only records the baseline.
 func NewWatcher(o WatchOptions) *Watcher {
 	if o.PollInterval <= 0 {
 		o.PollInterval = 2 * time.Second

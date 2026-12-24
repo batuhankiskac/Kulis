@@ -1,8 +1,7 @@
 package adaptertest
 
-// Filesystem-level ports of the original JS tests adapter-claude, adapter-omp, adapter-degrade, progress-adapter (AC15 journal),
-// and bughunt-r95 (omp pendingStarts): discover, liveHints, pendingStarts, the claude workflow journal and the
-// omp agent.db reader, all against synthetic homes in a temp dir.
+// Filesystem-level tests: discover, liveHints, pendingStarts, the claude workflow journal and the omp agent.db
+// reader, all against synthetic homes in a temp dir.
 
 import (
 	"database/sql"
@@ -217,8 +216,6 @@ func TestClaudeLiveHints(t *testing.T) {
 	}
 }
 
-// ---- AC15 workflow journal ----
-
 const run = "wf_demo_run1"
 const meta = "export const meta = {\n  name: 'demo-flow',\n  description: 'Invented workflow',\n  phases: [\n" +
 	"    { title: 'Scout', detail: 'look around' },\n    { title: 'Build', detail: 'make it' },\n    { title: 'Review' },\n  ],\n}\nconst X = 1"
@@ -384,8 +381,6 @@ func TestClaudeJournalOversizedAndMalformed(t *testing.T) {
 	}
 }
 
-// ---- AC1 degrade ----
-
 func TestEmptyAndMissingHomes(t *testing.T) {
 	empty := t.TempDir()
 	for _, home := range []string{empty, filepath.Join(empty, "kulis-no-such-home")} {
@@ -427,12 +422,10 @@ func TestGarbageTrees(t *testing.T) {
 			if (r.Kind != "jsonl" && r.Kind != "sqlite" && r.Kind != "mtime" && r.Kind != "json") || r.Path == "" {
 				t.Errorf("%s ref %+v", a.ID(), r)
 			}
-			_ = parseFile(a, r, t0) // never panics
+			_ = parseFile(a, r, t0)
 		}
 	}
 }
-
-// ---- omp agent.db ----
 
 func makeOmpDB(t *testing.T, home string, corrupt bool) string {
 	t.Helper()
@@ -500,7 +493,7 @@ func TestOmpAgentDB(t *testing.T) {
 	}
 	for _, e := range evs {
 		v := View(e)
-		if e.Harness != "omp" || e.Type != "usage" || e.SessionID != "@omp-db" { // the JS pseudo-session for agent.db rows
+		if e.Harness != "omp" || e.Type != "usage" || e.SessionID != "@omp-db" { // the pseudo-session for agent.db rows
 			t.Errorf("event %v", v)
 		}
 		tk, _ := v["tokens"].(map[string]any)
@@ -547,14 +540,12 @@ func TestOmpCorruptOrMissingDB(t *testing.T) {
 		if corrupt {
 			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(home, ".omp", "agent", "agent.db"))+"?mode=ro")
 			if err == nil {
-				_, _, _ = a.(adapters.SQLite).SQLiteRead(db, nil, "") // an error or nothing; never a panic
+				_, _, _ = a.(adapters.SQLite).SQLiteRead(db, nil, "") // an error or nothing
 				db.Close()
 			}
 		}
 	}
 }
-
-// ---- R95-01 omp pendingStarts ----
 
 func ompHome(t *testing.T) string {
 	home := t.TempDir()

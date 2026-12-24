@@ -9,8 +9,6 @@ import (
 	"kulis/internal/planning"
 )
 
-// ---------------------------------------------------------------- claude
-
 type winCfg struct {
 	label    string
 	windowMs float64
@@ -39,8 +37,8 @@ func (l *Limits) claudeWindowsCfg() map[string]winCfg {
 	}
 }
 
-// calibrate takes calibration samples from a reading not seen before (needs the initial scan: ready). See the JS
-// note for the coverage checks; the verdict is remembered per fetchedAtMs so a reading is judged once.
+// calibrate takes calibration samples from a reading not seen before (needs the initial scan: ready). The verdict is
+// remembered per fetchedAtMs so a reading is judged once.
 func (l *Limits) calibrate(reading *ClaudeReading, tier string) {
 	if !l.ready || reading == nil {
 		return
@@ -394,7 +392,6 @@ func nextReset(reset, W, at float64) float64 {
 	return reset + float64(math.Ceil((at-reset+1)/W)*W)
 }
 
-// paceProjection is the pace from the official readings inside the current window (Codex and OpenCode Go).
 func paceProjection(samples []planning.Sample, reset, at float64) map[string]any {
 	if len(samples) < 2 {
 		return nil
@@ -440,8 +437,6 @@ func (l *Limits) officialWindow(group, id, label string, usedPct, reset, W float
 		"source": sourceOf(estimated, live, ageMs, estimated), "ageMs": ageMs,
 		"planning": planOf(used, reset, samples, nan, medianUsd, at)}
 }
-
-// ---------------------------------------------------------------- codex
 
 func (l *Limits) codexProvider(at float64, o ComputeOptions) map[string]any {
 	r := l.codex.reading
@@ -493,8 +488,6 @@ func (l *Limits) codexProvider(at float64, o ComputeOptions) map[string]any {
 		"windows": windows, "rates": []any{}, "value": l.planValue(plan, "codex", at),
 	}
 }
-
-// ---------------------------------------------------------------- opencode go
 
 func (l *Limits) goProvider(at float64, o ComputeOptions) map[string]any {
 	r := l.gor.reading
@@ -619,8 +612,7 @@ func (o ComputeOptions) median(id string) float64 {
 	return nan
 }
 
-// Compute is compute(at, {present, medianSessionUsd}): the /api/limits payload {generatedAt, providers}.
-// at NaN means now.
+// Compute is the /api/limits payload {generatedAt, providers}. at NaN means now.
 func (l *Limits) Compute(at float64, o ComputeOptions) map[string]any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -659,8 +651,8 @@ func (l *Limits) Compute(at float64, o ComputeOptions) map[string]any {
 	return map[string]any{"generatedAt": at, "providers": providers}
 }
 
-// ExportState is exportState(): the persistable state (numbers, plan ids, timestamps only), in the shape of
-// history.json's `limits` section.
+// ExportState is the persistable state (numbers, plan ids, timestamps only), in the shape of history.json's `limits`
+// section.
 func (l *Limits) ExportState() map[string]any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -722,9 +714,7 @@ func (l *Limits) ExportState() map[string]any {
 	}
 }
 
-// ---------------------------------------------------------------- payload helpers
-
-// SummarizeLimits is summarizeLimits(payload): one entry per window with a percentage, for /api/summary.
+// SummarizeLimits is one entry per window with a percentage, for /api/summary.
 func SummarizeLimits(payload any) []any {
 	out := []any{}
 	for _, pv := range listOf(asMap(generic(payload))["providers"]) {
@@ -764,7 +754,6 @@ func listOf(v any) []any {
 	return nil
 }
 
-// generic returns v when it is already a generic map, else its JSON round trip.
 func generic(v any) any {
 	if m, ok := v.(map[string]any); ok {
 		return m
@@ -780,7 +769,7 @@ func generic(v any) any {
 
 const coarseMs = 15 * minMs
 
-// LimitsChangeKey is limitsChangeKey(payload): a stable string key for "emit only when changed" checks. Drops
+// LimitsChangeKey is a stable string key for "emit only when changed" checks. Drops
 // ageMs/generatedAt and buckets projectedFullAt/fullAt to 15 min, so an idle state yields an identical key.
 func LimitsChangeKey(payload any) string {
 	b, err := json.Marshal(payload)

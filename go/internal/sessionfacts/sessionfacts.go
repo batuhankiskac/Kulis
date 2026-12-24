@@ -22,8 +22,8 @@ import (
 
 var noteExt = regexp.MustCompile(`(?i)\.(md|markdown)$`)
 
-// VaultRel is vaultRel(abs, root): the vault-relative '/'-separated path of abs when it is a Markdown note inside
-// root, else "" (JS null). Dot segments, '..' and empty segments are refused like the vault refuses them.
+// VaultRel is the vault-relative '/'-separated path of abs when it is a Markdown note inside root, else "". Dot
+// segments, '..' and empty segments are refused like the vault refuses them.
 func VaultRel(abs, root string) string {
 	if abs == "" || root == "" {
 		return ""
@@ -45,11 +45,10 @@ func VaultRel(abs, root string) string {
 	return rel
 }
 
-// DefaultMaxDescendants is the JS default of descendants(max).
 const DefaultMaxDescendants = 200
 
-// Descendants is descendants(id, get, max): ids of all descendants of id (not id itself), breadth-first, at most
-// max. children(id) returns the child ids of a session (nil when unknown).
+// Descendants returns the ids of all descendants of id (not id itself), breadth-first, at most max. children returns
+// the child ids of a session (nil when unknown).
 func Descendants(id string, children func(id string) []string, max int) (out []string) {
 	out = []string{}
 	defer func() { _ = recover() }()
@@ -85,14 +84,13 @@ type MergedFile struct {
 	LastTs float64 `json:"lastTs"`
 }
 
-// Merged is the mergeFiles result.
 type Merged struct {
 	Files   []MergedFile `json:"files"`
 	Dropped int          `json:"dropped"`
 }
 
-// MergeFiles is mergeFiles(own, subs): the edit lists of a session and of its subagents merged into rows, most edits
-// first (then newest, then path), plus the dropped total.
+// MergeFiles merges the edit lists of a session and of its subagents into rows, most edits first (then newest, then
+// path), plus the dropped total.
 func MergeFiles(own insights.FileList, subs []insights.FileList) Merged {
 	dropped := own.Dropped
 	lists := []insights.SessionFiles{{Sid: "own", Files: own.Files}}

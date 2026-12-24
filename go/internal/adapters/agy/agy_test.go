@@ -1,8 +1,5 @@
 package agy
 
-// Ports of the agy cases in the original JS test adapters-more, adapter-degrade (AC1), bughunt-r5-adapters (R5-02) and
-// bughunt-r25 (R66-01), with protobuf blobs built here.
-
 import (
 	"bytes"
 	"database/sql"
@@ -177,7 +174,7 @@ func TestUnknownSchemaOrRandomBytes(t *testing.T) {
 	}
 }
 
-// R5-02: a model response at steps.idx 0 that completes after the first scan is still read.
+// A model response at steps.idx 0 that completes after the first scan is still read.
 func TestResponseAtIdxZeroCompletesLater(t *testing.T) {
 	dbp := filepath.Join(t.TempDir(), "88888888-8888-4888-8888-888888888888.db")
 	db := open(t, dbp)
@@ -202,7 +199,7 @@ func TestResponseAtIdxZeroCompletesLater(t *testing.T) {
 	}
 }
 
-// R66-01: a response step without metadata still takes its gen_metadata ordinal.
+// A response step without metadata still takes its gen_metadata ordinal.
 func TestResponseWithoutMetadataKeepsOrdinal(t *testing.T) {
 	db := open(t, filepath.Join(t.TempDir(), "r66.sqlite"))
 	defer db.Close()
@@ -237,7 +234,7 @@ func TestResponseWithoutMetadataKeepsOrdinal(t *testing.T) {
 	}
 }
 
-// AC1: an mtime ref yields one session from the mtime; parse never panics on garbage and counts records unknown.
+// An mtime ref yields one session from the mtime; parse never panics on garbage and counts records unknown.
 func TestParseMtimeOnly(t *testing.T) {
 	n := 1772366400000.0
 	fs := &adapters.FileState{}

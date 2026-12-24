@@ -27,20 +27,19 @@ const (
 	eps         = 1e-12
 )
 
-// Row is one used model price (app.js usedPriceRows()). Provider "" = null. CacheReadPerM nil = unknown.
+// Row is one used model price. Provider "" = null. CacheReadPerM nil = unknown.
 type Row struct {
 	Model, Provider       string
 	InputPerM, OutputPerM float64
 	CacheReadPerM         *float64
 }
 
-// Rate is a {inputPerM, outputPerM} pair.
 type Rate struct {
 	InputPerM  float64 `json:"inputPerM"`
 	OutputPerM float64 `json:"outputPerM"`
 }
 
-// Change is one detected price change. Provider nil = JS null.
+// Change is one detected price change. Provider nil = null.
 type Change struct {
 	Key      string  `json:"key"`
 	Model    string  `json:"model"`
@@ -56,18 +55,16 @@ type snap struct {
 	ts   float64
 }
 
-// Options are createPriceWatch's. State is a previously exported state (ExportState's map or its generic JSON decoding).
+// Options configure New. State is a previously exported state (ExportState's map or its generic JSON decoding).
 type Options struct {
 	State any
 }
 
-// Watch is createPriceWatch().
 type Watch struct {
 	capModels int
 	models    ordmap.Map[string, *snap] // the least recently observed first
 }
 
-// New is createPriceWatch({state}).
 func New(o Options) *Watch {
 	w := &Watch{capModels: maxModels}
 	w.bind(o.State)
@@ -93,7 +90,7 @@ func (w *Watch) bind(raw any) {
 	if !ok {
 		return
 	}
-	// JS walks the object in insertion order; a decoded Go map has none, so key order stands in.
+	// A decoded Go map has no insertion order, so key order stands in.
 	keys := make([]string, 0, len(models))
 	for k := range models {
 		keys = append(keys, k)
@@ -148,7 +145,7 @@ func (w *Watch) prune() {
 	}
 }
 
-// Observe is observe(rows, at): records the rows' prices at time at (epoch ms; NaN = now) and returns the changes.
+// Observe records the rows' prices at time at (epoch ms; NaN = now) and returns the changes.
 func (w *Watch) Observe(rows []Row, at float64) (changes []Change) {
 	defer func() {
 		if recover() != nil {
@@ -184,14 +181,13 @@ func (w *Watch) Observe(rows []Row, at float64) (changes []Change) {
 			changes = append(changes, Change{Key: key, Model: model, Provider: pp,
 				From: Rate{prev.i, prev.o}, To: Rate{i, o}})
 		}
-		// Refresh insertion order so the model cap evicts least recently observed rows.
 		w.models.Renew(key, &snap{m: model, p: provider, i: i, o: o, c: c, ts: t})
 		w.prune()
 	}
 	return changes
 }
 
-// ExportState is exportState(): nil when empty, else {models:{key:{m,p,i,o,c,ts}}}.
+// ExportState is nil when empty, else {models:{key:{m,p,i,o,c,ts}}}.
 func (w *Watch) ExportState() map[string]any {
 	if w.models.Len() == 0 {
 		return nil

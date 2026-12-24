@@ -1,7 +1,5 @@
 package qwen
 
-// Port of the qwen case in the original JS test adapters-more (plus the garbage/missing-home checks).
-
 import (
 	"encoding/json"
 	"os"

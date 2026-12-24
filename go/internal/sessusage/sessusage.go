@@ -20,7 +20,6 @@ const (
 	maxBasisLen = 60
 )
 
-// Rec is the input of Record.
 type Rec struct {
 	Key, Sid               string
 	Ts                     float64
@@ -31,7 +30,6 @@ type Rec struct {
 	DurationMs, TtftMs     *float64
 }
 
-// Tokens of a row.
 type Tokens struct {
 	In         float64 `json:"in"`
 	Out        float64 `json:"out"`
@@ -59,7 +57,6 @@ type sess struct {
 	rows map[string]*Row
 }
 
-// maxPerSession is how many of its newest rows a session keeps.
 const maxPerSession = 240
 
 // Usage is the per-session store. Not safe for concurrent use.
@@ -68,7 +65,6 @@ type Usage struct {
 	sessions map[string]*sess
 }
 
-// New is an empty store.
 func New() *Usage { return &Usage{sessions: map[string]*sess{}} }
 
 func clean(s string, max int) *string {
@@ -95,7 +91,6 @@ func tok(v int64) float64 {
 	return float64(v)
 }
 
-// Record stores one usage row (replace-by-key).
 func (u *Usage) Record(r Rec) {
 	key, sid := clean(r.Key, maxKeyLen), clean(r.Sid, maxSidLen)
 	if key == nil || sid == nil || !jsx.IsFinite(r.Ts) {
@@ -117,7 +112,7 @@ func (u *Usage) Record(r Rec) {
 	s.rows[*key] = row
 	for len(s.rows) > maxPerSession {
 		var oldK string
-		var old *Row // the oldest by time: a call priced again later arrives last but is not a new one (R101-B3)
+		var old *Row // the oldest by time: a call priced again later arrives last but is not a new one
 		for k, v := range s.rows {
 			if old == nil || v.Ts < old.Ts || v.Ts == old.Ts && v.seq < old.seq {
 				oldK, old = k, v
@@ -127,7 +122,6 @@ func (u *Usage) Record(r Rec) {
 	}
 }
 
-// ForgetSession drops a session's rows.
 func (u *Usage) ForgetSession(sid string) { delete(u.sessions, sid) }
 
 // List returns copies of a session's rows sorted by ts (ties in insertion order).

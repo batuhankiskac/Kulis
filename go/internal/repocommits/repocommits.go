@@ -37,8 +37,7 @@ const (
 	matchWindowMs  = 30 * 60 * 1000
 	cacheMs        = 15000
 	minTsSec       = 315532800 // 1980-01-01: anything earlier cannot be a real git reflog timestamp
-	// DefaultLimit is the JS default of parseReflog's limit.
-	DefaultLimit = 200
+	DefaultLimit   = 200
 )
 
 // `<old sha> <new sha> <name> <email> <epoch seconds> <+-HHMM>` before the tab. The identity is matched only to
@@ -105,8 +104,7 @@ func parseLine(line string, nowMs float64) (Entry, bool) {
 	return Entry{Sha: sha, Short: sha[:7], Ts: ts, Message: msg, Kind: kindOf(msg)}, true
 }
 
-// ParseReflog is parseReflog(text, {limit, now}): entries newest first. limit is clamped to 0..1000 (use
-// DefaultLimit for the JS default); a non-finite nowMs means the wall clock.
+// ParseReflog returns entries newest first. limit is clamped to 0..1000; a non-finite nowMs means the wall clock.
 func ParseReflog(text string, limit int, nowMs float64) (out []Entry) {
 	out = []Entry{}
 	defer func() {
@@ -239,7 +237,6 @@ const (
 	maxPerProject = 50
 )
 
-// Options configures New.
 type Options struct {
 	Now func() float64
 }
@@ -262,7 +259,6 @@ type SessionIn struct {
 	LastActivityAt float64
 }
 
-// SnapshotInput is the snapshot() argument.
 type SnapshotInput struct {
 	At         float64 // NaN = Now()
 	Projects   []ProjectIn
@@ -270,7 +266,7 @@ type SnapshotInput struct {
 	ReadReflog func(root string) (string, bool) // e.g. project.Resolver.ReadReflog
 }
 
-// Commits is createRepoCommits. Not safe for concurrent use (the app serializes calls).
+// Commits builds the commit timeline. Not safe for concurrent use (the app serializes calls).
 type Commits struct {
 	now    func() float64
 	maxP   int
@@ -278,7 +274,6 @@ type Commits struct {
 	cache  ordmap.TTL[string, []Entry]
 }
 
-// New is createRepoCommits(o).
 func New(o Options) *Commits {
 	c := &Commits{now: o.Now, maxP: maxProjects, maxPer: maxPerProject}
 	c.cache.TtlMs = cacheMs

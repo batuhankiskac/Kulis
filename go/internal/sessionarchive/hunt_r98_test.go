@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// R98-B2: the one-pass cap after an insert keeps exactly the records the full prune keeps.
+// The one-pass cap after an insert keeps exactly the records the full prune keeps.
 func TestCapAfterInsertMatchesPrune(t *testing.T) {
 	now := 1.75e12
 	rnd := rand.New(rand.NewSource(3))
@@ -38,7 +38,7 @@ func sortedKeysOf(a *Archive) map[string]float64 {
 	return out
 }
 
-// R98-B2: with more sessions than the archive keeps, updating the ones it drops stays cheap (it sorted all records each
+// With more sessions than the archive keeps, updating the ones it drops stays cheap (it sorted all records each
 // time, under the app lock).
 func TestUpdatesBeyondTheCapsAreCheap(t *testing.T) {
 	now := 1.75e12

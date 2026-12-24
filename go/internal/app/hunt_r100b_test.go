@@ -54,7 +54,7 @@ func assertShown(t *testing.T, a *App, want map[string]bool) {
 	}
 }
 
-// R100-B1: a git worktree or submodule of a hidden project belongs to that project, wherever its folder is and whatever
+// A git worktree or submodule of a hidden project belongs to that project, wherever its folder is and whatever
 // it is called.
 func TestWorktreeOfAHiddenProjectIsHidden(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
@@ -78,7 +78,7 @@ func TestWorktreeOfAHiddenProjectIsHidden(t *testing.T) {
 	assertShown(t, a, map[string]bool{"hid-inner": false, "hid-src": false, "hid-outer": false, "hid-sub": false, "hid-bare": false, "hid-layout": false, "vis-other": true, "vis-own-repo": true})
 }
 
-// R100-B2: a hidden folder can be reached under another name through a symbolic link, in hidden.json or in the session.
+// A hidden folder can be reached under another name through a symbolic link, in hidden.json or in the session.
 func TestHiddenFolderBehindALink(t *testing.T) {
 	w := realTemp(t)
 	real := filepath.Join(w, "disk", "secretproj")
@@ -95,7 +95,7 @@ func TestHiddenFolderBehindALink(t *testing.T) {
 	assertShown(t, a, map[string]bool{"hid-alias": false, "hid-real": false, "hid-linked": false, "vis": true})
 }
 
-// R100-B3: a session that moves into a hidden project after it was listed takes everything derived from it along.
+// A session that moves into a hidden project after it was listed takes everything derived from it along.
 func TestSessionMovingIntoAHiddenProjectLeavesNoTrace(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	now := jsx.NowMs()
@@ -122,7 +122,7 @@ func TestSessionMovingIntoAHiddenProjectLeavesNoTrace(t *testing.T) {
 	assertNoTrace(t, a, "zzmarker", "secretproj", "hid-c1")
 }
 
-// R100-B4: hidden.json is often written after Kulis has run for a while. What earlier runs saved about the project (the
+// hidden.json is often written after Kulis has run for a while. What earlier runs saved about the project (the
 // archive, the budget notices already given) must not come back.
 func TestHidingAProjectLaterScrubsTheSavedState(t *testing.T) {
 	home := realTemp(t)
@@ -160,7 +160,7 @@ func TestHidingAProjectLaterScrubsTheSavedState(t *testing.T) {
 	}
 }
 
-// R100-B8: the list of models with an outside price names what a session used; it must go with the last session behind it.
+// The list of models with an outside price names what a session used; it must go with the last session behind it.
 func TestHiddenSessionLeavesNoFallbackPricedModel(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	price := map[string]any{"prompt": "0.000001", "completion": "0.000002"}
@@ -191,7 +191,7 @@ func TestHiddenSessionLeavesNoFallbackPricedModel(t *testing.T) {
 	}
 }
 
-// R100-B5: texts are cut to size before the home folder is taken out. A home path cut in the middle must not show the
+// Texts are cut to size before the home folder is taken out. A home path cut in the middle must not show the
 // first letters of the user's name.
 func TestCutHomePathIsNotShown(t *testing.T) {
 	home := filepath.Join(realTemp(t), "homedemo")

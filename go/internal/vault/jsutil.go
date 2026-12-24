@@ -56,7 +56,6 @@ func spaceRunLen(s string) int {
 	return i
 }
 
-// isBlank is !s.trim().
 func isBlank(s string) bool { return spaceRunLen(s) == len(s) }
 
 // unitsToByte is the byte offset of UTF-16 index u in s (len(s) when past the end). An index inside a surrogate
@@ -102,8 +101,8 @@ func cmpPath(a, b string) int {
 	return jsx.Compare(a, b)
 }
 
-// utf8Text is Buffer.toString('utf8'): every maximal invalid subpart (a cut-off character, or one stray byte) becomes
-// one U+FFFD.
+// utf8Text decodes like Node: every maximal invalid subpart (a cut-off character, or one stray byte) becomes one
+// U+FFFD.
 func utf8Text(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)

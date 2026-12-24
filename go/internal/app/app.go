@@ -2,7 +2,8 @@
 //
 // Invariants:
 //   - Read-only toward agent data: every transcript read goes through the tailer (guarded by safe.AssertReadable);
-//     sqlite is opened read-only. Kulis' only write is internal/history (never in demo mode).
+//     sqlite is opened read-only. The app itself writes only internal/history (never in demo mode); a refreshed
+//     Claude token is written back by internal/credentials.
 //   - Every outbound payload passes through the redactor (a.out, applied where data leaves, not in the views). Only the
 //     routes marked raw in the route table bypass it.
 //   - Usage events feed store tokens, stats buckets and cost bookkeeping with the same key, replace-by-key.
@@ -69,7 +70,7 @@ import (
 // Version is the version of a build without a package.json next to it (see packageVersion). Release builds set it with -ldflags "-X kulis/internal/app.Version=<v>".
 var Version = "0.1.0"
 
-// Options of Start (the subset of startApp options the CLI uses, plus test seams).
+// Options of Start.
 type Options struct {
 	// NoNetwork keeps every network feature off (tests).
 	NoNetwork bool
@@ -94,7 +95,6 @@ type Options struct {
 	RepoRoot string
 }
 
-// App is a running instance.
 type App struct {
 	o         Options
 	src       source
@@ -257,7 +257,7 @@ func Start(o Options) (*App, error) {
 	a.table = pricing.Load(filepath.Join(a.repo, "pricing", "pricing.json"), a.src.userFile("pricing.json"))
 	a.ctx = ctxwin.Load(filepath.Join(a.repo, "pricing", "context.json"), a.src.userFile("context.json"))
 	a.pricer = pricing.NewPricer(a.table, a.src.fallbackPrice)
-	a.costs = costs.New(a.pricer.Forget) // the list of models without a price sums the tokens per usage key (R99-C5)
+	a.costs = costs.New(a.pricer.Forget) // the list of models without a price sums the tokens per usage key
 	a.notifier = notifier.New(notifier.Options{Notify: o.Notify})
 	a.usage = sessusage.New()
 	var saved history.State
@@ -382,14 +382,12 @@ func (a *App) Close() {
 // tokenExchangeWait bounds how long Close waits for a running Claude token refresh to be written back.
 const tokenExchangeWait = 5 * time.Second
 
-// Port the server listens on.
 func (a *App) Port() int { return a.srv.Port }
 
 // out is the redactor. Views are built from raw values; every way out of the process applies it once: the route wrapper
 // (App.handler), emit and emitPatch.
 func (a *App) out(v any) any { return a.red.Deep(v) }
 
-// emit sends one event to the connected clients.
 func (a *App) emit(typ string, payload any) { a.bus.Emit(typ, a.out(payload)) }
 
 // emitPatch sends changed sessions, and the ids of removed ones (redacted like the id in a session, or a client would

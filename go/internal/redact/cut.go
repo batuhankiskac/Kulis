@@ -7,7 +7,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// CutOpts are cutText's options.
+// CutOpts are CutText's options.
 type CutOpts struct {
 	More  bool // text was already dropped after t (always end in an ellipsis)
 	Split bool // that drop split the last token of t
@@ -116,12 +116,11 @@ type Redactor struct {
 	maxSnippet int
 }
 
-// New is createRedactor({home, username, showPaths}) with the default maxSnippet (160).
+// New has the default maxSnippet (160).
 func New(home, username string, showPaths bool) *Redactor {
 	return NewMax(home, username, showPaths, 160)
 }
 
-// NewMax is New with an explicit maxSnippet.
 func NewMax(home, username string, showPaths bool, maxSnippet int) *Redactor {
 	r := &Redactor{showPaths: showPaths, maxSnippet: maxSnippet}
 	if h := enc(home); len(h) > 1 {
@@ -166,7 +165,7 @@ func (r *Redactor) clean(s units) units {
 	if r.homeNorm != nil {
 		out = replaceAllU(out, r.homeNorm, tilde)
 	}
-	out = r.cutHome(out) // before the user name: a home folder can hold more than that name (R101-D1)
+	out = r.cutHome(out) // before the user name: a home folder can hold more than that name
 	if r.user != nil {
 		out = replaceAllU(out, r.user, userWord)
 	}
@@ -177,7 +176,7 @@ func (r *Redactor) clean(s units) units {
 }
 
 // cutHome replaces a home path that the text ends in the middle of. Texts are cut to size before they get here, and the
-// rest of the user's name no longer matches (R100-B5).
+// rest of the user's name no longer matches.
 func (r *Redactor) cutHome(s units) units {
 	h := r.homeNorm
 	end := len(s)
@@ -200,7 +199,6 @@ func (r *Redactor) cutHome(s units) units {
 	return s
 }
 
-// Str redacts s and cuts it to the default snippet length.
 func (r *Redactor) Str(s string) string { return r.StrN(s, r.maxSnippet) }
 
 // StrN redacts s and cuts it to max UTF-16 chars (plus an ellipsis).

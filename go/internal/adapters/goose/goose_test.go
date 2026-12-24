@@ -51,7 +51,7 @@ func naive(ms float64) string { return time.UnixMilli(int64(ms)).UTC().Format("2
 
 const sessionsDDL = "CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT, working_dir TEXT, created_at TEXT, updated_at TEXT, session_type TEXT, parent_session_id TEXT, provider_name TEXT, model_config_json TEXT, accumulated_input_tokens INTEGER, accumulated_output_tokens INTEGER, accumulated_cache_read_tokens INTEGER, accumulated_cache_write_tokens INTEGER, accumulated_cost REAL, recipe_json TEXT)"
 
-// adapters-more: sessions rows (utc text times, sub_agent parent) and ledger tokens; aggregates only without a ledger.
+// sessions rows (utc text times, sub_agent parent) and ledger tokens; aggregates only without a ledger.
 func TestSessionsAndLedger(t *testing.T) {
 	home := t.TempDir()
 	now := jsx.NowMs()
@@ -95,7 +95,7 @@ func TestSessionsAndLedger(t *testing.T) {
 	}
 }
 
-// R5-05: a naive-UTC text created_timestamp in usage_ledger is read as UTC, not local time.
+// A naive-UTC text created_timestamp in usage_ledger is read as UTC, not local time.
 func TestNaiveLedgerTimeIsUTC(t *testing.T) {
 	prev := time.Local
 	time.Local = time.FixedZone("JST", 9*3600)
@@ -136,7 +136,7 @@ func sessionEvents(evs []event.Event) []event.Event {
 
 const G = "2026-12-01 10:00:00"
 
-// D4 / bughunt-r3 paging cases.
+// Paging cases.
 func TestTieReadOnce(t *testing.T) {
 	db := memDB(t, small, fill(2500, G))
 	var cur any

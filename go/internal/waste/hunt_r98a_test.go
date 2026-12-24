@@ -7,7 +7,7 @@ import (
 	"kulis/internal/event"
 )
 
-// R98-A1: with the row list full, one more call must not copy the whole list (a first scan brings hundreds of thousands).
+// With the row list full, one more call must not copy the whole list (a first scan brings hundreds of thousands).
 func TestObserveWithAFullListStaysCheap(t *testing.T) {
 	w := New()
 	n := 0

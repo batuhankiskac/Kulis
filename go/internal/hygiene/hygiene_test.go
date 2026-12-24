@@ -1,4 +1,4 @@
-// Package hygiene holds source-scanning tests only (the Go counterpart of the Node repo guard): they parse every
+// Package hygiene holds source-scanning tests only: they parse every
 // non-test .go file of the module and pin where the program may reach the network, start processes, write files,
 // listen, and handle credentials. A failure means a new capability was added: review it, then extend the allowlist
 // below with a one-line reason.
@@ -176,8 +176,6 @@ func sorted(m map[string]bool) []string {
 	return o
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-
 // Outbound network goes only through internal/net. net/http is imported by: internal/net (the one outbound client),
 // internal/server (serves the UI/API, inbound), cmd/kulis (loopback status probe + server start).
 var httpImporters = map[string]bool{"internal/net": true, "internal/server": true, "cmd/kulis": true}
@@ -317,8 +315,6 @@ func TestCLIOnlyProbesLoopback(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-
 // Process execution. os/exec is imported only here, with the programs each may start.
 var execPkgs = map[string]string{
 	"internal/credentials": "only /usr/bin/security (Keychain read and token write-back), fixed argv",
@@ -450,8 +446,6 @@ func TestCredentialsRunsOnlySecurityAndNotifierOnlyItsFixedPrograms(t *testing.T
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------------------------------------------
 
 // Filesystem writes. Every function that can create, change or delete a file, and where it is allowed. The key is the
 // source file; the value is the set of os functions it may call, with the reason.
@@ -586,8 +580,6 @@ func TestDatabasesAreOpenedReadOnly(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-
 func TestServerBindsLoopbackOnly(t *testing.T) {
 	listens := 0
 	for _, s := range sources(t) {
@@ -632,8 +624,6 @@ func TestServerBindsLoopbackOnly(t *testing.T) {
 		t.Errorf("%d net.Listen calls, want 2 (internal/server and the CLI's port probe)", listens)
 	}
 }
-
-// ---------------------------------------------------------------------------------------------------------------
 
 // Secrets handling: which packages may carry credential literals.
 func TestAuthorizationAndBearerLiteralsStayWithTheirOwners(t *testing.T) {

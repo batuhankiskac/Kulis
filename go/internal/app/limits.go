@@ -14,8 +14,6 @@ import (
 	"kulis/internal/planning"
 )
 
-// The limits ledger, the history and alerts of the limits, and what they need to know about recent sessions.
-
 const (
 	spikeWindowMs   = 10 * 60_000
 	medianMemoTTLMs = 30_000
@@ -156,13 +154,13 @@ func (a *App) medianSessions() map[string]float64 {
 	return val
 }
 
-// limitsView is api.limits(): the limits payload with recorded window samples attached.
+// limitsView is the limits payload with the recorded window samples attached.
 func (a *App) limitsView() any { return a.attachSamples(a.src.limits()) }
 
 func (a *App) attachSamples(raw any) (out any) {
 	out = raw
 	defer a.guard("limit samples")
-	if a.ready { // from a part of the usage the window and its percentage are wrong, and replace saved samples (R101-C2)
+	if a.ready { // from a part of the usage the window and its percentage are wrong, and replace saved samples
 		a.limits.history.Observe(raw, jsx.NowMs())
 	}
 	if v := a.limits.history.Attach(raw); v != nil {

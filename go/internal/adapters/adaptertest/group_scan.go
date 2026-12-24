@@ -47,7 +47,6 @@ func NewHomeScanner(ad adapters.Adapter, home string) *Scanner {
 	return NewScanner(ad, harness.Env{Home: home, Platform: "linux"})
 }
 
-// Scan runs one full pass and returns the events of what is new since the last one.
 func (s *Scanner) Scan() (out []event.Event) {
 	s.reg.Scan(nil, func(evs []event.Event) { out = append(out, evs...) })
 	return out
@@ -92,7 +91,6 @@ func Sum(evs []event.Event, field string) int64 {
 	return n
 }
 
-// WriteFixture writes a fixture file (strings and byte slices as-is, anything else as JSON), creating directories.
 func WriteFixture(t *testing.T, p string, body any) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -115,7 +113,6 @@ func WriteFixture(t *testing.T, p string, body any) {
 	}
 }
 
-// JSONLines joins values as JSON lines.
 func JSONLines(vs ...any) string {
 	var sb bytes.Buffer
 	for _, v := range vs {
@@ -126,7 +123,6 @@ func JSONLines(vs ...any) string {
 	return sb.String()
 }
 
-// ExecDB creates (or opens) a writable sqlite database at p and runs the statements.
 func ExecDB(t *testing.T, p string, stmts ...string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

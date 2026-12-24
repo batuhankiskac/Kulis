@@ -101,7 +101,6 @@ func (l *Ledger) ForgetSession(sid string) {
 	l.forget(sid)
 }
 
-// Has reports whether the session has booked calls.
 func (l *Ledger) Has(sid string) bool { return l.sessions[sid] != nil }
 
 // View is the `cost` of a session: {apiEquivalentUsd, billedUsd, basis, partial}.
@@ -143,7 +142,6 @@ func (l *Ledger) CacheSaved(sid string) *float64 {
 	return jsx.Ptr(math.Max(0, jsx.RoundTo(s.saved, 1e9)))
 }
 
-// Totals are the sums over all sessions.
 func (l *Ledger) Totals() (api, billed float64) {
 	for _, s := range l.sessions {
 		api += math.Max(0, s.api)

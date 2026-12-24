@@ -19,10 +19,9 @@ type Entry struct {
 	pricing.Rule
 	Window float64
 
-	raw map[string]any // the entry as given
+	raw map[string]any
 }
 
-// Table is a loaded context-window table (loadContext + createContextTable).
 type Table struct {
 	Entries  []*Entry
 	Warnings []string

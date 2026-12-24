@@ -38,13 +38,13 @@ const (
 	internMax  = 4096
 )
 
-// Options configures New. Zero fields take the JS defaults.
+// Options configures New. Zero fields take the defaults.
 type Options struct {
 	Redact func(s string) string // default: identity
 	Now    func() float64        // default: wall clock (epoch ms)
 }
 
-// Meta is the per-event context of Index ({harness, project} in JS).
+// Meta is the per-event context of Index.
 type Meta struct {
 	Harness string
 	Project string
@@ -101,7 +101,6 @@ type Search struct {
 	intern map[string]string
 }
 
-// New is createSearch.
 func New(o Options) *Search {
 	s := &Search{redact: o.Redact, now: o.Now, perSession: 500, global: 50000,
 		bySid: map[string]*sessList{}, held: map[string]int{}, intern: map[string]string{}}
@@ -137,11 +136,8 @@ func (s *Search) in(v string) string {
 	return v
 }
 
-// ---------------------------------------------------------------- text helpers
-
-// fold is the length-preserving lower-case fold of the original JS code (String.prototype.toLowerCase after U+0130 became
-// "i"): a rune whose lower case has a different UTF-16 length is kept as it is, and a capital sigma at the end of a
-// word becomes the final form, as in JS.
+// fold is the length-preserving lower-case fold: U+0130 becomes "i", a rune whose lower case has a different UTF-16
+// length is kept as it is, and a capital sigma at the end of a word becomes the final form, as in JS.
 func fold(t string) string {
 	need := false
 	for i := 0; i < len(t); i++ {
@@ -176,8 +172,6 @@ func lowerRune(r rune) rune {
 	}
 	return l
 }
-
-// ---------------------------------------------------------------- indexing
 
 func (s *Search) compactSession(l *sessList) {
 	if len(l.list)-l.head > 2*l.count+64 {
@@ -309,7 +303,6 @@ func (s *Search) seenKey(k string) bool {
 	return false
 }
 
-// Index is index(ev, meta). Never panics.
 func (s *Search) Index(ev *event.Event, meta Meta) {
 	defer func() { _ = recover() }() // indexing must never break ingest
 	if ev == nil || ev.SessionID == "" {
@@ -347,9 +340,6 @@ func (s *Search) Index(ev *event.Event, meta Meta) {
 	}
 }
 
-// ---------------------------------------------------------------- query
-
-// byteToUnit converts a byte offset of t into a UTF-16 offset.
 func byteToUnit(t string, b int) int { return jsx.Len(t[:b]) }
 
 // rangesOf finds up to 10 non-overlapping hits per token in the folded text and merges them (UTF-16 offsets).
@@ -462,8 +452,8 @@ func windowed(text string, tokens []string) (string, []any) {
 
 func empty() map[string]any { return map[string]any{"results": []any{}, "truncated": false} }
 
-// Query is query(q, {limit, budgetMs}): {results: [{sid, harness, project, ts, kind, snippet, ranges}], truncated}.
-// limit is clamped to 1..50 (the JS default is 50); a NaN budgetMs means the JS default of 150 ms.
+// Query returns {results: [{sid, harness, project, ts, kind, snippet, ranges}], truncated}. limit is clamped to 1..50;
+// a NaN budgetMs means 150 ms.
 func (s *Search) Query(q string, limit int, budgetMs float64) (res map[string]any) {
 	defer func() {
 		if recover() != nil {
@@ -556,7 +546,7 @@ func (s *Search) Query(q string, limit int, budgetMs float64) (res map[string]an
 	return map[string]any{"results": results, "truncated": truncated}
 }
 
-// ForgetSession is forgetSession(sid): drops every indexed entry of one session (late hidden-project discovery).
+// ForgetSession drops every indexed entry of one session (late hidden-project discovery).
 func (s *Search) ForgetSession(sid string) {
 	defer func() { _ = recover() }()
 	l := s.bySid[sid]

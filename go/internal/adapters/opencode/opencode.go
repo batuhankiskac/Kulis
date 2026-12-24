@@ -30,7 +30,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "opencode"
 
 // Config is what a fork of OpenCode adds.
@@ -41,7 +40,6 @@ type Config struct {
 	ExtraDiscover func(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef
 }
 
-// Adapter is an OpenCode-schema adapter (implements adapters.Adapter and adapters.SQLite).
 type Adapter struct {
 	kit.Base
 	c Config
@@ -55,7 +53,6 @@ func NewAdapter(id string, c Config) *Adapter {
 	return &Adapter{Base: kit.NewBase(id, "", ""), c: c}
 }
 
-// New returns the OpenCode adapter.
 func New() adapters.Adapter { return NewAdapter(ID, Config{}) }
 
 // isDB: a file of the data folder that may be read is a database or a side file of one.
@@ -127,7 +124,6 @@ func (a *Adapter) Parse(adapters.SourceRef, []adapters.Record, *adapters.ParseCt
 	return nil
 }
 
-// SQLitePaths lists the databases.
 func (a *Adapter) SQLitePaths(env harness.Env, _ float64) []string { return a.dbFiles(env) }
 
 var argKeys = []string{"command", "filePath", "path", "pattern", "query", "url", "description", "prompt"}
@@ -310,7 +306,7 @@ func messageRow(events []event.Event, id string, r safe.Row) []event.Event {
 		return events
 	}
 	t := m.Get("tokens").Obj()
-	c := t.Get("cache").Obj() // not an object: every lookup is undefined, like {}
+	c := t.Get("cache").Obj() // not an object: every lookup is undefined
 	ts, ok := 0.0, false
 	if tm := m.Get("time"); tm.IsObj() {
 		ts, ok = safe.ToMs(tm.Get("completed"))

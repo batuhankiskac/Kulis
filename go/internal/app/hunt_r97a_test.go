@@ -16,7 +16,7 @@ import (
 	knet "kulis/internal/net"
 )
 
-// R97-A2: a session that turns out to be hidden while adoption passes are deferred still takes its adopted children along.
+// A session that turns out to be hidden while adoption passes are deferred still takes its adopted children along.
 func TestLateHiddenSpawnerTakesDeferredChildren(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	now := jsx.NowMs()
@@ -42,7 +42,7 @@ func TestLateHiddenSpawnerTakesDeferredChildren(t *testing.T) {
 	}
 }
 
-// R97-A3: usage kept for a later price must go with its session: pricing it after the purge brought the hidden
+// Usage kept for a later price must go with its session: pricing it after the purge brought the hidden
 // session's tokens and cost back into the statistics.
 func TestRepriceSkipsForgottenSession(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
@@ -95,7 +95,7 @@ type offline struct{}
 
 func (offline) Do(*http.Request) (*http.Response, error) { return nil, errors.New("offline") }
 
-// R97-A4: a quit while Start still runs exits at once, without Close and so without waiting for a token refresh. The
+// A quit while Start still runs exits at once, without Close and so without waiting for a token refresh. The
 // network must therefore not be used before Start is through.
 func TestNoNetworkBeforeStartIsDone(t *testing.T) {
 	t.Setenv("KULIS_LIVE_LIMITS", "0") // on macOS the Keychain would be asked for the login of whoever runs the test

@@ -26,10 +26,9 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "cline"
 
-// parseJSON is the JS parseJson(x): JSON.parse(String(x)), nil when it throws.
+// parseJSON parses the JSON text held by r; nil when it is not valid JSON.
 func parseJSON(r jv.Raw) jv.Raw {
 	var s string
 	if v, ok := r.Str(); ok {
@@ -67,7 +66,7 @@ type state struct {
 	firstSeen    float64
 }
 
-// tsKey identifies a ui_messages ts value the way a JS Map key does (SameValueZero; objects by identity).
+// tsKey identifies a ui_messages ts value by type and value; objects and arrays by position.
 func tsKey(r jv.Raw, mi int) string {
 	switch r.Kind() {
 	case jv.Undefined:
@@ -88,7 +87,7 @@ func tsKey(r jv.Raw, mi int) string {
 // ParseTask is the shared task-file parser; id is the harness id used for keys and the harness field.
 func ParseTask(id string, ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
 	fs, st := adapters.State[state](ctx)
-	// A ts-less record keeps the time this file was first seen (R92-02): the key does not move, so the time must not.
+	// A ts-less record keeps the time this file was first seen: the key does not move, so the time must not.
 	mtime := ctx.Stamp()
 	if !st.hasFirstSeen {
 		st.hasFirstSeen, st.firstSeen = true, mtime
@@ -329,7 +328,6 @@ func NewTaskAdapter(id, extension string) adapters.Adapter {
 		"no "+b.Label()+" task storage (VS Code globalStorage "+extension+")")}
 }
 
-// New returns the Cline adapter.
 func New() adapters.Adapter { return NewTaskAdapter(ID, "saoudrizwan.claude-dev") }
 
 func (a taskAdapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {

@@ -24,10 +24,8 @@ import (
 	"kulis/internal/safe"
 )
 
-// MaxBytes is CONFIG_MAX_BYTES.
 const MaxBytes = 64 * 1024
 
-// Failure reasons.
 const (
 	ReasonNone        = "none"
 	ReasonBadJSON     = "bad_json"
@@ -38,7 +36,7 @@ const (
 	ReasonTooLarge    = "too_large"
 )
 
-// VaultConfig is readVaultConfig()'s result: {connected:true, root, hidePrivate} or {connected:false, reason}.
+// VaultConfig is {connected:true, root, hidePrivate} or {connected:false, reason}.
 type VaultConfig struct {
 	Connected   bool
 	Root        string
@@ -46,7 +44,7 @@ type VaultConfig struct {
 	Reason      string
 }
 
-// Map is the JS object shape (only the keys the JS sets).
+// Map is the JSON object shape.
 func (v VaultConfig) Map() map[string]any {
 	if v.Connected {
 		return map[string]any{"connected": true, "root": v.Root, "hidePrivate": v.HidePrivate}
@@ -54,7 +52,6 @@ func (v VaultConfig) Map() map[string]any {
 	return map[string]any{"connected": false, "reason": v.Reason}
 }
 
-// MarshalJSON writes the JS object shape.
 func (v VaultConfig) MarshalJSON() ([]byte, error) { return json.Marshal(v.Map()) }
 
 func expandHome(p, home string) string {
@@ -111,7 +108,7 @@ func danglingOnPath(file string) bool {
 	}
 }
 
-// readFile reads and parses the config file: the object, or a reason ("none" for a missing file).
+// readFile returns the config object, or a reason ("none" for a missing file).
 func readFile(file string) (map[string]any, string) {
 	b, err := safe.ReadConfigFile(file, MaxBytes, true)
 	switch {
@@ -138,14 +135,14 @@ func readFile(file string) (map[string]any, string) {
 	return m, ""
 }
 
-// Options are readVaultConfig's: Home, OverridePath (replaces Home/.config/kulis/vault.json) and Flag (--vault).
+// OverridePath replaces Home/.config/kulis/vault.json; Flag is --vault.
 type Options struct {
 	Home, OverridePath, Flag string
 }
 
 var truthy = regexp.MustCompile(`(?i)^(true|yes|on|1)$`)
 
-// ReadVaultConfig is readVaultConfig({home, overridePath, flag}). Never panics.
+// ReadVaultConfig never panics.
 func ReadVaultConfig(o Options) (res VaultConfig) {
 	defer func() {
 		if recover() != nil {

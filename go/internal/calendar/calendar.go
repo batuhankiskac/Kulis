@@ -27,7 +27,6 @@ type Zone struct{ fixed *float64 }
 // Fixed is a zone that is always `min` minutes east of UTC.
 func Fixed(min float64) Zone { return Zone{&min} }
 
-// IsFixed reports whether the offset is the same at every moment.
 func (z Zone) IsFixed() bool { return z.fixed != nil }
 
 func (z Zone) offsetMs(ts float64) float64 {
@@ -71,7 +70,7 @@ func Weekday(day int64) int { return int((((day + 4) % 7) + 7) % 7) }
 
 var reLabel = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
-// Label is new Date(day * DAY).toISOString().slice(0, 10).
+// Label is the YYYY-MM-DD form of a day.
 func Label(day int64) string {
 	t := time.UnixMilli(day * int64(DayMs)).UTC()
 	y, m, d := t.Date()
@@ -95,7 +94,7 @@ func Label(day int64) string {
 	return string(b)
 }
 
-// ParseLabel is the day of a YYYY-MM-DD label. V8 accepts days 1..31 in any month (rolling over), like time.Date.
+// Days 1..31 are accepted in any month and roll over (time.Date), as V8 parsed them.
 func ParseLabel(label string) (int64, bool) {
 	if !reLabel.MatchString(label) {
 		return 0, false
@@ -148,8 +147,6 @@ func ParseWindow(s string) (Window, bool) {
 	return 0, false
 }
 
-// First is the oldest day of the window.
 func (w Window) First(today int64) int64 { return today - int64(w) + 1 }
 
-// Includes reports whether day is in the window that ends today.
 func (w Window) Includes(day, today int64) bool { return day >= w.First(today) && day <= today }

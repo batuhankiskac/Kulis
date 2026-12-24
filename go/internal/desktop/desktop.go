@@ -1,4 +1,4 @@
-// Package desktop opens the Kulis window off macOS: a Chromium-family browser in --app mode . The macOS app is
+// Package desktop opens the Kulis window off macOS: a Chromium-family browser in --app mode. The macOS app is
 // native/KulisWindow.swift, built by setup/package.sh.
 //
 // Invariant: the only process started here is a Chromium-family browser, with an argument array, never a shell.
@@ -53,7 +53,6 @@ func OpenBrowserWindow(url string) bool {
 	}
 }
 
-// windowProfileDir is where the standalone window keeps its own browser profile.
 func windowProfileDir(home string) string {
 	switch jsx.Platform() {
 	case "win32":
@@ -103,7 +102,6 @@ func profileInUse(dir string) bool {
 	return err == nil && p.Signal(syscall.Signal(0)) == nil
 }
 
-// appWindowArgs are the browser flags for the standalone window.
 func appWindowArgs(url, profileDir string) []string {
 	return []string{"--app=" + url, "--user-data-dir=" + profileDir, "--no-first-run", "--no-default-browser-check", "--new-window"}
 }

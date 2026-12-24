@@ -71,8 +71,6 @@ var sources = []source{
 	},
 }
 
-// ---------------------------------------------------------------- parsers
-
 // pctOf returns a percentage 0..100 (no clamping: an out-of-range value means the payload was misread).
 func pctOf(v any) (float64, bool) {
 	n, ok := jsx.Finite(v)
@@ -228,8 +226,6 @@ func ParseOpencodeGoUsage(j any) (out map[string]event.PlanWindow) {
 	return ws
 }
 
-// ---------------------------------------------------------------- poller
-
 // TokenReader reads a credential; nil = none (missing, expired, unreadable).
 type TokenReader func() *credentials.Token
 
@@ -251,14 +247,12 @@ type provState struct {
 	kind     string
 }
 
-// LiveLimits is the poller (createLiveLimits).
 type LiveLimits struct {
 	o  Options
 	mu sync.Mutex
 	st map[string]*provState
 }
 
-// New is createLiveLimits.
 func New(o Options) *LiveLimits {
 	if o.Now == nil {
 		o.Now = jsx.NowMs
@@ -314,7 +308,6 @@ func (l *LiveLimits) deliver(provider string, reading event.LiveReading, at floa
 	}
 }
 
-// set updates a provider's state under the lock.
 func (l *LiveLimits) set(f func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -403,7 +396,6 @@ func (l *LiveLimits) Poll(provider string) {
 	l.run(sources[i], s)
 }
 
-// PollAll polls every provider concurrently and waits for all of them.
 func (l *LiveLimits) PollAll() {
 	var wg sync.WaitGroup
 	for _, src := range sources {

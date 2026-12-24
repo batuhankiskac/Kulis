@@ -9,14 +9,12 @@ import (
 )
 
 // Doc is a parsed JSON object that keeps its key order and its member values as raw JSON, so that a credentials
-// document written back carries every key the caller did not change untouched (and in its original order), the way
-// the JS code's {...base, claudeAiOauth: next} spread does.
+// document written back carries every key the caller did not change untouched and in its original order.
 type Doc struct {
 	keys []string
 	vals map[string]json.RawMessage
 }
 
-// NewDoc is an empty object.
 func NewDoc() *Doc { return &Doc{vals: map[string]json.RawMessage{}} }
 
 var errNotObject = errors.New("not a JSON object")
@@ -61,13 +59,10 @@ func parseObject(b []byte) (*Doc, error) {
 	return d, nil
 }
 
-// Keys lists the member names in order.
 func (d *Doc) Keys() []string { return append([]string(nil), d.keys...) }
 
-// Has reports whether k is a member.
 func (d *Doc) Has(k string) bool { _, ok := d.vals[k]; return ok }
 
-// Raw is the raw JSON of member k.
 func (d *Doc) Raw(k string) (json.RawMessage, bool) {
 	v, ok := d.vals[k]
 	return v, ok
@@ -99,7 +94,7 @@ func (d *Doc) Object(k string) *Doc {
 	return o
 }
 
-// Set sets member k to raw JSON (an existing key keeps its position, like a JS object).
+// Set sets member k to raw JSON (an existing key keeps its position).
 func (d *Doc) Set(k string, raw json.RawMessage) {
 	if d.vals == nil {
 		d.vals = map[string]json.RawMessage{}
@@ -114,7 +109,7 @@ func (d *Doc) Set(k string, raw json.RawMessage) {
 	d.vals[k] = append(json.RawMessage(nil), raw...)
 }
 
-// SetValue sets member k to v encoded as JSON (no HTML escaping, like JSON.stringify).
+// SetValue sets member k to v encoded as JSON (no HTML escaping).
 func (d *Doc) SetValue(k string, v any) error {
 	raw, err := jsx.Stringify(v)
 	if err != nil {
@@ -124,7 +119,6 @@ func (d *Doc) SetValue(k string, v any) error {
 	return nil
 }
 
-// Delete removes member k.
 func (d *Doc) Delete(k string) {
 	if _, ok := d.vals[k]; !ok {
 		return
@@ -150,7 +144,6 @@ func (d *Doc) Clone() *Doc {
 	return c
 }
 
-// MarshalJSON is the compact JSON text, members in order.
 func (d *Doc) MarshalJSON() ([]byte, error) {
 	if d == nil {
 		return []byte("null"), nil

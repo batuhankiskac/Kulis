@@ -16,10 +16,8 @@ type Bus struct {
 	next int
 }
 
-// NewBus creates a Bus.
 func NewBus() *Bus { return &Bus{subs: map[int]func(string, any){}} }
 
-// Subscribe registers fn and returns the unsubscribe function.
 func (b *Bus) Subscribe(fn func(typ string, payload any)) func() {
 	b.mu.Lock()
 	id := b.next
@@ -29,7 +27,6 @@ func (b *Bus) Subscribe(fn func(typ string, payload any)) func() {
 	return func() { b.mu.Lock(); delete(b.subs, id); b.mu.Unlock() }
 }
 
-// Emit delivers (typ, payload) to every subscriber.
 func (b *Bus) Emit(typ string, payload any) {
 	b.mu.Lock()
 	fns := make([]func(string, any), 0, len(b.subs))

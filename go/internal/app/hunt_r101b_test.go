@@ -10,9 +10,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// Regression tests for bug-hunt round 101, state over time (see .bughunt/ledger.md).
-
-// R101-B1: a start sees only the last version of a call, a running server all of them. The waste report must be the same:
+// A start sees only the last version of a call, a running server all of them. The waste report must be the same:
 // the time and the outcome of the last version count.
 func TestWasteUsesTheOutcomeOfTheFinalCall(t *testing.T) {
 	now := jsx.NowMs()
@@ -52,7 +50,7 @@ func TestWasteUsesTheOutcomeOfTheFinalCall(t *testing.T) {
 	}
 }
 
-// R101-B2: usage before the first known branch belongs to the first one, not to the one the session ended on.
+// Usage before the first known branch belongs to the first one, not to the one the session ended on.
 func TestUsageBeforeTheFirstBranch(t *testing.T) {
 	a := startHidden(t, `{}`)
 	now := jsx.NowMs()
@@ -74,7 +72,7 @@ func TestUsageBeforeTheFirstBranch(t *testing.T) {
 	}
 }
 
-// R101-B3: calls that get their price late must not push the newest calls out of the session's capped list.
+// Calls that get their price late must not push the newest calls out of the session's capped list.
 func TestLatePriceKeepsTheNewestCallsOfASession(t *testing.T) {
 	t.Setenv("KULIS_RELEASES_URL", "")
 	t.Setenv("KULIS_LIVE_LIMITS", "0")

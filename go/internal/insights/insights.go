@@ -14,8 +14,8 @@
 //   - Replay builds fresh values on every call; the ring is never exposed.
 //   - Files() returns RAW absolute paths and EditsOf() raw-path edit entries: callers must shorten paths before
 //     anything reaches a payload.
-//   - Alert(key, title, body) is the notifier hook; it returns false when the notifier withheld the alert (JS null:
-//     not ready yet), which does not use the key up. This package keeps its own once-per-key bookkeeping.
+//   - Alert(key, title, body) is the notifier hook; it returns false when the notifier withheld the alert (not ready
+//     yet), which does not use the key up. This package keeps its own once-per-key bookkeeping.
 //
 // Side effects: none besides calling the injected Alert.
 package insights
@@ -34,7 +34,7 @@ import (
 	"kulis/internal/ordmap"
 )
 
-// Stuck thresholds (JS STUCK).
+// Stuck thresholds.
 const (
 	StuckSameSig  = 4
 	StuckSameErr  = 3
@@ -42,14 +42,12 @@ const (
 	StuckMinCalls = 15
 )
 
-// Reasons of a stuck session.
 const (
 	ReasonRepeat = "repeat" // the same call again and again
 	ReasonError  = "error"  // the same error again and again
 	ReasonBurn   = "burn"   // tokens without progress
 )
 
-// ConflictWindowMs is CONFLICT_WINDOW_MS.
 const ConflictWindowMs = 10 * 60000
 
 const (
@@ -109,15 +107,15 @@ func pathTag(p string) string {
 	return strconv.FormatUint(uint64(h), 16)
 }
 
-// Options configures New. Zero fields take the JS defaults.
+// Options configures New. Zero fields take the defaults.
 type Options struct {
 	Now     func() float64                     // default: wall clock (epoch ms)
-	Alert   func(key, title, body string) bool // true = delivered; false = withheld (JS null). Default: withheld.
+	Alert   func(key, title, body string) bool // true = delivered; false = withheld. Default: withheld.
 	Shorten func(p string) string              // default: identity
 	Label   func(sid string) string            // default: identity
 }
 
-// Meta is the optional session context of Observe ({harness, parentId} in JS).
+// Meta is the optional session context of Observe.
 type Meta struct {
 	Harness  string
 	ParentID string
@@ -233,7 +231,6 @@ type Insights struct {
 	notedFull  bool                // some are missing from noted: any session can have left a trace
 }
 
-// New is createInsights.
 func New(o Options) *Insights {
 	in := &Insights{now: o.Now, alert: o.Alert, shorten: o.Shorten, label: o.Label, ring: map[float64]map[frameKey]*frame{}, noted: map[string]struct{}{}}
 	if in.now == nil {
@@ -291,8 +288,6 @@ func (in *Insights) safeAlert(key, title, body string) (sent bool) {
 	}
 	return true
 }
-
-// ---------------------------------------------------------------- replay ring
 
 func (in *Insights) evictOld() {
 	floor := math.Floor((math.Min(in.maxTs, jsx.NowOr(in.now)) - calendar.DayMs) / bucketMs)
@@ -373,8 +368,6 @@ func (in *Insights) removeFrame(f *frame) {
 	}
 }
 
-// ---------------------------------------------------------------- per-session state
-
 func (in *Insights) stateOf(sid string) *sessState {
 	if st, ok := in.sess.Get(sid); ok {
 		in.sess.Touch(sid) // recency order decides between sessions with equal times
@@ -446,8 +439,6 @@ func current(st *sessState) *flag {
 	}
 	return st.burn
 }
-
-// ---------------------------------------------------------------- conflicts
 
 // The caps on paths and pairs drop the oldest by their edits: the first scan reads the newest files first, so dropping
 // the first observed ones would lose the conflicts and edits of the last minutes to old sessions that are read later.
@@ -694,8 +685,6 @@ func (in *Insights) ForgetSession(sid string) {
 	}
 }
 
-// ---------------------------------------------------------------- observe
-
 // NoteParent records a parent the store found without an event of the child (spawn adoption). Transcripts arrive file by
 // file, so the child is often complete before the spawning session is read and no later event would carry the link; a
 // better match read later moves it.
@@ -885,8 +874,6 @@ func (in *Insights) Observe(ev *event.Event, meta *Meta) {
 	}
 }
 
-// ---------------------------------------------------------------- queries
-
 // Conflict is one active conflict pair with its RAW path (RawConflicts).
 type Conflict struct {
 	A, B   string
@@ -913,7 +900,7 @@ func (in *Insights) active(at float64) []*pair {
 	return out
 }
 
-// Conflicts is conflicts(at): active pairs [{a, b, path (shortened), lastTs}], newest first. at NaN = Now().
+// Conflicts lists the active pairs [{a, b, path (shortened), lastTs}], newest first. at NaN = Now().
 func (in *Insights) Conflicts(at float64) []any {
 	out := []any{}
 	for _, c := range in.active(at) {
@@ -922,8 +909,8 @@ func (in *Insights) Conflicts(at float64) []any {
 	return out
 }
 
-// RawConflicts is rawConflicts(at): active pairs with RAW paths (never shortened), newest first; callers must
-// shorten before sending. at NaN = Now().
+// RawConflicts lists the active pairs with RAW paths (never shortened), newest first; callers must shorten before
+// sending. at NaN = Now().
 func (in *Insights) RawConflicts(at float64) []Conflict {
 	out := []Conflict{}
 	for _, c := range in.active(at) {
@@ -932,7 +919,7 @@ func (in *Insights) RawConflicts(at float64) []Conflict {
 	return out
 }
 
-// BySession is bySession(sid, at): [{peer, path (shortened), lastTs}], newest first. at NaN = Now().
+// BySession lists [{peer, path (shortened), lastTs}], newest first. at NaN = Now().
 func (in *Insights) BySession(sid string, at float64) []any {
 	out := []any{}
 	for _, c := range in.active(at) {
@@ -960,13 +947,13 @@ func (in *Insights) Peers(sid string, at float64) []string {
 	return out
 }
 
-// StuckState is the stuck(sid) result {reason, since}.
+// StuckState is the result of Stuck.
 type StuckState struct {
 	Reason string
 	Since  float64
 }
 
-// Stuck is stuck(sid, at): nil when not stuck (or silent for 30 min by the clock). at NaN = Now().
+// Stuck is nil when not stuck (or silent for 30 min by the clock). at NaN = Now().
 func (in *Insights) Stuck(sid string, at float64) *StuckState {
 	st, ok := in.sess.Get(sid)
 	if !ok {
@@ -982,8 +969,8 @@ func (in *Insights) Stuck(sid string, at float64) *StuckState {
 	return &StuckState{Reason: c.reason, Since: c.since}
 }
 
-// LastStuck is lastStuck(sid, at): the newest stuck episode (also after it cleared) as
-// {reason, since, until, tool (string|nil), active, episodes}, or nil. at NaN = Now().
+// LastStuck is the newest stuck episode (also after it cleared) as {reason, since, until, tool (string|nil), active,
+// episodes}, or nil. at NaN = Now().
 func (in *Insights) LastStuck(sid string, at float64) map[string]any {
 	st, ok := in.sess.Get(sid)
 	if !ok || st.ep == nil {
@@ -1006,13 +993,13 @@ type FileEdit struct {
 	LastTs  float64 `json:"lastTs"`
 }
 
-// FileList is files(sid): edited files, most edits first, plus the number of dropped paths.
+// FileList is the edited files of a session, most edits first, plus the number of dropped paths.
 type FileList struct {
 	Files   []FileEdit `json:"files"`
 	Dropped int        `json:"dropped"`
 }
 
-// Files is files(sid). Paths are RAW: callers must shorten them before anything reaches a payload.
+// Paths are RAW: callers must shorten them before anything reaches a payload.
 func (in *Insights) Files(sid string) FileList {
 	st, ok := in.sess.Get(sid)
 	if !ok {
@@ -1040,7 +1027,7 @@ type Edit struct {
 	Ts  float64 `json:"ts"`
 }
 
-// EditsOf is editsOf(path): fresh copies of the recorded edits of one exact (raw) path, newest first.
+// EditsOf returns fresh copies of the recorded edits of one exact (raw) path, newest first.
 func (in *Insights) EditsOf(file string) []Edit {
 	list, ok := in.paths.Get(file)
 	out := []Edit{}
@@ -1054,8 +1041,8 @@ func (in *Insights) EditsOf(file string) []Edit {
 	return out
 }
 
-// Replay is replay(from, to, stepMs): one snapshot {t, agents, edges, conflicts} per step over at most 24 h.
-// NaN arguments take the JS defaults (to = Now(), from = to - 24 h, step = 5 s).
+// Replay is one snapshot {t, agents, edges, conflicts} per step over at most 24 h. NaN arguments take the defaults (to
+// = Now(), from = to - 24 h, step = 5 s).
 func (in *Insights) Replay(from, to, stepMs float64) []any {
 	hi := to
 	if !jsx.IsFinite(hi) {
@@ -1101,7 +1088,7 @@ func (in *Insights) Replay(from, to, stepMs float64) []any {
 		if x.kind != y.kind {
 			return x.kind < y.kind
 		}
-		return x.seq < y.seq // JS: stable sort over insertion order
+		return x.seq < y.seq // ties keep insertion order
 	})
 
 	type agent struct {

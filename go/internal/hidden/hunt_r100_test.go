@@ -2,7 +2,7 @@ package hidden
 
 import "testing"
 
-// R100-D3: a folder reported with the Windows long-path prefix is the same folder.
+// A folder reported with the Windows long-path prefix is the same folder.
 func TestHiddenPathWithLongPathPrefix(t *testing.T) {
 	f := NewFilter(map[string]any{"paths": []any{`C:\work\private`, `\\srv\share\private`}})
 	for _, c := range []string{`\\?\C:\work\private`, `\\?\c:\Work\Private\app`, `//?/C:/work/private/app`, `\\.\C:\work\private`, `\\?\UNC\srv\share\private\app`} {

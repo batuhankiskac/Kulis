@@ -1,7 +1,5 @@
 package hotspots
 
-// Ports of the original JS test hotspots (FilesOf is typed in Go, so the JS shape/NaN-edits cases map to typed rows).
-
 import (
 	"encoding/json"
 	"math"

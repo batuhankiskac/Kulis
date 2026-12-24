@@ -16,7 +16,7 @@ import (
 
 var redacted = units("[redacted]")
 
-// ci spells an ASCII word case-insensitively ([Aa][Bb]...), which is what JS /i (without /u) does for ASCII.
+// ci spells an ASCII word case-insensitively ([Aa][Bb]...).
 func ci(w string) string {
 	var b strings.Builder
 	for i := 0; i < len(w); i++ {
@@ -45,7 +45,7 @@ type secretPattern struct {
 	group1 bool   // the pattern has a first capture group kept in front of "[redacted]"
 }
 
-// SECRET_PATTERNS. The hex pattern is applied by scrubHex (same result, no regex).
+// The hex pattern is applied by scrubHex (same result, no regex).
 var secretPatterns = []secretPattern{
 	{mre(`(https://hooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]+`), "https://hooks.slack.com/", true},
 	{mre(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\z)`), "-----BEGIN ", false},
@@ -59,7 +59,7 @@ var secretPatterns = []secretPattern{
 	{mre(nw + `hf_[A-Za-z]{30,}`), "hf_", false},
 	{mre(nw + `xox[abprs]-[A-Za-z0-9-]{10,}`), "xox", false},
 	{mre(nw + `eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`), "eyJ", false},
-	// R100-B7: formats that neither the hex rule nor the base64 heuristic recognises (one letter case, or parts split by
+	// Formats that neither the hex rule nor the base64 heuristic recognises (one letter case, or parts split by
 	// '.', '-' or '/').
 	{mre(nw + `dapi[0-9a-f]{32}(?:-[0-9]{1,2})?(?![A-Za-z0-9_])`), "dapi", false},
 	{mre(nw + `AGE-SECRET-KEY-1[0-9A-Z]{40,}`), "AGE-SECRET-KEY-1", false},
@@ -71,8 +71,7 @@ var secretPatterns = []secretPattern{
 	{mre(nw + `(AccountKey=)[A-Za-z0-9+/]{40,}={0,2}`), "AccountKey=", true},
 }
 
-// scrubHex is /(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])/g: a match is exactly a maximal alphanumeric run
-// that is all hex and 32+ long.
+// A hex match is exactly a maximal alphanumeric run that is all hex and 32+ long.
 func scrubHex(s units) units {
 	var out units
 	last := 0
@@ -106,7 +105,7 @@ func scrubHex(s units) units {
 func isB64(c rune) bool { return isAlnum(c) || c == '+' || c == '/' || c == '_' || c == '-' }
 
 // isThreadID reports a "T-<lowercase uuid>" run, the session id of an Amp thread. The capital T alone made it look
-// like a token, so every Amp session was sent under the same id "[redacted]" (R99-C2). Bare uuids are kept anyway.
+// like a token, so every Amp session was sent under the same id "[redacted]". Bare uuids are kept anyway.
 func isThreadID(m units) bool {
 	if len(m) != 38 || m[0] != 'T' || m[1] != '-' {
 		return false
@@ -127,8 +126,8 @@ func looksLikeToken(m units) bool {
 	return len(m) >= 32 && !isThreadID(m) && any1(m, isUpper) && any1(m, isLower) && any1(m, isDigit)
 }
 
-// scrubBase64 is s.replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g, ...): every maximal run of 32+ such chars (plus up to two
-// '='). A run with '/' is judged per '/'-separated segment.
+// scrubBase64 takes every maximal run of 32+ base64 chars (plus up to two '='). A run with '/' is judged per
+// '/'-separated segment.
 func scrubBase64(s units) units {
 	var out units
 	last := 0
@@ -282,14 +281,15 @@ var (
 	tightLiterals = set("true", "false", "null", "none", "nil", "undefined", "yes", "no", "on", "off", "redacted", "empty", "unset", "xxx", "xxxx", "...")
 )
 
-// nameWords: name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[_.-]+/).filter(Boolean). Names are
-// ASCII (they come from [A-Za-z0-9_.-] / [A-Za-z][\w-] matches).
+// nameWords splits a name at case changes and at _ . - into lower-case words. Names are ASCII (they come from
+// [A-Za-z0-9_.-] / [A-Za-z][\w-] matches).
 func nameWords(name units) []string {
 	var b []byte
 	for i := 0; i < len(name); i++ {
 		c := name[i]
 		b = append(b, byte(lower1(c)))
-		// The JS regex consumes the pair, so "aBC" becomes "a_bC" (the next pair starts after 'B').
+		// The pair is consumed, as by the regex of the original redactor, so "aBC" becomes "a_bC" (the next pair starts
+		// after 'B').
 		if (isLower(c) || isDigit(c)) && i+1 < len(name) && isUpper(name[i+1]) {
 			b = append(b, '_', byte(lower1(name[i+1])))
 			i++

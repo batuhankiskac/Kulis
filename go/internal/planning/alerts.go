@@ -38,7 +38,6 @@ type InstanceState struct {
 	Seen          float64   `json:"seen"`
 }
 
-// State is exportState()'s JSON-safe shape.
 type State struct {
 	Current   map[string]string `json:"current"`
 	Instances []InstanceState   `json:"instances"`
@@ -46,7 +45,7 @@ type State struct {
 
 type instance = InstanceState
 
-// LimitAlerts is createLimitAlerts(): Observe(limits view) and ExportState(). Not safe for concurrent use.
+// LimitAlerts is not safe for concurrent use.
 type LimitAlerts struct {
 	alert   AlertFunc
 	now     func() float64
@@ -54,7 +53,6 @@ type LimitAlerts struct {
 	current map[string]string
 }
 
-// NewLimitAlerts is createLimitAlerts({alert, now, state}).
 func NewLimitAlerts(o AlertsOptions) *LimitAlerts {
 	a := &LimitAlerts{alert: o.Alert, now: o.Now, current: map[string]string{}}
 	if a.now == nil {
@@ -65,7 +63,7 @@ func NewLimitAlerts(o AlertsOptions) *LimitAlerts {
 }
 
 func (a *LimitAlerts) load(state any) {
-	defer func() { _ = recover() }() // a bad state is ignored
+	defer func() { _ = recover() }()
 	m, ok := state.(map[string]any)
 	if !ok {
 		return
@@ -143,8 +141,8 @@ func (a *LimitAlerts) prune() {
 
 func secs(ms float64) float64 { return float64(jsx.Round(ms/1000) * 1000) }
 
-// Observe is observe(payload): payload is the limits view ({providers:[{id,label,windows:[...]}]}) as
-// map[string]any (or any value that JSON-encodes to that shape).
+// Observe takes the limits view ({providers:[{id,label,windows:[...]}]}) as map[string]any (or any value that
+// JSON-encodes to that shape).
 func (a *LimitAlerts) Observe(payload any) {
 	t := a.now()
 	for _, pv := range listOf(field(payload, "providers")) {
@@ -224,7 +222,6 @@ func (a *LimitAlerts) observeWindow(p, w map[string]any, t float64) {
 	}
 }
 
-// isoMinute is new Date(ms).toISOString().slice(0, 16).replace('T', ' ').
 func isoMinute(ms float64) string {
 	tm := time.UnixMilli(int64(ms)).UTC()
 	y := tm.Year()
@@ -241,7 +238,6 @@ func isoMinute(ms float64) string {
 	return strings.Replace(jsx.Head(s, 16), "T", " ", 1)
 }
 
-// ExportState is exportState(): pruned, JSON-safe.
 func (a *LimitAlerts) ExportState() State {
 	a.prune()
 	s := State{Instances: make([]InstanceState, 0, a.inst.Len()), Current: map[string]string{}}
@@ -269,8 +265,6 @@ func labelOf(v any, fallback string) string {
 	}
 	return fmt.Sprint(v)
 }
-
-// ---- generic view helpers ---------------------------------------------------------------------------------
 
 func field(v any, k string) any {
 	m, ok := asMap(v)

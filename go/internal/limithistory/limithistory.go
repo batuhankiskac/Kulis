@@ -44,7 +44,6 @@ func idStr(v any) string {
 	return ""
 }
 
-// label is a clipped string or nil (JS null).
 func label(v any) *string {
 	s, ok := v.(string)
 	if !ok {
@@ -64,7 +63,7 @@ func resetOf(v any) reset {
 	return reset{n, ok}
 }
 
-// same reports whether two reset times belong to one window instance (R101-C3).
+// same reports whether two reset times belong to one window instance.
 func (r reset) same(o reset) bool {
 	return r.ok == o.ok && (!r.ok || planning.SameWindow(r.v, o.v))
 }
@@ -115,20 +114,17 @@ func validSamples(v any, maxSamples int) []sample {
 	return dedup
 }
 
-// Options are createLimitHistory's. State is a previously exported state (ExportState's map or its generic JSON
-// decoding).
+// State is a previously exported state (ExportState's map or its generic JSON decoding).
 type Options struct {
 	State any
 }
 
-// History is createLimitHistory().
 type History struct {
 	capSamples int
 	gapMs      float64
 	keys       ordmap.Map[string, *entry] // the least recently sampled first
 }
 
-// New is createLimitHistory({state}).
 func New(o Options) *History {
 	h := &History{capSamples: maxSamples, gapMs: minGapMs}
 	h.loadState(o.State)
@@ -149,7 +145,7 @@ func (h *History) loadState(raw any) {
 	if !ok {
 		return
 	}
-	// JS walks the object in insertion order; a decoded Go map has none, so key order stands in.
+	// A decoded Go map has no order, so key order stands in for insertion order.
 	names := make([]string, 0, len(src))
 	for k := range src {
 		names = append(names, k)
@@ -174,7 +170,6 @@ func (h *History) loadState(raw any) {
 	}
 }
 
-// evictIfNeeded drops the least recently sampled key when the map is at the key cap.
 func (h *History) evictIfNeeded(keepKey string) {
 	if h.keys.Len() < maxKeys || h.keys.Has(keepKey) {
 		return
@@ -192,8 +187,8 @@ func (h *History) evictIfNeeded(keepKey string) {
 	h.keys.Delete(victim)
 }
 
-// Observe is observe(payload, at): records the limits payload's window percentages at time at (epoch ms; NaN
-// only updates labels). Returns whether anything changed.
+// Observe records the limits payload's window percentages at time at (epoch ms; NaN only updates labels). Returns
+// whether anything changed.
 func (h *History) Observe(payload any, at float64) (changed bool) {
 	defer func() {
 		if recover() != nil {
@@ -290,8 +285,8 @@ func shallow(m map[string]any) map[string]any {
 	return out
 }
 
-// Attach is attach(payload): a shallow clone of the limits payload with each window's current-instance samples
-// attached as `samples: [[ts, pct], ...]`. A malformed payload is returned as is.
+// Attach returns a shallow clone of the limits payload with each window's current-instance samples attached as
+// `samples: [[ts, pct], ...]`. A malformed payload is returned as is.
 func (h *History) Attach(payload any) (out any) {
 	pl, ok := payload.(map[string]any)
 	if !ok {
@@ -346,7 +341,7 @@ func (h *History) Attach(payload any) (out any) {
 	return res
 }
 
-// ExportState is exportState(): nil when empty, else {v:1, keys:{key:{p,w,r,s}}}.
+// ExportState returns nil when empty, else {v:1, keys:{key:{p,w,r,s}}}.
 func (h *History) ExportState() map[string]any {
 	if h.keys.Len() == 0 {
 		return nil

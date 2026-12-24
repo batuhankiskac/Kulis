@@ -38,7 +38,6 @@ func (b Base) Roots(env harness.Env) []string {
 	return append([]string{}, b.Spec.Dirs(env)...)
 }
 
-// Root is the first of Roots, "" without a home folder.
 func (b Base) Root(env harness.Env) string {
 	if r := b.Roots(env); len(r) > 0 {
 		return r[0]
@@ -46,7 +45,6 @@ func (b Base) Root(env harness.Env) string {
 	return ""
 }
 
-// Detect reports whether one of the folders exists.
 func (b Base) Detect(env harness.Env) adapters.Detect {
 	for _, r := range b.Roots(env) {
 		if safe.DirExists(r) {

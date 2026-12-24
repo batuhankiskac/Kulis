@@ -1,8 +1,5 @@
 package vault
 
-// Behaviour tests ported from the original JS tests vault-guard, vault-parse, vault-routes,
-// brain-links, bughunt-r3-core, bughunt-r5-core, bughunt-r25 and review-fixes-4.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -87,8 +84,6 @@ func timed(f func()) time.Duration {
 	return time.Since(t0)
 }
 
-// ---- path guard (AC2) ----
-
 func TestSafeResolveAccepts(t *testing.T) {
 	_, root := mk(t, map[string]string{"a.md": "hello", "sub/b.markdown": "x", "img/p.png": "\x01\x02\x03"})
 	v := New(Options{Root: root})
@@ -155,7 +150,7 @@ func TestSafeResolveSymlinks(t *testing.T) {
 	if r, err := v.SafeResolve("alias.md"); err != nil || r.Kind != "note" {
 		t.Error("alias")
 	}
-	// review-4 #6: outside symlinks are not listed, inside ones are.
+	// Outside symlinks are not listed, inside ones are.
 	eq(t, "ids", nodeIDs(t, New(Options{Root: root})), []string{"alias.md", "real.md", "sub/in.md"})
 }
 
@@ -186,7 +181,7 @@ func TestNonASCIIAndNFD(t *testing.T) {
 			t.Errorf("%q: %v", rel, err)
 		}
 	}
-	// review-4 #3: an NFD on-disk name is found from an NFC request before any index walk.
+	// An NFD on-disk name is found from an NFC request before any index walk.
 	name := "Güncel Ünite.md"
 	_, root2 := mk(t, nil)
 	write(t, filepath.Join(root2, nfc.NFD(name)), "x")
@@ -198,8 +193,6 @@ func TestNonASCIIAndNFD(t *testing.T) {
 		t.Errorf("nfd on disk: %+v %v", r, err)
 	}
 }
-
-// ---- walk and cache (AC3) ----
 
 func TestWalkSkipsDotsAndDirSymlinks(t *testing.T) {
 	base, root := mk(t, map[string]string{"a.md": "x", ".obsidian/c.md": "x", "sub/b.md": "x", "sub/.h.md": "x"})
@@ -235,7 +228,7 @@ func TestWalkCaps(t *testing.T) {
 	idx, _ = New(Options{Root: root}).Index()
 	eq(t, "within caps", idx["truncated"], false)
 
-	// R11-07: reaching the cap exactly with only empty folders left is not truncated.
+	// Reaching the cap exactly with only empty folders left is not truncated.
 	_, root = mk(t, map[string]string{"a.md": "# a\n", "b.md": "# b\n"})
 	os.Mkdir(filepath.Join(root, "empty"), 0o755)
 	idx, _ = New(Options{Root: root, MaxFiles: 2}).Index()
@@ -333,8 +326,6 @@ func TestInvalidateRev(t *testing.T) {
 	}
 }
 
-// ---- privacy (AC5) ----
-
 func TestPrivateVisibleByDefault(t *testing.T) {
 	_, root := mk(t, map[string]string{"pub.md": "see [[priv]]", "priv.md": "---\nvisibility: private\n---\nsecret body"})
 	v := New(Options{Root: root})
@@ -382,7 +373,6 @@ func TestHidePrivateEverywhere(t *testing.T) {
 }
 
 func TestHidePrivateFailsClosed(t *testing.T) {
-	// review-4 #2, bughunt-r3 X7, R60-04, R61-02, R62-06, R76-01.
 	_, root := mk(t, map[string]string{
 		"ok.md": "---\ntitle: Fine\n---\nhello", "big.md": strings.Repeat("a", MaxNoteBytes+10),
 		"broken.md": "---\ntitle: [unclosed\nprivate: true\nnever closed", "badjson.md": "---\n{\"private\": tru\n---\nbody",
@@ -411,7 +401,7 @@ func TestHidePrivateFailsClosed(t *testing.T) {
 }
 
 func TestAliasesAndLinks(t *testing.T) {
-	// R61-02: aliases keep their spaces; vault-parse resolution order through the vault.
+	// Aliases keep their spaces; resolution order through the vault.
 	_, root := mk(t, map[string]string{
 		"phoenix.md": "---\naliases: Project Phoenix\n---\nx", "a.md": "[[Project Phoenix]]", "b.md": "[[Project]]",
 		"src.md": "[[docs/Guide]] [[guide]] [[Dup]] [[nick]] [[ghost]] [[Ünï]] [[folder/note.md]]", "docs/Guide.md": "x", "a/b/Guide.md": "x",
@@ -488,12 +478,12 @@ func TestFileTypes(t *testing.T) {
 			t.Errorf("%s: %v", rel, err)
 		}
 	}
-	if _, err := v.File("pic.png"); err == nil { // R49-01
+	if _, err := v.File("pic.png"); err == nil {
 		t.Error("image-named symlink to a note served")
 	}
 }
 
-func TestWalkSkipsOtherKindSymlinks(t *testing.T) { // R50-02
+func TestWalkSkipsOtherKindSymlinks(t *testing.T) {
 	_, root := mk(t, map[string]string{"todo.txt": "x", "other.md": "# o\n[[todo]]\n"})
 	os.Symlink("todo.txt", filepath.Join(root, "todo.md"))
 	os.Symlink("other.md", filepath.Join(root, "pic.png"))
@@ -501,7 +491,7 @@ func TestWalkSkipsOtherKindSymlinks(t *testing.T) { // R50-02
 	eq(t, "ids", nodeIDs(t, New(Options{Root: root})), []string{"alias.md", "other.md"})
 }
 
-func TestWalkListingBudget(t *testing.T) { // R10-03
+func TestWalkListingBudget(t *testing.T) {
 	_, root := mk(t, map[string]string{"a.md": "# a\n"})
 	for d := 0; d < 50; d++ {
 		write(t, filepath.Join(root, "node_modules", fmt.Sprintf("p%d", d), "README.md"), "# pkg\n")
@@ -518,7 +508,7 @@ func TestWalkListingBudget(t *testing.T) { // R10-03
 	}
 }
 
-func TestTransientReadNotCached(t *testing.T) { // bughunt-r3 X6
+func TestTransientReadNotCached(t *testing.T) {
 	_, root := mk(t, map[string]string{"ok.md": "# hello\n"})
 	fs := &countingFS{failOn: "ok.md"}
 	v := New(Options{Root: root, FS: fs, HidePrivate: true})
@@ -529,7 +519,7 @@ func TestTransientReadNotCached(t *testing.T) { // bughunt-r3 X6
 	eq(t, "visible once the read works", nodeIDs(t, v), []string{"ok.md"})
 }
 
-func TestSwapAfterCheck(t *testing.T) { // R17-03
+func TestSwapAfterCheck(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "vault")
 	write(t, filepath.Join(base, "secret.md"), "OUTSIDE SECRET")
@@ -549,7 +539,7 @@ func TestSwapAfterCheck(t *testing.T) { // R17-03
 	}
 }
 
-func TestPrivateDuringRebuild(t *testing.T) { // R17-02, R18-02
+func TestPrivateDuringRebuild(t *testing.T) {
 	files := map[string]string{"d.md": "# Diary\npublic text\n"}
 	for i := 0; i < 300; i++ {
 		files[fmt.Sprintf("n%03d.md", i)] = fmt.Sprintf("# n%d\nfiller\n", i)
@@ -581,7 +571,7 @@ func TestPrivateDuringRebuild(t *testing.T) { // R17-02, R18-02
 	}
 }
 
-func TestSearchBudget(t *testing.T) { // R34-02
+func TestSearchBudget(t *testing.T) {
 	files := map[string]string{}
 	big := strings.Repeat("needle ", 40000)
 	for i := 0; i < 52; i++ {
@@ -601,7 +591,7 @@ func TestSearchBudget(t *testing.T) { // R34-02
 	eq(t, "partial after room freed", r["partial"], 0)
 }
 
-func TestStarvedNoteNotReread(t *testing.T) { // R36-03
+func TestStarvedNoteNotReread(t *testing.T) {
 	_, root := mk(t, nil)
 	full := strings.Repeat("a", SearchNoteChars)
 	nFull := SearchBudgetChars/(2*SearchNoteChars) - 1
@@ -628,7 +618,7 @@ func TestStarvedNoteNotReread(t *testing.T) { // R36-03
 	eq(t, "opens", opens.Load(), first)
 }
 
-func TestInvalidateBurstIsFast(t *testing.T) { // R10-02
+func TestInvalidateBurstIsFast(t *testing.T) {
 	files := map[string]string{}
 	for d := 0; d < 20; d++ {
 		for i := 0; i < 150; i++ {
@@ -652,8 +642,6 @@ func TestInvalidateBurstIsFast(t *testing.T) { // R10-02
 		t.Error("folder invalidation")
 	}
 }
-
-// ---- search (brain-links) ----
 
 func TestSearchPure(t *testing.T) {
 	for _, s := range []string{"İstanbul", "IŞIK ışık", "Çalışma ÖĞRENME", "plain ASCII", "emoji 🔥 Hot"} {
@@ -800,14 +788,12 @@ func TestVaultSearch(t *testing.T) {
 
 func jsSliceUnits(s string, a, b int) string { return s[unitsToByte(s, a):unitsToByte(s, b)] }
 
-func TestSingleCJKQuery(t *testing.T) { // R46-01
+func TestSingleCJKQuery(t *testing.T) {
 	eq(t, "cjk", ParseQuery("猫"), []string{"猫"})
 	if len(ParseQuery("a")) != 0 {
 		t.Error("a")
 	}
 }
-
-// ---- perf of the parsers (R8-05, R11, R12, R13, R92, R93) ----
 
 func TestParserPerf(t *testing.T) {
 	check := func(name string, max time.Duration, f func()) {
@@ -865,8 +851,6 @@ func TestParserPerf(t *testing.T) {
 		}
 	})
 }
-
-// ---- routes (original JS test vault-routes) ----
 
 func routeFiles() map[string]string {
 	return map[string]string{

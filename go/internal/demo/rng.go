@@ -7,7 +7,8 @@ import (
 	"unicode/utf16"
 )
 
-// rng is makeRng (mulberry32): uint32 arithmetic reproduces Math.imul / |0 / >>> 0 bit for bit.
+// rng is mulberry32: uint32 arithmetic reproduces the Math.imul / |0 / >>> 0 results behind the recorded fixtures bit
+// for bit.
 type rng struct{ a uint32 }
 
 func makeRng(seed int) *rng { return &rng{a: uint32(int64(seed))} }
@@ -51,7 +52,7 @@ func h01(str string, salt uint32) float64 {
 	return float64(h) / 4294967296
 }
 
-// lerp keeps the product unfused (float64 conversion) so arm64 FMA cannot change the last bit vs JS.
+// lerp keeps the product unfused (float64 conversion) so arm64 FMA cannot change the last bit of the fixtures.
 func lerp(lohi [2]float64, u float64) float64 { return lohi[0] + float64((lohi[1]-lohi[0])*u) }
 
 func hexPad(v float64, n int) string {

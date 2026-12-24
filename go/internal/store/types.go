@@ -2,7 +2,6 @@ package store
 
 import "slices"
 
-// Tokens are a session's (or a usage record's) token counters.
 type Tokens struct {
 	In         int64 `json:"in"`
 	Out        int64 `json:"out"`
@@ -29,23 +28,19 @@ type Attention struct {
 // tool-quiet, only says that a tool has been silent for a while.
 func NeedsHuman(kind string) bool { return slices.Contains(HumanKinds, kind) }
 
-// HumanKinds are the attention kinds NeedsHuman reports.
 var HumanKinds = []string{"input", "permission", "stalled"}
 
-// Subagents are the subagent counts of a progress summary.
 type Subagents struct {
 	Running  int `json:"running"`
 	Finished int `json:"finished"`
 }
 
-// ProgressStep is one exposed task-list step.
 type ProgressStep struct {
 	Text   string `json:"text"`
 	Status string `json:"status"`
 }
 
-// Progress is session.progress (JS shape: {done, total, current, source, subagents, steps?}).
-// Done/Total/Current nil = JS null. Steps is only present when the task list has steps.
+// Done/Total/Current nil = null. Steps is only present when the task list has steps.
 type Progress struct {
 	Done      *int           `json:"done"`
 	Total     *int           `json:"total"`
@@ -56,7 +51,7 @@ type Progress struct {
 }
 
 // Session is the session object the API serialises. Callers must treat it as read-only.
-// Optional strings: "" = JS null (ParentID, Cwd, Model, Provider, Title). Progress nil = absent.
+// Optional strings: "" = null (ParentID, Cwd, Model, Provider, Title). Progress nil = absent.
 type Session struct {
 	ID             string
 	Harness        string
@@ -78,7 +73,6 @@ type Session struct {
 	Progress       *Progress
 }
 
-// ProgressView returns the JS progress object as a map, nil when absent.
 func (s *Session) ProgressView() map[string]any {
 	p := s.Progress
 	if p == nil {
@@ -105,7 +99,7 @@ func (s *Session) ProgressView() map[string]any {
 	return m
 }
 
-// UsageRecord is one usage record (key -> record, replace-by-key). Optional strings: "" = JS null.
+// UsageRecord is one usage record (key -> record, replace-by-key). Optional strings: "" = null.
 type UsageRecord struct {
 	Key          string
 	SessionID    string
@@ -123,10 +117,10 @@ type UsageRecord struct {
 	StopReason   string
 	ErrorStatus  *int
 	ErrorText    string
-	seq          uint64 // insertion order into the owning session's recs (JS Map order)
+	seq          uint64 // insertion order into the owning session's recs
 }
 
-// Transition is a tick() transition: To is "finished" (with MidTurn) or "attention" (with Kind, Tool optional).
+// Transition is a Tick transition: To is "finished" (with MidTurn) or "attention" (with Kind, Tool optional).
 type Transition struct {
 	ID             string
 	From           string
@@ -146,14 +140,12 @@ type TimelineEntry struct {
 	Key  string  `json:"key"`
 }
 
-// PendingTool is the call worth showing in the detail view.
 type PendingTool struct {
 	Name    string  `json:"name"`
 	Since   float64 `json:"since"`
 	Started bool    `json:"started"`
 }
 
-// Detail is detail(id): the longer timeline ring plus its pending tool.
 type Detail struct {
 	ID          string          `json:"id"`
 	Timeline    []TimelineEntry `json:"timeline"`
@@ -161,7 +153,6 @@ type Detail struct {
 	Exited      bool            `json:"exited"`
 }
 
-// PerfSample is one ring entry of perfOf.
 type PerfSample struct {
 	Ts         float64  `json:"ts"`
 	Tps        float64  `json:"tps"`
@@ -178,7 +169,7 @@ type LiveTps struct {
 	PrefillTps *float64 `json:"prefillTps"`
 }
 
-// PerfError is one recent failure (Text nil = JS null).
+// PerfError is one recent failure (Text nil = null).
 type PerfError struct {
 	Ts     float64 `json:"ts"`
 	Kind   string  `json:"kind"`
@@ -186,13 +177,12 @@ type PerfError struct {
 	Text   *string `json:"text"`
 }
 
-// PerfErrors is perfOf().errors.
 type PerfErrors struct {
 	Count  int         `json:"count"`
 	Recent []PerfError `json:"recent"`
 }
 
-// LastPrompt is perfOf().lastPrompt (Model/Provider nil = JS null).
+// LastPrompt is perfOf().lastPrompt (Model/Provider nil = null).
 type LastPrompt struct {
 	Tokens   int64   `json:"tokens"`
 	Model    *string `json:"model"`

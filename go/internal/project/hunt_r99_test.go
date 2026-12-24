@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// R99-A5: many session folders on one disk that does not answer: the waits must not add up.
+// Many session folders on one disk that does not answer: the waits must not add up.
 func TestManyDeadFoldersDoNotAddUp(t *testing.T) {
 	gate := make(chan struct{})
 	defer close(gate)

@@ -27,7 +27,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "vibe"
 
 const (
@@ -51,7 +50,6 @@ func isUnifiedFile(rel []string) bool {
 	return len(rel) == 4 && rel[2] == "journal" && strings.HasSuffix(rel[3], ".jsonl")
 }
 
-// toolName: Vibe tool ids are namespaced ('file_system.bash'): the last part is the tool.
 func toolName(t string) string {
 	if i := strings.LastIndex(t, "."); i >= 0 && i+1 < len(t) {
 		return t[i+1:]
@@ -84,7 +82,6 @@ func firstTruthy(o jv.Raw, keys ...string) jv.Raw {
 	return nil
 }
 
-// nullish is a ?? b ?? c over raw JSON values.
 func nullish(vs ...jv.Raw) jv.Raw {
 	for _, v := range vs {
 		if !v.Nullish() {
@@ -96,7 +93,6 @@ func nullish(vs ...jv.Raw) jv.Raw {
 
 type adapter struct{ kit.Base }
 
-// New returns the vibe adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID, "session log directory present (older per-session layout, from source) [from docs]", "no ~/.vibe/logs/session directory")}
 }
@@ -143,7 +139,7 @@ type state struct {
 	lastTs         float64
 	sessionEmitted bool
 	cwd            string
-	firstTs        float64 // 0 = unset (JS !st.firstTs)
+	firstTs        float64 // 0 = unset
 }
 
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
@@ -332,8 +328,8 @@ func (p *parser) message(o jv.Map, rec adapters.Record) {
 		return
 	}
 	p.fs.Recognized++
-	// No timestamp: within this batch, inherit a real timestamp seen earlier in it (R40-03); otherwise (and for
-	// lines appended in a later scan) the file's mtime, never earlier than the line before (R39-02, R41-01).
+	// No timestamp: within this batch, inherit a real timestamp seen earlier in it; otherwise (and for lines
+	// appended in a later scan) the file's mtime, never earlier than the line before.
 	own, ok := safe.ToMs(nullish(o.Get("timestamp"), o.Get("created_at"), o.Get("time")))
 	var ts float64
 	switch {
@@ -421,8 +417,6 @@ func (p *parser) message(o jv.Map, rec adapters.Record) {
 		p.events = append(p.events, e)
 	}
 }
-
-// ---------------------------------------------------------------- unified layout
 
 func (p *parser) sessionEvents(s jv.Raw, md jv.Raw) {
 	st := p.st

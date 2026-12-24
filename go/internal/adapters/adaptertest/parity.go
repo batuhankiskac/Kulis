@@ -33,24 +33,20 @@ func (r Ref) SourceRef() adapters.SourceRef {
 	return adapters.SourceRef{Path: r.Path, Kind: r.Kind, SessionHint: r.SessionHint, ParentHint: r.ParentHint, RunHint: r.RunHint, Home: r.Home}
 }
 
-// RefOf converts a SourceRef of an adapter.
 func RefOf(adapterID string, s adapters.SourceRef) Ref {
 	return Ref{AdapterID: adapterID, Path: s.Path, Kind: s.Kind, SessionHint: s.SessionHint, ParentHint: s.ParentHint, RunHint: s.RunHint, Home: s.Home}
 }
 
-// Ctx is the parse context of a case.
 type Ctx struct {
 	Now     float64 `json:"now"`
 	MtimeMs float64 `json:"mtimeMs"`
 }
 
-// Batch is one parse() call.
 type Batch struct {
 	Ctx   Ctx    `json:"ctx"`
 	Lines []Line `json:"lines"`
 }
 
-// Case is one file (one FileState) fed in batches.
 type Case struct {
 	Name    string  `json:"name,omitempty"`
 	Adapter string  `json:"adapter"`
@@ -58,14 +54,12 @@ type Case struct {
 	Batches []Batch `json:"batches"`
 }
 
-// Result is what one case produced.
 type Result struct {
 	Events     []any `json:"events"`
 	Unknown    int   `json:"unknown"`
 	Recognized int   `json:"recognized"`
 }
 
-// RunGo runs a case through a Go adapter.
 func RunGo(ad adapters.Adapter, c Case) Result {
 	fs := &adapters.FileState{}
 	var res Result
@@ -186,7 +180,6 @@ func Diff(want, got Result) string {
 	return sb.String()
 }
 
-// SortedKeys is a helper for stable test output.
 func SortedKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

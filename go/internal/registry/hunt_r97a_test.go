@@ -11,7 +11,6 @@ import (
 	"kulis/internal/tailer"
 )
 
-// panicAdapter fails on one file.
 type panicAdapter struct {
 	countAdapter
 	bad string
@@ -24,7 +23,7 @@ func (p *panicAdapter) Parse(ref adapters.SourceRef, recs []adapters.Record, ctx
 	return p.countAdapter.Parse(ref, recs, ctx)
 }
 
-// R97-A1: a parser failure happens inside the tailer's read; it must degrade the adapter and let the scan finish.
+// A parser failure happens inside the tailer's read; it must degrade the adapter and let the scan finish.
 func TestParsePanicDuringTailerReadDoesNotHang(t *testing.T) {
 	dir := t.TempDir()
 	for _, n := range []string{"a.jsonl", "b.jsonl"} {

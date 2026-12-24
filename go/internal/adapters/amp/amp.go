@@ -21,12 +21,10 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "amp"
 
 type adapter struct{ kit.Base }
 
-// New returns the Amp adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID,
 		"Amp threads directory present (shape from third-party adapters, never run against real data)",
@@ -66,7 +64,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 }
 
 func thread(events []event.Event, st *state, o jv.Map, sid string, stamp float64) []event.Event {
-	// No thread time: the first-seen mtime, kept in the file state so a rewrite does not re-date old usage (R68-02).
+	// No thread time: the first-seen mtime, kept in the file state so a rewrite does not re-date old usage.
 	created, ok := safe.ToMs(o.Get("created"))
 	if !ok {
 		if !st.hasFirstSeen {

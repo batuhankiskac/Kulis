@@ -13,7 +13,7 @@ import (
 
 func iso(d float64) string { return adaptertest.ISO(jsx.NowMs() - 60000 + d) }
 
-// adapters-more: jsonl activity + cumulative settings.json usage + explicit parent
+// jsonl activity + cumulative settings.json usage + explicit parent
 func TestJSONLAndSettings(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".factory", "sessions", "-home-demo-d")
@@ -46,7 +46,7 @@ func parse(recs []adapters.Record, ref adapters.SourceRef) []event.Event {
 	return New().Parse(ref, recs, &adapters.ParseCtx{Now: 1.7e12, MtimeMs: 1.7e12, FileState: &adapters.FileState{}})
 }
 
-// R7-07: a reminder block before the real prompt block does not drop the user message.
+// A reminder block before the real prompt block does not drop the user message.
 func TestReminderBlockKeepsPrompt(t *testing.T) {
 	ref := adapters.SourceRef{Path: "/h/.factory/sessions/s1.jsonl", Kind: "jsonl", SessionHint: "s1"}
 	rec := func(id string, blocks ...string) []adapters.Record {
@@ -72,7 +72,7 @@ func TestReminderBlockKeepsPrompt(t *testing.T) {
 	}
 }
 
-// D1: same-name tool calls without an id keep distinct keys, stable across re-reads.
+// same-name tool calls without an id keep distinct keys, stable across re-reads.
 func TestSameNameToolsDistinctStableKeys(t *testing.T) {
 	ref := adapters.SourceRef{Path: "/x/s1.jsonl", Kind: "jsonl", SessionHint: "s1"}
 	twoBash := []any{map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]any{"command": "ls"}}, map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]any{"command": "pwd"}}}

@@ -7,5 +7,5 @@ import (
 	"syscall"
 )
 
-// hideWindow is execFile's windowsHide: no console window flashes for the toast.
+// hideWindow: no console window flashes for the toast.
 func hideWindow(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }

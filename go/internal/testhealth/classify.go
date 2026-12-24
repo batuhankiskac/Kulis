@@ -525,7 +525,6 @@ func matchSegment(seg string) (kind string) {
 	return matchTokens(prepareTokens(seg, 0), 0)
 }
 
-// ClassifyTestTool classifies a tool call {name, summary} into a test/build command, or nil.
 func ClassifyTestTool(tool *event.Tool) *Class {
 	if tool == nil {
 		return nil

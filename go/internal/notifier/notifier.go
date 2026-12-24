@@ -16,12 +16,12 @@ import (
 	"kulis/internal/ordmap"
 )
 
-// Note is one toast item, the exact JS object shape: {id,kind,title,body,level,native} for observe() items and
+// Note is one toast item: {id,kind,title,body,level,native} for Observe items and
 // {key,title,body,kind:'alert'} for Alert.
 type Note = map[string]any
 
-// Transition is one store status change. LastActivityAt and Ts use NaN for "absent" (JS undefined/null); the key
-// stamp is the first present of LastActivityAt, Ts, else the observation time.
+// Transition is one store status change. LastActivityAt and Ts use NaN for "absent"; the key stamp is the first present
+// of LastActivityAt, Ts, else the observation time.
 type Transition struct {
 	ID, From, To, Kind, Tool, Label string
 	IsRoot                          bool
@@ -30,9 +30,9 @@ type Transition struct {
 	Ts                              float64
 }
 
-// Options mirror createNotifier's. Zero values take the JS defaults, except Notify: false disables native
-// delivery (JS defaults to true; the CLI passes !noNotify). Platform uses the JS names (darwin|linux|win32);
-// "" = this OS. Send replaces the platform sender (tests); it panicking is swallowed.
+// Options of New. Zero values take the defaults, except Notify: false disables native delivery (the CLI passes
+// !noNotify). Platform is darwin|linux|win32; "" = this OS. Send replaces the platform sender (tests); it panicking is
+// swallowed.
 type Options struct {
 	Now      func() float64
 	Notify   bool
@@ -55,7 +55,6 @@ var attention = map[string]attn{
 	"stalled":    {"Agent went quiet", "warn"},
 }
 
-// Notifier is createNotifier().
 type Notifier struct {
 	o             Options
 	nativeEnabled bool
@@ -68,7 +67,6 @@ type Notifier struct {
 	subBacklog    []string
 }
 
-// New is createNotifier(opts).
 func New(o Options) *Notifier {
 	if o.Now == nil {
 		o.Now = jsx.NowMs

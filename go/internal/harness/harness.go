@@ -20,10 +20,8 @@ type Env struct {
 	Now      float64           // epoch ms at the time of the call
 }
 
-// Var returns a non-empty path variable or "".
 func (e Env) Var(name string) string { return e.Vars[name] }
 
-// path is the variable when it is an absolute path, else "".
 func (e Env) path(name string) string {
 	if v := e.Var(name); jsx.IsAbs(v) {
 		return v
@@ -31,7 +29,6 @@ func (e Env) path(name string) string {
 	return ""
 }
 
-// pathOr is the variable when it is an absolute path, else a folder below the home folder.
 func (e Env) pathOr(name string, fallback ...string) string {
 	if v := e.path(name); v != "" {
 		return v
@@ -90,7 +87,6 @@ var byID = func() map[string]Spec {
 	return m
 }()
 
-// Get returns the harness with that id.
 func Get(id string) (Spec, bool) {
 	s, ok := byID[id]
 	return s, ok

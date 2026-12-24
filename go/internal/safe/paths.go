@@ -15,7 +15,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// ErrDenied is the sentinel behind every refusal (JS err.code === 'KULIS_DENIED'): errors.Is(err, ErrDenied).
+// ErrDenied is the sentinel behind every refusal: errors.Is(err, ErrDenied).
 var ErrDenied = errors.New("kulis: denied")
 
 // DeniedError carries the refusal message; it matches ErrDenied with errors.Is.
@@ -24,12 +24,9 @@ type DeniedError struct{ Msg string }
 func (e *DeniedError) Error() string        { return e.Msg }
 func (e *DeniedError) Is(target error) bool { return target == ErrDenied }
 
-// IsDenied reports whether err is a KULIS_DENIED refusal.
 func IsDenied(err error) bool { return errors.Is(err, ErrDenied) }
 
 func denied(msg string) error { return &DeniedError{Msg: msg} }
-
-// ---------------------------------------------------------------- deny rules
 
 var deniedBasename = []*regexp.Regexp{
 	regexp.MustCompile(`\.key$`),
@@ -46,7 +43,6 @@ var deniedBasename = []*regexp.Regexp{
 
 var deniedSegment = map[string]bool{"credentials": true, ".credentials": true, "oauth": true, ".ssh": true, ".gnupg": true, ".aws": true}
 
-// splitParts is p.split(/[\\/]+/).filter(Boolean).
 func splitParts(p string) []string {
 	return strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' })
 }
@@ -73,8 +69,6 @@ func IsDeniedPath(p string) bool {
 	}
 	return false
 }
-
-// ---------------------------------------------------------------- allowlist
 
 var exactIDAllowed = map[string]bool{"claude-credentials": true, "codex-auth": true, "omp-auth-db": true}
 
@@ -131,7 +125,6 @@ func (g gitRule) allows(abs string) bool {
 	return err == nil && g.shape(real)
 }
 
-// resolve is path.resolve(p).
 func resolve(p string) string {
 	a, err := filepath.Abs(p)
 	if err != nil {
@@ -140,7 +133,7 @@ func resolve(p string) string {
 	return a
 }
 
-// relative is path.relative(from, to) ("" when equal; never fails like Node's).
+// relative is the path from from to to ("" when equal; never fails).
 func relative(from, to string) string {
 	r, err := filepath.Rel(resolve(from), resolve(to))
 	if err != nil {
@@ -152,7 +145,7 @@ func relative(from, to string) string {
 	return r
 }
 
-// IsInside is the JS isInside(root, p): p is strictly below root.
+// IsInside: p is strictly below root.
 func IsInside(root, p string) bool {
 	rel := relative(root, p)
 	return rel != "" && !strings.HasPrefix(rel, "..") && !jsx.IsAbs(rel)
@@ -293,7 +286,6 @@ func AssertReadable(id, p string, env harness.Env) error {
 
 // ---------------------------------------------------------------- Kulis' own state (the ONLY write target)
 
-// KulisStateDir is <home>/.config/kulis.
 func KulisStateDir(home string) string { return filepath.Join(resolve(home), ".config", "kulis") }
 
 func writeDenied(why, p string) error {

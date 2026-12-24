@@ -33,7 +33,7 @@ func unreadableDir(t *testing.T) (home string, repair func()) {
 	}
 }
 
-// R100-D4: a history that could not be read at the start but can be at the first save was overwritten, and with it every
+// A history that could not be read at the start but can be at the first save was overwritten, and with it every
 // day older than the scan window. It is kept aside.
 func TestHistoryUnreadableAtStartIsKept(t *testing.T) {
 	home, repair := unreadableDir(t)
@@ -51,7 +51,7 @@ func TestHistoryUnreadableAtStartIsKept(t *testing.T) {
 	}
 }
 
-// R100-D4: a problem that passes within a moment costs nothing.
+// A problem that passes within a moment costs nothing.
 func TestHistoryBusyAtStartIsReadAgain(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("see TestHistoryHeldAtStart")

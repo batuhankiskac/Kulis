@@ -6,8 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	// modernc.org/sqlite: pure-Go SQLite, needed because omp stores the OpenCode Go key in its SQLite agent.db
-	// (the JS reads it with node:sqlite DatabaseSync {readOnly:true}).
+	// modernc.org/sqlite: pure-Go SQLite, needed because omp stores the OpenCode Go key in its SQLite agent.db.
 	_ "modernc.org/sqlite"
 )
 

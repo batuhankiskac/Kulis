@@ -17,7 +17,7 @@ const bucketFields = 11
 
 // LoadArchive replaces the archive (the `stats` section of history.json). archive is untrusted: a decoded JSON
 // tree (map[string]any / []any / float64 ...), or the raw JSON bytes ([]byte / json.RawMessage), which keeps the
-// file's property order exactly like JSON.parse (only tie-breaks and the cap on hostile oversized days depend on
+// file's property order (only tie-breaks and the cap on hostile oversized days depend on
 // it). Every number is sanitised, malformed cells are skipped, it never panics.
 func (s *Stats) LoadArchive(archive any) {
 	switch raw := archive.(type) {
@@ -30,7 +30,7 @@ func (s *Stats) LoadArchive(archive any) {
 	defer s.mu.Unlock()
 	next := &ordmap.Map[akey, *archCell]{}
 	func() {
-		defer func() { _ = recover() }() // a corrupt archive degrades to what was read so far, like a try/catch
+		defer func() { _ = recover() }() // a corrupt archive degrades to what was read so far
 		data := archive
 		days := get(data, "days")
 		if !isObject(days) {

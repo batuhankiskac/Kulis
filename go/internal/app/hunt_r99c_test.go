@@ -46,7 +46,7 @@ func writeFileAt(t *testing.T, p, body string, at time.Time) {
 	}
 }
 
-// R99-C3: the folder and the model of a session can be in another, older file than its usage. The usage must still be
+// The folder and the model of a session can be in another, older file than its usage. The usage must still be
 // priced and booked under its project.
 func TestUsageReadBeforeItsModelAndFolder(t *testing.T) {
 	now := time.Now().Add(-time.Hour)
@@ -71,7 +71,7 @@ func TestUsageReadBeforeItsModelAndFolder(t *testing.T) {
 	}
 }
 
-// R99-C4: a scan after the first one can also read a child before the parent that hides it. The child must not reach
+// A scan after the first one can also read a child before the parent that hides it. The child must not reach
 // the clients in between.
 func TestLaterScanHoldsSessionsNotYetMatched(t *testing.T) {
 	var home string
@@ -128,7 +128,7 @@ func TestLaterScanHoldsSessionsNotYetMatched(t *testing.T) {
 	}
 }
 
-// R99-C5: the models without a price are listed with their tokens; those of a session found to be hidden must go.
+// The models without a price are listed with their tokens; those of a session found to be hidden must go.
 func TestHiddenSessionLeavesNoUnpricedModel(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	now := jsx.NowMs()

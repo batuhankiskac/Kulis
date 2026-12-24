@@ -323,8 +323,6 @@ func TestAlertSharesCap(t *testing.T) {
 	}
 }
 
-// ---- platform senders ----------------------------------------------------------------------------------------
-
 type execCall struct {
 	name    string
 	args    []string

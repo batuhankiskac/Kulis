@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// R99-D3: a price that is no finite number skips that entry; it is not a price of 0.
+// A price that is no finite number skips that entry; it is not a price of 0.
 func TestHugePriceSkipsTheEntry(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "pricing.json")
 	if err := os.WriteFile(p, []byte(`{"models":[{"match":"claude-*","inputPerM":1e999,"outputPerM":2},{"match":"gpt-*","inputPerM":1,"outputPerM":2}]}`), 0o600); err != nil {

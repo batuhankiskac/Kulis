@@ -14,7 +14,7 @@ import (
 )
 
 // Config is loadLimitsConfig()'s result: the bundled limits.json merged with the user override.
-// Providers holds the generic JSON provider objects by id; ProviderIDs is their key order (JS Object.entries).
+// Providers holds the generic JSON provider objects by id; ProviderIDs is their order in the file.
 type Config struct {
 	Providers   map[string]any
 	ProviderIDs []string
@@ -31,7 +31,6 @@ type LoadOptions struct {
 	OverridePath string
 }
 
-// orderedObject decodes a JSON object keeping its key order. Values are generic encoding/json values.
 func orderedObject(b []byte) ([]string, map[string]any, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	tok, err := dec.Token()
@@ -76,7 +75,7 @@ type fileCfg struct {
 	hasProviders bool
 }
 
-// LoadConfig is loadLimitsConfig({bundledPath, overridePath}). Never panics.
+// LoadConfig never panics.
 func LoadConfig(o LoadOptions) *Config {
 	var warnings []string
 	read := func(p, label string) fileCfg {
@@ -104,7 +103,6 @@ func LoadConfig(o LoadOptions) *Config {
 		if pv, ok := top["providers"].(map[string]any); ok {
 			f.providers = pv
 			f.hasProviders = true
-			// key order of the providers object
 			var raw struct {
 				Providers json.RawMessage `json:"providers"`
 			}
@@ -219,16 +217,14 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// Switches is resolveNetworkSwitches()'s result.
 type Switches struct {
 	Live   bool `json:"live"`
 	Prices bool `json:"prices"`
 	Status bool `json:"status"`
 }
 
-// ResolveNetworkSwitches is resolveNetworkSwitches({config, env, demo}): which network features are on, all true by
-// default. demo and KULIS_NET=0 turn all three off; KULIS_LIVE_LIMITS=0 turns live limits off; config
-// network:{...} sets each one. config may be nil. Pure.
+// ResolveNetworkSwitches says which network features are on, all true by default. demo and KULIS_NET=0 turn all three
+// off; KULIS_LIVE_LIMITS=0 turns live limits off; config network:{...} sets each one. config may be nil. Pure.
 func ResolveNetworkSwitches(config *Config, env map[string]string, demo bool) Switches {
 	if demo || knet.EnvOff(env["KULIS_NET"]) {
 		return Switches{}
@@ -247,9 +243,8 @@ func ResolveNetworkSwitches(config *Config, env map[string]string, demo bool) Sw
 	}
 }
 
-// ResolveClaudeTokenRefresh is resolveClaudeTokenRefresh({config, env, demo}): whether Kulis may renew an expired
-// Claude Code login. On by default, but never without live limits; off with config network.claudeTokenRefresh:false
-// or env KULIS_CLAUDE_TOKEN_REFRESH=0. Pure.
+// ResolveClaudeTokenRefresh says whether Kulis may renew an expired Claude Code login. On by default, but never without
+// live limits; off with config network.claudeTokenRefresh:false or env KULIS_CLAUDE_TOKEN_REFRESH=0. Pure.
 func ResolveClaudeTokenRefresh(config *Config, env map[string]string, demo bool) bool {
 	if !ResolveNetworkSwitches(config, env, demo).Live {
 		return false

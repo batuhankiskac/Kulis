@@ -259,7 +259,7 @@ func best(live map[string]any, old any, metric string) any {
 	return live
 }
 
-// Compute is the stats payload (see the package doc). The result depends on `at` only through its local day
+// Compute is the stats payload. The result depends on `at` only through its local day
 // and is memoized per (version, day): the same map is returned while nothing changed.
 // at NaN = now.
 func (s *Stats) Compute(at float64) map[string]any {
@@ -426,8 +426,6 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 		"history":     map[string]any{"firstDay": firstDay, "days": float64(len(dataDays))},
 	}
 }
-
-// ---------------------------------------------------------------- compare / provider health
 
 func (s *Stats) windowCells(window string, at float64) []*mcell {
 	w, ok := calendar.ParseWindow(window)
@@ -667,8 +665,6 @@ func (s *Stats) ProviderHealth(window string, at float64) []any {
 	return out
 }
 
-// ---------------------------------------------------------------- projects
-
 // Projects returns per repo and branch usage for a range ('today' | '7d' | '30d' | anything else = all time).
 // at NaN = now.
 func (s *Stats) Projects(rng string, at float64) []any {
@@ -781,8 +777,6 @@ func (s *Stats) Projects(rng string, at float64) []any {
 	}
 	return sortRows(rows)
 }
-
-// ---------------------------------------------------------------- daily
 
 // Daily is the per-day trends feed for the last `days` local days (nil/""/junk = 30, clamped 1..90).
 // at NaN = now.
@@ -948,8 +942,6 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 	}
 	return map[string]any{"days": float64(n), "tz": s.tz.OffsetMin(ref), "from": calendar.Label(minDay), "rows": rows}
 }
-
-// ---------------------------------------------------------------- activity
 
 // Activity is the hour-of-day heat map feed for the last `days` local days (nil/""/junk = 28, clamped 1..90).
 // at NaN = now.

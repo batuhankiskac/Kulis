@@ -9,7 +9,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// R99-A3: with more sessions than the day feed remembered, every later look took old sessions for new ones and filled the
+// With more sessions than the day feed remembered, every later look took old sessions for new ones and filled the
 // day with starts that never happened.
 func TestDayFeedWithManySessions(t *testing.T) {
 	a := startHidden(t, `{}`)
@@ -33,7 +33,7 @@ func TestDayFeedWithManySessions(t *testing.T) {
 	}
 }
 
-// R99-A6: provider errors of old sessions, read after the recent ones, must not push those out of the short error window.
+// Provider errors of old sessions, read after the recent ones, must not push those out of the short error window.
 func TestOldErrorsKeepTheErrorWindow(t *testing.T) {
 	a := startHidden(t, `{}`)
 	a.mu.Lock()

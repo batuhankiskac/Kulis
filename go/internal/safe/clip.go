@@ -124,7 +124,7 @@ func Clip(raw string, n int) string {
 	return redact.CutText(t, n, redact.CutOpts{More: more, Split: split})
 }
 
-// ClipRaw is clip(v) for a JSON value: null/undefined -> "", strings as-is, anything else String(v).
+// ClipRaw: null/undefined -> "", strings as-is, anything else String(v).
 func ClipRaw(r jv.Raw, n int) string {
 	if r.Nullish() {
 		return ""
@@ -134,8 +134,6 @@ func ClipRaw(r jv.Raw, n int) string {
 	}
 	return Clip(r.JSString(), n)
 }
-
-// ---------------------------------------------------------------- injected wrappers
 
 var wrapperTags = map[string]bool{}
 

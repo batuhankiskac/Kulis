@@ -13,7 +13,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// R99-B7: a private note edited through another spelling of the vault path was named once the note was deleted.
+// A private note edited through another spelling of the vault path was named once the note was deleted.
 func TestDrawerDoesNotNameADeletedPrivateNote(t *testing.T) {
 	t.Setenv("KULIS_LIVE_LIMITS", "0")
 	home, err := filepath.EvalSymlinks(t.TempDir())

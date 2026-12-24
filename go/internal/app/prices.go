@@ -60,8 +60,7 @@ func (a *App) notePriced(sid, model, provider string, p pricing.Price) {
 	}
 }
 
-// ForgetSession drops the models that only this session has used from the lists of models without a bundled price
-// (R100-B8).
+// ForgetSession drops the models that only this session has used from the lists of models without a bundled price.
 func (l *priceState) ForgetSession(sid string) {
 	for k, sids := range l.seenBy {
 		if _, ok := sids[sid]; !ok {

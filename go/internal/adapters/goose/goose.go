@@ -32,7 +32,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "goose"
 
 const page = 1000
@@ -66,7 +65,6 @@ type adapter struct{ kit.Base }
 
 var _ adapters.SQLite = adapter{}
 
-// New returns the Goose adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID, "", "")}
 }
@@ -98,14 +96,11 @@ func (adapter) Parse(adapters.SourceRef, []adapters.Record, *adapters.ParseCtx) 
 	return nil
 }
 
-// SQLitePaths lists the session databases.
 func (a adapter) SQLitePaths(env harness.Env, _ float64) []string { return a.dbFiles(env) }
 
-// JSBytes is a blob cursor value: bound as a blob on the next read (like the Uint8Array the JS keeps) and
-// serialised the way JSON.stringify writes a Uint8Array ({"0":b0,"1":b1,...}).
+// JSBytes is a blob cursor value: bound as a blob on the next read and serialised as {"0":b0,"1":b1,...}.
 type JSBytes []byte
 
-// MarshalJSON writes the Uint8Array JSON form.
 func (b JSBytes) MarshalJSON() ([]byte, error) {
 	m := make(map[string]int, len(b))
 	for i, c := range b {
@@ -121,7 +116,7 @@ func cursorField(c any, k string) any {
 	return nil
 }
 
-// truthy is JS truthiness of a cursor value.
+// truthy is the truthiness of a cursor value: nil, false, 0, NaN and "" are false.
 func truthy(v any) bool {
 	switch x := v.(type) {
 	case nil:
@@ -289,5 +284,4 @@ func sessionRow(events []event.Event, r safe.Row, hasLedger bool) []event.Event 
 	return events
 }
 
-// Bytes returns the blob for binding.
 func (b JSBytes) Bytes() []byte { return b }

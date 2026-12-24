@@ -51,14 +51,13 @@ const (
 // skipEntry: the names neither the index nor the watcher looks at.
 func skipEntry(name string) bool { return strings.HasPrefix(name, ".") || name == "node_modules" }
 
-// Error is a VaultError: Code is bad_path, not_found or too_large.
+// Error is a vault error: Code is bad_path, not_found or too_large.
 type Error struct{ Code string }
 
 func (e *Error) Error() string { return e.Code }
 
 func vErr(code string) error { return &Error{Code: code} }
 
-// ErrorCode returns the vault error code of err, or "".
 func ErrorCode(err error) string {
 	var ve *Error
 	if errors.As(err, &ve) {
@@ -84,7 +83,6 @@ func HiddenNameKey(p string) string {
 	return jsx.Lower(nfcJS(p))
 }
 
-// Options configure New (createVault).
 type Options struct {
 	Root        string
 	FS          FS // nil: the real filesystem
@@ -92,7 +90,6 @@ type Options struct {
 	MaxFiles    int // <= 0: 20000
 }
 
-// Resolved is what SafeResolve reports for a valid path.
 type Resolved struct {
 	Abs     string
 	Rel     string
@@ -178,7 +175,6 @@ type File struct {
 	Type  string
 }
 
-// Vault is a createVault instance.
 type Vault struct {
 	root        string
 	fs          FS
@@ -213,7 +209,6 @@ type pvRequest struct {
 	res  *PrivacyView
 }
 
-// New is createVault.
 func New(o Options) *Vault {
 	v := &Vault{root: o.Root, fs: o.FS, hidePrivate: o.HidePrivate, maxFiles: o.MaxFiles,
 		parsed: map[string]*entry{}, files: map[string]walked{}, dirty: true}
@@ -233,7 +228,6 @@ func (v *Vault) Rev() int {
 	return v.rev
 }
 
-// HidesPrivate reports whether private notes are hidden.
 func (v *Vault) HidesPrivate() bool { return v.hidePrivate }
 
 // Root is the configured root path (server-side only).
@@ -673,7 +667,7 @@ func (v *Vault) build() (s *snapshot, err error) {
 		if e == nil && !v.hidePrivate {
 			continue
 		}
-		if v.hidePrivate && (e == nil || e.private) { // nil: the note was listed, but its stat failed (R100-A3)
+		if v.hidePrivate && (e == nil || e.private) { // nil: the note was listed, but its stat failed
 			hidden++
 			hiddenNames[jsx.Lower(baseOf(rel))] = true
 		} else {
@@ -898,7 +892,7 @@ func (v *Vault) Invalidate(paths []string) int {
 	return v.rev
 }
 
-// Status is status(): {connected, rootName, counts:{notes, images, folders, edges}, hidden, truncated, rev}.
+// Status is {connected, rootName, counts:{notes, images, folders, edges}, hidden, truncated, rev}.
 func (v *Vault) Status() (map[string]any, error) {
 	s, err := v.ensure()
 	if err != nil {
@@ -914,7 +908,7 @@ func (v *Vault) Status() (map[string]any, error) {
 	}, nil
 }
 
-// PrivacyView is privacyView() (see the type). The maps are shared with the snapshot: do not modify them.
+// The maps are shared with the snapshot: do not modify them.
 func (v *Vault) PrivacyView() (*PrivacyView, error) {
 	s, err := v.ensure()
 	if err != nil {
@@ -956,7 +950,7 @@ func (v *Vault) PrivacyViewWithin(d time.Duration) *PrivacyView {
 	}
 }
 
-// Index is index(): {tree, nodes, groups, edges, truncated, rev}.
+// Index is {tree, nodes, groups, edges, truncated, rev}.
 func (v *Vault) Index() (map[string]any, error) {
 	s, err := v.ensure()
 	if err != nil {
@@ -1040,7 +1034,7 @@ func resolvedLinks(body, from string, c *Catalog) map[string]any {
 	return map[string]any{"wiki": wiki, "md": md}
 }
 
-// Note is note(rel): {path, title, frontmatter, body, links, backlinks, resolved}.
+// Note is {path, title, frontmatter, body, links, backlinks, resolved}.
 func (v *Vault) Note(rel string) (map[string]any, error) {
 	info, err := v.SafeResolve(rel)
 	if err != nil {
@@ -1075,8 +1069,7 @@ func (v *Vault) Note(rel string) (map[string]any, error) {
 	}, nil
 }
 
-// Search is search(q, {limit}) over visible notes: {results, total, truncated, partial, rev}. limit <= 0 is the
-// default (50).
+// Search covers the visible notes: {results, total, truncated, partial, rev}. limit <= 0 is the default (50).
 func (v *Vault) Search(q string, limit int) (map[string]any, error) {
 	s, err := v.ensure()
 	if err != nil {
@@ -1146,7 +1139,7 @@ func (v *Vault) Locate(rel string) ([]string, error) {
 	return out, nil
 }
 
-// File is file(rel): the bytes of an allowlisted image and its fixed content type.
+// File returns the bytes of an allowlisted image and its fixed content type.
 func (v *Vault) File(rel string) (*File, error) {
 	info, err := v.SafeResolve(rel)
 	if err != nil {

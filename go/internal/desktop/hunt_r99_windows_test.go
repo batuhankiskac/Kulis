@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// R99-D1, Windows: the lock file counts only while a browser holds it open.
+// Windows: the lock file counts only while a browser holds it open.
 func TestProfileInUseWindows(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "lockfile")

@@ -1,6 +1,6 @@
 package vault
 
-// BuildCatalogPaths is buildCatalog over plain relative paths.
+// BuildCatalogPaths is BuildCatalog over plain relative paths.
 func BuildCatalogPaths(paths []string) *Catalog {
 	items := make([]CatalogItem, len(paths))
 	for i, p := range paths {
@@ -9,5 +9,5 @@ func BuildCatalogPaths(paths []string) *Catalog {
 	return BuildCatalog(items)
 }
 
-// ParseFrontmatter is parseFrontmatter: the frontmatter object, or nil when there is none or it is unparseable.
+// ParseFrontmatter is the frontmatter object, or nil when there is none or it is unparseable.
 func ParseFrontmatter(text string) *FM { return splitFrontmatter(text).data }

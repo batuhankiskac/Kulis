@@ -1,8 +1,5 @@
 package insights
 
-// Ports of the original JS test insights plus the insights cases of session-card, brain-links, bughunt-r1-server and
-// bughunt-r5-core.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -438,7 +435,7 @@ func TestConflictAlertKeyNoRawPath(t *testing.T) {
 }
 
 func TestPathTagMatchesJS(t *testing.T) {
-	// FNV-1a over UTF-16 code units, hex without padding (values computed with the Node implementation).
+	// FNV-1a over UTF-16 code units, hex without padding (the expected values are fixed: clients see these tags).
 	if got := pathTag("/w/x.js"); got != "6ad9ee05" || got != pathTagRef("/w/x.js") {
 		t.Fatal(got)
 	}
@@ -450,7 +447,7 @@ func TestPathTagMatchesJS(t *testing.T) {
 	}
 }
 
-// pathTagRef is an independent re-statement of the JS loop with uint32 wrap-around.
+// pathTagRef is an independent re-statement of the loop with uint32 wrap-around.
 func pathTagRef(p string) string {
 	h := uint32(0x811c9dc5)
 	for _, c := range p {

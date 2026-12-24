@@ -32,7 +32,6 @@ func Records(lines ...string) []adapters.Record {
 	return out
 }
 
-// Objs marshals values into JSONL records.
 func Objs(vs ...any) []adapters.Record {
 	lines := make([]string, len(vs))
 	for i, v := range vs {
@@ -224,7 +223,6 @@ func Canon(v any) any {
 	return out
 }
 
-// Views maps a batch of events to canonical JSON views.
 func Views(evs []event.Event) []any {
 	out := make([]any, 0, len(evs))
 	for _, e := range evs {

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R98-C1: one start with a clock that is years ahead must not age out the saved sessions.
+// One start with a clock that is years ahead must not age out the saved sessions.
 func TestClockFarAheadKeepsLoadedSessions(t *testing.T) {
 	const T = 1_750_000_000_000.0
 	rows := []any{}

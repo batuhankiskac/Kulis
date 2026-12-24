@@ -14,8 +14,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// Ports of the history file cases of the removed Node tests (history, history-ext, history-models).
-
 func jhHome(t *testing.T) string {
 	t.Helper()
 	h, err := filepath.EvalSymlinks(t.TempDir())

@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// Regression tests for bug-hunt round 96 and later (see .bughunt/ledger.md).
-
 func writeJSONL(t *testing.T, path string, mtime time.Time, recs ...map[string]any) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -31,9 +29,9 @@ func writeJSONL(t *testing.T, path string, mtime time.Time, recs ...map[string]a
 	}
 }
 
-// R96-04/05: the initial scan reads the newest file first and one file at a time. The spawning session is newer than the
-// sessions it started, so (04) its hints must all survive until their children are read, even past the hint cap, and
-// (05) a child that was read before its spawner still gets its handoff edge in the replay.
+// The initial scan reads the newest file first and one file at a time. The spawning session is newer than the sessions
+// it started, so its hints must all survive until their children are read, even past the hint cap, and a child that was
+// read before its spawner still gets its handoff edge in the replay.
 func TestInitialScanAdoptsWhateverTheFileOrder(t *testing.T) {
 	home := t.TempDir()
 	iso := func(x time.Time) string { return x.UTC().Format("2006-01-02T15:04:05.000Z") }

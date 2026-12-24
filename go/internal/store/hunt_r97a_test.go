@@ -8,7 +8,7 @@ import (
 	"kulis/internal/event"
 )
 
-// R97-A2: with the hint cap held (the initial scan), the matching pass must not run over the whole history again for
+// With the hint cap held (the initial scan), the matching pass must not run over the whole history again for
 // every file. A pass per file took over 15 s here; the tree must still be complete when the hold ends.
 func TestHeldSpawnCapStaysFast(t *testing.T) {
 	const n, group = 4000, 200

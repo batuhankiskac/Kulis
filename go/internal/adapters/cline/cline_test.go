@@ -25,8 +25,8 @@ func uiFixture(now float64) []any {
 	}
 }
 
-// adapters-more: ui_messages api_req_started tokens, tools, completion, task_metadata model (Cline side; the Roo
-// side is in package roo).
+// ui_messages api_req_started tokens, tools, completion, task_metadata model (Cline side; the Roo side is in
+// package roo).
 func TestTaskFiles(t *testing.T) {
 	home := t.TempDir()
 	now := jsx.NowMs()
@@ -63,7 +63,7 @@ func parse(ref adapters.SourceRef, recs []adapters.Record) []event.Event {
 	return New().Parse(ref, recs, &adapters.ParseCtx{Now: 1.7e12, MtimeMs: 1.7e12, FileState: &adapters.FileState{}})
 }
 
-// D1: messages.json same-name tool calls without an id keep distinct, stable keys.
+// messages.json same-name tool calls without an id keep distinct, stable keys.
 func TestSameNameToolsDistinctStableKeys(t *testing.T) {
 	ref := adapters.SourceRef{Path: "/x/t1/t1.messages.json", Kind: "json", SessionHint: "t1"}
 	twoBash := []any{map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]any{"command": "ls"}}, map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]any{"command": "pwd"}}}
@@ -82,7 +82,7 @@ func TestSameNameToolsDistinctStableKeys(t *testing.T) {
 	}
 }
 
-// D5: ui_messages with missing or repeated ts keep distinct, stable keys.
+// ui_messages with missing or repeated ts keep distinct, stable keys.
 func TestMissingOrRepeatedTsKeys(t *testing.T) {
 	const T = 1.7e12
 	ref := adapters.SourceRef{Path: "/x/t1/ui_messages.json", Kind: "json", SessionHint: "t1"}
@@ -117,7 +117,7 @@ func TestMissingOrRepeatedTsKeys(t *testing.T) {
 	}
 }
 
-// R92-02: a ts-less record keeps its first-seen time when the file is rewritten.
+// A ts-less record keeps its first-seen time when the file is rewritten.
 func TestFirstSeenTimeAcrossRewrites(t *testing.T) {
 	ref := adapters.SourceRef{SessionHint: "abc12345", Path: "/x/abc12345/abc12345.messages.json", Kind: "json"}
 	rec := adaptertest.Objs(map[string]any{"messages": []any{map[string]any{"role": "assistant", "id": "m1", "metrics": map[string]any{"inputTokens": 5, "outputTokens": 5}}}})

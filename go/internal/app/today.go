@@ -12,7 +12,7 @@ import (
 
 func (a *App) todayView(url.Values) any {
 	at := jsx.NowMs()
-	// The first call decides what is not new, so it must see every session: not during the first scan (R101-C1).
+	// The first call decides what is not new, so it must see every session: not during the first scan.
 	if a.ready {
 		a.feed.Observe(a.store.List(), at)
 	}

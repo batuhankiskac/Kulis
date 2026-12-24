@@ -11,7 +11,7 @@ import (
 	"kulis/internal/ordmap"
 )
 
-// AlertFunc is the injected alert sink. It returns true when the alert was delivered (JS: a non-null return);
+// AlertFunc is the injected alert sink. It returns true when the alert was delivered;
 // false or a panic leaves the level unfired so it can retry.
 type AlertFunc func(key, title, body string) bool
 
@@ -25,14 +25,13 @@ type AlertsOptions struct {
 	Hidden func(project string) bool
 }
 
-// Alerts is createBudgetAlerts(): Observe(evaluation) and ExportState(). Not safe for concurrent use.
+// Alerts is not safe for concurrent use.
 type Alerts struct {
 	alert AlertFunc
 	now   func() float64
 	fired ordmap.Map[string, []float64] // instance -> the levels it fired; the least recently seen instance first
 }
 
-// NewAlerts is createBudgetAlerts({alert, now, state}).
 func NewAlerts(o AlertsOptions) *Alerts {
 	a := &Alerts{alert: o.Alert, now: o.Now}
 	if a.alert == nil {
@@ -81,7 +80,7 @@ func (a *Alerts) load(state any) {
 	if !ok {
 		return
 	}
-	// JS keeps the last 200 entries in insertion order; a decoded Go map has none, so key order stands in.
+	// A decoded Go map has no order, so key order stands in for insertion order (the last 200 entries are kept).
 	keys := make([]string, 0, len(src))
 	for k := range src {
 		keys = append(keys, k)
@@ -182,8 +181,7 @@ func periodKeys(t float64) (day, week, month string) {
 	return day, calendar.Label(monday), day[:len("2006-01")]
 }
 
-// Observe is observe(evaluation, at): evaluation is Evaluate's result (or its generic JSON form); at NaN = now().
-// Best effort: never panics.
+// Observe takes Evaluate's result (or its generic JSON form); at NaN = now(). Best effort: never panics.
 func (a *Alerts) Observe(evaluation any, at float64) {
 	defer func() { _ = recover() }()
 	ev, ok := jsx.Object(evaluation)
@@ -237,7 +235,7 @@ func (a *Alerts) Observe(evaluation any, at float64) {
 	a.fired.Trim(maxAlertInstances)
 }
 
-// ExportState is exportState(): nil when nothing fired, else {v:1, instances:{key:[levels ascending]}}.
+// ExportState returns nil when nothing fired, else {v:1, instances:{key:[levels ascending]}}.
 func (a *Alerts) ExportState() map[string]any {
 	a.fired.Trim(maxAlertInstances)
 	if a.fired.Len() == 0 {

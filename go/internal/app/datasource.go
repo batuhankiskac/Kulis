@@ -48,8 +48,6 @@ type source interface {
 	stop()
 }
 
-// ---- this machine -----------------------------------------------------------------------------------------------
-
 type liveSource struct{ a *App }
 
 func (s liveSource) userFile(name string) string {
@@ -176,8 +174,6 @@ func (s liveSource) stop() {
 		s.a.vaultWatch.Stop()
 	}
 }
-
-// ---- the demo ---------------------------------------------------------------------------------------------------
 
 type demoSource struct {
 	a      *App

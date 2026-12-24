@@ -17,8 +17,8 @@ import (
 	"kulis/internal/tailer"
 )
 
-// Ports of test/registry.test.js (AC8/AC9): the registry's behaviour around adapters that throw, vanish or return
-// junk, the scan window and caps, incremental reads, and the hint/health views.
+// The registry's behaviour around adapters that throw, vanish or return junk, the scan window and caps,
+// incremental reads, and the hint/health views.
 
 const (
 	jsDay = 86_400_000.0
@@ -314,7 +314,6 @@ func TestMalformedAdapterOutputNeverThrows(t *testing.T) {
 	jsScan(r, nil)
 	jsScan(r, nil)
 	_ = r.Health()
-	// A nil adapter in the list is skipped.
 	r2 := jsReg([]adapters.Adapter{nil, ad}, Options{})
 	jsScan(r2, nil)
 	if len(r2.Health()) != 1 {

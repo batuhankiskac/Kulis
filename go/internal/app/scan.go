@@ -60,7 +60,6 @@ func (a *App) setupRegistry() {
 	})
 }
 
-// builtinAdapters is the list of shipped adapters, in display order.
 func builtinAdapters() []adapters.Adapter {
 	return []adapters.Adapter{claude.New(), omp.New(), codex.New(), vibe.New(), agy.New(), pi.New(), qwen.New(), gemini.New(),
 		copilot.New(), droid.New(), amp.New(), opencode.New(), kilo.New(), goose.New(), cline.New(), roo.New()}

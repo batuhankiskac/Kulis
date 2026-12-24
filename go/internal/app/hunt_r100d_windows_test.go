@@ -14,7 +14,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// R100-D1, D2, D3, Windows: a hidden project stays hidden in every form an agent may report its folder.
+// Windows: a hidden project stays hidden in every form an agent may report its folder.
 func TestHiddenProjectWindowsForms(t *testing.T) {
 	w, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

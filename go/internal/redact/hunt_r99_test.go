@@ -2,7 +2,7 @@ package redact
 
 import "testing"
 
-// R99-C2: an Amp thread id is a session id, not a token. All of them were sent as the same "[redacted]".
+// An Amp thread id is a session id, not a token. All of them were sent as the same "[redacted]".
 func TestThreadIDIsKept(t *testing.T) {
 	r := New("/x/demo", "demo", false)
 	const id = "T-5928a90d-d53b-488f-a829-4e36442142ee"

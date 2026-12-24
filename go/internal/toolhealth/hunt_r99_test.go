@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R99-A2: the caps keep the newest calls and tools by their time; the first scan reads the newest files first, so the
+// The caps keep the newest calls and tools by their time; the first scan reads the newest files first, so the
 // first observed ones are not the oldest.
 func TestCapsKeepNewest(t *testing.T) {
 	h := New(Options{})

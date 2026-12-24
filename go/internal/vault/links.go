@@ -1,6 +1,6 @@
 package vault
 
-// Link extraction and Obsidian-style link resolution (extractLinks, buildCatalog, resolveLink).
+// Link extraction and Obsidian-style link resolution.
 // Resolution order: exact root-relative path (with or without .md/.markdown); else a case-insensitive NFC basename
 // match (ties: shortest path, then code unit order), narrowed by the link's trailing path segments; else a
 // frontmatter alias; else unresolved.
@@ -231,7 +231,6 @@ func plainDest(text string, i int) (string, int) {
 	return text[i:j], e
 }
 
-// ExtractLinks is extractLinks: wiki links, embeds and relative Markdown links (outside code).
 func ExtractLinks(body string) []Link {
 	text := stripCode(body)
 	var out []Link
@@ -267,7 +266,7 @@ func ExtractLinks(body string) []Link {
 		p++
 	}
 	// Markdown links: /!?\[[^[\]\n]{0,1000}\]\((?:(<)|([^)\s[]+)(?:\s+"[^"\n]{0,1000}")?\))/g plus the cached
-	// angle-target scan of the reference (linear on runs of '[x](<').
+	// angle-target scan (linear on runs of '[x](<').
 	gt, nl := -1, -1
 	tailAt, tailEndV := -1, -1
 	const inf = int(^uint(0) >> 1)
@@ -379,7 +378,7 @@ type CatalogItem struct {
 	Aliases []string
 }
 
-// BuildCatalog is buildCatalog over items.
+// BuildCatalog builds the lookup from the items.
 func BuildCatalog(items []CatalogItem) *Catalog {
 	c := &Catalog{paths: map[string]bool{}, byKey: map[string][]string{}, aliases: map[string]string{}, maxSegs: -1}
 	for _, it := range items {
@@ -466,7 +465,7 @@ func posixDirname(p string) string {
 	return path.Dir(strings.TrimRight(p, "/"))
 }
 
-// ResolveLink is resolveLink(target, fromRel, catalog, kind): the vault-relative path, or "" when unresolved.
+// ResolveLink returns the vault-relative path, or "" when unresolved.
 func ResolveLink(target, fromRel string, c *Catalog, kind string) string {
 	t := strings.TrimLeft(jsx.Trim(nfcJS(target)), "/")
 	if t == "" {

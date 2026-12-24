@@ -23,7 +23,6 @@ type Response struct {
 	Body    []byte
 }
 
-// RouteOptions configure Routes.
 type RouteOptions struct {
 	// Reason is reported by /api/vault when no vault is configured ("none" when empty).
 	Reason string
@@ -85,8 +84,8 @@ func pathParam(q url.Values) (string, error) {
 	return p, nil
 }
 
-// Routes is vaultRoutes(vault, {reason, writers}): the raw routes by path. v may be nil (no
-// vault configured): then /api/vault reports {connected:false, reason} and the rest are 404 {error:'not_found'}.
+// Routes returns the raw routes by path. v may be nil (no vault configured): then /api/vault reports {connected:false,
+// reason} and the rest are 404 {error:'not_found'}.
 func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*Response, error) {
 	if v == nil {
 		reason := o.Reason

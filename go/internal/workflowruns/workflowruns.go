@@ -45,7 +45,6 @@ const (
 
 var nan = math.NaN()
 
-// nonNeg returns n when finite and >= 0, NaN otherwise (JS nonNegNum -> null).
 func nonNeg(n float64) float64 {
 	if jsx.IsFinite(n) && n >= 0 {
 		return n
@@ -92,7 +91,7 @@ func cleanPhases(list []string) []string {
 	return out
 }
 
-// Agent is one workflow agent of a listed run. ID/Phase nil = JS null; ResultAt nil = no result yet.
+// Agent is one workflow agent of a listed run. ID/Phase nil = null; ResultAt nil = no result yet.
 type Agent struct {
 	ID        *string  `json:"id"`
 	Label     string   `json:"label"`
@@ -115,7 +114,7 @@ type TimelineRow struct {
 	AgentMs       float64  `json:"agentMs"`
 }
 
-// Run is a listed run (deep copy). Current/CallID/EndedAt nil = JS null.
+// Run is a listed run (deep copy). Current/CallID/EndedAt nil = null.
 type Run struct {
 	Key           string             `json:"key"`
 	SessionID     string             `json:"sessionId"`
@@ -134,8 +133,6 @@ type Run struct {
 	Retries       int                `json:"retries"`
 	Agents        []Agent            `json:"agents"`
 }
-
-// ---- internal state -----------------------------------------------------------------------------------------
 
 type agent struct {
 	id, label, phase string // "" = null
@@ -179,7 +176,6 @@ type Runs struct {
 	runs    map[string]*run
 }
 
-// New is createWorkflowRuns.
 func New(o Options) *Runs {
 	now := o.Now
 	if now == nil {
@@ -431,7 +427,6 @@ func (w *Runs) Observe(ev *event.Event) {
 	}
 }
 
-// ForgetSession drops the runs of one session.
 func (w *Runs) ForgetSession(sid string) {
 	sid = jsx.TrimHead(sid, maxSessionIDLen)
 	maps.DeleteFunc(w.runs, func(_ string, r *run) bool { return r.sessionID == sid })
@@ -492,8 +487,6 @@ func deref(s *string) string {
 	}
 	return *s
 }
-
-// ---- timeline -----------------------------------------------------------------------------------------------
 
 // agentStats sums agent active time overlapping a phase interval and counts agents touching it.
 func agentStats(agents []Agent, startTs, endTs float64, title string, runEndTs float64) (int, float64) {
@@ -613,8 +606,8 @@ func assembleTimeline(starts []phaseStart, declared []string, done bool, endedAt
 	return rows
 }
 
-// DerivePhases returns the display phase rows [{title, status, startedAt}] of a run (JS derivePhases).
-// The caller passes the run with the effective Done flag (app.js: {...r, done}).
+// DerivePhases returns the display phase rows [{title, status, startedAt}] of a run.
+// The caller passes the run with the effective Done flag.
 func DerivePhases(r *Run) (out []any) {
 	defer func() {
 		if recover() != nil {
@@ -677,8 +670,6 @@ func DerivePhases(r *Run) (out []any) {
 	return out
 }
 
-// ---- economics ----------------------------------------------------------------------------------------------
-
 func normalizeTokens(t sessusage.Tokens) float64 {
 	sum := 0.0
 	for _, v := range []float64{t.In, t.Out, t.CacheRead, t.CacheWrite} {
@@ -693,8 +684,8 @@ func emptyEconomics() map[string]any {
 	return map[string]any{"phases": []any{}, "totalDurationMs": 0.0}
 }
 
-// PhaseEconomics is the pure per-phase duration/cost split of one run plus its session usage rows
-// (JS phaseEconomics). Usage before the run start or the first phase start is ignored; usage inside
+// PhaseEconomics is the pure per-phase duration/cost split of one run plus its session usage rows. Usage before the
+// run start or the first phase start is ignored; usage inside
 // [phase start, next phase start) belongs to that phase; usage after the last phase start belongs to the last
 // phase up to the run's hard end (explicit endedAt/done). Unknown costs stay null (never a fake $0).
 // View: {phases: [{title, startedAt, endedAt, durationMs, apiEquivalentUsd, billedUsd, calls, tokensTotal,

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R100-B6: a task or workflow text is cut to size; a secret in it must be taken out before, not cut in half.
+// A task or workflow text is cut to size; a secret in it must be taken out before, not cut in half.
 func TestPlanTextIsScrubbedBeforeTheCut(t *testing.T) {
 	secret := "ghp_" + strings.Repeat("aB3x", 9)
 	for pad := 0; pad < 130; pad++ {

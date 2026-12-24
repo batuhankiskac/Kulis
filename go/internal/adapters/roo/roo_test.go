@@ -11,7 +11,7 @@ import (
 
 func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-// adapters-more: Roo task files (Cursor globalStorage) with history_item parent, cwd and one usage event.
+// Roo task files (Cursor globalStorage) with history_item parent, cwd and one usage event.
 func TestHistoryItemParent(t *testing.T) {
 	home := t.TempDir()
 	now := jsx.NowMs()

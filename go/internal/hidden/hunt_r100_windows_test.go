@@ -9,7 +9,7 @@ import (
 	"unsafe"
 )
 
-// R100-D4, Windows: another program holds hidden.json for a moment when Kulis starts.
+// Windows: another program holds hidden.json for a moment when Kulis starts.
 func TestHiddenConfigHeldAtStart(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "hidden.json")
 	if err := os.WriteFile(p, []byte(`["private"]`), 0o600); err != nil {

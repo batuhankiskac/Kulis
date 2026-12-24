@@ -20,7 +20,7 @@ func (s *statFS) Stat(p string) (FileInfo, error) {
 	return s.OSFS.Stat(p)
 }
 
-// R100-A3: a listed note that could not be looked at counts as private, as an unreadable one does.
+// A listed note that could not be looked at counts as private, as an unreadable one does.
 func TestNoteThatCannotBeLookedAtIsHidden(t *testing.T) {
 	root := t.TempDir()
 	for _, n := range []string{"open.md", "diary.md"} {

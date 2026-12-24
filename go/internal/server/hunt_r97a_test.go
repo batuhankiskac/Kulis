@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// R97-A5: a client that reads must get a patch larger than the buffer cap (every session at once after the initial scan).
+// A client that reads must get a patch larger than the buffer cap (every session at once after the initial scan).
 func TestLargePatchReachesAReadingClient(t *testing.T) {
 	s, bus := start(t)
 	big := strings.Repeat("x", 3<<20)

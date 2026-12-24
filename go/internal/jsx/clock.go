@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-// NowMs is Date.now().
 func NowMs() float64 { return float64(time.Now().UnixMilli()) }
 
 // SafeNow is now(), or NaN when now is nil or panics.

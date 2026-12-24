@@ -70,7 +70,7 @@ func liveSummary(r *rng, name string) string {
 	return pick(r, files)
 }
 
-// LiveCap is DEMO_LIVE_CAP: the upper bound on demo-managed live sessions (the 3 attention-scene ones come on top).
+// LiveCap is the upper bound on demo-managed live sessions (the 3 attention-scene ones come on top).
 const LiveCap = 12
 
 const lingerMax = 1
@@ -114,7 +114,7 @@ var flakyErrors = []struct {
 	{530, "<html><body>Error 1033 Argo Tunnel error</body></html>"},
 }
 
-// ---- insight fields (sig / files / branch): pure hashing, never the rng -------------------------------------
+// Insight fields are pure hashing, never the rng.
 
 var (
 	editTool        = regexp.MustCompile(`(?i)^(edit|multiedit|write|write_file|notebookedit|apply_patch|str_replace\w*)$`)
@@ -330,14 +330,14 @@ func reportedCostFor(s *spec, t event.Tokens) *float64 {
 	if s.provider == "nvidia-nim" || s.provider == "llama-local" {
 		return event.F(0)
 	}
-	// Each product is converted so no FMA fusion can change the sum (JS evaluates left to right, unfused).
+	// Each product is converted so no FMA fusion can change the sum (the recorded fixtures are unfused, left to right).
 	v := float64(float64(t.In)*3) + float64(float64(t.Out)*15)
 	v = v + float64(float64(t.CacheRead)*0.3)
 	v = v + float64(float64(t.CacheWrite)*3.75)
 	return event.F(v / 1e6)
 }
 
-// emitter is sessionEmitter: deterministic per-session key counter.
+// emitter is a deterministic per-session key counter.
 type emitter struct {
 	s *spec
 	n int
@@ -433,12 +433,12 @@ func (em *emitter) end(ts float64) event.Event {
 	return e
 }
 
-// sortStableByTs is the JS stable sort by ts (ties keep emission order).
+// sortStableByTs keeps emission order on ties.
 func sortStableByTs(evs []event.Event) {
 	sort.SliceStable(evs, func(i, j int) bool { return evs[i].Ts < evs[j].Ts })
 }
 
-// genHistory is the pure 30-day history for (seed, t0) in the given time zone (calendar days, like JS local time).
+// genHistory is the pure 30-day history for (seed, t0); calendar days are those of the given time zone.
 func genHistory(seed int, t0 float64, loc *time.Location) []event.Event {
 	r := makeRng(seed)
 	var out []event.Event

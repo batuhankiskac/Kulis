@@ -53,10 +53,8 @@ var ToastScript = strings.Join([]string{
 	"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:KULIS_NOTE_APPID).Show($toast)",
 }, "; ")
 
-// isCtl matches the JS class [\u0000-\u001f\u007f].
 func isCtl(r rune) bool { return r <= 0x1f || r == 0x7f }
 
-// stripCtl replaces each run of control characters with one space.
 func stripCtl(s string) string {
 	var b strings.Builder
 	in := false
@@ -84,7 +82,6 @@ func EscapeAppleScript(s string) string {
 // clip strips control chars, trims, and cuts to max UTF-16 units with an ellipsis (never half a surrogate pair).
 func clip(s string, max int) string { return jsx.Ellipsis(jsx.Trim(stripCtl(s)), max) }
 
-// OsascriptSend shows a macOS notification through osascript.
 func OsascriptSend(title, body string, run Exec) {
 	defer func() { _ = recover() }()
 	if run == nil {
@@ -94,7 +91,6 @@ func OsascriptSend(title, body string, run Exec) {
 	run("osascript", []string{"-e", script}, nil, nativeTimeout)
 }
 
-// NotifySendSend shows a Linux notification through notify-send (plain argv).
 func NotifySendSend(title, body string, run Exec) {
 	defer func() { _ = recover() }()
 	if run == nil {
@@ -137,7 +133,7 @@ func PowershellSend(title, body string, run Exec, exists func(string) bool, appD
 		nativeTimeout)
 }
 
-// senderFor returns the native sender of a JS platform name, or nil when unsupported.
+// senderFor returns the native sender of a platform name, or nil when unsupported.
 func senderFor(platform string) func(title, body string) {
 	switch platform {
 	case "darwin":

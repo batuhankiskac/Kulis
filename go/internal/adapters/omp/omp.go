@@ -30,7 +30,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "omp"
 
 var knownTypes = map[string]bool{
@@ -53,7 +52,7 @@ var (
 	threeDigit = regexp.MustCompile(`^\d{3}$`)
 )
 
-// agentDir is ~/.omp/agent, "" without a home folder.
+// agentDir is "" without a home folder.
 func (a adapter) agentDir(env harness.Env) string {
 	if r := a.Root(env); r != "" {
 		return filepath.Dir(r)
@@ -138,7 +137,6 @@ func tokensOf(u jv.Map) *event.Tokens {
 	}
 }
 
-// finiteMs: a finite non-negative number.
 func finiteMs(r jv.Raw) (float64, bool) {
 	f, ok := r.Finite()
 	if !ok || f < 0 {
@@ -175,8 +173,7 @@ func applyPerf(e *event.Event, in perfInput) {
 		}
 	}
 	var status *int
-	// event.ErrorStatus is an int: integers beyond ±2^53 (which JS would keep
-	// as a float like 1e21) are dropped instead of wrapping around.
+	// event.ErrorStatus is an int: integers beyond ±2^53 are dropped instead of wrapping around.
 	if n, ok := in.errorStatus.IsInteger(); ok && n >= -9007199254740991 && n <= 9007199254740991 {
 		v := int(n)
 		status = &v
@@ -218,12 +215,10 @@ func argSummary(args jv.Raw) string {
 
 type adapter struct{ kit.Base }
 
-// New returns the omp adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID, "sessions directory present", "no ~/.omp/agent/sessions directory")}
 }
 
-// Interface checks for the optional parts.
 var (
 	_ adapters.PendingStarter = adapter{}
 	_ adapters.SQLite         = adapter{}
@@ -263,7 +258,7 @@ type walked struct {
 	hasBorn bool
 }
 
-// PendingStarts lists omp processes that run but have no session file yet (see the JS notes).
+// PendingStarts lists omp processes that run but have no session file yet.
 func (a adapter) PendingStarts(env harness.Env, readJSON adapters.ReadJSON) (out []adapters.PendingStart) {
 	defer func() {
 		if recover() != nil {
@@ -654,9 +649,6 @@ func parseAssistant(events []event.Event, st *state, m jv.Map, ev func(string, s
 	return events
 }
 
-// ---------------------------------------------------------------- agent.db (read-only, model_usage only)
-
-// SQLitePaths lists the one database (the core opens it read-only and owns the handle).
 func (a adapter) SQLitePaths(env harness.Env, _ float64) []string {
 	if d := a.agentDir(env); d != "" {
 		return []string{filepath.Join(d, "agent.db")}

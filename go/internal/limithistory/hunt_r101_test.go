@@ -2,7 +2,7 @@ package limithistory
 
 import "testing"
 
-// R101-C3: the providers send the reset time of one window with small differences (fractions of a second, or counted from
+// The providers send the reset time of one window with small differences (fractions of a second, or counted from
 // the time of the answer). It is the same window, as for the pace and the alerts.
 func TestJitterOfTheResetTimeKeepsTheSamples(t *testing.T) {
 	const at, reset = 1_800_000_000_000.0, 1_800_010_000_000.0

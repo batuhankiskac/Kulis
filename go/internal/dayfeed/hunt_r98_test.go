@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// R98-D2: on the day daylight saving starts at midnight, the feed day starts after the gap; the last hour of the day
+// On the day daylight saving starts at midnight, the feed day starts after the gap; the last hour of the day
 // before still belongs to the day before.
 func TestDayStartWhereMidnightIsSkipped(t *testing.T) {
 	loc, err := time.LoadLocation("America/Santiago")

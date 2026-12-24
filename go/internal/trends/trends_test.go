@@ -256,7 +256,6 @@ func TestUnsorted(t *testing.T) {
 	eq(t, get(s[1], "tokens"), 50.0)
 }
 
-// original JS test stats-daily: comparisons via trends use the daily rows.
 func TestOverStatsDaily(t *testing.T) {
 	now := float64(time.Date(2025, 6, 15, 12, 0, 0, 0, time.UTC).UnixMilli())
 	const H = 3_600_000.0

@@ -33,7 +33,6 @@ var F = A - 3*H
 
 func ptr(f float64) *float64 { return &f }
 
-// gen is the generic JSON view of v.
 func gen(v any) any {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -454,7 +453,7 @@ func TestLoadConfigOverride(t *testing.T) {
 	if len(m.Warnings) != 0 {
 		t.Fatal(m.Warnings)
 	}
-	// R67-01: null does not throw; a BOM is tolerated
+	// A null file does not fail; a BOM is tolerated.
 	os.WriteFile(over, []byte("null"), 0o644)
 	if l := LoadConfig(LoadOptions{OverridePath: over}); l == nil {
 		t.Fatal()
@@ -508,8 +507,6 @@ func TestAccountReader(t *testing.T) {
 		}
 	}
 }
-
-// ---------------------------------------------------------------- limits-live (A5..A7)
 
 func cfgNet(n map[string]bool) *Config { return &Config{Network: n} }
 
@@ -845,8 +842,6 @@ func TestLimitsChangeKey(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- OpenCode Go
-
 var T0 = float64(time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC).UnixMilli())
 
 var goCfg = &Config{Providers: map[string]any{"opencode-go": map[string]any{"label": "OpenCode Go", "usage": []any{map[string]any{"provider": "opencode-go"}}}}, ProviderIDs: []string{"opencode-go"}}
@@ -965,8 +960,6 @@ func TestGoPresentLocalState(t *testing.T) {
 		t.Fatal()
 	}
 }
-
-// ---------------------------------------------------------------- bug-hunt regressions
 
 func TestC4CodexStalePace(t *testing.T) {
 	T := 1.8e12

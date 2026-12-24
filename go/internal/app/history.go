@@ -31,7 +31,6 @@ func (a *App) saveHistory() {
 	a.history.Save(sections...)
 }
 
-// noteArchive keeps a compact summary of a session in the persistent archive.
 func (a *App) noteArchive(s *store.Session) {
 	if s == nil || a.hide.Has(s.ID) {
 		return

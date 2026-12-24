@@ -10,7 +10,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// R100-D2: agents record the folder as the system names it, so a hidden path written through a link has to hide it, and
+// Agents record the folder as the system names it, so a hidden path written through a link has to hide it, and
 // the other way round. The disk behind the link may be away.
 func TestHiddenPathBehindALink(t *testing.T) {
 	w, err := filepath.EvalSymlinks(t.TempDir())

@@ -14,7 +14,7 @@ import (
 	"kulis/internal/project"
 )
 
-// R100-A1: a session with more events than the registry holds back must still find its model and folder, which are in
+// A session with more events than the registry holds back must still find its model and folder, which are in
 // another file.
 func TestLongSessionFindsItsModelAndFolder(t *testing.T) {
 	now := time.Now().Add(-time.Hour)
@@ -44,7 +44,7 @@ func TestLongSessionFindsItsModelAndFolder(t *testing.T) {
 	}
 }
 
-// R100-A2: while the repository of a folder cannot be looked up, the folder is matched by the names on its path, and
+// While the repository of a folder cannot be looked up, the folder is matched by the names on its path, and
 // the answer is not kept.
 func TestHiddenProjectWhoseLookupIsGivenUp(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
@@ -73,7 +73,7 @@ func TestHiddenProjectWhoseLookupIsGivenUp(t *testing.T) {
 	}
 }
 
-// R100-A4: with thousands of sessions the recorded branch of the ones read first, which are the newest, must be kept.
+// With thousands of sessions the recorded branch of the ones read first, which are the newest, must be kept.
 func TestBranchesOfManySessions(t *testing.T) {
 	a := startHidden(t, `{"projects":[]}`)
 	now := jsx.NowMs()

@@ -7,10 +7,10 @@
 //	~/.claude/projects/<cwd-dashed>/<sessionId>/subagents/workflows/<runId>/journal.jsonl
 //	~/.claude/sessions/<pid>.json                                              liveness registry
 //
-// Invariants (see the JS file for the full notes): cwd comes from the records, never from the dashed directory
-// name; usage keys are global per message id (claude:msg:<id>) so streaming snapshots and resumed copies replace
-// instead of summing; subagent sessions are "agent-<id>" with the parent from the path; the speed estimate needs
-// exactly one input seen in this parse state. Records are decoded field by field and never retained.
+// Invariants: cwd comes from the records, never from the dashed directory name; usage keys are global per message
+// id (claude:msg:<id>) so streaming snapshots and resumed copies replace instead of summing; subagent sessions are
+// "agent-<id>" with the parent from the path; the speed estimate needs exactly one input seen in this parse state.
+// Records are decoded field by field and never retained.
 package claude
 
 import (
@@ -29,7 +29,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "claude"
 
 var knownTypes = map[string]bool{
@@ -92,7 +91,6 @@ type state struct {
 
 type adapter struct{ kit.Base }
 
-// New returns the Claude Code adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID, "projects directory present", "no ~/.claude/projects directory")}
 }
@@ -163,7 +161,6 @@ func (a adapter) LiveHints(env harness.Env, readJSON adapters.ReadJSON) (out []a
 	return out
 }
 
-// textOf joins the text blocks of a message content (or returns a string content as is).
 func textOf(content jv.Raw, skipInjected bool) string {
 	if s, ok := content.Str(); ok {
 		return s
@@ -203,7 +200,7 @@ func notifiedCall(text string) string {
 	return m[1]
 }
 
-// noteInput records one input to the model for the speed estimate (see the JS notes).
+// noteInput records one input to the model for the speed estimate.
 func noteInput(st *state, ts float64, n int, isResult bool) {
 	if isResult && st.answered {
 		if st.pend == nil {
@@ -225,7 +222,6 @@ func noteInput(st *state, ts float64, n int, isResult bool) {
 	st.hasInTs = true
 }
 
-// truthyStr is `x || fallback` for a JSON value used in a template literal.
 func truthyStr(r jv.Raw, fallback string) string {
 	if r.Truthy() {
 		return r.JSString()
@@ -384,7 +380,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 		}
 		off := jsx.NumString(float64(rec.Offset))
 		uuid := o.Get("uuid")
-		recKey := truthyStr(uuid, "o"+off) // o.uuid || `o${off}`
+		recKey := truthyStr(uuid, "o"+off)
 		ev := func(key, typ string) event.Event {
 			e := base
 			e.Key = key

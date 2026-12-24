@@ -2,8 +2,8 @@
 // MedianSessionUsd) and the limit alert tracker (NewLimitAlerts).
 //
 // Invariants: PlanWindow and MedianSessionUsd are pure; unknown stays nil, never 0. Numeric
-// inputs use NaN (or ±Inf) for JS null/undefined/non-finite, because JS treats every non-finite number as
-// "unknown" here (fin()). Outputs use pointers, nil = JS null.
+// inputs use NaN (or ±Inf) for unknown: every non-finite number counts as "unknown" here.
+// Outputs use pointers, nil = JSON null.
 package planning
 
 import (
@@ -62,7 +62,7 @@ type Sample struct {
 	ResetsAt float64
 }
 
-// PlanOptions are planWindow's options. NaN = JS null/undefined.
+// PlanOptions are PlanWindow's options. NaN = unknown.
 type PlanOptions struct {
 	Samples          []Sample
 	UsdPerPct        float64
@@ -70,7 +70,7 @@ type PlanOptions struct {
 	Now              float64
 }
 
-// Plan is planWindow's result; nil fields are JS null.
+// Plan is PlanWindow's result; nil fields are unknown.
 type Plan struct {
 	RemainingPct        *float64 `json:"remainingPct"`
 	ProjectedFullAt     *float64 `json:"projectedFullAt"`
@@ -103,7 +103,6 @@ func (p Plan) Map() map[string]any {
 	return m
 }
 
-// PlanWindow is planWindow(window, {samples, usdPerPct, medianSessionUsd, now}).
 func PlanWindow(w Window, o PlanOptions) Plan {
 	var out Plan
 	used, usedOK := w.UsedPct, jsx.IsFinite(w.UsedPct)

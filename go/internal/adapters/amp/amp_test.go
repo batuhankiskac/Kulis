@@ -11,7 +11,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// adapters-more: thread json yields usage, tools, title and workspace cwd; keys are unique within one parse.
+// thread json yields usage, tools, title and workspace cwd; keys are unique within one parse.
 func TestThread(t *testing.T) {
 	home := t.TempDir()
 	now := jsx.NowMs()
@@ -60,7 +60,7 @@ func TestCorruptDocument(t *testing.T) {
 	}
 }
 
-// R68-02: usage without timestamps keeps its first-seen time across rewrites.
+// Usage without timestamps keeps its first-seen time across rewrites.
 func TestFirstSeenTimeAcrossRewrites(t *testing.T) {
 	ref := adapters.SourceRef{Kind: "json", SessionHint: "T-1", Path: "/x/T-1.json"}
 	obj := map[string]any{"messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "hi"}}}, map[string]any{"role": "assistant", "messageId": 1, "usage": map[string]any{"inputTokens": 10, "outputTokens": 2}, "content": []any{}}}}
@@ -81,7 +81,7 @@ func TestFirstSeenTimeAcrossRewrites(t *testing.T) {
 	}
 }
 
-// D1: same-name tool calls without an id keep distinct keys, stable across re-reads.
+// same-name tool calls without an id keep distinct keys, stable across re-reads.
 func TestSameNameToolsDistinctStableKeys(t *testing.T) {
 	ref := adapters.SourceRef{Path: "/x/T-1.json", Kind: "json", SessionHint: "T-1"}
 	twoBash := []any{map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]any{"command": "ls"}}, map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]any{"command": "pwd"}}}

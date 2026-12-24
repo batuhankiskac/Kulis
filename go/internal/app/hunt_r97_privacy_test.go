@@ -14,7 +14,7 @@ import (
 	knet "kulis/internal/net"
 )
 
-// R97-B1: a client that is connected while the first scan runs already shows the sessions read so far. One that is then
+// A client that is connected while the first scan runs already shows the sessions read so far. One that is then
 // found to be hidden must be taken back from it too, not only after the scan.
 func TestHiddenDuringFirstScanIsTakenBack(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
@@ -54,7 +54,7 @@ func TestHiddenDuringFirstScanIsTakenBack(t *testing.T) {
 	t.Fatal("the connected client was never told to drop the hidden session")
 }
 
-// R97-B2: usage without a price waits for a later price list. When its session was found to be hidden meanwhile, the
+// Usage without a price waits for a later price list. When its session was found to be hidden meanwhile, the
 // re-price must not bring its cost back into the totals and the history.
 func TestRepriceSkipsHiddenSessions(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
@@ -90,7 +90,7 @@ func TestRepriceSkipsHiddenSessions(t *testing.T) {
 	}
 }
 
-// R97-B3: a hidden session that was waiting for the user must not stay in the waiting room's list of resolved waits.
+// A hidden session that was waiting for the user must not stay in the waiting room's list of resolved waits.
 func TestHiddenSessionLeavesNoResolvedWait(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	now := jsx.NowMs()
@@ -110,7 +110,7 @@ func TestHiddenSessionLeavesNoResolvedWait(t *testing.T) {
 	assertNoTrace(t, a, "hid-c1", "hid-p", "secretproj")
 }
 
-// R97-B4: the first scan is streamed file by file. With hidden.json in use, a session whose folder or parent is still
+// The first scan is streamed file by file. With hidden.json in use, a session whose folder or parent is still
 // unread must not be listed before it can be matched, and must arrive complete when it turns out to be visible.
 func TestFirstScanHoldsSessionsNotYetMatched(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)

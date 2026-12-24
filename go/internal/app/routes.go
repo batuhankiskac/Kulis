@@ -108,8 +108,6 @@ func (a *App) api() *server.API {
 	return api
 }
 
-// ---- query parameters --------------------------------------------------------------------------------------------
-
 // windowOf is the window a query names, 7 days when it names none.
 func windowOf(name string) string {
 	w, ok := calendar.ParseWindow(name)

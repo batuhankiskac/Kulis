@@ -21,13 +21,10 @@ type entry[K comparable, V any] struct {
 	live bool
 }
 
-// Len is map.size.
 func (m *Map[K, V]) Len() int { return len(m.idx) }
 
-// Has is map.has(k).
 func (m *Map[K, V]) Has(k K) bool { _, ok := m.idx[k]; return ok }
 
-// Get is map.get(k).
 func (m *Map[K, V]) Get(k K) (v V, ok bool) {
 	if i, found := m.idx[k]; found {
 		return m.ents[i].v, true
@@ -35,7 +32,7 @@ func (m *Map[K, V]) Get(k K) (v V, ok bool) {
 	return v, false
 }
 
-// Set is map.set(k, v): a new key goes last, a key that is there keeps its place.
+// Set adds a new key last; a key that is there keeps its place.
 func (m *Map[K, V]) Set(k K, v V) {
 	if i, ok := m.idx[k]; ok {
 		m.ents[i].v = v
@@ -48,7 +45,7 @@ func (m *Map[K, V]) Set(k K, v V) {
 	m.ents = append(m.ents, entry[K, V]{k, v, true})
 }
 
-// Renew is map.delete(k); map.set(k, v): k becomes the newest entry.
+// Renew makes k the newest entry.
 func (m *Map[K, V]) Renew(k K, v V) {
 	m.Delete(k)
 	m.Set(k, v)
@@ -61,7 +58,6 @@ func (m *Map[K, V]) Touch(k K) {
 	}
 }
 
-// Delete is map.delete(k).
 func (m *Map[K, V]) Delete(k K) bool {
 	i, ok := m.idx[k]
 	if !ok {
@@ -87,7 +83,6 @@ func (m *Map[K, V]) compact() {
 	m.ents, m.dead, m.head = ents, 0, 0
 }
 
-// Oldest is the first key (map.keys().next().value).
 func (m *Map[K, V]) Oldest() (k K, ok bool) {
 	for m.head < len(m.ents) && !m.ents[m.head].live {
 		m.head++
@@ -98,7 +93,6 @@ func (m *Map[K, V]) Oldest() (k K, ok bool) {
 	return m.ents[m.head].k, true
 }
 
-// DropOldest deletes the first key and returns it.
 func (m *Map[K, V]) DropOldest() (K, bool) {
 	k, ok := m.Oldest()
 	if ok {
@@ -107,18 +101,15 @@ func (m *Map[K, V]) DropOldest() (K, bool) {
 	return k, ok
 }
 
-// Trim drops the oldest entries beyond n.
 func (m *Map[K, V]) Trim(n int) {
 	for len(m.idx) > max(n, 0) {
 		m.DropOldest()
 	}
 }
 
-// Clear is map.clear().
 func (m *Map[K, V]) Clear() { m.idx, m.ents, m.dead, m.head = nil, nil, 0, 0 }
 
-// All iterates in insertion order. As in JS, the loop body may change the map: a deleted entry is not visited and a new
-// one is.
+// All iterates in insertion order. The loop body may change the map: a deleted entry is not visited and a new one is.
 func (m *Map[K, V]) All() iter.Seq2[K, V] {
 	return func(yield func(K, V) bool) {
 		m.iters++
@@ -158,7 +149,6 @@ func (c *TTL[K, V]) Get(k K, now float64) (v V, ok bool) {
 	return e.v, true
 }
 
-// Set stores v as the newest entry.
 func (c *TTL[K, V]) Set(k K, v V, now float64) {
 	c.m.Renew(k, stamped[V]{v, now})
 	c.m.Trim(c.Max)

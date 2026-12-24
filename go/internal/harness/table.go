@@ -235,7 +235,6 @@ func ext(name string) string { return strings.ToLower(filepath.Ext(strings.TrimL
 func anyFile([]string) bool   { return true }
 func jsonl(rel []string) bool { return ext(last(rel)) == ".jsonl" }
 
-// only accepts by the file name, directly in the folder.
 func only(pattern string) func([]string) bool {
 	re := regexp.MustCompile(pattern)
 	return func(rel []string) bool { return len(rel) == 1 && re.MatchString(rel[0]) }
@@ -245,19 +244,16 @@ func isRooTaskFile(rel []string) bool {
 	return len(rel) == 2 && (rel[1] == "ui_messages.json" || rel[1] == "history_item.json")
 }
 
-// home is one folder below the home folder.
 func home(parts ...string) func(Env) []string {
 	return func(env Env) []string { return []string{filepath.Join(append([]string{env.Home}, parts...)...)} }
 }
 
-// xdgData is one folder below the XDG data folder.
 func xdgData(parts ...string) func(Env) []string {
 	return func(env Env) []string {
 		return []string{filepath.Join(append([]string{env.pathOr("XDG_DATA_HOME", ".local", "share")}, parts...)...)}
 	}
 }
 
-// vscodeTasks are the task folders of an extension in the VS Code family, for env.Platform.
 func vscodeTasks(env Env, extension string) []string {
 	var conf string
 	switch env.Platform {

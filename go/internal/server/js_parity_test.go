@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-// Cases that the removed Node server pinned (test/server.test.js) and the Go tests did not yet cover.
-
 var jpSnapshot = map[string]any{"sessions": []any{map[string]any{"id": "s1", "harness": "claude"}}, "at": 1.0}
 
 func jpAPI() *API {

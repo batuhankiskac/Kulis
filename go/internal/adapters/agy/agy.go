@@ -30,7 +30,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "agy"
 
 var (
@@ -40,7 +39,7 @@ var (
 	dbExt    = regexp.MustCompile(`\.db(-wal)?$`)
 )
 
-// base is ~/.gemini/antigravity, "" without a home folder.
+// base is "" without a home folder.
 func (a adapter) base(env harness.Env) string {
 	if r := a.Root(env); r != "" {
 		return filepath.Dir(r)
@@ -48,7 +47,7 @@ func (a adapter) base(env harness.Env) string {
 	return ""
 }
 
-// mtimeOf is fs.statSync(p).mtimeMs (follows links); ok=false when the stat fails.
+// mtimeOf follows links.
 func mtimeOf(p string) (float64, bool) {
 	if p == "" {
 		return 0, false
@@ -61,7 +60,7 @@ func mtimeOf(p string) (float64, bool) {
 }
 
 // walMtimeOf is mtimeOf of a database's -wal file. An empty one tells nothing about the conversation: SQLite creates
-// it for any reader, Kulis included, so its time is when somebody looked (R99-C1).
+// it for any reader, Kulis included, so its time is when somebody looked.
 func walMtimeOf(p string) (float64, bool) {
 	fi, err := os.Stat(p)
 	if err != nil || fi.Size() == 0 {
@@ -72,7 +71,6 @@ func walMtimeOf(p string) (float64, bool) {
 
 type adapter struct{ kit.Base }
 
-// New returns the agy adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID, "", "")}
 }
@@ -107,7 +105,7 @@ func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) (out []ad
 		return nil
 	}
 	minM, maxFiles := kit.Limits(env, opts)
-	// uuid -> newest candidate, in first-offer order (JS Map).
+	// uuid -> newest candidate, in first-offer order.
 	var best []cand
 	idx := map[string]int{}
 	offer := func(uuid, p string) {
@@ -191,8 +189,6 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 	return []event.Event{kit.MtimeEvent(ID, hint, ts)}
 }
 
-// ---------------------------------------------------------------- sqlite source
-
 // SQLitePaths lists the conversation databases changed (db or its WAL) since cutoff.
 func (a adapter) SQLitePaths(env harness.Env, cutoff float64) (out []string) {
 	defer func() {
@@ -228,7 +224,7 @@ func (a adapter) SQLitePaths(env harness.Env, cutoff float64) (out []string) {
 
 // Cursor is the read position: Step = last completed steps.idx (-1 = nothing read), N = model-response steps
 // consumed (= gen_metadata rows), Parent = the root cascade id once known (HasParent false = not looked up yet;
-// "" with HasParent = none). It marshals to the JS cursor {step, n, parent}.
+// "" with HasParent = none). It marshals to {step, n, parent}.
 type Cursor struct {
 	Step      float64
 	N         float64
@@ -236,7 +232,7 @@ type Cursor struct {
 	HasParent bool
 }
 
-// MarshalJSON writes the JS shape: parent is left out while unknown and null when there is none.
+// MarshalJSON leaves parent out while unknown and writes null when there is none.
 func (c Cursor) MarshalJSON() ([]byte, error) {
 	s := `{"step":` + jsx.NumString(c.Step) + `,"n":` + jsx.NumString(c.N)
 	if c.HasParent {
@@ -351,7 +347,7 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, dbPath string) (events []event
 			break // in flight: re-read next scan
 		}
 		lastDone = rowNum(r["idx"])
-		// Every response step holds a gen_metadata ordinal, even one whose metadata blob is missing (R66-01).
+		// Every response step holds a gen_metadata ordinal, even one whose metadata blob is missing.
 		if isResp {
 			s := respStep{idx: lastDone}
 			if b, ok := r["metadata"].([]byte); ok {

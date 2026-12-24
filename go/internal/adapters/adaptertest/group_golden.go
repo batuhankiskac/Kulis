@@ -51,7 +51,6 @@ type DBRead struct {
 	Throws bool  `json:"throws"`
 }
 
-// LoadGroupGolden reads a gzipped golden file.
 func LoadGroupGolden(t *testing.T, path string) *GroupGolden {
 	t.Helper()
 	f, err := os.Open(path)
@@ -70,7 +69,6 @@ func LoadGroupGolden(t *testing.T, path string) *GroupGolden {
 	return &g
 }
 
-// CheckParseGolden runs every parse case of g through ad and reports differences.
 func CheckParseGolden(t *testing.T, ad adapters.Adapter, g *GroupGolden, minCases int) {
 	t.Helper()
 	if len(g.Cases) < minCases {

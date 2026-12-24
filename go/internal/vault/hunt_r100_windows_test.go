@@ -9,7 +9,7 @@ import (
 	"kulis/internal/config"
 )
 
-// R100-D1, Windows: a vault below a junction (a Documents folder moved to another drive) was "not found".
+// Windows: a vault below a junction (a Documents folder moved to another drive) was "not found".
 func TestVaultBelowAJunction(t *testing.T) {
 	w, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

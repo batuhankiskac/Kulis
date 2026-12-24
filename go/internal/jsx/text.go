@@ -20,16 +20,12 @@ func IsSpace(r rune) bool {
 	return r >= 0x2000 && r <= 0x200a
 }
 
-// Trim is s.trim().
 func Trim(s string) string { return strings.TrimFunc(s, IsSpace) }
 
-// TrimStart is s.trimStart().
 func TrimStart(s string) string { return strings.TrimLeftFunc(s, IsSpace) }
 
-// TrimEnd is s.trimEnd().
 func TrimEnd(s string) string { return strings.TrimRightFunc(s, IsSpace) }
 
-// CollapseSpace is s.replace(/\s+/g, ' ').
 func CollapseSpace(s string) string {
 	need, prev := false, false
 	for _, r := range s {
@@ -60,7 +56,6 @@ func CollapseSpace(s string) string {
 	return sb.String()
 }
 
-// RuneUnits is the number of UTF-16 code units of r.
 func RuneUnits(r rune) int {
 	if r >= 0x10000 {
 		return 2
@@ -128,7 +123,6 @@ func Compare(a, b string) int {
 	return 0
 }
 
-// Less is a < b on JS strings.
 func Less(a, b string) bool { return Compare(a, b) < 0 }
 
 func firstUnit(r rune) rune {

@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// Windows refuses a rename over a file another program holds open: the refreshed login must then be written in place
-// (as the Node server does), or it is lost with the process and the claude CLI is logged out.
+// Windows refuses a rename over a file another program holds open: the refreshed login must then be written in place,
+// or it is lost with the process and the claude CLI is logged out.
 func TestWriteWhileAnotherProgramHoldsTheFileOpen(t *testing.T) {
 	// The long form: the CI temp folder is an 8.3 path, which the write guard refuses like a symlink.
 	home, err := filepath.EvalSymlinks(t.TempDir())

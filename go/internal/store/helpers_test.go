@@ -21,7 +21,6 @@ type opt func(*E)
 
 var keyN int
 
-// ev builds an event with an auto key (like the JS test builders); opts override fields.
 func ev(sid string, ts float64, typ string, opts ...opt) E {
 	keyN++
 	e := E{Key: fmt.Sprintf("k%d", keyN), Harness: "claude", SessionID: sid, Ts: ts, Type: typ}

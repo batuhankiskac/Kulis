@@ -167,7 +167,7 @@ func TestSSEHelloLimitsAndCoalescedPatch(t *testing.T) {
 	}
 }
 
-// R96-01: a malformed percent escape or a `;` must not drop the parameter (URLSearchParams keeps both).
+// A malformed percent escape or a `;` must not drop the parameter (URLSearchParams keeps both).
 func TestParseQueryLikeURLSearchParams(t *testing.T) {
 	for raw, want := range map[string]string{
 		"q=100%": "100%", "q=%zz": "%zz", "q=a;limit=2": "a;limit=2", "q=a+b%20c": "a b c", "q=x&q=y": "x", "q=%C5%9F": "\u015f", "q=%ff": "\ufffd", "q=a%2": "a%2", "%71=k": "k", "q=%+1": "% 1",

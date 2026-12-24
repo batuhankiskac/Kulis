@@ -257,7 +257,7 @@ func TestR47_02And48_01ZeroPrices(t *testing.T) {
 	}
 }
 
-// R5-01: a price cache loaded with a future fetchedAt survives the next export/load round trip.
+// A price cache loaded with a future fetchedAt survives the next export/load round trip.
 func TestR5_01FutureStamp(t *testing.T) {
 	prices := map[string]any{"acme/foo": map[string]any{"inPerM": 3.0, "outPerM": 15.0}}
 	now := func() float64 { return 1000 }
@@ -266,7 +266,6 @@ func TestR5_01FutureStamp(t *testing.T) {
 	if out["prices"].(map[string]any)["acme/foo"] == nil {
 		t.Fatal(out)
 	}
-	// through JSON, as history.json does
 	b, _ := json.Marshal(out)
 	var back any
 	json.Unmarshal(b, &back)
@@ -276,7 +275,7 @@ func TestR5_01FutureStamp(t *testing.T) {
 	}
 }
 
-// R29-01: an OpenRouter catalog with no usable entries does not wipe the cached prices.
+// An OpenRouter catalog with no usable entries does not wipe the cached prices.
 func TestR29_01(t *testing.T) {
 	tm := 1e12
 	resp := ok(map[string]any{"data": []any{row("anthropic/claude-x", "0.000001", "0.000002", nil)}})
@@ -295,7 +294,7 @@ func TestR29_01(t *testing.T) {
 	}
 }
 
-// R85-01: an OpenRouter price that overflows or is not a decimal leaves the model unpriced.
+// An OpenRouter price that overflows or is not a decimal leaves the model unpriced.
 func TestR85_01(t *testing.T) {
 	p := NewOpenRouterPrices(fixed(ok(map[string]any{"data": []any{
 		row("a/over", "1e303", "0.000002", nil), row("a/hex", "0x10", "0.000002", nil), row("a/ok", "1e-6", "0.000002", nil),
@@ -308,8 +307,6 @@ func TestR85_01(t *testing.T) {
 		t.Fatal(r)
 	}
 }
-
-// ---- provider status
 
 func summary(indicator string, incidents ...any) knet.Result {
 	return ok(map[string]any{"status": map[string]any{"indicator": indicator, "description": "Partially Degraded Service"}, "incidents": incidents})
@@ -462,7 +459,7 @@ func TestStatusMalformed(t *testing.T) {
 	}
 }
 
-// R47-01: status text clipped at 200 units never ends in half a surrogate pair.
+// status text clipped at 200 units never ends in half a surrogate pair.
 func TestR47_01(t *testing.T) {
 	s := NewProviderStatus(fixed(ok(map[string]any{"status": map[string]any{"indicator": "minor", "description": strings.Repeat("a", 199) + "\U0001F600tail"},
 		"incidents": []any{inc(map[string]any{"name": strings.Repeat("b", 199) + "\U0001F600"})}})), newClock().now, nil)
@@ -476,7 +473,7 @@ func TestR47_01(t *testing.T) {
 	}
 }
 
-// R12-07 (extras part): a clock stepped back weeks does not freeze prices or status.
+// A clock stepped back weeks does not freeze prices or status.
 func TestR12_07(t *testing.T) {
 	D := 24 * H
 	tm := 1_800_000_000_000.0 + 30*D

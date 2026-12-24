@@ -11,7 +11,7 @@ import (
 	"kulis/internal/safe"
 )
 
-// R97-C1: an omp process that runs but has no transcript yet is listed from its ready file. The path guard of the
+// An omp process that runs but has no transcript yet is listed from its ready file. The path guard of the
 // app's own registry must let that file through, also when ~/.omp is a link to another folder.
 func TestPendingOmpStartIsListedThroughTheAppGuard(t *testing.T) {
 	for _, linked := range []bool{false, true} {
@@ -55,7 +55,7 @@ func TestPendingOmpStartIsListedThroughTheAppGuard(t *testing.T) {
 	}
 }
 
-// R97-C1: only the start markers of that folder are readable, not the logs next to them.
+// Only the start markers of that folder are readable, not the logs next to them.
 func TestOmpDebugFolderStaysClosedExceptStartMarkers(t *testing.T) {
 	home := t.TempDir()
 	env := harness.Env{Home: home}

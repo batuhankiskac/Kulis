@@ -8,8 +8,8 @@ import (
 	"kulis/internal/safe"
 )
 
-// followLinks also hides the folders behind the symbolic links that hidden.json names: an agent often records those
-// (R100-B2). A path whose disk does not answer stays in links and is asked again (R101-D2).
+// followLinks also hides the folders behind the symbolic links that hidden.json names: an agent often records those. A
+// path whose disk does not answer stays in links and is asked again.
 func (g *Gate) followLinks() {
 	g.links = slices.DeleteFunc(g.links, func(p string) bool {
 		real, answered := g.resolver.RealPath(filepath.FromSlash(p))
@@ -41,14 +41,14 @@ func (g *Gate) cwdIsHidden(cwd string) bool {
 		if g.folderIsHidden(cwd, &sure) {
 			return true
 		}
-		// The same folder under the name behind a symbolic link (R100-B2).
+		// The same folder under the name behind a symbolic link.
 		real, answered := g.resolver.RealPath(cwd)
 		sure = sure && answered
 		if real != "" && real != filepath.Clean(cwd) && g.folderIsHidden(real, &sure) {
 			return true
 		}
 		// Not reachable, or the repository could not be looked up: it is one of the folders above, so any of their names
-		// decides (R98-A2, R100-A2).
+		// decides.
 		return (!sure || !g.resolver.Reachable(cwd)) && (g.underHiddenName(cwd) || real != "" && g.underHiddenName(real))
 	}()
 	if !sure {
@@ -64,8 +64,8 @@ func (g *Gate) cwdIsHidden(cwd string) bool {
 	return hit
 }
 
-// folderIsHidden matches a folder, its project and, for a git worktree or submodule, the repository it belongs to
-// (R100-B1). It clears sure when the project could not be looked up.
+// folderIsHidden matches a folder, its project and, for a git worktree or submodule, the repository it belongs to. It
+// clears sure when the project could not be looked up.
 func (g *Gate) folderIsHidden(cwd string, sure *bool) bool {
 	if g.IsHiddenCwd(cwd) {
 		return true
@@ -86,13 +86,13 @@ func (g *Gate) folderIsHidden(cwd string, sure *bool) bool {
 		return false
 	}
 	if rel, err := filepath.Rel(p.Root, filepath.Clean(safe.PlainPath(cwd))); err == nil && g.IsHiddenCwd(filepath.Join(twin, rel)) {
-		return true // a folder in the checkout that is hidden by its path in the repository (R101-A3)
+		return true // a folder in the checkout that is hidden by its path in the repository
 	}
 	return g.IsHiddenCwd(main) || g.IsHiddenCwd(twin)
 }
 
 // underHiddenName reports whether a folder on the way to cwd has the name of a hidden project. It decides for a cwd that
-// is gone or does not answer: the repository above it cannot be found then, so its name alone must be enough (R98-A2).
+// is gone or does not answer: the repository above it cannot be found then, so its name alone must be enough.
 // The home folder and what is above it do not count.
 func (g *Gate) underHiddenName(cwd string) bool {
 	parts := func(p string) []string {

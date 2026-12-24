@@ -1,7 +1,5 @@
 package project
 
-// Ports of the original JS test project, the resolver cases of the original JS test repo-commits and R78/R79/R80 of bughunt-r25.
-
 import (
 	"crypto/sha256"
 	"encoding/hex"
@@ -409,7 +407,7 @@ func TestRealFilesystem(t *testing.T) {
 	go func() {
 		_, ok1 := New(Options{}).ReadReflog(fifoRepo)
 		_, ok2 := New(Options{}).ResolveBranch(fifoRepo, "")
-		// R80-03: a no-op guard stands in for a guard that lstat-ed a regular file just before the swap.
+		// a no-op guard stands in for a guard that lstat-ed a regular file just before the swap.
 		_, ok3 := New(Options{Guard: func(string, string) error { return nil }}).ResolveBranch(fifoRepo, "")
 		done <- ok1 || ok2 || ok3
 	}()

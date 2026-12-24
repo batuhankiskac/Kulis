@@ -68,13 +68,10 @@ type Token struct {
 	ExpiresAt *float64 // epoch ms, nil = no expiry known
 }
 
-// String hides the token.
 func (t Token) String() string { return "credentials.Token{redacted}" }
 
-// GoString hides the token.
 func (t Token) GoString() string { return t.String() }
 
-// MarshalJSON hides the token.
 func (t Token) MarshalJSON() ([]byte, error) { return []byte(`{"redacted":true}`), nil }
 
 // ExecFunc runs a program with a fixed argv and returns its stdout (the Keychain read). maxBuffer bounds stdout.
@@ -160,7 +157,7 @@ func defaultReadFile(p string) (string, error) {
 	return string(b), err
 }
 
-// hasSpaceOrNul also counts U+0085, which JS does not take for a space.
+// hasSpaceOrNul counts U+0085 as a space too.
 func hasSpaceOrNul(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool { return r == 0 || r == 0x85 || jsx.IsSpace(r) }) >= 0
 }
@@ -170,7 +167,7 @@ func okToken(t any) bool {
 	return ok && jsx.Len(s) >= 8 && !hasSpaceOrNul(s)
 }
 
-// JwtExpMs is jwtExpMs(token): the expiry (epoch ms) from a JWT's exp claim, or nil. Never panics.
+// JwtExpMs is the expiry (epoch ms) from a JWT's exp claim, or nil. Never panics.
 func JwtExpMs(token string) (out *float64) {
 	defer func() {
 		if recover() != nil {
@@ -197,8 +194,7 @@ func JwtExpMs(token string) (out *float64) {
 	return &v
 }
 
-// lenientBase64 decodes base64/base64url the way Node's Buffer.from(s, 'base64') does: characters outside the
-// alphabet and padding are ignored.
+// lenientBase64 decodes base64/base64url ignoring padding and characters outside the alphabet.
 func lenientBase64(s string) ([]byte, bool) {
 	var b strings.Builder
 	for _, r := range s {
@@ -251,7 +247,7 @@ type OauthFields struct {
 
 var scopeRe = regexp.MustCompile(`^[\x21-\x7e]{1,200}$`)
 
-// ClaudeOauthFields is claudeOauthFields(doc): nil when the document has no usable access token. Never panics.
+// ClaudeOauthFields is nil when the document has no usable access token. Never panics.
 func ClaudeOauthFields(doc *Doc) (out *OauthFields) {
 	defer func() {
 		if recover() != nil {
@@ -312,8 +308,8 @@ func parseDocText(text string) *Doc {
 	return ParseDoc(text)
 }
 
-// ReadClaudeCredentials is readClaudeCredentials(o): a non-empty Keychain answer is authoritative (source keychain,
-// even when it does not parse); otherwise the file is tried. nil when neither answers. Never panics.
+// ReadClaudeCredentials: a non-empty Keychain answer is authoritative (source keychain, even when it does not
+// parse); otherwise the file is tried. nil when neither answers. Never panics.
 func ReadClaudeCredentials(o Options) (rec *Record) {
 	defer func() {
 		if recover() != nil {
@@ -363,7 +359,7 @@ func KeychainAccount(user string) string {
 func hexOf(text string) string { return hex.EncodeToString([]byte(text)) }
 
 // SecurityWriteLine is the single `security -i` stdin line that stores text, or "" when it is longer than
-// MaxSecurityLine (measured including the trailing newline). Pure.
+// MaxSecurityLine (measured including the trailing newline).
 func SecurityWriteLine(text, user string) string {
 	line := `add-generic-password -U -a "` + KeychainAccount(user) + `" -s "` + ClaudeKeychainService + `" -X "` + hexOf(text) + "\"\n"
 	if len(line) > MaxSecurityLine {
@@ -373,7 +369,7 @@ func SecurityWriteLine(text, user string) string {
 }
 
 // SecurityWriteArgv is the argv used when the stdin line would be too long (exactly the CLI's fallback). The
-// secret is then visible in local process listings for the short life of that process. Pure.
+// secret is then visible in local process listings for the short life of that process.
 func SecurityWriteArgv(text, user string) []string {
 	return []string{"add-generic-password", "-U", "-a", KeychainAccount(user), "-s", ClaudeKeychainService, "-X", hexOf(text)}
 }
@@ -535,9 +531,9 @@ func credentialsFileWritable(home string) bool {
 	return canWriteCredentials(file)
 }
 
-// WriteClaudeCredentials is writeClaudeCredentials(source, doc, o): write a complete (already merged) document back
-// to source ("keychain" | "file"). True when the write command succeeded; the caller still verifies by reading
-// back. Never panics; the document never reaches an error or a log.
+// WriteClaudeCredentials writes a complete (already merged) document back to source ("keychain" | "file"). True
+// when the write command succeeded; the caller still verifies by reading back. Never panics; the document never
+// reaches an error or a log.
 func WriteClaudeCredentials(source string, doc *Doc, o Options) (ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -565,17 +561,14 @@ func WriteClaudeCredentials(source string, doc *Doc, o Options) (ok bool) {
 	return false
 }
 
-// Store is createClaudeCredentialStore(): the read/write pair internal/claudeauth works on. It keeps no state;
-// every read goes to the Keychain/file again.
+// Store is the read/write pair internal/claudeauth works on. It keeps no state; every read goes to the
+// Keychain/file again.
 type Store struct{ o Options }
 
-// NewClaudeCredentialStore is createClaudeCredentialStore(o).
 func NewClaudeCredentialStore(o Options) *Store { return &Store{o: o} }
 
-// Read reads the current document (nil when no source answers).
 func (s *Store) Read() *Record { return ReadClaudeCredentials(s.o) }
 
-// Write writes a merged document back to source.
 func (s *Store) Write(source string, doc *Doc) bool { return WriteClaudeCredentials(source, doc, s.o) }
 
 // CanWrite: a refresh that could not be persisted would rotate the CLI's refresh token away: can source be
@@ -595,8 +588,8 @@ func (s *Store) FitsWrite(source string, doc *Doc, extraChars int) bool {
 
 var codexAccountRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// ReadCodexToken is readCodexToken(o): the Codex (ChatGPT) access token plus account id from ~/.codex/auth.json;
-// nil when missing, undecodable or expired. Never panics.
+// ReadCodexToken is the Codex (ChatGPT) access token plus account id from ~/.codex/auth.json; nil when missing,
+// undecodable or expired. Never panics.
 func ReadCodexToken(o Options) (tok *Token) {
 	defer func() {
 		if recover() != nil {
@@ -648,8 +641,8 @@ type DB interface {
 
 var printableASCII = regexp.MustCompile(`^[\x21-\x7e]+$`)
 
-// ReadOpencodeGoKey is readOpencodeGoKey(o): the OpenCode Go API key omp stored (newest enabled api_key row).
-// nil when there is no usable key. Never panics; the handle is always closed.
+// ReadOpencodeGoKey is the OpenCode Go API key omp stored (newest enabled api_key row). nil when there is no
+// usable key. Never panics; the handle is always closed.
 func ReadOpencodeGoKey(o Options) (tok *Token) {
 	var db DB
 	defer func() {

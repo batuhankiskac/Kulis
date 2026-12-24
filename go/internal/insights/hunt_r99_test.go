@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R99-A1: the caps on conflict pairs and on edited paths drop the oldest by their edits; the first scan reads the newest
+// The caps on conflict pairs and on edited paths drop the oldest by their edits; the first scan reads the newest
 // files first, so the first observed ones are the most recent.
 func TestConflictCapsKeepNewest(t *testing.T) {
 	m := make1(nil)

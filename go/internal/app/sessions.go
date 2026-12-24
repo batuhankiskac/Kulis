@@ -199,7 +199,6 @@ func (a *App) sessionView(s *store.Session) map[string]any {
 	return f
 }
 
-// perfFields are the optional per-session speed/cache/context/error fields.
 func (a *App) perfFields(s *store.Session, f map[string]any) {
 	p := a.store.PerfOf(s.ID)
 	if p == nil {
@@ -336,7 +335,6 @@ func (a *App) ctxLookup(model, provider string) *float64 {
 
 type storeSession = store.Session
 
-// sortedSessions returns the store's sessions sorted by a key (stable on the store order).
 func sortedSessions(list []*store.Session, less func(a, b *store.Session) bool) []*store.Session {
 	out := append([]*store.Session(nil), list...)
 	sort.SliceStable(out, func(i, j int) bool { return less(out[i], out[j]) })
@@ -353,7 +351,7 @@ func filter(list []*storeSession, keep func(*storeSession) bool) []*storeSession
 	return out
 }
 
-const searchTextMax = 400 // = search.js CLIP
+const searchTextMax = 400 // = the clip length of package search
 
 func (a *App) searchView(q url.Values) any {
 	text := strings.TrimSpace(q.Get("q"))

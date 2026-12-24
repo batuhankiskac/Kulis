@@ -25,7 +25,7 @@ const r98Archive = `{"tz":0,"days":{
 "models":{"2025-05-01":{"claude|p|m":{"n":2,"i":20,"o":0,"cr":0,"cw":0,"a":0.1,"b":0,"ap":2}}},
 "projects":{"2025-05-01":{"claude|k|main":{"pk":"k","br":"main","nm":"x","t":20,"u":0.1,"pc":2,"uc":0,"s":1,"a":5,"lt":1746090000000}}}}`
 
-// R98-C1: one start with a wrong clock (behind or far ahead) must not drop the loaded days from the next save.
+// One start with a wrong clock (behind or far ahead) must not drop the loaded days from the next save.
 func TestWrongClockKeepsTheArchive(t *testing.T) {
 	for name, wrong := range map[string]float64{"behind": tNOW - 5*365*tD, "ahead": tNOW + 6*365*tD} {
 		days, saved := archived(t, r98Archive, wrong)
@@ -47,7 +47,7 @@ func TestWrongClockKeepsTheArchive(t *testing.T) {
 	}
 }
 
-// R98-C1: with a right clock nothing changes: days past the 1100-day limit still go, unsaved usage after today is not saved.
+// With a right clock nothing changes: days past the 1100-day limit still go, unsaved usage after today is not saved.
 func TestArchiveWindowWithARightClock(t *testing.T) {
 	now := tNOW + 200*tD // 2022-06-20 is now older than 1100 days
 	s := mkAt(now, 0)
@@ -64,7 +64,7 @@ func TestArchiveWindowWithARightClock(t *testing.T) {
 	}
 }
 
-// R98-C2: a number beyond float64 is skipped, not the whole archive.
+// A number beyond float64 is skipped, not the whole archive.
 func TestHugeNumberKeepsTheArchive(t *testing.T) {
 	raw := `{"tz":0,"days":{"2025-06-01":{"claude":{"calls":1e999,"tokens":5,"roots":1,"agents":1,"buckets":[]}},
 "2025-06-02":{"claude":{"calls":1,"tokens":5,"roots":1,"agents":1,"buckets":[]}}}}`

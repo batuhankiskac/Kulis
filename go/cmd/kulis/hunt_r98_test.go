@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// R98-B3: another program on the port must not make `kulis status` send its request elsewhere.
+// Another program on the port must not make `kulis status` send its request elsewhere.
 func TestStatusDoesNotFollowARedirect(t *testing.T) {
 	hits := 0
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

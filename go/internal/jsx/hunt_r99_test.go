@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R99-D3: what stands in for a number beyond float64 must not depend on the Go version (newer ones leave 0 behind).
+// What stands in for a number beyond float64 must not depend on the Go version (newer ones leave 0 behind).
 func TestParseJSONHugeNumberIsNull(t *testing.T) {
 	var v any
 	if err := ParseJSON([]byte(`{"a":1e999,"b":[1,-1e400,{"c":1e999}],"d":5}`), &v); err != nil {

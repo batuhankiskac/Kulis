@@ -276,8 +276,6 @@ func at(token string, exp float64) string { return token + "@" + strconv.FormatF
 
 func status(a *Auth) string { return js(a.Status()) }
 
-// ---------------------------------------------------------------- happy paths
-
 func TestValidTokenNoPost(t *testing.T) {
 	r := rig(rigOpts{stored: doc(map[string]any{"expiresAt": T0 + 3_600_000}, nil)})
 	if got := tok(r.auth.GetToken()); got != at(OLD_AT, T0+3_600_000) {
@@ -373,8 +371,6 @@ func TestNoRefreshTokenInResponse(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- races
-
 func TestCLIRefreshedBeforePost(t *testing.T) {
 	r := rig(rigOpts{})
 	r.k.onRead = func(n int, k *keychain) {
@@ -404,8 +400,6 @@ func TestCompareAndSwap(t *testing.T) {
 	}
 	noSecrets(t, r.auth.Status(), "status")
 }
-
-// ---------------------------------------------------------------- failures
 
 func TestInvalidGrant(t *testing.T) {
 	for _, code := range []int{400, 401} {
@@ -561,8 +555,6 @@ func TestWriteFailureNoSecret(t *testing.T) {
 	noSecrets(t, a.Status(), "status")
 }
 
-// ---------------------------------------------------------------- refusals
-
 func TestRefusals(t *testing.T) {
 	exp := rig(rigOpts{stored: doc(map[string]any{"refreshTokenExpiresAt": T0 - 1}, nil)})
 	if exp.auth.GetToken() != nil || len(exp.n.posts) != 0 || exp.auth.Status()["tokenState"] != "expired" || exp.auth.Status()["reason"] != "refresh_token_expired" {
@@ -624,7 +616,6 @@ func TestLargeLoginArgvPath(t *testing.T) {
 		t.Fatal("nothing written to stdin on the argv path")
 	}
 	raw, _ := hex.DecodeString(argv[8])
-	// mcpOAuth preserved byte-for-byte
 	wantMcp := js(stored["mcpOAuth"])
 	if !bytes.Contains(raw, []byte(`"mcpOAuth":`+wantMcp)) {
 		t.Fatal("mcpOAuth changed")
@@ -648,8 +639,6 @@ func TestHugeLoginRefused(t *testing.T) {
 		t.Fatal(status(huge.auth))
 	}
 }
-
-// ---------------------------------------------------------------- file store (non-darwin)
 
 func TestFileStoreRefresh(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -689,8 +678,6 @@ func TestFileStoreRefresh(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- live-limits wiring
-
 func TestLiveLimitsUsesRefreshedToken(t *testing.T) {
 	r := rig(rigOpts{})
 	var readings int
@@ -706,7 +693,7 @@ func TestLiveLimitsUsesRefreshedToken(t *testing.T) {
 	noSecrets(t, ll.Status(), "live status")
 }
 
-// R91-03: refreshing an unsaved held login whose response omits refresh_token keeps that token's own expiry.
+// Refreshing an unsaved held login whose response omits refresh_token keeps that token's own expiry.
 func TestR91_03(t *testing.T) {
 	a4 := sent("NEW-ACCESS", "a4")
 	r := rig(rigOpts{token: func(n int) tokenResp {
@@ -732,8 +719,6 @@ func TestR91_03(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- pure helpers
-
 func TestParseTokenResponse(t *testing.T) {
 	ok := ParseTokenResponse(map[string]any{"access_token": "acc-12345678", "expires_in": 10.0, "scope": "  a  b\tc "}, "ref-12345678", 1000)
 	if ok == nil || ok.RefreshToken != "ref-12345678" || *ok.ExpiresAt != 11000 || ok.RefreshTokenExpiresAt != nil || !reflect.DeepEqual(ok.Scopes, []string{"a", "b", "c"}) {
@@ -751,7 +736,7 @@ func TestParseTokenResponse(t *testing.T) {
 	}
 }
 
-// R90-03: a rotated refresh token without an expiry drops the old refreshTokenExpiresAt.
+// A rotated refresh token without an expiry drops the old refreshTokenExpiresAt.
 func TestR90_03Merge(t *testing.T) {
 	d := credentials.ParseDoc(`{"claudeAiOauth":{"accessToken":"a","refreshToken":"r1","expiresAt":1,"refreshTokenExpiresAt":2000000000000,"keep":1},"other":2}`)
 	rotated := MergeCredentials(d, credentials.OauthFields{AccessToken: "b", RefreshToken: "r2", ExpiresAt: jsx.Ptr[float64](5)})
@@ -769,8 +754,6 @@ func TestR90_03Merge(t *testing.T) {
 		t.Fatal()
 	}
 }
-
-// ---------------------------------------------------------------- bug-hunt regressions (generic stores)
 
 type fnStore struct {
 	read  func() *credentials.Record
@@ -916,7 +899,7 @@ func TestR7_05(t *testing.T) {
 	}
 }
 
-// R13-03: a refresh backoff set before a clock step back does not block refreshes for the size of the step.
+// A refresh backoff set before a clock step back does not block refreshes for the size of the step.
 func TestR13_03(t *testing.T) {
 	kc := kcDoc("oldaccess-AAAAAAAA", "refresh-A-12341234", T-1000)
 	tm := T + 30*86400e3
@@ -942,7 +925,7 @@ func TestR13_03(t *testing.T) {
 	}
 }
 
-// R26-02: a file answer at the CAS read (Keychain blip) does not drop the rotated refresh token.
+// A file answer at the CAS read (Keychain blip) does not drop the rotated refresh token.
 func TestR26_02(t *testing.T) {
 	HH := 3600e3
 	kc := credentials.ParseDoc(js(map[string]any{"claudeAiOauth": map[string]any{"accessToken": "kc-access-0000", "refreshToken": "kc-refresh-RT0", "expiresAt": T - 240*HH, "scopes": []any{"user:inference"}}}))
@@ -975,7 +958,7 @@ func TestR26_02(t *testing.T) {
 	}
 }
 
-// R27-03: a held file login is not dropped (nor the warning cleared) when the Keychain answers later.
+// A held file login is not dropped (nor the warning cleared) when the Keychain answers later.
 func TestR27_03(t *testing.T) {
 	HH := 3600e3
 	tm := T
@@ -1064,7 +1047,7 @@ func TestCloseIsBounded(t *testing.T) {
 	}
 }
 
-// R101-C5: a renewed login that could not be written is held in memory only, and its next write may be hours away. Quitting
+// A renewed login that could not be written is held in memory only, and its next write may be hours away. Quitting
 // must try once more: the old refresh token in the store no longer works.
 func TestCloseWritesTheHeldLogin(t *testing.T) {
 	r := rig(rigOpts{})

@@ -8,10 +8,8 @@ import (
 	"kulis/internal/adapters/cline"
 )
 
-// ID is the adapter id.
 const ID = "roo"
 
-// New returns the Roo Code adapter.
 func New() adapters.Adapter {
 	return cline.NewTaskAdapter(ID, "rooveterinaryinc.roo-cline")
 }

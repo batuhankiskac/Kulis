@@ -1,8 +1,5 @@
 package vibe
 
-// Ports of the vibe cases in the original JS test adapters-more, adapter-degrade, bughunt-r2-adapters (D1, D3),
-// open-findings (F1) and bughunt-r25 (R39-02, R40-03, R41-01, R67-04).
-
 import (
 	"os"
 	"path/filepath"
@@ -198,7 +195,7 @@ func toolKeys(evs []event.Event) []string {
 	return out
 }
 
-// D1: same-name tool calls without id keep distinct, stable keys.
+// same-name tool calls without id keep distinct, stable keys.
 func TestSameNameToolCallsDistinctKeys(t *testing.T) {
 	r := adapters.SourceRef{Path: "/x/s_abcdef12/m.jsonl", Kind: "jsonl", SessionHint: "abcdef12"}
 	rec := m{"role": "assistant", "message_id": "a", "tool_calls": []any{m{"function": m{"name": "bash", "arguments": `{"command":"a"}`}}, m{"function": m{"name": "bash", "arguments": `{"command":"b"}`}}}}
@@ -209,7 +206,7 @@ func TestSameNameToolCallsDistinctKeys(t *testing.T) {
 	}
 }
 
-// D3: usageOf subtracts OpenAI-style cached_tokens from prompt_tokens.
+// usageOf subtracts OpenAI-style cached_tokens from prompt_tokens.
 func TestCachedTokensSubtracted(t *testing.T) {
 	r := adapters.SourceRef{Path: "/x/s_abcdef12/m.jsonl", Kind: "jsonl", SessionHint: "abcdef12"}
 	for _, e := range parse(r, &adapters.FileState{}, 1.7e12, m{"role": "assistant", "content": "a", "usage": m{"prompt_tokens": 100, "cached_tokens": 80, "completion_tokens": 5}}) {
@@ -223,7 +220,7 @@ func TestCachedTokensSubtracted(t *testing.T) {
 	t.Fatal("no usage")
 }
 
-// F1: non-finite and negative counts are sanitised.
+// non-finite and negative counts are sanitised.
 func TestTokensSanitised(t *testing.T) {
 	recs := adaptertest.Records(`{"role":"assistant","usage":{"input_tokens":1e999,"output_tokens":-9,"cached_tokens":5}}`)
 	evs := New().Parse(adapters.SourceRef{Path: "/x/v.jsonl", Kind: "jsonl", SessionHint: "v1"}, recs, &adapters.ParseCtx{Now: 1, FileState: &adapters.FileState{}})
@@ -239,7 +236,7 @@ func TestTokensSanitised(t *testing.T) {
 	t.Fatal("no usage")
 }
 
-// R39-02: a line appended later takes the new mtime, not the first scan time.
+// A line appended later takes the new mtime, not the first scan time.
 func TestAppendedLineTakesNewMtime(t *testing.T) {
 	fs := &adapters.FileState{}
 	t1, t2 := 1e12, 1e12+15*60000
@@ -258,7 +255,7 @@ func TestAppendedLineTakesNewMtime(t *testing.T) {
 	}
 }
 
-// R40-03: an untimestamped line between timestamped ones inherits the line before.
+// An untimestamped line between timestamped ones inherits the line before.
 func TestUntimestampedLineInheritsPrevious(t *testing.T) {
 	t0 := 1e12
 	evs := parse(ref, &adapters.FileState{}, t0+86400000,
@@ -278,7 +275,7 @@ func TestUntimestampedLineInheritsPrevious(t *testing.T) {
 	}
 }
 
-// R41-01: untimestamped lines appended in a later scan take the new mtime even after a stamped line.
+// Untimestamped lines appended in a later scan take the new mtime even after a stamped line.
 func TestLaterScanTakesNewMtime(t *testing.T) {
 	fs := &adapters.FileState{}
 	t0, t5 := 1e12, 1e12+5*3600e3
@@ -297,7 +294,7 @@ func TestLaterScanTakesNewMtime(t *testing.T) {
 	}
 }
 
-// R67-04: junk counts emit no phantom usage and cached never exceeds the prompt.
+// Junk counts emit no phantom usage and cached never exceeds the prompt.
 func TestMetaUsageJunkCounts(t *testing.T) {
 	r := adapters.SourceRef{Kind: "json", SessionHint: "abcd1234", Path: "/x/meta.json"}
 	usage := func(stats m) []event.Event {
@@ -318,7 +315,7 @@ func TestMetaUsageJunkCounts(t *testing.T) {
 	}
 }
 
-// AC1: an mtime ref yields a session from the mtime and no usage; garbage never panics.
+// An mtime ref yields a session from the mtime and no usage; garbage never panics.
 func TestMtimeFallbackAndGarbage(t *testing.T) {
 	n := 1772366400000.0 // 2026-03-01T12:00:00Z
 	evs := New().Parse(adapters.SourceRef{Path: "/tmp/nowhere/sess-abc", Kind: "mtime", SessionHint: "sess-abc"}, nil,

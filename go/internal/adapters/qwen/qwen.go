@@ -20,7 +20,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// ID is the adapter id.
 const ID = "qwen"
 
 var types = map[string]bool{"user": true, "assistant": true, "tool_result": true, "system": true}
@@ -47,7 +46,6 @@ func textOf(parts jv.Raw) string {
 
 type adapter struct{ kit.Base }
 
-// New returns the qwen adapter.
 func New() adapters.Adapter {
 	return adapter{kit.NewBase(ID,
 		"Qwen projects directory present (parser written from source, not run against real files)",

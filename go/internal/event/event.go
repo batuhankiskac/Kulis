@@ -22,7 +22,6 @@ type Tokens struct {
 	CacheWrite1h int64 `json:"cacheWrite1h,omitempty"` // one-hour TTL share of CacheWrite (claude); 0 = absent
 }
 
-// Total is in+out+cacheRead+cacheWrite.
 func (t Tokens) Total() int64 { return t.In + t.Out + t.CacheRead + t.CacheWrite }
 
 // Tool describes a tool call.
@@ -139,17 +138,12 @@ type Event struct {
 // PseudoSession is the session id of usage that belongs to no session (omp's agent.db rows); never a real session.
 const PseudoSession = "@omp-db"
 
-// NaN is the "no timestamp" value.
 var NaN = math.NaN()
 
-// ValidTs reports whether e.Ts is a finite number.
 func (e *Event) ValidTs() bool { return !math.IsNaN(e.Ts) && !math.IsInf(e.Ts, 0) }
 
-// F returns a pointer to v (helper for optional numbers).
 func F(v float64) *float64 { return &v }
 
-// I returns a pointer to v.
 func I(v int) *int { return &v }
 
-// B returns a pointer to v.
 func B(v bool) *bool { return &v }

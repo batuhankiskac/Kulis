@@ -10,7 +10,7 @@
 //
 // Memory: aggregation state is compact structs keyed by small comparable structs; label strings are interned so
 // thousands of records share one copy of each harness/provider/model/project name. JS Map iteration order is kept
-// (omap) because tie-breaks in the views depend on it.
+// (ordmap) because tie-breaks in the views depend on it.
 //
 // A Stats is safe for concurrent use (one mutex). Returned views are read-only for callers.
 package stats
@@ -36,7 +36,6 @@ const (
 	internMax          = 200000
 )
 
-// Options configures New.
 type Options struct {
 	Now         func() float64 // epoch ms; default: wall clock
 	TzOffsetMin *float64       // a fixed local offset in minutes (east positive); default: the system's time zone
@@ -66,7 +65,7 @@ type Usage struct {
 	Branch           string
 }
 
-// SessionInfo is a session summary (stats.upsertSession). Times are epoch ms, NaN = unknown. ParentID "" = root.
+// SessionInfo is a session summary. Times are epoch ms, NaN = unknown. ParentID "" = root.
 // Project nil = null (records show it as given, ” included).
 type SessionInfo struct {
 	ID             string
@@ -108,15 +107,15 @@ type callErr struct {
 }
 
 type callRec struct {
-	key                                         string
-	ts                                          float64
-	day                                         int32
-	hour                                        int8
-	basis                                       uint8
-	tpsBin, ttftBin                             int8 // -1 = null
-	hasAPIEq, hasCacheSaved                     bool
-	*labels                                     // shared (interned) label tuple
-	*plabels                                    // shared project tuple
+	key                     string
+	ts                      float64
+	day                     int32
+	hour                    int8
+	basis                   uint8
+	tpsBin, ttftBin         int8 // -1 = null
+	hasAPIEq, hasCacheSaved bool
+	*labels
+	*plabels
 	in, out, cacheRead, cacheWrite, api, billed float64
 	cacheSaved                                  float64
 	sessionID                                   string
@@ -194,7 +193,6 @@ type effData struct {
 	projects            []*pcell
 }
 
-// Stats is the incremental statistics state (createStats).
 type Stats struct {
 	mu  sync.Mutex
 	now func() float64
@@ -229,7 +227,6 @@ type Stats struct {
 	}
 }
 
-// New creates an empty Stats.
 func New(opts Options) *Stats {
 	now := opts.Now
 	if now == nil {
@@ -303,7 +300,6 @@ func clampDay(f float64) int64 {
 	return int64(f)
 }
 
-// when returns the local day and hour of ts.
 func (s *Stats) when(ts float64) (day int64, hour int8) {
 	wall := s.tz.WallMs(ts)
 	hour = int8(math.Floor(math.Mod(math.Mod(wall, calendar.DayMs)+calendar.DayMs, calendar.DayMs) / calendar.HourMs))
@@ -321,8 +317,6 @@ func (s *Stats) at(at float64) float64 {
 	}
 	return at
 }
-
-// ---------------------------------------------------------------- buckets and cells
 
 func (s *Stats) bucketAdd(r *callRec, sign float64) {
 	k := bkey{r.day, r.hour, r.harness, r.provider, r.model, r.project}
@@ -564,8 +558,6 @@ func (s *Stats) projectActive(r *callRec) {
 	parts.Set(ck, v+gap)
 }
 
-// ---------------------------------------------------------------- public mutators
-
 func finitePtr(p *float64) (float64, bool) {
 	if p == nil || !jsx.IsFinite(*p) {
 		return 0, false
@@ -580,7 +572,6 @@ func orUnknown(v string) string {
 	return v
 }
 
-// AddUsage adds (or replaces, by Key) one call.
 func (s *Stats) AddUsage(u Usage) {
 	if !jsx.IsFinite(u.Ts) || math.Abs(u.Ts) > calendar.MaxMs {
 		return
@@ -671,7 +662,6 @@ func (s *Stats) uncount(sessionID string) {
 	}
 }
 
-// UpsertSession records or replaces a session summary.
 func (s *Stats) UpsertSession(x SessionInfo) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -733,8 +723,6 @@ func (s *Stats) ForgetSession(id string) {
 	s.settleProjects()
 	s.version++
 }
-
-// ---------------------------------------------------------------- effective data (archive merge)
 
 func startOf(x *sessRec) float64 {
 	if jsx.IsFinite(x.startedAt) {

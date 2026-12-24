@@ -31,7 +31,6 @@ import (
 
 const OpenRouterModelsURL = "https://openrouter.ai/api/v1/models"
 
-// StatusURLs are the public status summaries per provider.
 var StatusURLs = map[string]string{
 	"anthropic": "https://status.anthropic.com/api/v2/summary.json",
 	"openai":    "https://status.openai.com/api/v2/summary.json",
@@ -99,7 +98,6 @@ type Price struct {
 	CacheRead *float64
 }
 
-// Map is the JS view {in, out, cacheRead?}.
 func (p Price) Map() map[string]any {
 	m := map[string]any{"in": p.In, "out": p.Out}
 	if p.CacheRead != nil {
@@ -114,7 +112,6 @@ type Seen struct {
 	Provider string
 }
 
-// OpenRouterPrices is createOpenRouterPrices.
 type OpenRouterPrices struct {
 	fetch knet.Fetch
 	now   func() float64
@@ -129,8 +126,7 @@ type OpenRouterPrices struct {
 	lastEarlyAt float64
 }
 
-// NewOpenRouterPrices is createOpenRouterPrices({fetchJson, now, cached}). cached is the persisted
-// history.json `net.openrouter` value ({fetchedAt, prices}) or nil.
+// cached is the persisted history.json `net.openrouter` value ({fetchedAt, prices}) or nil.
 func NewOpenRouterPrices(fetch knet.Fetch, now func() float64, cached any) *OpenRouterPrices {
 	if now == nil {
 		now = jsx.NowMs
@@ -156,8 +152,8 @@ func (p *OpenRouterPrices) loadCached(c any) {
 		return
 	}
 	n := 0
-	// JS iterates in insertion order; a Go map has none, so the 200-entry bound applies in an arbitrary order
-	// (the exporter never writes more than 200).
+	// A Go map has no order, so the 200-entry bound applies in an arbitrary order (the exporter never writes more
+	// than 200).
 	for id, v := range prices {
 		n++
 		pm, ok := v.(map[string]any)
@@ -170,7 +166,7 @@ func (p *OpenRouterPrices) loadCached(c any) {
 			continue
 		}
 		if i == 0 && o == 0 {
-			continue // an older cache may hold a 0/0 promo price: stays unpriced (R48-01)
+			continue // an older cache may hold a 0/0 promo price: stays unpriced
 		}
 		e := entry{id: id, in: i, out: o}
 		if cr, ok := rate(pm["cacheReadPerM"]); ok {
@@ -220,7 +216,7 @@ func parseCatalog(j any) map[string]entry {
 			continue
 		}
 		if pp == 0 && cc == 0 {
-			continue // a 0/0 price is a promo or free tier, not an API price: stays unpriced (R47-02)
+			continue // a 0/0 price is a promo or free tier, not an API price: stays unpriced
 		}
 		e := entry{id: id, in: float64(pp * 1e6), out: float64(cc * 1e6)}
 		if cr, ok := rate(pr["input_cache_read"]); ok {
@@ -286,7 +282,6 @@ func (p *OpenRouterPrices) Refresh() {
 	p.state = "backoff"
 }
 
-// match returns the catalog entry: exact id, else `<vendor>/<exact name>`.
 func (p *OpenRouterPrices) match(model, provider string) (entry, bool) {
 	if model == "" || len(p.catalog) == 0 {
 		return entry{}, false
@@ -308,7 +303,7 @@ func (p *OpenRouterPrices) match(model, provider string) (entry, bool) {
 	return e, ok
 }
 
-// Lookup is lookup(model, provider): the fallback price or nil.
+// Lookup returns the fallback price or nil.
 func (p *OpenRouterPrices) Lookup(model, provider string) *Price {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -327,8 +322,8 @@ func (p *OpenRouterPrices) Lookup(model, provider string) *Price {
 	return out
 }
 
-// ExportCache is exportCache(seenUnpriced): {fetchedAt, prices:{id:{inPerM, outPerM, cacheReadPerM?}}} limited to
-// the models seen unpriced (<= 200 entries).
+// ExportCache is {fetchedAt, prices:{id:{inPerM, outPerM, cacheReadPerM?}}} limited to the models seen unpriced
+// (<= 200 entries).
 func (p *OpenRouterPrices) ExportCache(seen []Seen) map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -360,7 +355,6 @@ func (p *OpenRouterPrices) ExportCache(seen []Seen) map[string]any {
 	return map[string]any{"fetchedAt": fa, "prices": prices}
 }
 
-// Status is {state, fetchedAt}.
 func (p *OpenRouterPrices) Status() map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -371,8 +365,6 @@ func (p *OpenRouterPrices) Status() map[string]any {
 	return map[string]any{"state": p.state, "fetchedAt": fa}
 }
 
-// ---------------------------------------------------------------- provider status
-
 type incident struct{ name, status, impact, updatedAt string }
 
 type statusEntry struct {
@@ -381,7 +373,6 @@ type statusEntry struct {
 	fetchedAt              float64
 }
 
-// ProviderStatus is createProviderStatus.
 type ProviderStatus struct {
 	fetch  knet.Fetch
 	now    func() float64
@@ -392,7 +383,7 @@ type ProviderStatus struct {
 	sched map[string]*retry.Schedule
 }
 
-// NewProviderStatus is createProviderStatus({fetchJson, now, redact}); redact nil = identity.
+// redact nil = identity.
 func NewProviderStatus(fetch knet.Fetch, now func() float64, redact func(string) string) *ProviderStatus {
 	if now == nil {
 		now = jsx.NowMs
@@ -466,7 +457,6 @@ func (s *ProviderStatus) doFetch(provider string) {
 	}
 }
 
-// MaybeFetch fetches the provider's status page when recentErrorCount >= 3 and it is due. Never panics.
 func (s *ProviderStatus) MaybeFetch(provider string, recentErrorCount float64) {
 	defer func() { _ = recover() }()
 	if _, known := StatusURLs[provider]; !known || !(recentErrorCount >= spikeErrors) {
@@ -476,7 +466,7 @@ func (s *ProviderStatus) MaybeFetch(provider string, recentErrorCount float64) {
 	s.mu.Lock()
 	if hit, ok := s.cache[provider]; ok && t >= hit.fetchedAt && t-hit.fetchedAt < statusCacheMs {
 		s.mu.Unlock()
-		return // fresh cache: no fetch
+		return
 	}
 	sched := s.sched[provider]
 	if sched == nil {
@@ -494,7 +484,7 @@ func (s *ProviderStatus) MaybeFetch(provider string, recentErrorCount float64) {
 	s.doFetch(provider)
 }
 
-// Get is get(): {provider: {indicator, description, incidents:[{name, status, impact, updatedAt}], fetchedAt}},
+// Get returns {provider: {indicator, description, incidents:[{name, status, impact, updatedAt}], fetchedAt}},
 // without entries older than 15 min or stamped in the future (the clock stepped back).
 func (s *ProviderStatus) Get() map[string]any {
 	t := jsx.NowOr(s.now)

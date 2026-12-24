@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R98-D4: the run timeline keeps the newest runs, also when an older transcript is read after a newer one.
+// The run timeline keeps the newest runs, also when an older transcript is read after a newer one.
 func TestTimelineKeepsNewestRuns(t *testing.T) {
 	h := New(Options{})
 	h.capRuns = 3
@@ -25,7 +25,7 @@ func TestTimelineKeepsNewestRuns(t *testing.T) {
 	eqJSON(t, tss, []any{T0 - 86400000 + 4000, T0, T0 + 1000}, "timeline")
 }
 
-// R98-D6: a transcript that is read again does not count its runs twice, however many other tool calls came between.
+// A transcript that is read again does not count its runs twice, however many other tool calls came between.
 func TestReplayedRunCountsOnce(t *testing.T) {
 	h := New(Options{})
 	run := func() {

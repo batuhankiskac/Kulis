@@ -32,7 +32,6 @@ import (
 	"kulis/internal/safe"
 )
 
-// Defaults (BUDGET_DEFAULTS).
 const (
 	DefaultWarnPct       = 80.0
 	DefaultCritPct       = 100.0
@@ -46,19 +45,17 @@ const (
 	minDayFraction    = 0.05
 )
 
-// Config is a normalized budget config. Nil budgets are JS null.
+// Config is a normalized budget config. Nil budgets are null.
 type Config struct {
 	DailyUsd, WeeklyUsd, MonthlyUsd *float64
 	Projects                        map[string]float64
 	WarnPct, CritPct, AnomalyFactor float64
 }
 
-// DefaultConfig is defaults(): no budgets, warn 80, crit 100, anomaly factor 2.
 func DefaultConfig() Config {
 	return Config{Projects: map[string]float64{}, WarnPct: DefaultWarnPct, CritPct: DefaultCritPct, AnomalyFactor: DefaultAnomalyFactor}
 }
 
-// Map is the JSON view of the config ({dailyUsd, weeklyUsd, monthlyUsd, projects, warnPct, critPct, anomalyFactor}).
 func (c Config) Map() map[string]any {
 	projects := make(map[string]any, len(c.Projects))
 	for k, v := range c.Projects {
@@ -70,15 +67,15 @@ func (c Config) Map() map[string]any {
 	}
 }
 
-// LoadResult is loadBudgetConfig()'s {config, warnings, error}; Error "" is JS null.
+// LoadResult's Error "" is null.
 type LoadResult struct {
 	Config   Config
 	Warnings []string
 	Error    string
 }
 
-// NormalizeConfig is normalizeBudgetConfig(raw): raw is a decoded config object or nil. It returns a clean config plus warnings. Project entries beyond the cap are chosen in
-// key order (a decoded JSON object has no insertion order in Go).
+// NormalizeConfig returns a clean config plus warnings for raw, a decoded config object or nil. Project entries beyond
+// the cap are chosen in key order (a decoded JSON object has no insertion order in Go).
 func NormalizeConfig(raw any) (config Config, warnings []string) {
 	warnings = []string{}
 	config = DefaultConfig()
@@ -174,7 +171,7 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 	return config, warnings
 }
 
-// LoadConfig is loadBudgetConfig(): read-only bounded loader for the user's budget file; "" = there is none. hidden
+// LoadConfig is the read-only bounded loader for the user's budget file; "" = there is none. hidden
 // names the projects that must not appear anywhere (hidden.json): their entries are read past, without a warning that
 // would name them. Never panics.
 func LoadConfig(path string, hidden func(project string) bool) (res LoadResult) {
@@ -215,8 +212,6 @@ func LoadConfig(path string, hidden func(project string) bool) (res LoadResult) 
 	return LoadResult{Config: cfg, Warnings: warnings}
 }
 
-// ---------------------------------------------------------------- evaluation
-
 func levelFor(pct, warnPct, critPct float64) string {
 	switch {
 	case pct >= critPct:
@@ -232,7 +227,7 @@ func localDayFraction(t float64) float64 {
 	if !jsx.IsFinite(t) || math.Abs(t) > calendar.MaxMs {
 		return 0
 	}
-	t = math.Trunc(t) // new Date(t) keeps whole milliseconds
+	t = math.Trunc(t) // whole milliseconds, as a JS Date keeps them
 	start, end := calendar.Bounds(t)
 	if !(end > start) {
 		return 0
@@ -294,7 +289,7 @@ func evalWindow(w map[string]any, budget opt, warnPct, critPct float64) windowEv
 	return windowEval{spent: spent, partial: partial, budget: budget, remaining: some(remaining), usedPct: some(usedPct), level: levelFor(usedPct, warnPct, critPct)}
 }
 
-// EvalOptions are evaluateBudget's options. Config is a Config, *Config, a generic config object or nil. Windows
+// EvalOptions are Evaluate's options. Config is a Config, *Config, a generic config object or nil. Windows
 // is the stats windows object ({today, d7, d30} with apiEquivalentUsd/partial); Projects the stats.projects('30d')
 // rows ({name, usd, partial}). Now is epoch ms; NaN/Inf = the current time.
 type EvalOptions struct {
@@ -332,7 +327,7 @@ type projectEval struct {
 	level                     string
 }
 
-// Evaluate is evaluateBudget(): pure evaluation of spend windows, project budgets, the today-vs-baseline anomaly and
+// Evaluate is the pure evaluation of spend windows, project budgets, the today-vs-baseline anomaly and
 // the additive projection. The result is the JSON view (map[string]any).
 func Evaluate(o EvalOptions) (out map[string]any) {
 	cfg := configMap(o.Config)

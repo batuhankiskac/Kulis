@@ -117,12 +117,10 @@ func compactRecord(v any) *record {
 	return r
 }
 
-// Options are createSessionArchive's.
 type Options struct {
 	Now func() float64
 }
 
-// Archive is createSessionArchive().
 type Archive struct {
 	now                 func() float64
 	capSessions, capDay int
@@ -162,7 +160,6 @@ func (a *Archive) del(h string) {
 	}
 }
 
-// New is createSessionArchive({now}).
 func New(o Options) *Archive {
 	a := &Archive{now: o.Now, capSessions: maxSessions, capDay: maxPerDay, capDays: keepDays, loadedNewest: math.NaN()}
 	a.clear()
@@ -247,9 +244,9 @@ func (a *Archive) capAfter(r *record) {
 	a.del(last.h)
 }
 
-// Input is the session summary app.js hands to upsert(). StartedAt/LastActivityAt are epoch ms (NaN = missing;
-// a missing StartedAt rejects the record). Tokens is the token total; negative/NaN counts as 0.
-// Basis is billed|notional|unpriced|none (anything else = null). Empty strings are JS null.
+// Input is what Upsert takes. StartedAt/LastActivityAt are epoch ms (NaN = missing; a missing StartedAt rejects the
+// record). Tokens is the token total; negative/NaN counts as 0. Basis is billed|notional|unpriced|none (anything else =
+// null). Empty strings are null.
 type Input struct {
 	ID, Harness, Model, Project, ProjectKey, Basis string
 	StartedAt, LastActivityAt                      float64
@@ -258,7 +255,7 @@ type Input struct {
 	Partial                                        bool
 }
 
-// Upsert is upsert(rec): it stores the compact record under sha1(id) and reports whether it survived pruning.
+// Upsert stores the compact record under sha1(id) and reports whether it survived pruning.
 func (a *Archive) Upsert(in Input) (ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -299,8 +296,8 @@ func (a *Archive) Upsert(in Input) (ok bool) {
 	return ok
 }
 
-// ListOptions: Days (clamped 1..400; NaN = 30), At (NaN = now), Limit (clamped 1..500; NaN = 200). As in the JS a
-// zero Days or Limit clamps to 1, so set every field (app.js passes {days: n, at: clock(), limit: 200}).
+// ListOptions: Days (clamped 1..400; NaN = 30), At (NaN = now), Limit (clamped 1..500; NaN = 200). A zero Days or Limit
+// clamps to 1, so set every field.
 type ListOptions struct {
 	Days  float64
 	At    float64
@@ -314,8 +311,8 @@ func clampF(v, dflt, lo, hi float64) int {
 	return int(math.Min(hi, math.Max(lo, math.Floor(v))))
 }
 
-// List is list({days, at, limit}): records with ts within the last `days` days of `at`, newest first, without
-// projectKey (it is kept in the persisted state only, for hidden-project scrubbing).
+// List returns the records with ts within the last Days days of At, newest first, without projectKey (it is kept in the
+// persisted state only, for hidden-project scrubbing).
 func (a *Archive) List(o ListOptions) (out []any) {
 	defer func() {
 		if recover() != nil {
@@ -346,7 +343,7 @@ func (a *Archive) List(o ListOptions) (out []any) {
 	return out
 }
 
-// ExportState is exportState(): the records (newest first, capped) as plain JSON objects, projectKey included.
+// ExportState returns the records (newest first, capped) as plain JSON objects, projectKey included.
 func (a *Archive) ExportState() []any {
 	list := make([]*record, 0, len(a.m))
 	for _, r := range a.m {
@@ -363,8 +360,8 @@ func (a *Archive) ExportState() []any {
 	return out
 }
 
-// LoadState is loadState(state): state is the JSON-decoded `sessions` array ([]any) or ExportState's result.
-// Malformed entries are skipped; duplicate hashes keep the newest timestamp; caps are applied.
+// LoadState takes the JSON-decoded `sessions` array ([]any) or ExportState's result. Malformed entries are skipped;
+// duplicate hashes keep the newest timestamp; caps are applied.
 func (a *Archive) LoadState(state any) {
 	defer func() {
 		if recover() != nil {

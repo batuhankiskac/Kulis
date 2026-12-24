@@ -1,5 +1,5 @@
-// Command kulis is the Go build of the Kulis CLI: it parses the command and flags, then runs
-// the local server, opens the window, or asks a running server for its status.
+// Command kulis is the Go build of the Kulis CLI: it parses the command and flags, then runs the local server, opens
+// the window, or asks a running server for its status.
 //
 // Invariants: read-only dashboard; binds 127.0.0.1 only. Exits non-zero on bad flags (2).
 package main
@@ -160,8 +160,8 @@ var kindText = map[string]string{"input": "waiting for input", "permission": "wa
 func homeDir() string {
 	h, err := os.UserHomeDir()
 	if err != nil {
-		// No HOME (a system service, cron): the account's own folder, as os.homedir() does. An empty home would read
-		// and write relative to the current folder.
+		// No HOME (a system service, cron): the account's own folder. An empty home would read and write relative to
+		// the current folder.
 		if u, uerr := user.Current(); uerr == nil {
 			return u.HomeDir
 		}
@@ -189,7 +189,6 @@ func resolveStatusPort(port *int) int {
 	return defaultPort
 }
 
-// getJSON is one bounded loopback GET: (status, body); status 0 = no answer.
 func getJSON(port int, path string) (int, any) {
 	// A redirect is an answer, never followed: whatever holds the port must not send this request anywhere else.
 	c := &http.Client{Timeout: 1500 * time.Millisecond, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},

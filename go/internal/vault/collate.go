@@ -1,6 +1,6 @@
 package vault
 
-// localeCompare approximates String.prototype.localeCompare (ICU root collation) for folder names in the tree:
+// localeCompare approximates the ICU root collation (JS localeCompare) for folder names in the tree:
 // first by base letters (accents and case ignored; spaces and punctuation before symbols before digits before
 // letters, letters by script), then by accents, then lower case before upper case, then by code units. Exact
 // ICU tailoring is out of reach without CLDR data; this order agrees with it for ordinary names.

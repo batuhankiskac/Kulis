@@ -1,7 +1,6 @@
 package safe
 
-// Ports of the original JS tests safe and the path-guard parts of safe-network-guards,
-// plus Go-side checks of the write guards, the sqlite guards, WalkFiles and the date helpers.
+// The path guard, the write guards, the sqlite guards, WalkFiles and the date helpers.
 
 import (
 	"database/sql"
@@ -206,8 +205,8 @@ func TestAssertKulisWritable(t *testing.T) {
 }
 
 func TestAssertClaudeCredentialsWritable(t *testing.T) {
-	// Resolved first, as the JS test does: the temp dir may itself sit behind a symlink (macOS /var) or an 8.3
-	// short name (Windows), which the check rightly treats as a symlink on the path.
+	// Resolved first: the temp dir may itself sit behind a symlink (macOS /var) or an 8.3 short name (Windows), which
+	// the check rightly treats as a symlink on the path.
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +298,7 @@ func TestSafeSelect(t *testing.T) {
 			t.Errorf("columns %v accepted", cols)
 		}
 	}
-	// A renamed column must be an error (as in node:sqlite), not the string 'gone' in every row.
+	// A renamed column must be an error, not the string 'gone' in every row.
 	if rows, err := SafeSelect(db, "model_usage", []string{"id", "gone"}, SelectOpts{AdapterID: "omp"}); err == nil {
 		t.Errorf("missing column answered %v", rows)
 	}
@@ -343,7 +342,7 @@ func TestWalkFiles(t *testing.T) {
 			t.Errorf("%+v", f)
 		}
 	}
-	// JS semantics: maxDepth 2 descends into depth-1 dirs only.
+	// maxDepth 2 descends into depth-1 dirs only.
 	for _, want := range []string{"top.jsonl", "a/x.jsonl"} {
 		if !names[want] {
 			t.Errorf("missing %s in %v", want, names)
@@ -426,7 +425,7 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// R96-02: files with the same mtime are read in path order, whatever order the directory lists them in.
+// files with the same mtime are read in path order, whatever order the directory lists them in.
 func TestWalkFilesTieOrder(t *testing.T) {
 	root := t.TempDir()
 	at := time.Now().Add(-time.Hour).Truncate(time.Second)
@@ -469,7 +468,7 @@ func TestParseDateZoneForms(t *testing.T) {
 	}
 }
 
-// path.extname(".jsonl") is "": the JS allowlist refuses such a name, so must this one.
+// ".jsonl" has no extension: the allowlist refuses such a name.
 func TestDotfileHasNoExtension(t *testing.T) {
 	env := harness.Env{Home: abs("/h/u"), Platform: "linux"}
 	for _, p := range []string{"/h/u/.codex/sessions/2026/.jsonl", "/h/u/.claude/projects/p/.jsonl", "/h/u/.omp/agent/sessions/.jsonl"} {

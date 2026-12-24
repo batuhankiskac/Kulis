@@ -76,7 +76,6 @@ func SafeColumns(db Querier, table, adapterID string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// SelectOpts are SafeSelect's options (JS {afterRowid, limit, adapterId}).
 type SelectOpts struct {
 	AfterRowid float64
 	Limit      int // 0 = 1000; clamped to [1, 10000]
@@ -110,7 +109,7 @@ func clampLimit(n int) int {
 
 // colList renders the explicit column list. Each column is selected as `+"c" AS "c"`: unary plus is a no-op on
 // every SQLite value but drops the declared type, so the driver hands back the stored text of a DATETIME column
-// (as node:sqlite does) instead of converting it to a time.Time. The table prefix matters too: SQLite reads a bare
+// instead of converting it to a time.Time. The table prefix matters too: SQLite reads a bare
 // "c" that names no column as the string 'c', so a renamed column would yield made-up rows instead of an error.
 func colList(table string, cols []string) string {
 	parts := make([]string, len(cols))

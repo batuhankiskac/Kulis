@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// R98-A3: a folder on a disk that does not answer must not hold up the caller, and only that folder is affected.
+// A folder on a disk that does not answer must not hold up the caller, and only that folder is affected.
 func TestReadsThatDoNotAnswerAreGivenUp(t *testing.T) {
 	gate := make(chan struct{})
 	dead := filepath.Join(t.TempDir(), "dead")

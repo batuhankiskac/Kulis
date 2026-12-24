@@ -79,7 +79,7 @@ func fp(s string) string {
 }
 
 // ParseTokenResponse returns the validated new credential fields from a token-endpoint 200 body, or nil.
-// usedRefreshToken is kept when the response carries none. Pure.
+// usedRefreshToken is kept when the response carries none.
 func ParseTokenResponse(j any, usedRefreshToken string, atMs float64) (out *credentials.OauthFields) {
 	defer func() {
 		if recover() != nil {
@@ -120,7 +120,7 @@ func ParseTokenResponse(j any, usedRefreshToken string, atMs float64) (out *cred
 }
 
 // MergeCredentials returns the stored document with the new credential fields applied. Every other key,
-// top-level or inside claudeAiOauth, is carried over untouched (raw bytes and key order kept). Pure (returns a
+// top-level or inside claudeAiOauth, is carried over untouched (raw bytes and key order kept).
 // new Doc).
 func MergeCredentials(doc *credentials.Doc, nc credentials.OauthFields) *credentials.Doc {
 	base := doc.Clone()
@@ -142,7 +142,7 @@ func MergeCredentials(doc *credentials.Doc, nc credentials.OauthFields) *credent
 	if isNumPtr(nc.RefreshTokenExpiresAt) {
 		_ = oauth.SetValue("refreshTokenExpiresAt", *nc.RefreshTokenExpiresAt)
 	} else if nc.RefreshToken != oldRT {
-		// A rotated refresh token without its own expiry must not inherit the old one (R90-03).
+		// A rotated refresh token without its own expiry must not inherit the old one.
 		oauth.Delete("refreshTokenExpiresAt")
 	}
 	if nc.Scopes != nil {
@@ -159,9 +159,7 @@ func MergeCredentials(doc *credentials.Doc, nc credentials.OauthFields) *credent
 type Store interface {
 	Read() *credentials.Record
 	Write(source string, doc *credentials.Doc) bool
-	// FitsWrite: would a write of doc grown by extraChars be accepted?
 	FitsWrite(source string, doc *credentials.Doc, extraChars int) bool
-	// CanWrite: can source be rewritten at all?
 	CanWrite(source string) bool
 }
 
@@ -200,7 +198,6 @@ type flight struct {
 	tok  *credentials.Token
 }
 
-// Auth is createClaudeAuth.
 type Auth struct {
 	now     func() float64
 	store   Store
@@ -226,7 +223,6 @@ type Auth struct {
 	exchange chan struct{} // open from the POST until the new login is stored; nil = none running
 }
 
-// beginExchange marks the start of POST -> store; nil once closing.
 func (a *Auth) beginExchange() chan struct{} {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -246,7 +242,7 @@ func (a *Auth) endExchange(ch chan struct{}) {
 
 // Close stops new refreshes and waits, at most d, for a running one to store its login: the server has already
 // rotated the refresh token by then, so exiting before the write would log the claude CLI out. A login that could not be
-// stored gets one more try, whenever its next one is due (R101-C5).
+// stored gets one more try, whenever its next one is due.
 func (a *Auth) Close(d time.Duration) {
 	a.mu.Lock()
 	a.closing = true
@@ -305,7 +301,6 @@ func (a *Auth) storeHeld() {
 	}
 }
 
-// New is createClaudeAuth.
 func New(o Options) *Auth {
 	now := o.Now
 	if now == nil {
@@ -376,7 +371,6 @@ func (a *Auth) storeWrite(source string, doc *credentials.Doc) (ok bool) {
 	return a.store.Write(source, doc)
 }
 
-// writeBack merges nc into the freshly read store record, writes, reads back and verifies.
 func (a *Auth) writeBack(cur *storeRead, nc *credentials.OauthFields) bool {
 	if !a.storeWrite(cur.source, MergeCredentials(cur.doc, *nc)) {
 		return false
@@ -587,7 +581,7 @@ func (a *Auth) resolve() *credentials.Token {
 	if res.OK {
 		nc = ParseTokenResponse(res.JSON, eff.RefreshToken, t1)
 	}
-	// The kept refresh token keeps its own expiry (an unsaved held login has it only in memory) (R91-03).
+	// The kept refresh token keeps its own expiry (an unsaved held login has it only in memory).
 	if nc != nil && nc.RefreshToken == eff.RefreshToken && !isNumPtr(nc.RefreshTokenExpiresAt) && isNumPtr(eff.RefreshTokenExpiresAt) {
 		nc.RefreshTokenExpiresAt = jsx.Ptr(*eff.RefreshTokenExpiresAt)
 	}

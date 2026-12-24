@@ -1,7 +1,5 @@
 package search
 
-// Ports of the original JS test search plus the search cases of bughunt-r2-core, bughunt-r5-core and bughunt-r25.
-
 import (
 	"encoding/json"
 	"fmt"

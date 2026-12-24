@@ -27,10 +27,8 @@ import (
 	"kulis/internal/safe"
 )
 
-// Norm is (typeof s === 'string' ? s.trim().toLowerCase() : ”).
 func Norm(s string) string { return strings.ToLower(jsx.Trim(s)) }
 
-// normAny is norm() over a JSON value (non-strings become "").
 func normAny(v any) string {
 	if s, ok := v.(string); ok {
 		return Norm(s)
@@ -38,7 +36,6 @@ func normAny(v any) string {
 	return ""
 }
 
-// Matcher is a compiled entry `match` (RegExp.test).
 type Matcher interface{ Test(s string) bool }
 
 type goRe struct{ re *regexp.Regexp }
@@ -64,7 +61,7 @@ func GlobToRegExp(glob string) Matcher {
 }
 
 // CompileMatcher compiles an entry's `match`: "/re/flags" is a JS regex (default flag i), anything else a glob.
-// An invalid regex is an error (the JS RegExp constructor throws).
+// An invalid regex is an error.
 func CompileMatcher(match string) (m Matcher, err error) {
 	if jsx.Len(match) > 2 && match[0] == '/' && strings.LastIndex(match, "/") > 0 {
 		end := strings.LastIndex(match, "/")
@@ -89,7 +86,6 @@ func CompileMatcher(match string) (m Matcher, err error) {
 	return GlobToRegExp(match), nil
 }
 
-// Entry is one prepared model entry.
 type Entry struct {
 	Rule
 	InputPerM        float64
@@ -101,16 +97,15 @@ type Entry struct {
 	raw map[string]any // the entry as loaded, for the /api/pricing view
 }
 
-// Table is a loaded pricing table.
 type Table struct {
-	Updated   any            // bundled.updated ?? null
+	Updated   any
 	Providers map[string]any // norm(id) -> provider object
 	Models    []*Entry
 	Warnings  []string
 }
 
-// ModelsView is table.models as JSON.stringify sends it: each entry's own fields as loaded, without the fields that
-// the original JS code defined as non-enumerable (_re, _providers, source).
+// ModelsView is the models list of the /api/pricing view: each entry's own fields as loaded, without _re, _providers
+// and source.
 func (t *Table) ModelsView() []any {
 	out := make([]any, 0, len(t.Models))
 	for _, e := range t.Models {
@@ -239,7 +234,7 @@ func numPtr(v any) *float64 {
 	return nil
 }
 
-// providersOf is [].concat(e.provider).map(norm), or nil when the key is absent.
+// providersOf accepts one provider or a list; nil when the key is absent.
 func providersOf(e map[string]any) []string {
 	v, ok := e["provider"]
 	if !ok {
@@ -255,8 +250,7 @@ func providersOf(e map[string]any) []string {
 	return []string{normAny(v)}
 }
 
-// Load is loadPricing({bundledPath, overridePath}): the bundled table with the optional user override merged ahead
-// of it.
+// Load returns the bundled table with the optional user override merged ahead of it.
 func Load(bundledPath, overridePath string) *Table {
 	l := ReadLayers("pricing", bundledPath, overridePath)
 	providers := map[string]any{}
@@ -288,7 +282,7 @@ func isObject(v any) bool {
 	return false
 }
 
-// objectEntries is Object.entries for a JSON value (arrays give their indexes; primitives nothing).
+// objectEntries: arrays give their indexes as keys, primitives nothing.
 func objectEntries(v any) map[string]any {
 	switch x := v.(type) {
 	case map[string]any:
@@ -312,7 +306,6 @@ func copyObject(v any) map[string]any {
 	return out
 }
 
-// MatchModel is the first matching entry (override first) or nil.
 func MatchModel(t *Table, model, provider string) *Entry {
 	if t == nil || model == "" {
 		return nil
@@ -339,7 +332,6 @@ func BillingOf(t *Table, provider string) string {
 	return "unknown"
 }
 
-// Usage is one priced record.
 type Usage struct {
 	Key          string // "" = no key (keyless records are summed, not deduped)
 	Model        string
@@ -348,7 +340,6 @@ type Usage struct {
 	ReportedCost *float64
 }
 
-// Price is a pricing verdict.
 type Price struct {
 	ApiEquivalentUsd *float64
 	BilledUsd        *float64
@@ -363,7 +354,6 @@ func n(v float64) float64 {
 	return 0
 }
 
-// rate is a usable per-M price (finite, >= 0) or nil.
 func rate(v *float64) *float64 {
 	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
 		return nil
@@ -411,7 +401,6 @@ func priceWith(entry *Entry, billing string, u Usage) Price {
 	return Price{ApiEquivalentUsd: api, Basis: "notional"}
 }
 
-// PriceUsage prices one record against the table.
 func PriceUsage(t *Table, u Usage) Price {
 	return priceWith(MatchModel(t, u.Model, u.Provider), BillingOf(t, u.Provider), u)
 }
@@ -438,18 +427,18 @@ type Pricer struct {
 	table    *Table
 	fb       Fallback
 	unpriced map[string]*unpriced
-	order    []string // insertion order of unpriced ids (JS Map order)
+	order    []string // insertion order of unpriced ids
 	keyOwner map[string]string
 }
 
-// NewPricer is createPricer(table, {fallback}); fb may be nil.
+// NewPricer: fb may be nil.
 func NewPricer(t *Table, fb Fallback) *Pricer {
 	return &Pricer{table: t, fb: fb, unpriced: map[string]*unpriced{}, keyOwner: map[string]string{}}
 }
 
 func okRate(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 }
 
-// fallbackEntry is the fallback price in matchModel's shape, or nil. Never panics.
+// fallbackEntry is the fallback price in MatchModel's shape, or nil. Never panics.
 func (p *Pricer) fallbackEntry(model, provider string) (e *Entry) {
 	if p.fb == nil || model == "" {
 		return nil
@@ -506,7 +495,6 @@ func (p *Pricer) Forget(match func(key string) bool) {
 	}
 }
 
-// Price prices a record and updates the unpriced-model tracking.
 func (p *Pricer) Price(u Usage) Price {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -569,14 +557,13 @@ func (p *Pricer) Rates(model, provider string) *perf.Rates {
 	return &perf.Rates{InputPerM: &in, CacheReadPerM: cr}
 }
 
-// UnpricedModel is one row of UnpricedModels.
 type UnpricedModel struct {
 	Model    string
 	Provider string // "" = null
 	Tokens   float64
 }
 
-// UnpricedList is unpricedModels() as Go values, most tokens first (stable for ties, in first-seen order).
+// UnpricedList is sorted most tokens first (stable for ties, in first-seen order).
 func (p *Pricer) UnpricedList() []UnpricedModel {
 	p.mu.Lock()
 	defer p.mu.Unlock()

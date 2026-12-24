@@ -8,7 +8,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-// R98-B2: before the app is ready nothing is sent, so a batch must not pay for the redacted views of its sessions (the
+// Before the app is ready nothing is sent, so a batch must not pay for the redacted views of its sessions (the
 // last steps of a large start built every view several times under the app lock).
 func TestNoSessionViewsBeforeReady(t *testing.T) {
 	a := startHidden(t, `{}`)
