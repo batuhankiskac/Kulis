@@ -7,7 +7,8 @@ import (
 
 // R98-D4: the run timeline keeps the newest runs, also when an older transcript is read after a newer one.
 func TestTimelineKeepsNewestRuns(t *testing.T) {
-	h := New(Options{MaxRunsPerProject: num(3)})
+	h := New(Options{})
+	h.capRuns = 3
 	add := func(n int, id string, ts float64) {
 		for i := 0; i < n; i++ {
 			c, at := fmt.Sprintf("%s%d", id, i), ts+float64(i)*1000

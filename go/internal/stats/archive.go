@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"kulis/internal/calendar"
 	"kulis/internal/jsx"
 	"kulis/internal/ordmap"
 	"kulis/internal/perf"
@@ -44,11 +45,8 @@ func (s *Stats) LoadArchive(archive any) {
 			return "unknown"
 		}
 		for _, de := range entries(days) {
-			if !reDayLabel.MatchString(de.k) || !isObject(de.v) {
-				continue
-			}
-			day, ok := labelDay(de.k)
-			if !ok {
+			day, ok := calendar.ParseLabel(de.k)
+			if !ok || !isObject(de.v) {
 				continue
 			}
 			for _, he := range entries(de.v) {
@@ -89,10 +87,8 @@ func (s *Stats) LoadArchive(archive any) {
 		}
 		s.loadModelCells(get(data, "models"), next)
 		s.loadProjectCells(get(data, "projects"), next)
-		// Day labels written under another UTC offset name other instants than live days: each hour bucket is moved
-		// to the local day/hour of its instant now (see the package doc).
-		if atz, ok := jsx.Finite(get(data, "tz")); ok && atz != s.tz {
-			s.shiftArchive(next, atz)
+		if atz, ok := jsx.Finite(get(data, "tz")); ok {
+			s.shiftArchive(next, atz, get(data, "tzAt"))
 		}
 		recs := get(data, "records")
 		if !isObject(recs) {
@@ -141,11 +137,8 @@ func (s *Stats) loadModelCells(models any, target *ordmap.Map[akey, *archCell]) 
 		return
 	}
 	for _, de := range entries(models) {
-		if !reDayLabel.MatchString(de.k) || !isObject(de.v) {
-			continue
-		}
-		day, ok := labelDay(de.k)
-		if !ok {
+		day, ok := calendar.ParseLabel(de.k)
+		if !ok || !isObject(de.v) {
 			continue
 		}
 		n := 0
@@ -203,11 +196,8 @@ func (s *Stats) loadProjectCells(projects any, target *ordmap.Map[akey, *archCel
 		return d
 	}
 	for _, de := range entries(projects) {
-		if !reDayLabel.MatchString(de.k) || !isObject(de.v) {
-			continue
-		}
-		day, ok := labelDay(de.k)
-		if !ok {
+		day, ok := calendar.ParseLabel(de.k)
+		if !ok || !isObject(de.v) {
 			continue
 		}
 		n := 0
@@ -236,29 +226,43 @@ func (s *Stats) loadProjectCells(projects any, target *ordmap.Map[akey, *archCel
 	}
 }
 
-// shiftArchive re-labels archive cells written at offset `from` into this instance's offset, in place.
-func (s *Stats) shiftArchive(m *ordmap.Map[akey, *archCell], from float64) {
+// shiftArchive moves archive cells to the local day and hour their instant has now, in place. The labels of the file
+// are local times of the zone it was written in, which had the offset `from` at the moment `at`: when the zone here had
+// the same offset then, nothing moves, whatever daylight saving did since. A file without that moment comes from a
+// version that labelled every instant at the one fixed offset `from`.
+func (s *Stats) shiftArchive(m *ordmap.Map[akey, *archCell], from float64, at any) {
+	ref, zoned := jsx.Finite(at)
+	if (zoned || s.tz.IsFixed()) && s.tz.OffsetMin(ref) == from {
+		return
+	}
+	// Cells move by whole local hours: the offset change rounded to the nearest hour, a tie toward no move.
+	move := func(day int32, hour int8) (int32, int8) {
+		wall := float64(day)*24 + float64(hour)
+		then := ref
+		if !zoned {
+			then = float64(wall*calendar.HourMs) - float64(from*60000)
+		}
+		if d := (s.tz.OffsetMin(then) - from) / 60; d > 0 {
+			wall += math.Ceil(d - 0.5)
+		} else if d < 0 {
+			wall -= math.Ceil(-d - 0.5)
+		}
+		moved := math.Floor(wall / 24)
+		return int32(clampDay(moved)), int8(wall - float64(moved*24))
+	}
 	out := &ordmap.Map[akey, *archCell]{}
-	cellAt := func(day int64, harness string) *archCell {
-		k := akey{int32(day), harness}
+	cellAt := func(day int32, harness string) *archCell {
+		k := akey{day, harness}
 		c, ok := out.Get(k)
 		if !ok {
-			c = &archCell{day: int32(day), harness: harness}
+			c = &archCell{day: day, harness: harness}
 			out.Set(k, c)
 		}
 		return c
 	}
-	// Buckets move by whole local hours: the offset change rounded to the nearest hour, a tie toward no move.
-	d := (s.tz - from) / 60
-	sign := 0.0
-	if d > 0 {
-		sign = 1
-	} else if d < 0 {
-		sign = -1
-	}
-	shift := float64(float64(sign*math.Ceil(math.Abs(d)-0.5))*hourMs) - float64(s.tz*minMs)
 	for _, e := range m.All() {
-		mid := cellAt(s.dayOf(float64(float64(e.day)*dayMs)+12*hourMs+shift), e.harness) // day-level facts follow the midday
+		noon, _ := move(e.day, 12)
+		mid := cellAt(noon, e.harness) // day-level facts follow the midday
 		mid.roots += e.roots
 		mid.agents += e.agents
 		for _, mc := range e.models {
@@ -277,10 +281,10 @@ func (s *Stats) shiftArchive(m *ordmap.Map[akey, *archCell], from float64) {
 			continue
 		}
 		for _, b := range e.buckets {
-			at := float64(float64(e.day)*dayMs) + float64(float64(b.hour)*hourMs) + shift
-			c := cellAt(s.dayOf(at), e.harness)
+			day, hour := move(e.day, b.hour)
+			c := cellAt(day, e.harness)
 			cp := *b
-			cp.day, cp.hour = c.day, s.hourOf(at)
+			cp.day, cp.hour = day, hour
 			c.buckets = append(c.buckets, &cp)
 			c.calls += b.calls
 			c.tokens += b.tok()
@@ -453,7 +457,7 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 		if c, ok := cells[k]; ok {
 			return c
 		}
-		label := dayLabel(int64(day))
+		label := calendar.Label(int64(day))
 		hs, ok := days[label].(map[string]any)
 		if !ok {
 			hs = map[string]any{}
@@ -518,7 +522,7 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 			}
 			o[c.harness+"|"+c.provider+"|"+c.model] = packCell(c)
 		}
-		models[dayLabel(int64(day))] = o
+		models[calendar.Label(int64(day))] = o
 	}
 	projects := map[string]any{}
 	pDay := &ordmap.Map[int32, []*pcell]{}
@@ -530,7 +534,7 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 		pDay.Set(c.day, append(l, c))
 	}
 	for day, list := range pDay.All() {
-		projects[dayLabel(int64(day))] = packProjectDay(list)
+		projects[calendar.Label(int64(day))] = packProjectDay(list)
 	}
 	r := s.compute(at)
 	recs := r["records"].(map[string]any)
@@ -541,5 +545,12 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 		}
 	}
 	records["streakBest"] = r["streak"].(map[string]any)["best"]
-	return map[string]any{"days": days, "records": records, "models": models, "projects": projects, "tz": s.tz}
+	out := map[string]any{"days": days, "records": records, "models": models, "projects": projects, "tz": s.tz.OffsetMin(at)}
+	if !s.tz.IsFixed() {
+		// The moment `tz` was the offset (see shiftArchive): the start of the day, so that a save with nothing new
+		// writes the same bytes and is skipped.
+		start, _ := calendar.Bounds(at)
+		out["tz"], out["tzAt"] = s.tz.OffsetMin(start), start
+	}
+	return out
 }

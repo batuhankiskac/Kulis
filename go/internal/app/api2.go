@@ -10,16 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/config"
 	"kulis/internal/hotspots"
 	"kulis/internal/insights"
 	"kulis/internal/jsx"
 	"kulis/internal/repocommits"
-	"kulis/internal/server"
 	"kulis/internal/sessionarchive"
 	"kulis/internal/sessionfacts"
 	"kulis/internal/setupstatus"
-	"kulis/internal/store"
 	"kulis/internal/trends"
 	"kulis/internal/vault"
 	"kulis/internal/workflowruns"
@@ -179,13 +178,11 @@ func (a *App) drawerFacts(id string, f map[string]any) {
 		}
 		return nil
 	}, sessionfacts.DefaultMaxDescendants)
-	own := a.x.insights.Files(id)
-	var lists = make([]*insightsFileList, 0, len(kids))
+	subs := make([]insights.FileList, 0, len(kids))
 	for _, k := range kids {
-		fl := a.x.insights.Files(k)
-		lists = append(lists, &fl)
+		subs = append(subs, a.x.insights.Files(k))
 	}
-	merged := sessionfacts.MergeFiles(&own, lists)
+	merged := sessionfacts.MergeFiles(a.x.insights.Files(id), subs)
 	if ls := a.x.insights.LastStuck(id, math.NaN()); ls != nil {
 		f["stuckLast"] = ls
 	} else {
@@ -304,7 +301,7 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 	routes["/api/replay"] = lock(func(q url.Values) any {
 		t := jsx.NowMs()
 		b := math.Min(numArg(q.Get("to"), t), t)
-		from := math.Max(numArg(q.Get("from"), b-dayMs), b-dayMs)
+		from := math.Max(numArg(q.Get("from"), b-calendar.DayMs), b-calendar.DayMs)
 		if from > b {
 			from = b
 		}
@@ -339,35 +336,7 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 	routes["/api/waste"] = lock(func(url.Values) any {
 		now := jsx.NowMs()
 		snap := a.x.waste.Snapshot(now)
-		func() {
-			defer func() { _ = recover() }()
-			type st struct {
-				id, reason string
-				since      float64
-				cost       any
-			}
-			var list []st
-			reasons := map[string]any{"repeat": 0, "error": 0, "burn": 0}
-			for _, s := range a.store.List() {
-				x := a.x.insights.Stuck(s.ID, now)
-				if x == nil {
-					continue
-				}
-				if n, ok := reasons[x.Reason].(int); ok {
-					reasons[x.Reason] = n + 1
-				}
-				list = append(list, st{s.ID, x.Reason, x.Since, a.costView(s.ID)["apiEquivalentUsd"]})
-			}
-			sort.SliceStable(list, func(i, j int) bool { return list[i].since > list[j].since })
-			ss := []any{}
-			for i, x := range list {
-				if i >= 50 {
-					break
-				}
-				ss = append(ss, map[string]any{"id": x.id, "reason": x.reason, "since": x.since, "cost": x.cost})
-			}
-			snap["stuck"] = map[string]any{"active": len(list), "reasons": reasons, "sessions": ss}
-		}()
+		snap["stuck"] = a.stuckNow(now)
 		return a.out(snap)
 	})
 	routes["/api/trends"] = lock(func(url.Values) any {
@@ -441,14 +410,13 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 		var ss []hotspots.Session
 		for _, s := range a.store.List() {
 			if p := a.projectOfX(s.ID, s); p != nil && p.Key == key {
-				ss = append(ss, hotspots.Session{ID: s.ID, Harness: s.Harness})
+				ss = append(ss, hotspots.Session{ID: s.ID, Harness: s.Harness, Files: a.x.insights.Files(s.ID).Files})
 			}
 		}
 		if len(ss) == 0 {
 			return a.out(map[string]any{"key": key, "files": []any{}, "totalFiles": 0, "truncated": false}), nil
 		}
-		res := hotspots.Build(hotspots.Options{Sessions: ss, FilesOf: func(sid string) []insightsFileEdit { return a.x.insights.Files(sid).Files },
-			Conflicts: a.x.insights.RawConflicts(jsx.NowMs()), Shorten: a.red.Path})
+		res := hotspots.Build(hotspots.Options{Sessions: ss, Conflicts: a.x.insights.RawConflicts(jsx.NowMs()), Shorten: a.red.Path})
 		m := map[string]any{"key": key}
 		for k, v := range res {
 			m[k] = v
@@ -462,6 +430,34 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 		}
 		return map[string]any{"rows": []any{}}, nil
 	}
+}
+
+// stuckNow is the `stuck` block of the waste report: the sessions that are stuck now, the latest first.
+func (a *App) stuckNow(now float64) (out map[string]any) {
+	defer func() {
+		if recover() != nil {
+			out = map[string]any{"active": 0, "reasons": map[string]any{}, "sessions": []any{}}
+		}
+	}()
+	type st struct {
+		id, reason string
+		since      float64
+		cost       any
+	}
+	var list []st
+	reasons := map[string]int{insights.ReasonRepeat: 0, insights.ReasonError: 0, insights.ReasonBurn: 0}
+	for _, s := range a.store.List() {
+		if x := a.x.insights.Stuck(s.ID, now); x != nil {
+			reasons[x.Reason]++
+			list = append(list, st{s.ID, x.Reason, x.Since, a.costView(s.ID)["apiEquivalentUsd"]})
+		}
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].since > list[j].since })
+	ss := []any{}
+	for _, x := range list[:min(len(list), 50)] {
+		ss = append(ss, map[string]any{"id": x.id, "reason": x.reason, "since": x.since, "cost": x.cost})
+	}
+	return map[string]any{"active": len(list), "reasons": reasons, "sessions": ss}
 }
 
 func getMap(v any, k string) (map[string]any, bool) {
@@ -598,13 +594,5 @@ func (a *App) commitsView() map[string]any {
 	}
 	return a.x.commits.Snapshot(repocommits.SnapshotInput{At: at, Projects: projects, Sessions: sessions, ReadReflog: read})
 }
-
-const dayMs = 86_400_000.0
-
-var _ = store.DefaultCfg
-var _ = server.Patch{}
-
-type insightsFileList = insights.FileList
-type insightsFileEdit = insights.FileEdit
 
 func gm(m map[string]any, k string) any { return m[k] }

@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 	"kulis/internal/safe"
 )
 
@@ -280,20 +281,12 @@ type SnapshotInput struct {
 	ReadReflog func(root string) (string, bool) // e.g. project.Resolver.ReadReflog
 }
 
-type cacheEntry struct {
-	at      float64
-	entries []Entry
-}
-
 // Commits is createRepoCommits. Not safe for concurrent use (the app serializes calls).
 type Commits struct {
-	now      func() float64
-	maxP     int
-	maxPer   int
-	ttl      float64
-	maxCache int
-	cache    map[string]*cacheEntry
-	order    []string // cache keys, oldest first (LRU order)
+	now    func() float64
+	maxP   int
+	maxPer int
+	cache  ordmap.TTL[string, []Entry]
 }
 
 // New is createRepoCommits(o).
@@ -301,15 +294,8 @@ func New(o Options) *Commits {
 	c := &Commits{now: o.Now}
 	c.maxP = clampInt(o.MaxProjects, 20, 0, 100)
 	c.maxPer = clampInt(o.MaxPerProject, 50, 0, 200)
-	c.ttl = float64(clampInt(o.CacheMs, 15000, 0, 10*60000))
-	c.maxCache = c.maxP * 4
-	if c.maxCache > 200 {
-		c.maxCache = 200
-	}
-	if c.maxCache < 8 {
-		c.maxCache = 8
-	}
-	c.cache = map[string]*cacheEntry{}
+	c.cache.TtlMs = float64(clampInt(o.CacheMs, 15000, 0, 10*60000))
+	c.cache.Max = min(200, max(8, c.maxP*4))
 	return c
 }
 
@@ -320,38 +306,16 @@ func (c *Commits) resolveAt(at float64) float64 {
 	return jsx.NowOr(c.now)
 }
 
-func (c *Commits) touch(k string) {
-	for i, x := range c.order {
-		if x == k {
-			c.order = append(c.order[:i], c.order[i+1:]...)
-			break
-		}
-	}
-	c.order = append(c.order, k)
-}
-
-func (c *Commits) drop(k string) {
-	delete(c.cache, k)
-	for i, x := range c.order {
-		if x == k {
-			c.order = append(c.order[:i], c.order[i+1:]...)
-			break
-		}
-	}
-}
-
 func (c *Commits) readEntries(root, branch string, read func(string) (string, bool), at float64) []Entry {
 	if c.maxPer <= 0 {
 		return nil
 	}
 	key := root + "\x00" + branch
-	if hit := c.cache[key]; hit != nil && c.ttl > 0 {
-		age := at - hit.at
-		if age >= 0 && age <= c.ttl {
-			c.touch(key) // refresh LRU recency
-			return hit.entries
+	cached := c.cache.TtlMs > 0
+	if cached {
+		if hit, ok := c.cache.Get(key, at); ok {
+			return hit
 		}
-		c.drop(key)
 	}
 	text, ok := "", false
 	if read != nil {
@@ -368,13 +332,8 @@ func (c *Commits) readEntries(root, branch string, read func(string) (string, bo
 	if ok {
 		entries = ParseReflog(text, c.maxPer, at)
 	}
-	if c.ttl > 0 {
-		c.drop(key)
-		c.cache[key] = &cacheEntry{at: at, entries: entries}
-		c.order = append(c.order, key)
-		if len(c.cache) > c.maxCache {
-			c.drop(c.order[0])
-		}
+	if cached {
+		c.cache.Set(key, entries, at)
 	}
 	return entries
 }

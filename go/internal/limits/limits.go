@@ -30,7 +30,6 @@ const (
 	LiveFreshMs    = 15 * minMs
 	freshMs        = 5 * minMs
 	planWindowMs   = 2 * hour
-	instanceTolMs  = 2 * minMs
 	minCalPct      = 3.0
 	maxSamples     = 12
 	sameInstanceMs = 10 * minMs

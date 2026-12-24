@@ -17,13 +17,14 @@ import (
 	"sort"
 
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 )
 
 const (
-	defaultMaxModels = 200
-	modelMax         = 120
-	providerMax      = 80
-	eps              = 1e-12
+	maxModels   = 200
+	modelMax    = 120
+	providerMax = 80
+	eps         = 1e-12
 )
 
 // Row is one used model price (app.js usedPriceRows()). Provider "" = null. CacheReadPerM nil = unknown.
@@ -48,43 +49,28 @@ type Change struct {
 	To       Rate    `json:"to"`
 }
 
-// Result is observe()'s {changes, first}.
-type Result struct {
-	Changes []Change `json:"changes"`
-	First   bool     `json:"first"`
-}
-
 type snap struct {
-	key  string
 	m, p string // p "" = null
 	i, o float64
 	c    *float64
 	ts   float64
 }
 
-// Options are createPriceWatch's. MaxModels <= 0 = 200. State is a previously exported state (ExportState's map
-// or its generic JSON decoding).
+// Options are createPriceWatch's. State is a previously exported state (ExportState's map or its generic JSON decoding).
 type Options struct {
-	MaxModels int
-	State     any
+	State any
 }
 
 // Watch is createPriceWatch().
 type Watch struct {
 	capModels int
-	order     []*snap // insertion order (oldest first)
-	index     map[string]*snap
+	models    ordmap.Map[string, *snap] // the least recently observed first
 }
 
-// New is createPriceWatch({maxModels, state}).
+// New is createPriceWatch({state}).
 func New(o Options) *Watch {
-	w := &Watch{capModels: defaultMaxModels, index: map[string]*snap{}}
-	if o.MaxModels > 0 {
-		w.capModels = o.MaxModels
-	}
-	if o.State != nil {
-		w.bind(o.State)
-	}
+	w := &Watch{capModels: maxModels}
+	w.bind(o.State)
 	return w
 }
 
@@ -96,7 +82,7 @@ func nonNeg(v any) (float64, bool) {
 func (w *Watch) bind(raw any) {
 	defer func() {
 		if recover() != nil {
-			w.order, w.index = nil, map[string]*snap{}
+			w.models.Clear()
 		}
 	}()
 	st, ok := raw.(map[string]any)
@@ -132,59 +118,43 @@ func (w *Watch) bind(raw any) {
 			continue
 		}
 		ps, _ := val["p"].(string)
-		s := &snap{key: key, m: m, p: jsx.TrimHead(ps, providerMax), i: i, o: o}
+		s := &snap{m: m, p: jsx.TrimHead(ps, providerMax), i: i, o: o}
 		if c, ok := nonNeg(val["c"]); ok {
 			s.c = &c
 		}
 		if ts, ok := jsx.Finite(val["ts"]); ok {
 			s.ts = ts
 		}
-		w.set(s)
+		w.models.Renew(key, s)
 	}
 	w.prune()
 }
 
-func (w *Watch) set(s *snap) {
-	if _, ok := w.index[s.key]; ok {
-		w.remove(s.key)
-	}
-	w.order = append(w.order, s)
-	w.index[s.key] = s
-}
-
-func (w *Watch) remove(key string) {
-	for i, s := range w.order {
-		if s.key == key {
-			w.order = append(w.order[:i], w.order[i+1:]...)
-			break
-		}
-	}
-	delete(w.index, key)
-}
-
 // prune drops the oldest snapshots (oldest ts first; ties drop earlier-inserted keys first) above the cap.
 func (w *Watch) prune() {
-	drop := len(w.order) - w.capModels
+	drop := w.models.Len() - w.capModels
 	if drop <= 0 {
 		return
 	}
-	rows := append([]*snap(nil), w.order...)
-	sort.SliceStable(rows, func(a, b int) bool { return rows[a].ts < rows[b].ts })
-	for _, s := range rows[:drop] {
-		w.remove(s.key)
+	keys := make([]string, 0, w.models.Len())
+	ts := make(map[string]float64, w.models.Len())
+	for k, s := range w.models.All() {
+		keys = append(keys, k)
+		ts[k] = s.ts
+	}
+	sort.SliceStable(keys, func(a, b int) bool { return ts[keys[a]] < ts[keys[b]] })
+	for _, k := range keys[:drop] {
+		w.models.Delete(k)
 	}
 }
 
 // Observe is observe(rows, at): records the rows' prices at time at (epoch ms; NaN = now) and returns the changes.
-// first is true when nothing was known before and nothing changed.
-func (w *Watch) Observe(rows []Row, at float64) (res Result) {
+func (w *Watch) Observe(rows []Row, at float64) (changes []Change) {
 	defer func() {
 		if recover() != nil {
-			res = Result{Changes: []Change{}}
+			changes = nil
 		}
 	}()
-	changes := []Change{}
-	hadModels := len(w.order) > 0
 	t := at
 	if !jsx.IsFinite(t) {
 		t = jsx.NowMs()
@@ -205,7 +175,7 @@ func (w *Watch) Observe(rows []Row, at float64) (res Result) {
 			c = &v
 		}
 		key := provider + "|" + model
-		if prev := w.index[key]; prev != nil && (math.Abs(prev.i-i) > eps || math.Abs(prev.o-o) > eps) {
+		if prev, ok := w.models.Get(key); ok && (math.Abs(prev.i-i) > eps || math.Abs(prev.o-o) > eps) {
 			var pp *string
 			if provider != "" {
 				p := provider
@@ -215,19 +185,19 @@ func (w *Watch) Observe(rows []Row, at float64) (res Result) {
 				From: Rate{prev.i, prev.o}, To: Rate{i, o}})
 		}
 		// Refresh insertion order so the model cap evicts least recently observed rows.
-		w.set(&snap{key: key, m: model, p: provider, i: i, o: o, c: c, ts: t})
+		w.models.Renew(key, &snap{m: model, p: provider, i: i, o: o, c: c, ts: t})
 		w.prune()
 	}
-	return Result{Changes: changes, First: !hadModels && len(changes) == 0}
+	return changes
 }
 
 // ExportState is exportState(): nil when empty, else {models:{key:{m,p,i,o,c,ts}}}.
 func (w *Watch) ExportState() map[string]any {
-	if len(w.order) == 0 {
+	if w.models.Len() == 0 {
 		return nil
 	}
-	models := make(map[string]any, len(w.order))
-	for _, s := range w.order {
+	models := make(map[string]any, w.models.Len())
+	for key, s := range w.models.All() {
 		var p, c any
 		if s.p != "" {
 			p = s.p
@@ -235,7 +205,7 @@ func (w *Watch) ExportState() map[string]any {
 		if s.c != nil {
 			c = *s.c
 		}
-		models[s.key] = map[string]any{"m": s.m, "p": p, "i": s.i, "o": s.o, "c": c, "ts": s.ts}
+		models[key] = map[string]any{"m": s.m, "p": p, "i": s.i, "o": s.o, "c": c, "ts": s.ts}
 	}
 	return map[string]any{"models": models}
 }

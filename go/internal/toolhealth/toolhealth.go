@@ -30,26 +30,14 @@ const (
 	maxDurationsPerTool = 2048
 	maxErrorTsPerTool   = 1024
 	callPartMax         = 200
-	defaultMaxTools     = 200
-	defaultMaxMcp       = 100
-	defaultMaxPending   = 4000
-	defaultMaxSeen      = 20000
+	maxTools            = 200
+	maxMcp              = 100
+	maxPending          = 4000
+	maxSeen             = 20000
 	callKeySeparator    = "\u0000"
 	mcpPrefix           = "mcp__"
 	mcpSeparator        = "__"
 )
-
-// capOpt mirrors the JS cap(): a finite number floored and >= 0, else the default. nil = default.
-func capOpt(v *float64, dflt int) int {
-	if v == nil || !jsx.IsFinite(*v) {
-		return dflt
-	}
-	n := math.Floor(*v)
-	if n >= 0 {
-		return int(math.Min(n, math.MaxInt32))
-	}
-	return dflt
-}
 
 // Class is the result of ClassifyTool. Mcp "" = not an MCP tool (JS null).
 type Class struct {
@@ -114,11 +102,7 @@ type doneCall struct {
 
 // Options configures New. Nil caps use the JS defaults (200 tools, 100 MCP servers, 4000 pending, 20000 keys).
 type Options struct {
-	Now        func() float64
-	MaxTools   *float64
-	MaxMcp     *float64
-	MaxPending *float64
-	MaxSeen    *float64
+	Now func() float64
 	// TrackSessions remembers which sessions called a tool, which ForgetSession needs.
 	TrackSessions bool
 }
@@ -141,8 +125,8 @@ func New(o Options) *Health {
 	if now == nil {
 		now = jsx.NowMs
 	}
-	h := &Health{now: now, capTools: capOpt(o.MaxTools, defaultMaxTools), capMcp: capOpt(o.MaxMcp, defaultMaxMcp),
-		capPending: capOpt(o.MaxPending, defaultMaxPending), capSeen: capOpt(o.MaxSeen, defaultMaxSeen), tools: map[string]*toolRow{}, track: o.TrackSessions}
+	h := &Health{now: now, capTools: maxTools, capMcp: maxMcp,
+		capPending: maxPending, capSeen: maxSeen, tools: map[string]*toolRow{}, track: o.TrackSessions}
 	return h
 }
 

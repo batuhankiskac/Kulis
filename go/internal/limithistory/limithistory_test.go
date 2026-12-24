@@ -19,7 +19,12 @@ func eq(t *testing.T, got, want any, msg ...any) {
 	}
 }
 
-func fp(v float64) *float64 { return &v }
+func capped(samples int, gapMs float64, state any) *History {
+	h := New(Options{})
+	h.capSamples, h.gapMs = samples, gapMs
+	h.loadState(state)
+	return h
+}
 
 func payload(usedPct float64, resetsAt any) map[string]any {
 	return map[string]any{
@@ -49,7 +54,7 @@ func entryOf(h *History, key string) map[string]any {
 }
 
 func TestGapAndOrder(t *testing.T) {
-	h := New(Options{MaxSamples: 10, MinGapMs: fp(5 * MIN)})
+	h := capped(10, 5*MIN, nil)
 	reset := T0 + 3_600_000
 	eq(t, h.Observe(payload(10, reset), T0), true)
 	eq(t, h.Observe(payload(12, reset), T0+2*MIN), false)
@@ -67,7 +72,7 @@ func TestGapAndOrder(t *testing.T) {
 }
 
 func TestResetRestarts(t *testing.T) {
-	h := New(Options{MaxSamples: 10, MinGapMs: fp(5 * MIN)})
+	h := capped(10, 5*MIN, nil)
 	h.Observe(payload(30, T0+1000), T0)
 	h.Observe(payload(40, T0+1000), T0+10*MIN)
 	reset2 := T0 + 7_200_000
@@ -75,7 +80,7 @@ func TestResetRestarts(t *testing.T) {
 	e := entryOf(h, "claude|five_hour")
 	eq(t, e["r"], reset2)
 	eq(t, e["s"], pairs([2]float64{T0 + 20*MIN, 5}))
-	n := New(Options{MaxSamples: 10, MinGapMs: fp(5 * MIN)})
+	n := capped(10, 5*MIN, nil)
 	n.Observe(payload(1, nil), T0)
 	n.Observe(payload(2, nil), T0+10*MIN)
 	eq(t, len(entryOf(n, "claude|five_hour")["s"].([]any)), 2)
@@ -84,7 +89,7 @@ func TestResetRestarts(t *testing.T) {
 }
 
 func TestCapAndInvalid(t *testing.T) {
-	h := New(Options{MaxSamples: 3, MinGapMs: fp(0)})
+	h := capped(3, 0, nil)
 	reset := T0 + 3_600_000
 	for n := 0; n < 5; n++ {
 		h.Observe(payload(float64(n), reset), T0+float64(n)*MIN)
@@ -98,7 +103,7 @@ func TestCapAndInvalid(t *testing.T) {
 }
 
 func TestAttach(t *testing.T) {
-	h := New(Options{MaxSamples: 10, MinGapMs: fp(5 * MIN)})
+	h := capped(10, 5*MIN, nil)
 	reset := T0 + 3_600_000
 	p := payload(10, reset)
 	out := h.Attach(p).(map[string]any)
@@ -128,7 +133,7 @@ func TestAttach(t *testing.T) {
 	s[0].([]any)[0] = 1.0
 	eq(t, len(entryOf(h, "claude|five_hour")["s"].([]any)), 2)
 	eq(t, entryOf(h, "claude|five_hour")["s"].([]any)[0].([]any)[0], T0)
-	stale := h.Attach(payload(5, reset+60_000)).(map[string]any)
+	stale := h.Attach(payload(5, reset+120_000)).(map[string]any)
 	if _, ok := stale["providers"].([]any)[0].(map[string]any)["windows"].([]any)[0].(map[string]any)["samples"]; ok {
 		t.Fatal("stale samples")
 	}
@@ -138,22 +143,22 @@ func TestAttach(t *testing.T) {
 
 func TestStateRoundTrip(t *testing.T) {
 	reset := T0 + 3_600_000
-	h := New(Options{MaxSamples: 4, MinGapMs: fp(0)})
+	h := capped(4, 0, nil)
 	h.Observe(payload(10, reset), T0)
 	h.Observe(payload(20, reset), T0+MIN)
 	exported := h.ExportState()
-	b := New(Options{MaxSamples: 4, MinGapMs: fp(0), State: rt(exported)})
+	b := capped(4, 0, rt(exported))
 	eq(t, rt(b.ExportState()), rt(exported))
 	eq(t, b.Observe(payload(30, reset), T0+2*MIN), true)
 	eq(t, len(entryOf(b, "claude|five_hour")["s"].([]any)), 3)
-	c := New(Options{MaxSamples: 4, MinGapMs: fp(0), State: exported})
+	c := capped(4, 0, exported)
 	eq(t, rt(c.ExportState()), rt(exported))
 
-	bad := New(Options{MaxSamples: 2, State: map[string]any{"v": 1.0, "keys": map[string]any{
+	bad := capped(2, minGapMs, map[string]any{"v": 1.0, "keys": map[string]any{
 		"a|b": map[string]any{"p": 3.0, "w": "x", "r": "nope", "s": []any{[]any{"x", 1.0}, []any{1.0, -1.0}, []any{100.0, 5.0}, []any{200.0, 6.0}, []any{300.0, 7.0}}},
 		"":    map[string]any{"s": []any{[]any{1.0, 1.0}}},
 		"c|d": map[string]any{"s": []any{}},
-	}}})
+	}})
 	st := bad.ExportState()["keys"].(map[string]any)
 	eq(t, len(st), 1)
 	eq(t, st["a|b"], map[string]any{"p": nil, "w": "x", "r": nil, "s": pairs([2]float64{200, 6}, [2]float64{300, 7})})
@@ -161,7 +166,7 @@ func TestStateRoundTrip(t *testing.T) {
 	if New(Options{State: "garbage"}).ExportState() != nil {
 		t.Fatal("garbage state")
 	}
-	many := New(Options{MinGapMs: fp(0)})
+	many := capped(maxSamples, 0, nil)
 	for n := 0; n < 70; n++ {
 		many.Observe(map[string]any{"providers": []any{map[string]any{"id": "p" + strconv.Itoa(n), "label": "P",
 			"windows": []any{map[string]any{"id": "w", "label": "W", "usedPct": float64(n), "resetsAt": T0 + 1000}}}}}, T0+float64(n)*MIN)

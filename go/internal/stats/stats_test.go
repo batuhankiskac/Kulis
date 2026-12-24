@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -163,7 +164,7 @@ func TestIdempotentPerKey(t *testing.T) {
 	s.AddUsage(u)
 	s.AddUsage(u)
 	close9(t, m(m(s.Compute(tNOW)["windows"])["today"])["apiEquivalentUsd"], 5)
-	if !Same(s.Compute(tNOW), s.Compute(tNOW)) {
+	if !same(s.Compute(tNOW), s.Compute(tNOW)) {
 		t.Fatal("compute is memoized")
 	}
 }
@@ -800,15 +801,15 @@ func TestProjectsActiveMs(t *testing.T) {
 	s := mk()
 	t0 := tNOW - 5*tH
 	for _, mi := range []float64{0, 3, 4, 30, 35} {
-		s.AddUsage(usageP(func(u *Usage) { u.SessionID, u.Ts = "A", t0+mi*minMs }))
+		s.AddUsage(usageP(func(u *Usage) { u.SessionID, u.Ts = "A", t0+mi*60000.0 }))
 	}
 	for _, mi := range []float64{1, 20} {
-		s.AddUsage(usageP(func(u *Usage) { u.SessionID, u.Ts = "B", t0+mi*minMs }))
+		s.AddUsage(usageP(func(u *Usage) { u.SessionID, u.Ts = "B", t0+mi*60000.0 }))
 	}
 	p := find(s.Projects("all", tNOW), "key", "alpha#aaaaaa")
-	eq(t, p["activeMs"], 9*minMs)
+	eq(t, p["activeMs"], 9*60000.0)
 	eq(t, p["sessions"], 2)
-	eq(t, m(a(p["branches"])[0])["activeMs"], 9*minMs)
+	eq(t, m(a(p["branches"])[0])["activeMs"], 9*60000.0)
 }
 
 func TestProjectsLegacyAndRepeatedKey(t *testing.T) {
@@ -1156,10 +1157,14 @@ func TestF10FutureUsageDoesNotSplitWindows(t *testing.T) {
 func TestForgetSession(t *testing.T) {
 	s := mk()
 	s.AddUsage(usageP(func(u *Usage) { u.SessionID = "A" }))
-	s.AddUsage(usageP(func(u *Usage) { u.SessionID, u.Ts = "B", tNOW-tH+minMs }))
+	s.AddUsage(usageP(func(u *Usage) { u.SessionID, u.Ts = "B", tNOW-tH+60000.0 }))
 	s.UpsertSession(sess("A", "claude", "", tNOW-2*tH, tNOW-tH))
-	if !s.ForgetSession("A") || s.ForgetSession("A") || s.ForgetSession("") {
-		t.Fatal("forget result")
+	s.ForgetSession("A")
+	before := s.Compute(tNOW)
+	s.ForgetSession("A")
+	s.ForgetSession("")
+	if !same(before, s.Compute(tNOW)) || s.callsOf["A"] != 0 {
+		t.Fatal("forgetting an unknown session changed something")
 	}
 	eq(t, m(m(s.Compute(tNOW)["windows"])["today"])["calls"], 1)
 	eq(t, find(s.Projects("all", tNOW), "key", "alpha#aaaaaa")["sessions"], 1)
@@ -1177,14 +1182,6 @@ func TestTzShiftedArchive(t *testing.T) {
 }
 
 func TestHelpers(t *testing.T) {
-	eq(t, dayLabel(0), "1970-01-01")
-	d, ok := labelDay("2025-02-30")
-	if !ok || dayLabel(d) != "2025-03-02" {
-		t.Fatal("labelDay rollover")
-	}
-	if _, ok := labelDay("2025-13-01"); ok {
-		t.Fatal("month 13")
-	}
 	for _, c := range []struct {
 		s    string
 		want float64
@@ -1213,15 +1210,70 @@ func TestHelpers(t *testing.T) {
 func TestMemoIdentity(t *testing.T) {
 	s := mk()
 	x := s.Compute(tNOW)
-	if !Same(x, s.Compute(tNOW+1000)) {
+	if !same(x, s.Compute(tNOW+1000)) {
 		t.Fatal("same day, same version")
 	}
 	s.AddUsage(usage(nil))
-	if Same(x, s.Compute(tNOW)) {
+	if same(x, s.Compute(tNOW)) {
 		t.Fatal("version changed")
 	}
 	y := s.Compute(tNOW)
-	if Same(y, s.Compute(tNOW+tD)) {
+	if same(y, s.Compute(tNOW+tD)) {
 		t.Fatal("day changed")
 	}
+}
+
+// same reports whether two Compute results are the same memoized value.
+func same(a, b map[string]any) bool {
+	return a != nil && b != nil && reflect.ValueOf(a).UnsafePointer() == reflect.ValueOf(b).UnsafePointer()
+}
+
+func inZone(t *testing.T, name string) {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Skip("no time zone data: ", err)
+	}
+	old := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = old })
+}
+
+// A process that runs across the end of daylight saving: every call is on the local day and hour of its own time.
+func TestLocalDaysFollowDST(t *testing.T) {
+	inZone(t, "Europe/Berlin")
+	ms := func(mon time.Month, d, h, min int) float64 {
+		return float64(time.Date(2025, mon, d, h, min, 0, 0, time.Local).UnixMilli())
+	}
+	now := ms(10, 25, 12, 0) // still summer time, which ends in the next night
+	s := New(Options{Now: func() float64 { return now }})
+	s.AddUsage(usage(func(u *Usage) { u.Key, u.Ts = "late", ms(10, 26, 23, 30) }))
+	s.AddUsage(usage(func(u *Usage) { u.Key, u.Ts = "summer", ms(7, 1, 0, 30) }))
+	now = ms(10, 27, 0, 10)
+	eq(t, m(m(s.Compute(now)["windows"])["today"])["calls"], 0)
+	eq(t, m(m(s.Compute(ms(10, 26, 23, 59))["windows"])["today"])["calls"], 1)
+	eq(t, s.Activity(1.0, now)["tz"], 60)
+
+	// The archive keeps its days, also when it is read back at the other offset.
+	arch := m(rt(t, s.ExportArchive(now)))
+	days := m(arch["days"])
+	if len(days) != 2 || days["2025-10-26"] == nil || days["2025-07-01"] == nil {
+		t.Fatal(days)
+	}
+	for _, at := range []float64{now, ms(7, 2, 0, 0) + 365*tD} {
+		b := New(Options{Now: func() float64 { return at }})
+		b.LoadArchive(arch)
+		eq(t, m(b.ExportArchive(at)["days"]), days)
+	}
+
+	// A file of the older format was labelled at one offset (here +60) all year: its summer days move.
+	delete(arch, "tzAt")
+	arch["tz"] = 60.0
+	b := New(Options{Now: func() float64 { return now }})
+	cell := m(m(days["2025-07-01"])["claude"])
+	a(a(cell["buckets"])[0])[0] = 23.0
+	arch["days"] = map[string]any{"2025-06-30": map[string]any{"claude": cell}}
+	b.LoadArchive(arch)
+	got := m(b.ExportArchive(now)["days"])
+	eq(t, a(a(m(m(got["2025-07-01"])["claude"])["buckets"])[0])[0], 0)
 }

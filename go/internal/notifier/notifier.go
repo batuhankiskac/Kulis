@@ -35,15 +35,18 @@ type Transition struct {
 // delivery (JS defaults to true; the CLI passes !noNotify). Platform uses the JS names (darwin|linux|win32);
 // "" = this OS. Send replaces the platform sender (tests); it panicking is swallowed.
 type Options struct {
-	Now         func() float64
-	Notify      bool
-	Platform    string
-	Send        func(title, body string)
-	MaxNative   int     // default 3
-	WindowMs    float64 // default 10000
-	MaxSeen     int     // default 5000
-	SubWindowMs float64 // default 5000
+	Now      func() float64
+	Notify   bool
+	Platform string
+	Send     func(title, body string)
 }
+
+const (
+	maxNative   = 3 // native notifications per windowMs
+	windowMs    = 10000
+	maxSeen     = 5000
+	subWindowMs = 5000 // finished subagents are told together
+)
 
 // GoosPlatform maps runtime.GOOS to the JS process.platform name.
 func GoosPlatform() string {
@@ -82,18 +85,6 @@ func New(o Options) *Notifier {
 	if o.Platform == "" {
 		o.Platform = GoosPlatform()
 	}
-	if o.MaxNative <= 0 {
-		o.MaxNative = 3
-	}
-	if o.WindowMs <= 0 {
-		o.WindowMs = 10000
-	}
-	if o.MaxSeen <= 0 {
-		o.MaxSeen = 5000
-	}
-	if o.SubWindowMs <= 0 {
-		o.SubWindowMs = 5000
-	}
 	platformSender := senderFor(o.Platform)
 	n := &Notifier{o: o, nativeEnabled: o.Notify && platformSender != nil, batchAt: math.Inf(-1), subAt: math.Inf(-1)}
 	n.sender = o.Send
@@ -125,7 +116,7 @@ func (n *Notifier) MarkReady() { n.ready = true }
 func (n *Notifier) pruneNative(t float64) {
 	keep := n.nativeTimes[:0]
 	for _, x := range n.nativeTimes {
-		if t-x < n.o.WindowMs && x <= t { // x > t: the clock stepped back
+		if t-x < windowMs && x <= t { // x > t: the clock stepped back
 			keep = append(keep, x)
 		}
 	}
@@ -134,7 +125,7 @@ func (n *Notifier) pruneNative(t float64) {
 
 func (n *Notifier) remember(key string) {
 	n.seen.Renew(key, struct{}{})
-	n.seen.Trim(n.o.MaxSeen)
+	n.seen.Trim(maxSeen)
 }
 
 // Alert is the generic channel for non-session alerts: nil before MarkReady and for an already seen key.
@@ -150,7 +141,7 @@ func (n *Notifier) Alert(key, title, body string) (out Note) {
 	n.remember(key)
 	t := n.o.Now()
 	n.pruneNative(t)
-	if len(n.nativeTimes) < n.o.MaxNative {
+	if len(n.nativeTimes) < maxNative {
 		n.nativeTimes = append(n.nativeTimes, t)
 		n.deliver(title, body)
 	}
@@ -233,7 +224,7 @@ func (n *Notifier) Observe(transitions []Transition) []Note {
 				item["title"], item["level"] = "Agent finished", "success"
 			}
 		}
-		if len(n.nativeTimes) < n.o.MaxNative {
+		if len(n.nativeTimes) < maxNative {
 			n.nativeTimes = append(n.nativeTimes, t)
 			item["native"] = n.deliver(item["title"].(string), item["body"].(string))
 		} else {
@@ -243,9 +234,9 @@ func (n *Notifier) Observe(transitions []Transition) []Note {
 		out = append(out, item)
 	}
 	// Subagents: never native, and never one toast each.
-	if len(subs) > 0 || (len(n.subBacklog) > 0 && t-n.subAt >= n.o.SubWindowMs) {
+	if len(subs) > 0 || (len(n.subBacklog) > 0 && t-n.subAt >= subWindowMs) {
 		n.subBacklog = append(n.subBacklog, subs...)
-		if t-n.subAt >= n.o.SubWindowMs {
+		if t-n.subAt >= subWindowMs {
 			n.subAt = t
 			c := len(n.subBacklog)
 			title := "Subagent finished"
@@ -259,7 +250,7 @@ func (n *Notifier) Observe(transitions []Transition) []Note {
 		}
 	}
 	if len(overflow) > 0 {
-		if t-n.batchAt >= n.o.WindowMs {
+		if t-n.batchAt >= windowMs {
 			n.batchAt = t
 			c := len(overflow)
 			allFinished := true

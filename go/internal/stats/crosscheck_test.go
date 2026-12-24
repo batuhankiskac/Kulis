@@ -226,7 +226,7 @@ func TestCrossCheckWithJS(t *testing.T) {
 	b := New(tz(-300))
 	b.LoadArchive(archJSON)
 	applyOps(b, in.OpsB)
-	check("B", allViews(b, in.Now+3*dayMs))
+	check("B", allViews(b, in.Now+3*tD))
 
 	c := New(tz(120))
 	c.LoadArchive(archJSON)

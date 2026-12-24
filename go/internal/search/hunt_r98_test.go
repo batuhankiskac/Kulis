@@ -14,18 +14,16 @@ func TestForgetSessionDropsLongSessions(t *testing.T) {
 			s.Index(msg("other", float64(i), "zebra other", "", fmt.Sprintf("o%d", i)), Meta{})
 		}
 		other := min(n, 500)
-		if !s.ForgetSession("hid") {
-			t.Fatal(n, "not found")
-		}
-		if s.Size() != other {
-			t.Errorf("%d snippets: %d live after forgetting, want %d", n, s.Size(), other)
+		s.ForgetSession("hid")
+		if s.live != other {
+			t.Errorf("%d snippets: %d live after forgetting, want %d", n, s.live, other)
 		}
 		if r := results(s.Query("note", 50, NaN)); len(r) != 0 {
 			t.Errorf("%d snippets: %d results of the forgotten session", n, len(r))
 		}
 		s.Index(msg("hid", 1e6, "zebra again", "", "again"), Meta{})
-		if s.Size() != other+1 {
-			t.Errorf("%d snippets: size %d after re-adding", n, s.Size())
+		if s.live != other+1 {
+			t.Errorf("%d snippets: size %d after re-adding", n, s.live)
 		}
 	}
 }
@@ -34,7 +32,7 @@ func TestForgetSessionDropsLongSessions(t *testing.T) {
 // a recent session out of the index.
 func TestGlobalCapKeepsNewest(t *testing.T) {
 	for _, global := range []int{10, 200, 2048} {
-		s := New(Options{Global: global})
+		s := capped(500, global, Options{})
 		for i := 0; i < 5; i++ {
 			s.Index(msg("today", 1e6+float64(i), "fresh note", "", ""), Meta{})
 		}
@@ -46,7 +44,7 @@ func TestGlobalCapKeepsNewest(t *testing.T) {
 		if n := len(results(s.Query("fresh", 50, NaN))); n != 5 {
 			t.Errorf("cap %d: %d of 5 recent snippets left", global, n)
 		}
-		if n := s.Size(); n > global || n < global-global/16 {
+		if n := s.live; n > global || n < global-global/16 {
 			t.Errorf("cap %d: size %d", global, n)
 		}
 	}
@@ -55,7 +53,7 @@ func TestGlobalCapKeepsNewest(t *testing.T) {
 // R98-D5: a transcript that is read again, after its keys left the bounded set, neither repeats its snippets nor
 // pushes its newest ones out.
 func TestReplayAfterManyOthers(t *testing.T) {
-	s := New(Options{PerSession: 5, Global: 100})
+	s := capped(5, 100, Options{})
 	today := func() {
 		for i := 0; i < 8; i++ {
 			s.Index(msg("today", 1e6+float64(i), "fresh note", "", fmt.Sprint("t", i)), Meta{})

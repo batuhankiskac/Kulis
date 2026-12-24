@@ -11,32 +11,21 @@
 package waiting
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"sort"
 	"strconv"
-	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 	"kulis/internal/store"
 )
 
 const (
-	defaultMaxResolved = 300
-	defaultMaxRecent   = 25
-	maxJSDateMs        = 8.64e15
+	maxResolved = 300
+	maxRecent   = 25
 )
-
-var attentionKinds = map[string]bool{"input": true, "permission": true, "stalled": true}
-
-func dayKey(t float64) string {
-	if !jsx.IsFinite(t) || math.Abs(t) > maxJSDateMs {
-		return "Invalid"
-	}
-	d := time.UnixMilli(int64(math.Floor(t))).In(time.Local)
-	return fmt.Sprintf("%d-%02d-%02d", d.Year(), int(d.Month()), d.Day())
-}
 
 type row struct {
 	id, harness, kind                   string
@@ -58,7 +47,7 @@ func normalizeSession(s *store.Session, at float64) *row {
 		return nil
 	}
 	att := s.Attention
-	if !attentionKinds[att.Kind] {
+	if !store.NeedsHuman(att.Kind) {
 		return nil
 	}
 	since := att.Since
@@ -88,27 +77,17 @@ func (r resolvedEp) view() map[string]any {
 	return map[string]any{"id": r.id, "harness": jsx.StrOrNull(r.harness), "kind": r.kind, "since": r.since, "resolvedAt": r.resolvedAt, "waitedMs": r.waitedMs}
 }
 
-// Options configures New. MaxResolved/MaxRecent nil = 300/25 (0 is valid and disables the list).
+// Options configures New.
 type Options struct {
-	Now         func() float64
-	MaxResolved *float64
-	MaxRecent   *float64
+	Now func() float64
 }
 
 // Tracker is the wait tracker. Not safe for concurrent use.
 type Tracker struct {
 	now                    func() float64
 	capResolved, capRecent int
-	active                 map[string]episode
-	activeOrder            []string
+	active                 *ordmap.Map[string, episode]
 	resolved               []resolvedEp
-}
-
-func capOpt(v *float64, dflt int) int {
-	if v == nil || !jsx.IsFinite(*v) {
-		return dflt
-	}
-	return int(math.Max(0, math.Min(math.Floor(*v), math.MaxInt32)))
 }
 
 // New is createWaitTracker.
@@ -117,8 +96,7 @@ func New(o Options) *Tracker {
 	if now == nil {
 		now = jsx.NowMs
 	}
-	return &Tracker{now: now, capResolved: capOpt(o.MaxResolved, defaultMaxResolved), capRecent: capOpt(o.MaxRecent, defaultMaxRecent),
-		active: map[string]episode{}}
+	return &Tracker{now: now, capResolved: maxResolved, capRecent: maxRecent, active: &ordmap.Map[string, episode]{}}
 }
 
 func (w *Tracker) resolveEntry(ep episode, t float64) {
@@ -131,16 +109,14 @@ func (w *Tracker) resolveEntry(ep episode, t float64) {
 	}
 }
 
-// Forget drops every episode of one session, e.g. when a hidden project is learned late.
-func (w *Tracker) Forget(id string) {
+// ForgetSession drops every episode of one session, e.g. when a hidden project is learned late.
+func (w *Tracker) ForgetSession(id string) {
 	id = jsx.TrimHead(id, 200)
-	w.activeOrder = slices.DeleteFunc(w.activeOrder, func(k string) bool {
-		if w.active[k].id != id {
-			return false
+	for k, ep := range w.active.All() {
+		if ep.id == id {
+			w.active.Delete(k)
 		}
-		delete(w.active, k)
-		return true
-	})
+	}
 	w.resolved = slices.DeleteFunc(w.resolved, func(r resolvedEp) bool { return r.id == id })
 }
 
@@ -173,26 +149,16 @@ func (w *Tracker) observe(sessions []*store.Session, at float64) (out []*row) {
 		}
 		return rows[i].id < rows[j].id
 	})
-	current := map[string]*row{}
-	order := []string{}
+	current := &ordmap.Map[string, episode]{}
 	for _, r := range rows {
-		k := epKey(r)
-		if _, ok := current[k]; !ok {
-			order = append(order, k)
-		}
-		current[k] = r
+		current.Set(epKey(r), episode{r.id, r.harness, r.kind, r.since})
 	}
-	for _, k := range w.activeOrder {
-		if _, ok := current[k]; !ok {
-			w.resolveEntry(w.active[k], t)
+	for k, ep := range w.active.All() {
+		if !current.Has(k) {
+			w.resolveEntry(ep, t)
 		}
 	}
-	w.active = make(map[string]episode, len(order))
-	w.activeOrder = order
-	for _, k := range order {
-		r := current[k]
-		w.active[k] = episode{r.id, r.harness, r.kind, r.since}
-	}
+	w.active = current
 	return rows
 }
 
@@ -231,10 +197,10 @@ func (w *Tracker) Snapshot(sessions []*store.Session, at float64) map[string]any
 	if !jsx.IsFinite(t) {
 		t = 0
 	}
-	today := dayKey(t)
+	today, _ := calendar.Day(t)
 	todayResolved := []resolvedEp{}
 	for _, r := range w.resolved {
-		if dayKey(r.resolvedAt) == today {
+		if day, _ := calendar.Day(r.resolvedAt); day == today {
 			todayResolved = append(todayResolved, r)
 		}
 	}

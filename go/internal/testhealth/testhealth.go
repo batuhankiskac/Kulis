@@ -37,16 +37,6 @@ const (
 	callKeySeparator = "\u0000"
 )
 
-func capOpt(v *float64, dflt int) int {
-	if v == nil || !jsx.IsFinite(*v) {
-		return dflt
-	}
-	if n := math.Floor(*v); n >= 0 {
-		return int(math.Min(n, math.MaxInt32))
-	}
-	return dflt
-}
-
 type pendingRun struct {
 	sid, kind, command, project, harness string
 	startTs                              float64
@@ -92,12 +82,9 @@ type Meta struct {
 	Harness string
 }
 
-// Options configures New. Nil caps use the JS defaults (80 projects, 100 runs per project, 1000 pending).
+// Options configures New.
 type Options struct {
-	Now               func() float64
-	MaxProjects       *float64
-	MaxRunsPerProject *float64
-	MaxPending        *float64
+	Now func() float64
 }
 
 // Health tracks test/build runs per project. Not safe for concurrent use.
@@ -116,8 +103,8 @@ func New(o Options) *Health {
 	if now == nil {
 		now = jsx.NowMs
 	}
-	return &Health{now: now, capProjects: capOpt(o.MaxProjects, defaultProjects), capRuns: capOpt(o.MaxRunsPerProject, defaultRuns),
-		capPen: capOpt(o.MaxPending, defaultPending), projects: map[string]*projectState{}}
+	return &Health{now: now, capProjects: defaultProjects, capRuns: defaultRuns,
+		capPen: defaultPending, projects: map[string]*projectState{}}
 }
 
 func (h *Health) nowOr0() float64 {

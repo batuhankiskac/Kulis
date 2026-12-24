@@ -10,6 +10,9 @@ package event
 
 import "math"
 
+// MaxSkewMs: an event stamped further ahead of the clock than this is clamped to it, by the store and by insights alike.
+const MaxSkewMs = 10 * 60_000
+
 // Tokens of one model call. Counters are already sanitised (safe.SafeCount): integers in [0, 1e12].
 type Tokens struct {
 	In           int64 `json:"in"`

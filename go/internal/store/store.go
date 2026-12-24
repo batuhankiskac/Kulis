@@ -97,8 +97,6 @@ const (
 	liveTpsMs = 60_000
 	// Spawn hints kept per harness (the oldest by ts are dropped after the pass; links they made stay).
 	spawnMax = 300
-	// Event timestamps this far ahead of the store clock are clamped to it.
-	maxSkewMs = 10 * 60_000
 	// Remembered spawn event keys (claimed or evicted): a replayed spawn must never adopt a second session.
 	spawnKeysMax = 5000
 	// Entries kept per plan collection, and remembered plan event keys per stream.
@@ -892,7 +890,7 @@ func (st *Store) rootLike(s *Session) bool {
 // Trade-off: older unseen far stamps read after newer ones also get now() (order among them = arrival order).
 func (st *Store) ClampTs(t float64, sid string) float64 {
 	n := st.now()
-	if t > n+maxSkewMs {
+	if t > n+event.MaxSkewMs {
 		if m := st.meta[sid]; m != nil && m.futureSeen != nil {
 			if v, ok := m.futureSeen.Get(t); ok {
 				return v
@@ -912,7 +910,7 @@ func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, change
 	rec := &UsageRecord{
 		Key: key, SessionID: s.ID, Harness: st.intern(ev.Harness), Model: st.intern(ev.Model), Provider: st.intern(ev.Provider),
 		Ts: ts, Raw: raw, Tokens: normTokens(ev.Tokens), DurationMs: finPos(ev.DurationMs), TtftMs: finPos(ev.TtftMs),
-		Copied: ev.CopiedFrom != "", seq: st.recSeq, ord: st.recSeq,
+		Copied: ev.CopiedFrom != "", seq: st.recSeq,
 	}
 	if c := safe.SafeCost(ev.ReportedCost); c != nil {
 		rec.ReportedCost = *c
@@ -943,7 +941,6 @@ func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, change
 	}
 	if old := st.usages[key]; old != nil {
 		rec.Key = old.Key // share the stored key string
-		rec.ord = old.ord // a replaced key keeps its Map position
 		if rec.Ts < old.Ts {
 			return // stale replay of an older streaming snapshot (as clamped: a far-future one loses)
 		}
@@ -1359,7 +1356,7 @@ func (st *Store) applyOne(ev *event.Event, changed *changeSet) {
 	}
 	validTs := ev.ValidTs()
 	// A ts far ahead of the store clock (corrupt file, wrong machine clock) would keep the session running and first forever.
-	far := validTs && ev.Ts > st.now()+maxSkewMs
+	far := validTs && ev.Ts > st.now()+event.MaxSkewMs
 	rawTs := ev.Ts
 	ts := 0.0
 	if validTs {
@@ -1902,7 +1899,7 @@ func (st *Store) Tick(at float64, hints map[string]Hint) []Transition {
 			}
 			changed.add(s.ID)
 		}
-		if kind != "" && kind != "tool-quiet" && m.sawRunning {
+		if NeedsHuman(kind) && m.sawRunning {
 			hold := 0.0
 			if kind == "input" {
 				hold = conf.GraceMs // a quick reply cancels the "your turn" ping
@@ -2036,32 +2033,6 @@ func (st *Store) Snapshot() Snapshot {
 	return Snapshot{Sessions: all, Totals: Totals{Sessions: len(all), Running: running, Tokens: tokens, ReportedCost: float64(costMicro) / micro}}
 }
 
-// UsageRecords returns copies of every usage record with the owning session's project, in key insertion order
-// (JS Map order: a replaced key keeps its position).
-func (st *Store) UsageRecords() []UsageView {
-	out := make([]UsageView, 0, len(st.usages))
-	for _, r := range st.usages {
-		p := "unknown"
-		if s := st.sessions[r.SessionID]; s != nil {
-			p = s.Project
-		}
-		out = append(out, UsageView{UsageRecord: *r, Project: p})
-	}
-	sort.Slice(out, func(a, b int) bool { return out[a].ord < out[b].ord })
-	return out
-}
-
-// ForEachUsage calls fn for every stored usage record (no copies; fn must not keep or modify r).
-func (st *Store) ForEachUsage(fn func(r *UsageRecord, project string)) {
-	for _, r := range st.usages {
-		p := "unknown"
-		if s := st.sessions[r.SessionID]; s != nil {
-			p = s.Project
-		}
-		fn(r, p)
-	}
-}
-
 // Get returns the live session or nil.
 func (st *Store) Get(id string) *Session { return st.sessions[id] }
 
@@ -2093,19 +2064,12 @@ func (st *Store) OnChange(fn func(ids map[string]struct{})) func() {
 	}
 }
 
-// Forget drops one session (and its usage records) completely, e.g. when a hidden project is learned late.
-func (st *Store) Forget(id string) (ok bool) {
-	defer func() {
-		if recover() != nil {
-			ok = false
-		}
-	}()
-	if id == "" {
-		return false
-	}
+// ForgetSession drops one session (and its usage records) completely, e.g. when a hidden project is learned late.
+func (st *Store) ForgetSession(id string) {
+	defer func() { _ = recover() }()
 	s := st.sessions[id]
 	if s == nil {
-		return false
+		return
 	}
 	if s.ParentID != "" {
 		if p := st.sessions[s.ParentID]; p != nil {
@@ -2153,5 +2117,4 @@ func (st *Store) Forget(id string) (ok bool) {
 			delete(st.spawns, h)
 		}
 	}
-	return true
 }

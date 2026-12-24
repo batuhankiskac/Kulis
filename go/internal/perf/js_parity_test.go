@@ -127,6 +127,39 @@ func TestClassifyErrorTextFallbackAndNonErrors(t *testing.T) {
 	}
 }
 
+// Where the two classifiers there used to be disagreed, the more telling class won.
+func TestClassifyErrorPrefersTheTellingClass(t *testing.T) {
+	for _, c := range []struct {
+		status int // 0 = none
+		text   string
+		want   string
+	}{
+		{408, "", "timeout"},
+		{529, `{"type":"overloaded_error"}`, "overloaded"},
+		{529, "", "tunnel"},
+		{524, "a timeout occurred", "tunnel"},
+		{503, "Overloaded", "server"},
+		{400, "quota exceeded", "rate_limit"},
+		{400, "invalid api key", "auth"},
+		{400, "context deadline exceeded", "timeout"},
+		{400, "bad field", "client"},
+		{0, "Too many requests", "rate_limit"},
+		{0, "read ECONNRESET", "network"},
+		{0, "503 Service Unavailable", "server"},
+		{0, "context deadline exceeded", "timeout"},
+		{0, "something odd", "other"},
+		{200, "something odd", "other"},
+	} {
+		var st *int
+		if c.status != 0 {
+			st = &c.status
+		}
+		if got := ClassifyError("error", st, c.text); got.Kind != c.want {
+			t.Errorf("%d %q: %s, want %s", c.status, c.text, got.Kind, c.want)
+		}
+	}
+}
+
 func TestCacheRatio(t *testing.T) {
 	eq := func(got *float64, want float64) bool { return got != nil && math.Abs(*got-want) < 1e-12 }
 	if !eq(CacheRatio(100, 300, 100), 0.6) {
@@ -206,29 +239,34 @@ func lcg(seed int64) func() float64 {
 	}
 }
 
+// histAdd adds v's bin.
+func histAdd(h Hist, kind string, v float64, sign int64) int {
+	return HistAddBin(h, BinOf(kind, v), sign)
+}
+
 func TestHistAddThenRemoveRestoresThePriorState(t *testing.T) {
 	for _, kind := range []string{"tps", "ttft"} {
-		h := HistNew()
+		h := Hist{}
 		if len(h) != 0 {
 			t.Fatal("new histogram is not empty")
 		}
-		HistAdd(h, kind, 50, 1)
-		HistAdd(h, kind, 70, 1)
+		histAdd(h, kind, 50, 1)
+		histAdd(h, kind, 70, 1)
 		before := HistMerge(h, nil)
 		rnd := lcg(3)
 		vals := make([]float64, 50)
 		for i := range vals {
 			vals[i] = 1 + rnd()*900
-			HistAdd(h, kind, vals[i], 1)
+			histAdd(h, kind, vals[i], 1)
 		}
 		for _, v := range vals {
-			HistAdd(h, kind, v, -1)
+			histAdd(h, kind, v, -1)
 		}
 		if !reflect.DeepEqual(h, before) {
 			t.Fatalf("%s: %v, want %v", kind, h, before)
 		}
-		HistAdd(h, kind, 50, -1)
-		HistAdd(h, kind, 70, -1)
+		histAdd(h, kind, 50, -1)
+		histAdd(h, kind, 70, -1)
 		if len(h) != 0 {
 			t.Fatalf("%s: empty bins were kept: %v", kind, h)
 		}
@@ -236,8 +274,8 @@ func TestHistAddThenRemoveRestoresThePriorState(t *testing.T) {
 }
 
 func TestHistAddReturnsTheBinAndHistAddBinReversesIt(t *testing.T) {
-	h := HistNew()
-	b := HistAdd(h, "tps", 42, 1)
+	h := Hist{}
+	b := histAdd(h, "tps", 42, 1)
 	if b != BinOf("tps", 42) || h[b] != 1 {
 		t.Fatalf("bin %d, hist %v", b, h)
 	}
@@ -259,10 +297,10 @@ func TestHistQuantileIsWithinOneBinOfTheSampleQuantile(t *testing.T) {
 	}{{"tps", 0.5, 1500}, {"ttft", 20, 120000}} {
 		rnd := lcg(11)
 		vals := make([]float64, 1000)
-		h := HistNew()
+		h := Hist{}
 		for i := range vals {
 			vals[i] = c.lo * math.Pow(c.hi/c.lo, rnd())
-			HistAdd(h, c.kind, vals[i], 1)
+			histAdd(h, c.kind, vals[i], 1)
 		}
 		sorted := append([]float64(nil), vals...)
 		for i := 1; i < len(sorted); i++ { // insertion sort: no import, 1000 values
@@ -284,11 +322,11 @@ func TestHistQuantileIsWithinOneBinOfTheSampleQuantile(t *testing.T) {
 }
 
 func TestHistQuantileEmptyAndSingle(t *testing.T) {
-	if HistQuantile(Hist{}, "tps", 0.5) != nil || HistQuantile(HistNew(), "ttft", 0.9) != nil {
+	if HistQuantile(Hist{}, "tps", 0.5) != nil || HistQuantile(Hist{}, "ttft", 0.9) != nil {
 		t.Error("empty histogram must give nil")
 	}
-	h := HistNew()
-	HistAdd(h, "tps", 100, 1)
+	h := Hist{}
+	histAdd(h, "tps", 100, 1)
 	q := HistQuantile(h, "tps", 0.5)
 	if q == nil {
 		t.Fatal("nil")
@@ -299,18 +337,18 @@ func TestHistQuantileEmptyAndSingle(t *testing.T) {
 }
 
 func TestHistMergeIsAdditiveAndDoesNotMutate(t *testing.T) {
-	a, b := HistNew(), HistNew()
+	a, b := Hist{}, Hist{}
 	rnd := lcg(5)
-	all := HistNew()
+	all := Hist{}
 	for i := 0; i < 80; i++ {
 		v := 1 + rnd()*300
-		HistAdd(a, "tps", v, 1)
-		HistAdd(all, "tps", v, 1)
+		histAdd(a, "tps", v, 1)
+		histAdd(all, "tps", v, 1)
 	}
 	for i := 0; i < 60; i++ {
 		v := 1 + rnd()*300
-		HistAdd(b, "tps", v, 1)
-		HistAdd(all, "tps", v, 1)
+		histAdd(b, "tps", v, 1)
+		histAdd(all, "tps", v, 1)
 	}
 	aCopy, bCopy := HistMerge(a, nil), HistMerge(b, nil)
 	m := HistMerge(a, b)
@@ -326,9 +364,9 @@ func TestHistMergeIsAdditiveAndDoesNotMutate(t *testing.T) {
 }
 
 func TestHistFromJSONValidates(t *testing.T) {
-	h := HistNew()
+	h := Hist{}
 	for _, v := range []float64{3, 30, 300, 1200} {
-		HistAdd(h, "tps", v, 1)
+		histAdd(h, "tps", v, 1)
 	}
 	obj := map[string]any{}
 	for b, c := range h {

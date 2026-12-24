@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/jsx"
 )
 
@@ -478,7 +479,7 @@ func TestAlertsBounded(t *testing.T) {
 var CONFIG = map[string]any{"dailyUsd": 10.0, "weeklyUsd": 50.0, "monthlyUsd": 100.0, "warnPct": 80.0, "critPct": 100.0, "anomalyFactor": 2.0}
 
 func dayFractionOf(t float64) float64 {
-	d := localTime(t)
+	d := time.UnixMilli(int64(t))
 	start := float64(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.Local).UnixMilli())
 	end := float64(time.Date(d.Year(), d.Month(), d.Day()+1, 0, 0, 0, 0, time.Local).UnixMilli())
 	return (t - start) / (end - start)
@@ -613,7 +614,7 @@ func TestProjectionDaysToBudget(t *testing.T) {
 	at := local(2026, 6, 15, 12, 0)
 	r := Evaluate(EvalOptions{Config: map[string]any{"dailyUsd": 10.0, "weeklyUsd": 50.0, "monthlyUsd": 100.0}, Windows: map[string]any{"today": usd(5.0), "d7": usd(70.0), "d30": usd(40.0)}, Now: at})
 	eq(t, get(r, "projection", "next30d", "daysToBudget"), 6.0)
-	eq(t, get(r, "projection", "next30d", "hitsBudgetAt"), at+6*dayMs)
+	eq(t, get(r, "projection", "next30d", "hitsBudgetAt"), at+6*calendar.DayMs)
 	for _, d30 := range []float64{100, 130} {
 		x := Evaluate(EvalOptions{Config: map[string]any{"monthlyUsd": 100.0}, Windows: map[string]any{"d7": usd(70.0), "d30": usd(d30)}, Now: at})
 		eq(t, get(x, "projection", "next30d", "daysToBudget"), 0.0)
@@ -630,3 +631,7 @@ func TestProjectionDaysToBudget(t *testing.T) {
 	eq(t, get(np, "projection", "next30d", "daysToBudget"), nil)
 	eq(t, get(np, "projection", "next30d", "hitsBudgetAt"), nil)
 }
+
+func dayKey(t float64) string   { d, _, _ := periodKeys(t); return d }
+func weekKey(t float64) string  { _, w, _ := periodKeys(t); return w }
+func monthKey(t float64) string { _, _, m := periodKeys(t); return m }

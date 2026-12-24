@@ -175,7 +175,8 @@ func ids(rs []Run) []string {
 }
 
 func TestPrune(t *testing.T) {
-	wr := New(Options{MaxRuns: 3})
+	wr := New(Options{})
+	wr.capRuns = 3
 	wr.Observe(wf("s1", T0+300, phase("new")))
 	wr.Observe(wf("s1", T0+100, phase("old")))
 	wr.Observe(wf("s1", T0+200, phase("mid")))
@@ -420,15 +421,16 @@ func TestPhaseEconomicsLiveAndMalformed(t *testing.T) {
 			t.Fatal(k)
 		}
 	}
-	// API-shaped phases with a hostile agent list never panic.
-	PhaseEconomics(&Run{PhaseStarts: []PhaseStart{{Title: "x", StartedAt: f(5)}}, Agents: []Agent{{StartedAt: math.NaN()}}}, nil)
+	// A hostile agent list never panics.
+	PhaseEconomics(&Run{PhaseTimeline: []TimelineRow{{Title: "x", StartedAt: f(5)}}, Agents: []Agent{{StartedAt: math.NaN()}}}, nil)
 }
 
-func TestPhaseEconomicsAPIShapedFallback(t *testing.T) {
+func TestPhaseEconomicsOfTimeline(t *testing.T) {
+	agents := []Agent{{Label: "x", Phase: s("Plan"), StartedAt: T0 + 100, ResultAt: f(T0 + 200)}}
 	api := &Run{
-		StartedAt: T0, LastTs: T0 + 900, EndedAt: f(T0 + 900), Done: true,
-		PhaseStarts: []PhaseStart{{"Plan", f(T0 + 100)}, {"Build", f(T0 + 500)}, {"Later", nil}},
-		Agents:      []Agent{{Label: "x", Phase: s("Plan"), StartedAt: T0 + 100, ResultAt: f(T0 + 200)}},
+		StartedAt: T0, LastTs: T0 + 900, EndedAt: f(T0 + 900), Done: true, Agents: agents,
+		PhaseTimeline: assembleTimeline([]phaseStart{{"Plan", T0 + 100, 0}, {"Build", T0 + 500, 1}}, []string{"Plan", "Build", "Later"},
+			true, T0+900, T0+900, agents),
 	}
 	out := PhaseEconomics(api, []sessusage.Row{
 		urow(T0+200, f(0.25), nil, "notional", sessusage.Tokens{In: 10, Out: 5}),

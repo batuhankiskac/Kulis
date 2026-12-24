@@ -36,7 +36,7 @@ func TestAC6IdempotentBatch(t *testing.T) {
 	eq(t, js(t, s.Get("a")), sess1)
 	eq(t, s.Get("a").Tokens, Tokens{11, 7, 3, 4})
 	eq(t, s.Get("a").ReportedCost, 0.5)
-	eq(t, len(s.UsageRecords()), 2)
+	eq(t, len(s.usages), 2)
 }
 
 func TestAC6ReplacedKey(t *testing.T) {
@@ -49,7 +49,7 @@ func TestAC6ReplacedKey(t *testing.T) {
 	eq(t, s.Get("a").Tokens.Out, int64(4))
 	eq(t, s.Get("a").ReportedCost, 3.0)
 	n := 0
-	for _, r := range s.UsageRecords() {
+	for _, r := range s.usages {
 		if r.Key == "k" {
 			n++
 		}
@@ -148,18 +148,12 @@ func TestListGetSnapshot(t *testing.T) {
 func TestUsageRecordFields(t *testing.T) {
 	s := mkS()
 	ap(s, sessionEv("a", model("mm"), provider("prov")), useEv("a", "k", 1, 2, 0, 0, model("mm"), provider("prov"), cost(0.25), func(e *E) { e.Ts = T0 + 5 }))
-	r := s.UsageRecords()[0]
-	var m map[string]any
-	_ = json.Unmarshal([]byte(js(t, r)), &m)
-	for _, k := range []string{"key", "sessionId", "harness", "model", "provider", "project", "ts", "tokens", "reportedCost"} {
-		_, has := m[k]
-		ok(t, has, "missing "+k)
-	}
+	r := oneRecord(t, s)
 	eq(t, r.Key, "k")
+	eq(t, [3]string{r.Harness, r.Model, r.Provider}, [3]string{"claude", "mm", "prov"})
 	eq(t, r.SessionID, "a")
 	eq(t, r.ReportedCost, 0.25)
 	eq(t, r.Tokens.Out, int64(2))
-	eq(t, r.Project, "proj")
 	eq(t, s.UsageOwner("k"), "a")
 	ts, has := s.UsageTs("k")
 	ok(t, has && ts == T0+5)
@@ -298,9 +292,9 @@ func TestPseudoSessionIgnored(t *testing.T) {
 func TestForget(t *testing.T) {
 	s := mkS()
 	ap(s, sessionEv("p"), sessionEv("c", parent("p", false)), useEv("c", "u1", 5, 0, 0, 0), sessionEv("g", parent("c", false)))
-	ok(t, s.Forget("c"))
-	ok(t, !s.Forget("c"))
-	ok(t, !s.Forget(""))
+	s.ForgetSession("c")
+	s.ForgetSession("c")
+	s.ForgetSession("")
 	ok(t, s.Get("c") == nil)
 	eq(t, len(s.Get("p").Children), 0)
 	eq(t, s.Get("g").ParentID, "")
@@ -319,15 +313,4 @@ func TestJsNum(t *testing.T) {
 func TestPublicKey(t *testing.T) {
 	// node -e "require('crypto').createHash('sha1').update('abc').digest('base64url').slice(0,12)"
 	eq(t, publicKey("abc"), "qZk-NkcGgWq6")
-}
-
-func TestUsageRecordsOrder(t *testing.T) {
-	s := mkS()
-	ap(s, sessionEv("a"), useEv("a", "z", 1, 0, 0, 0), useEv("a", "b", 1, 0, 0, 0), useEv("a", "m", 1, 0, 0, 0))
-	ap(s, useEv("a", "z", 9, 0, 0, 0))
-	var got []string
-	for _, r := range s.UsageRecords() {
-		got = append(got, r.Key)
-	}
-	eq(t, fmt.Sprint(got), "[z b m]")
 }

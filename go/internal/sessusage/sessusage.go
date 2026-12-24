@@ -130,8 +130,8 @@ func (u *Usage) Record(r Rec) {
 	}
 }
 
-// Forget drops a session's rows (the Go app calls it when a session is forgotten).
-func (u *Usage) Forget(sid string) { delete(u.sessions, sid) }
+// ForgetSession drops a session's rows.
+func (u *Usage) ForgetSession(sid string) { delete(u.sessions, sid) }
 
 // List returns copies of a session's rows sorted by ts (ties in insertion order).
 func (u *Usage) List(sid string) []Row {

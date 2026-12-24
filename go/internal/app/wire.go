@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"kulis/internal/budget"
 	"kulis/internal/dayfeed"
@@ -18,7 +17,6 @@ import (
 	"kulis/internal/hidden"
 	"kulis/internal/insights"
 	"kulis/internal/jsx"
-	"kulis/internal/notifier"
 	"kulis/internal/pricewatch"
 	"kulis/internal/pricing"
 	"kulis/internal/project"
@@ -86,9 +84,7 @@ func (a *App) initExtras(saved *historyState) {
 	x.tests = testhealth.New(testhealth.Options{Now: clock})
 	x.waste = waste.New(waste.Options{Now: clock})
 	x.wait = waiting.New(waiting.Options{Now: clock})
-	// The feed must remember every session of the store: one it has forgotten counts as started now (R99-A3).
-	feedSessions := 100_000.0
-	x.feed = dayfeed.New(dayfeed.Options{Now: clock, MaxSessions: &feedSessions})
+	x.feed = dayfeed.New(dayfeed.Options{Now: clock})
 	x.commits = repocommits.New(repocommits.Options{Now: clock})
 	x.archive = sessionarchive.New(sessionarchive.Options{Now: clock})
 	if a.o.Demo {
@@ -159,8 +155,6 @@ func (a *App) alertNote(key, title, body string) bool {
 	a.bus.Emit("notify", a.out(frame))
 	return true
 }
-
-var _ = notifier.Note(nil)
 
 // ---- project attribution --------------------------------------------------------------------------------------
 
@@ -390,9 +384,9 @@ func (a *App) purgeHidden(id string) {
 	s := a.store.Get(id)
 	if s != nil {
 		// Edit conflicts and replay frames still name the session's files (only a session the store knew has any).
-		a.x.insights.Forget(id)
+		a.x.insights.ForgetSession(id)
 	}
-	a.x.wait.Forget(id)
+	a.x.wait.ForgetSession(id)
 	a.x.tools.ForgetSession(id)
 	a.x.tests.ForgetSession(id) // not its whole project: that can be a visible one it has left (R101-A1)
 	a.forgetSession(id)
@@ -450,7 +444,7 @@ func (a *App) observeEvent(ev *event.Event, cwd string, touched map[string]bool)
 	}
 }
 
-func (a *App) insightFieldsX(id string, f map[string]any) {
+func (a *App) insightFields(id string, f map[string]any) {
 	defer func() { _ = recover() }()
 	if c := a.x.insights.BySession(id, math.NaN()); len(c) > 0 {
 		f["conflicts"] = c
@@ -464,7 +458,7 @@ func (a *App) refreshInsightFlags() {
 	defer func() { _ = recover() }()
 	for _, s := range a.store.List() {
 		f := map[string]any{}
-		a.insightFieldsX(s.ID, f)
+		a.insightFields(s.ID, f)
 		sig := ""
 		if len(f) > 0 {
 			sig = jsonStr(f)
@@ -542,8 +536,7 @@ func (a *App) usedPriceRows() []pricewatch.Row {
 
 func (a *App) checkPrices(at float64) {
 	defer func() { _ = recover() }()
-	res := a.x.priceWatch.Observe(a.usedPriceRows(), at)
-	for _, ch := range res.Changes {
+	for _, ch := range a.x.priceWatch.Observe(a.usedPriceRows(), at) {
 		body := ch.Model + ": input " + fmtRate(ch.From.InputPerM) + " → " + fmtRate(ch.To.InputPerM) + ", output " +
 			fmtRate(ch.From.OutputPerM) + " → " + fmtRate(ch.To.OutputPerM) + " per million tokens."
 		a.alertNote("price:"+ch.Key+":"+jsx.NumString(ch.To.InputPerM)+":"+jsx.NumString(ch.To.OutputPerM), "Model price changed", body)
@@ -561,9 +554,6 @@ func (a *App) budgetNow() map[string]any {
 	}()
 	return budget.Evaluate(budget.EvalOptions{Config: a.x.budgetCfg.Config, Windows: sv["windows"], Projects: rows, Now: jsx.NowMs()})
 }
-
-var _ = filepath.Join
-var _ = time.Second
 
 // jsFixed is Number.prototype.toFixed: the exact binary value rounded half away from zero (Go's formatting rounds an
 // exact tie to even).
@@ -591,8 +581,4 @@ func jsFixed(v float64, digits int) string {
 		s = "-" + s
 	}
 	return s
-}
-
-func testhealthMeta(project, harness string) testhealth.Meta {
-	return testhealth.Meta{Project: project, Harness: harness}
 }

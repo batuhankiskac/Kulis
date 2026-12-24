@@ -36,15 +36,21 @@ func find(r map[string]any, p string) map[string]any {
 	return nil
 }
 
-func ip(n int) *int { return &n }
+func with(sessions []Session, filesOf func(string) []insights.FileEdit) []Session {
+	out := append([]Session(nil), sessions...)
+	for i := range out {
+		out[i].Files = filesOf(out[i].ID)
+	}
+	return out
+}
 
 func TestAggregates(t *testing.T) {
-	sessions := []Session{{"s1", "claude"}, {"s2", " codex "}, {"s3", ""}}
+	sessions := []Session{{ID: "s1", Harness: "claude"}, {ID: "s2", Harness: " codex "}, {ID: "s3"}}
 	data := map[string][]insights.FileEdit{
 		"s1": {{Path: "/proj/a.js", Edits: 2, FirstTs: T0 + 10, LastTs: T0 + 30}, {Path: "/proj/b.js", Edits: 1, FirstTs: T0, LastTs: T0}},
 		"s2": {{Path: "/proj/a.js", Edits: 3, FirstTs: T0, LastTs: T0 + 50}, {Path: "/proj/c.js", Edits: -1, FirstTs: math.NaN(), LastTs: math.Inf(1)}},
 	}
-	out := Build(Options{Sessions: sessions, FilesOf: func(sid string) []insights.FileEdit { return data[sid] }})
+	out := Build(Options{Sessions: with(sessions, func(sid string) []insights.FileEdit { return data[sid] })})
 	if out["totalFiles"] != 3 || out["truncated"] != false {
 		t.Fatal(js(out))
 	}
@@ -61,28 +67,19 @@ func TestAggregates(t *testing.T) {
 	if strings.Join(paths, ",") != "/proj/a.js,/proj/b.js,/proj/c.js" {
 		t.Fatal(paths)
 	}
-	skipped := Build(Options{Sessions: sessions, FilesOf: func(string) []insights.FileEdit {
+	skipped := Build(Options{Sessions: with(sessions, func(string) []insights.FileEdit {
 		return []insights.FileEdit{{Path: ""}, {Edits: 5}, {Path: "/proj/z.js"}}
-	}})
+	})})
 	if skipped["totalFiles"] != 1 {
 		t.Fatal(js(skipped))
 	}
 }
 
-func TestThrowingMissingDuplicates(t *testing.T) {
-	var calls []string
-	out := Build(Options{
-		Sessions: []Session{{ID: "s1"}, {ID: "s1"}, {ID: "s2"}, {ID: ""}},
-		FilesOf: func(sid string) []insights.FileEdit {
-			calls = append(calls, sid)
-			if sid == "s2" {
-				panic("boom")
-			}
-			return []insights.FileEdit{{Path: "/proj/f.js", Edits: 2, LastTs: T0, FirstTs: math.NaN()}}
-		},
-	})
-	if strings.Join(calls, ",") != "s1,s2" || out["totalFiles"] != 1 || files(out)[0]["sessions"] != 1 {
-		t.Fatal(calls, js(out))
+func TestMissingDuplicates(t *testing.T) {
+	list := []insights.FileEdit{{Path: "/proj/f.js", Edits: 2, LastTs: T0, FirstTs: math.NaN()}}
+	out := Build(Options{Sessions: []Session{{ID: "s1", Files: list}, {ID: "s1", Files: list}, {ID: "s2"}, {ID: "", Files: list}}})
+	if out["totalFiles"] != 1 || files(out)[0]["sessions"] != 1 || files(out)[0]["edits"] != 2.0 {
+		t.Fatal(js(out))
 	}
 	if js(Build(Options{Sessions: []Session{{ID: "s1"}}})) != `{"files":[],"totalFiles":0,"truncated":false}` || js(Build(Options{})) != `{"files":[],"totalFiles":0,"truncated":false}` {
 		t.Fatal("empty")
@@ -90,10 +87,8 @@ func TestThrowingMissingDuplicates(t *testing.T) {
 }
 
 func TestConflictCounts(t *testing.T) {
-	sessions := []Session{{"s1", "claude"}, {"s2", "claude"}}
-	filesOf := func(string) []insights.FileEdit {
-		return []insights.FileEdit{{Path: "/proj/a.js", Edits: 1, LastTs: T0}}
-	}
+	list := []insights.FileEdit{{Path: "/proj/a.js", Edits: 1, LastTs: T0}}
+	sessions := []Session{{"s1", "claude", list}, {"s2", "claude", list}}
 	conflicts := []insights.Conflict{
 		{A: "s1", B: "s2", Path: "/proj/a.js", LastTs: T0},
 		{A: "s2", B: "s1", Path: "/proj/a.js", LastTs: T0 + 1},
@@ -103,11 +98,11 @@ func TestConflictCounts(t *testing.T) {
 		{A: "s1", B: "s2", Path: "", LastTs: T0},
 	}
 	snap := js(conflicts)
-	out := Build(Options{Sessions: sessions, FilesOf: filesOf, Conflicts: conflicts})
+	out := Build(Options{Sessions: sessions, Conflicts: conflicts})
 	if files(out)[0]["conflicts"] != 3 || js(conflicts) != snap {
 		t.Fatal(js(out))
 	}
-	none := Build(Options{Sessions: sessions, FilesOf: filesOf, Conflicts: []insights.Conflict{{A: "x", B: "y", Path: "/proj/a.js"}}})
+	none := Build(Options{Sessions: sessions, Conflicts: []insights.Conflict{{A: "x", B: "y", Path: "/proj/a.js"}}})
 	if files(none)[0]["conflicts"] != 0 {
 		t.Fatal(js(none))
 	}
@@ -116,10 +111,7 @@ func TestConflictCounts(t *testing.T) {
 func TestShortenAndClip(t *testing.T) {
 	raw := "/proj/" + strings.Repeat("a", 50) + "/file.js"
 	out := Build(Options{
-		Sessions: []Session{{ID: "s1"}},
-		FilesOf: func(string) []insights.FileEdit {
-			return []insights.FileEdit{{Path: raw, Edits: 1, LastTs: T0}, {Path: "/proj/boom.js", Edits: 2, LastTs: T0}}
-		},
+		Sessions: []Session{{ID: "s1", Files: []insights.FileEdit{{Path: raw, Edits: 1, LastTs: T0}, {Path: "/proj/boom.js", Edits: 2, LastTs: T0}}}},
 		Shorten: func(p string) string {
 			if p == "/proj/boom.js" {
 				panic("nope")
@@ -131,18 +123,17 @@ func TestShortenAndClip(t *testing.T) {
 		t.Fatal(js(out))
 	}
 	long := "/proj/" + strings.Repeat("b", 2100)
-	clipped := Build(Options{Sessions: []Session{{ID: "s1"}}, FilesOf: func(string) []insights.FileEdit { return []insights.FileEdit{{Path: long, Edits: 1}} }})
+	clipped := Build(Options{Sessions: []Session{{ID: "s1", Files: []insights.FileEdit{{Path: long, Edits: 1}}}}})
 	if len(files(clipped)[0]["path"].(string)) != 2000 {
 		t.Fatal("clip")
 	}
-	fb := Build(Options{Sessions: []Session{{ID: "s1"}}, FilesOf: func(string) []insights.FileEdit { return []insights.FileEdit{{Path: raw, Edits: 1}} }, Shorten: func(string) string { return "" }})
+	fb := Build(Options{Sessions: []Session{{ID: "s1", Files: []insights.FileEdit{{Path: raw, Edits: 1}}}}, Shorten: func(string) string { return "" }})
 	if files(fb)[0]["path"] != raw {
 		t.Fatal(js(fb))
 	}
 }
 
 func TestSortAndCap(t *testing.T) {
-	sessions := []Session{{ID: "s1"}}
 	nan := math.NaN()
 	list := []insights.FileEdit{
 		{Path: "/b.js", Edits: 2, LastTs: T0 + 5, FirstTs: nan},
@@ -151,7 +142,8 @@ func TestSortAndCap(t *testing.T) {
 		{Path: "/d.js", Edits: 2, LastTs: nan, FirstTs: nan},
 		{Path: "/e.js", Edits: 5, LastTs: T0, FirstTs: nan},
 	}
-	out := Build(Options{Sessions: sessions, FilesOf: func(string) []insights.FileEdit { return list }, MaxFiles: ip(3)})
+	o := Options{Sessions: []Session{{ID: "s1", Files: list}}}
+	out := build(o, 3)
 	var paths []string
 	for _, f := range files(out) {
 		paths = append(paths, f["path"].(string))
@@ -159,11 +151,11 @@ func TestSortAndCap(t *testing.T) {
 	if out["totalFiles"] != 5 || out["truncated"] != true || strings.Join(paths, ",") != "/e.js,/c.js,/a.js" {
 		t.Fatal(js(out))
 	}
-	full := Build(Options{Sessions: sessions, FilesOf: func(string) []insights.FileEdit { return list }})
+	full := Build(o)
 	if p := files(full)[4]["path"]; p != "/d.js" {
 		t.Fatal("null lastTs sorts last", p)
 	}
-	zero := Build(Options{Sessions: sessions, FilesOf: func(string) []insights.FileEdit { return list }, MaxFiles: ip(0)})
+	zero := build(o, 0)
 	if len(files(zero)) != 0 || zero["totalFiles"] != 5 || zero["truncated"] != true {
 		t.Fatal(js(zero))
 	}
@@ -198,7 +190,7 @@ func TestRawConflicts(t *testing.T) {
 		t.Fatal("window")
 	}
 	// End to end with insights as the source.
-	h := Build(Options{Sessions: []Session{{"a", "claude"}, {"b", "claude"}}, FilesOf: func(sid string) []insights.FileEdit { return ins.Files(sid).Files }, Conflicts: ins.RawConflicts(math.NaN())})
+	h := Build(Options{Sessions: []Session{{"a", "claude", ins.Files("a").Files}, {"b", "claude", ins.Files("b").Files}}, Conflicts: ins.RawConflicts(math.NaN())})
 	if f := files(h); len(f) != 1 || f[0]["conflicts"] != 1 || f[0]["sessions"] != 2 || f[0]["edits"] != 2.0 {
 		t.Fatal(js(h))
 	}

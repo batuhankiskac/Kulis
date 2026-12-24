@@ -19,7 +19,6 @@ var AlertLevels = []float64{80, 95}
 const (
 	maxInstances     = 50
 	hour             = 3_600_000.0
-	instanceTolMs    = 120_000.0
 	staleResetMs     = 15 * 60_000.0
 	paceFloorPctPerH = 0.05
 )
@@ -30,17 +29,6 @@ func MedianSessionUsd(costs []*float64) *float64 {
 	for _, c := range costs {
 		if c != nil && jsx.IsFinite(*c) && *c >= 0 {
 			xs = append(xs, *c)
-		}
-	}
-	return medianOf(xs)
-}
-
-// MedianOf is MedianSessionUsd over plain numbers (NaN/Inf/negative entries are ignored).
-func MedianOf(costs []float64) *float64 {
-	xs := make([]float64, 0, len(costs))
-	for _, c := range costs {
-		if jsx.IsFinite(c) && c >= 0 {
-			xs = append(xs, c)
 		}
 	}
 	return medianOf(xs)
@@ -57,6 +45,9 @@ func medianOf(xs []float64) *float64 {
 	}
 	return jsx.Ptr((xs[m-1] + xs[m]) / 2)
 }
+
+// SameWindow reports whether two reset times belong to one window instance: the providers' answers jitter.
+func SameWindow(a, b float64) bool { return math.Abs(a-b) < 120_000 }
 
 // Window is the part of a limit window PlanWindow reads. NaN = unknown.
 type Window struct {
@@ -127,7 +118,7 @@ func PlanWindow(w Window, o PlanOptions) Plan {
 			continue
 		}
 		// only samples of the CURRENT window instance; a sample without resetsAt is trusted
-		if resetOK && jsx.IsFinite(s.ResetsAt) && !(math.Abs(s.ResetsAt-resetsAt) < instanceTolMs) {
+		if resetOK && jsx.IsFinite(s.ResetsAt) && !SameWindow(s.ResetsAt, resetsAt) {
 			continue
 		}
 		pts = append(pts, s)

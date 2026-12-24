@@ -49,43 +49,41 @@ func TestChanges(t *testing.T) {
 	w := New(Options{})
 	m2 := row("m2", 1, 2)
 	m2.Provider = "nim"
-	eq(t, w.Observe([]Row{row("m1", 3, 15), m2}, T0), Result{Changes: []Change{}, First: true})
+	eq(t, len(w.Observe([]Row{row("m1", 3, 15), m2}, T0)), 0)
 	eq(t, keysOf(w), []string{"anthropic|m1", "nim|m2"})
 	eq(t, model(w, "anthropic|m1"), map[string]any{"m": "m1", "p": "anthropic", "i": 3.0, "o": 15.0, "c": 0.1, "ts": T0})
-	eq(t, w.Observe([]Row{row("m1", 3, 15)}, T0+1000), Result{Changes: []Change{}, First: false})
+	eq(t, len(w.Observe([]Row{row("m1", 3, 15)}, T0+1000)), 0)
 	eq(t, model(w, "anthropic|m1")["ts"], T0+1000)
 	ch := w.Observe([]Row{row("m1", 4, 15)}, T0+2000)
-	eq(t, ch.First, false)
-	eq(t, ch.Changes, []Change{{Key: "anthropic|m1", Model: "m1", Provider: sp("anthropic"), From: Rate{3, 15}, To: Rate{4, 15}}})
-	b, _ := json.Marshal(ch.Changes[0])
+	eq(t, ch, []Change{{Key: "anthropic|m1", Model: "m1", Provider: sp("anthropic"), From: Rate{3, 15}, To: Rate{4, 15}}})
+	b, _ := json.Marshal(ch[0])
 	eq(t, string(b), `{"key":"anthropic|m1","model":"m1","provider":"anthropic","from":{"inputPerM":3,"outputPerM":15},"to":{"inputPerM":4,"outputPerM":15}}`)
 	r := row("m1", 4, 16)
 	r.CacheReadPerM = fp(9)
 	out := w.Observe([]Row{r}, T0+3000)
-	eq(t, len(out.Changes), 1)
-	eq(t, out.Changes[0].From, Rate{4, 15})
-	eq(t, out.Changes[0].To, Rate{4, 16})
+	eq(t, len(out), 1)
+	eq(t, out[0].From, Rate{4, 15})
+	eq(t, out[0].To, Rate{4, 16})
 	r.CacheReadPerM = fp(0.2)
-	eq(t, len(w.Observe([]Row{r}, T0+4000).Changes), 0)
-	eq(t, len(w.Observe([]Row{row("m1", 4+1e-13, 16)}, T0+5000).Changes), 0)
+	eq(t, len(w.Observe([]Row{r}, T0+4000)), 0)
+	eq(t, len(w.Observe([]Row{row("m1", 4+1e-13, 16)}, T0+5000)), 0)
 }
 
 func TestNoProvider(t *testing.T) {
 	w := New(Options{})
 	w.Observe([]Row{row("m1", 1, 2)}, T0)
 	r := w.Observe([]Row{row("m1", 1, 2), {Model: "local", InputPerM: 0, OutputPerM: 0}}, T0+1000)
-	eq(t, len(r.Changes), 0)
-	eq(t, r.First, false)
+	eq(t, len(r), 0)
 	if _, ok := w.ExportState()["models"].(map[string]any)["|local"]; !ok {
 		t.Fatal("no |local")
 	}
 	c := w.Observe([]Row{{Model: "local", InputPerM: 0.5}}, T0+2000)
-	eq(t, len(c.Changes), 1)
-	if c.Changes[0].Provider != nil {
+	eq(t, len(c), 1)
+	if c[0].Provider != nil {
 		t.Fatal("provider")
 	}
-	eq(t, c.Changes[0].Key, "|local")
-	b, _ := json.Marshal(c.Changes[0])
+	eq(t, c[0].Key, "|local")
+	b, _ := json.Marshal(c[0])
 	if !strings.Contains(string(b), `"provider":null`) {
 		t.Fatal(string(b))
 	}
@@ -98,8 +96,8 @@ func TestRoundTrip(t *testing.T) {
 	b := New(Options{State: exported})
 	eq(t, rt(b.ExportState()), exported)
 	r := b.Observe([]Row{row("m1", 2, 10)}, T0+1000)
-	eq(t, len(r.Changes), 1)
-	eq(t, r.Changes[0].To, Rate{2, 10})
+	eq(t, len(r), 1)
+	eq(t, r[0].To, Rate{2, 10})
 	c := New(Options{State: a.ExportState()})
 	eq(t, rt(c.ExportState()), exported)
 }
@@ -113,7 +111,7 @@ func TestInvalid(t *testing.T) {
 	eq(t, keysOf(w2), []string{"p|m"})
 	w := New(Options{})
 	rows := []Row{{Model: "", InputPerM: 1, OutputPerM: 1}, {Model: "m", InputPerM: math.NaN(), OutputPerM: 1}, {Model: "m", InputPerM: 1, OutputPerM: -1}, {Model: "m", InputPerM: math.Inf(1), OutputPerM: 1}}
-	eq(t, w.Observe(rows, T0), Result{Changes: []Change{}, First: true})
+	eq(t, len(w.Observe(rows, T0)), 0)
 	if w.ExportState() != nil {
 		t.Fatal("state")
 	}
@@ -128,11 +126,12 @@ func TestInvalid(t *testing.T) {
 }
 
 func TestMaxModels(t *testing.T) {
-	w := New(Options{MaxModels: 3})
+	w := New(Options{})
+	w.capModels = 3
 	for n, m := range []string{"a", "b", "c", "d", "e"} {
 		w.Observe([]Row{row(m, 1, 1)}, T0+float64(n)*1000)
 	}
 	eq(t, keysOf(w), []string{"anthropic|c", "anthropic|d", "anthropic|e"})
-	eq(t, len(w.Observe([]Row{row("c", 1, 1)}, T0+10_000).Changes), 0)
+	eq(t, len(w.Observe([]Row{row("c", 1, 1)}, T0+10_000)), 0)
 	eq(t, keysOf(w), []string{"anthropic|c", "anthropic|d", "anthropic|e"})
 }

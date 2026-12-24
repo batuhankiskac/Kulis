@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 )
 
-// AlertFunc is the injected alert sink (usually notifier.Alert); its result is ignored.
-type AlertFunc func(key, title, body string)
+// AlertFunc is the injected alert sink. It returns true when the alert was delivered; false or a panic leaves the level
+// (or the reset notice) open, so that the next reading raises it again.
+type AlertFunc func(key, title, body string) bool
 
 // AlertsOptions configure NewLimitAlerts. State is a previously exported state: a State / *State value or the
 // generic JSON decoding of one (map[string]any); anything malformed is ignored entry by entry.
@@ -48,14 +50,13 @@ type instance = InstanceState
 type LimitAlerts struct {
 	alert   AlertFunc
 	now     func() float64
-	order   []string // instance keys, insertion order = recency
-	inst    map[string]*instance
+	inst    ordmap.Map[string, *instance] // by instance key, the least recently seen first
 	current map[string]string
 }
 
 // NewLimitAlerts is createLimitAlerts({alert, now, state}).
 func NewLimitAlerts(o AlertsOptions) *LimitAlerts {
-	a := &LimitAlerts{alert: o.Alert, now: o.Now, inst: map[string]*instance{}, current: map[string]string{}}
+	a := &LimitAlerts{alert: o.Alert, now: o.Now, current: map[string]string{}}
 	if a.now == nil {
 		a.now = jsx.NowMs
 	}
@@ -117,12 +118,12 @@ func (a *LimitAlerts) load(state any) {
 		}
 		// A window that reset long before this start (the app was off) is old news: no notice for it.
 		rn := truthy(x["resetNotified"]) || a.now()-resetsAt > staleResetMs
-		a.set(k, &instance{K: k, PW: pw, Label: label, ResetsAt: resetsAt, Max: maxV, Fired: fired, ResetNotified: rn, Seen: seen})
+		a.inst.Renew(k, &instance{K: k, PW: pw, Label: label, ResetsAt: resetsAt, Max: maxV, Fired: fired, ResetNotified: rn, Seen: seen})
 	}
 	if cur, ok := m["current"].(map[string]any); ok {
 		for pw, kv := range cur {
 			if k, ok := kv.(string); ok {
-				if _, has := a.inst[k]; has {
+				if a.inst.Has(k) {
 					a.current[pw] = k
 				}
 			}
@@ -131,45 +132,23 @@ func (a *LimitAlerts) load(state any) {
 }
 
 func isLevel(v float64) bool {
-	for _, l := range AlertLevels {
-		if v == l {
-			return true
+	return slices.Contains(AlertLevels, v)
+}
+
+func (a *LimitAlerts) fire(key, title, body string) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
 		}
-	}
-	return false
-}
-
-// set inserts or moves k to the most recent position.
-func (a *LimitAlerts) set(k string, in *instance) {
-	if _, ok := a.inst[k]; ok {
-		a.remove(k)
-	}
-	a.inst[k] = in
-	a.order = append(a.order, k)
-}
-
-func (a *LimitAlerts) remove(k string) {
-	delete(a.inst, k)
-	for i, x := range a.order {
-		if x == k {
-			a.order = append(a.order[:i], a.order[i+1:]...)
-			break
-		}
-	}
-}
-
-func (a *LimitAlerts) fire(key, title, body string) {
-	defer func() { _ = recover() }() // alerting is best-effort
-	if a.alert != nil {
-		a.alert(key, title, body)
-	}
+	}()
+	return a.alert != nil && a.alert(key, title, body)
 }
 
 func (a *LimitAlerts) prune() {
-	for len(a.order) > maxInstances {
-		k := a.order[0]
-		in := a.inst[k]
-		a.remove(k)
+	for a.inst.Len() > maxInstances {
+		k, _ := a.inst.Oldest()
+		in, _ := a.inst.Get(k)
+		a.inst.Delete(k)
 		if a.current[in.PW] == k {
 			delete(a.current, in.PW)
 		}
@@ -215,22 +194,24 @@ func (a *LimitAlerts) observeWindow(p, w map[string]any, t float64) {
 	}
 	pw := pid + "|" + wid
 	k := pw + "|" + jsx.NumString(secs(reset))
-	if cur := a.inst[a.current[pw]]; cur != nil && math.Abs(cur.ResetsAt-reset) < instanceTolMs {
+	if cur, ok := a.inst.Get(a.current[pw]); ok && SameWindow(cur.ResetsAt, reset) {
 		k = cur.K
 	}
 	label := labelOf(p["label"], pid) + " " + labelOf(w["label"], wid)
-	if prevKey := a.current[pw]; prevKey != "" && prevKey != k {
-		if prev := a.inst[prevKey]; prev != nil && prev.Max >= AlertLevels[0] && !prev.ResetNotified {
-			prev.ResetNotified = true
-			a.fire("limit-reset:"+prevKey, prev.Label+" limit reset",
-				"The "+prev.Label+" window reset after reaching "+jsx.NumString(jsx.Round(prev.Max))+"%. Full capacity is available again.")
+	prevKey := a.current[pw]
+	for key, prev := range a.inst.All() {
+		// An older window than the previous one is here because its notice was withheld; hours later it is old news.
+		if prev.PW != pw || key == k || prev.Max < AlertLevels[0] || prev.ResetNotified || (key != prevKey && t-prev.ResetsAt > staleResetMs) {
+			continue
 		}
+		prev.ResetNotified = a.fire("limit-reset:"+key, prev.Label+" limit reset",
+			"The "+prev.Label+" window reset after reaching "+jsx.NumString(jsx.Round(prev.Max))+"%. Full capacity is available again.")
 	}
-	in := a.inst[k]
-	if in == nil {
+	in, ok := a.inst.Get(k)
+	if !ok {
 		in = &instance{K: k, PW: pw, Label: label, ResetsAt: secs(reset), Max: 0, Fired: []float64{}, Seen: t}
 	}
-	a.set(k, in)
+	a.inst.Renew(k, in)
 	a.current[pw] = k
 	in.Label = label
 	if used > in.Max {
@@ -255,8 +236,9 @@ func (a *LimitAlerts) observeWindow(p, w map[string]any, t float64) {
 		about, est = "about ", " (estimated)"
 	}
 	body := label + " is " + about + jsx.NumString(jsx.Round(used)) + "% used" + est + resetText + "."
-	in.Fired = append(in.Fired, crossed...)
-	a.fire("limit:"+k+":"+jsx.NumString(top), label+" at "+jsx.NumString(top)+"%"+est, body)
+	if a.fire("limit:"+k+":"+jsx.NumString(top), label+" at "+jsx.NumString(top)+"%"+est, body) {
+		in.Fired = append(in.Fired, crossed...)
+	}
 }
 
 // isoMinute is new Date(ms).toISOString().slice(0, 16).replace('T', ' ').
@@ -294,9 +276,9 @@ func calibrated(w map[string]any) bool {
 // ExportState is exportState(): pruned, JSON-safe.
 func (a *LimitAlerts) ExportState() State {
 	a.prune()
-	s := State{Instances: make([]InstanceState, 0, len(a.order)), Current: map[string]string{}}
-	for _, k := range a.order {
-		in := *a.inst[k]
+	s := State{Instances: make([]InstanceState, 0, a.inst.Len()), Current: map[string]string{}}
+	for _, x := range a.inst.All() {
+		in := *x
 		in.Fired = append([]float64{}, in.Fired...)
 		s.Instances = append(s.Instances, in)
 	}

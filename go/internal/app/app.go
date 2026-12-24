@@ -19,7 +19,6 @@ import (
 	"errors"
 	"maps"
 	"math"
-	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -519,9 +518,6 @@ func (a *App) ingestLocked(evs []event.Event) {
 
 func (a *App) out(v any) any { return a.red.Deep(v) }
 
-// insightFields adds the optional conflicts/stuck flags.
-func (a *App) insightFields(id string, f map[string]any) { a.insightFieldsX(id, f) }
-
 type historyState = history.State
 
 // ---- ingest ------------------------------------------------------------------------------------------------
@@ -761,14 +757,9 @@ func (a *App) applyUsageEvent(ev event.Event, stuck *insights.StuckState) {
 	a.noteUsageLimits(ev, provider, p)
 	func() {
 		defer func() { _ = recover() }()
-		var st *waste.Stuck
-		if stuck != nil {
-			since := stuck.Since
-			st = &waste.Stuck{Reason: stuck.Reason, Since: &since}
-		}
 		o := waste.Obs{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Harness: ev.Harness, Model: model, Provider: provider,
 			Project: u.Project, Tokens: ev.Tokens, ApiEquivalentUsd: p.Api, BilledUsd: p.Billed, Basis: p.Basis,
-			StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus, ErrorText: ev.ErrorText, Stuck: st}
+			StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus, ErrorText: ev.ErrorText, Stuck: stuck != nil}
 		if !a.x.waste.Amend(o) {
 			a.x.waste.Observe(o)
 		}
@@ -849,15 +840,15 @@ func (a *App) forgetSession(id string) {
 	if used || a.store.Get(id) != nil {
 		a.stats.ForgetSession(id)
 	}
-	a.store.Forget(id)
-	a.usage.Forget(id)
+	a.store.ForgetSession(id)
+	a.usage.ForgetSession(id)
 	delete(a.costBySession, id)
 	delete(a.cacheBySession, id)
 	delete(a.dirty, id)
 	a.statsMemo = nil
 	a.forgetWaitingUsage(id, used)
 	a.x.search.ForgetSession(id)
-	a.x.archive.Forget(id)
+	a.x.archive.ForgetSession(id)
 	a.x.feed.ForgetSession(id)
 	if used {
 		a.x.waste.ForgetSession(id)
@@ -1164,8 +1155,6 @@ const tokenExchangeWait = 5 * time.Second
 
 // Port the server listens on.
 func (a *App) Port() int { return a.srv.Port }
-
-var _ = url.Values{}
 
 func jsonStr(v any) string {
 	b, _ := jsx.Stringify(v)

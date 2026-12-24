@@ -3,10 +3,9 @@
 //
 // Invariants:
 //   - Never panics; malformed payloads are ignored and returned unchanged by Attach.
-//   - A window instance is identified by resetsAt, give or take instanceTolMs (the providers' answers jitter; Node
-//     compares exactly). When resetsAt changes (or appears/disappears) the sample list
-//     restarts: old samples belong to the previous window and are never mixed in.
-//   - Samples are appended at most once per minGapMs and never out of order; capped at maxSamples (oldest dropped).
+//   - A window instance is identified by resetsAt, give or take the providers' jitter (planning.SameWindow). When
+//     resetsAt changes (or appears/disappears) the sample list restarts: old samples belong to the previous window and are never mixed in.
+//   - Samples are appended at most once per gapMs and never out of order; capped at capSamples (oldest dropped).
 //     At most 64 keys are kept (least recently sampled evicted first).
 //   - Attach returns a shallow clone with per-window `samples` copies and never mutates its input; stale samples
 //     (resetsAt mismatch) are not attached.
@@ -19,14 +18,16 @@ import (
 	"sort"
 
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
+	"kulis/internal/planning"
 )
 
 const (
-	maxKeys  = 64
-	keyMax   = 160
-	labelMax = 80
-	// instanceTolMs: reset times closer than this belong to one window (limits compares a reading the same way).
-	instanceTolMs = 60_000
+	maxKeys    = 64
+	keyMax     = 160
+	labelMax   = 80
+	maxSamples = 288
+	minGapMs   = 300_000
 )
 
 func idStr(v any) string {
@@ -65,7 +66,7 @@ func resetOf(v any) reset {
 
 // same reports whether two reset times belong to one window instance (R101-C3).
 func (r reset) same(o reset) bool {
-	return r.ok == o.ok && (!r.ok || math.Abs(r.v-o.v) < instanceTolMs)
+	return r.ok == o.ok && (!r.ok || planning.SameWindow(r.v, o.v))
 }
 
 func (r reset) json() any {
@@ -78,7 +79,6 @@ func (r reset) json() any {
 type sample [2]float64
 
 type entry struct {
-	key  string
 	p, w *string
 	r    reset
 	s    []sample
@@ -123,43 +123,32 @@ func validSamples(v any, maxSamples int) []sample {
 	return dedup
 }
 
-// Options are createLimitHistory's. MaxSamples <= 0 = 288. MinGapMs nil (or negative/NaN) = 300000. State is a
-// previously exported state (ExportState's map or its generic JSON decoding).
+// Options are createLimitHistory's. State is a previously exported state (ExportState's map or its generic JSON
+// decoding).
 type Options struct {
-	MaxSamples int
-	MinGapMs   *float64
-	State      any
+	State any
 }
 
 // History is createLimitHistory().
 type History struct {
 	capSamples int
 	gapMs      float64
-	order      []*entry // insertion order = recency
+	keys       ordmap.Map[string, *entry] // the least recently sampled first
 }
 
-// New is createLimitHistory({maxSamples, minGapMs, state}).
+// New is createLimitHistory({state}).
 func New(o Options) *History {
-	h := &History{capSamples: 288, gapMs: 300_000}
-	if o.MaxSamples > 0 {
-		h.capSamples = o.MaxSamples
-	}
-	if o.MinGapMs != nil && jsx.IsFinite(*o.MinGapMs) && *o.MinGapMs >= 0 {
-		h.gapMs = *o.MinGapMs
-	}
-	if o.State != nil {
-		h.loadState(o.State)
-	}
+	h := &History{capSamples: maxSamples, gapMs: minGapMs}
+	h.loadState(o.State)
 	return h
 }
 
 func (h *History) loadState(raw any) {
 	defer func() {
 		if recover() != nil {
-			h.order = nil
+			h.keys.Clear()
 		}
 	}()
-	h.order = nil
 	st, ok := raw.(map[string]any)
 	if !ok {
 		return
@@ -186,46 +175,29 @@ func (h *History) loadState(raw any) {
 		if len(s) == 0 {
 			continue
 		}
-		h.order = append(h.order, &entry{key: key, p: label(val["p"]), w: label(val["w"]), r: resetOf(val["r"]), s: s})
-		if len(h.order) >= maxKeys {
+		h.keys.Set(key, &entry{p: label(val["p"]), w: label(val["w"]), r: resetOf(val["r"]), s: s})
+		if h.keys.Len() >= maxKeys {
 			break
 		}
 	}
 }
 
-func (h *History) find(key string) (*entry, int) {
-	for i, e := range h.order {
-		if e.key == key {
-			return e, i
-		}
-	}
-	return nil, -1
-}
-
-func (h *History) remove(i int) { h.order = append(h.order[:i], h.order[i+1:]...) }
-
 // evictIfNeeded drops the least recently sampled key when the map is at the key cap.
 func (h *History) evictIfNeeded(keepKey string) {
-	if len(h.order) < maxKeys {
+	if h.keys.Len() < maxKeys || h.keys.Has(keepKey) {
 		return
 	}
-	if _, i := h.find(keepKey); i >= 0 {
-		return
-	}
-	victim := -1
-	victimTs := math.Inf(1)
-	for i, e := range h.order {
+	victim, victimTs := "", math.Inf(1)
+	for key, e := range h.keys.All() {
 		ts := math.Inf(-1)
 		if n := len(e.s); n > 0 {
 			ts = e.s[n-1][0]
 		}
-		if ts < victimTs || (ts == victimTs && (victim < 0 || e.key < h.order[victim].key)) {
-			victim, victimTs = i, ts
+		if ts < victimTs || (ts == victimTs && key < victim) {
+			victim, victimTs = key, ts
 		}
 	}
-	if victim >= 0 {
-		h.remove(victim)
-	}
+	h.keys.Delete(victim)
 }
 
 // Observe is observe(payload, at): records the limits payload's window percentages at time at (epoch ms; NaN
@@ -275,16 +247,13 @@ func (h *History) Observe(payload any, at float64) (changed bool) {
 			r := resetOf(win["resetsAt"])
 			wLabel := label(win["label"])
 			key := pid + "|" + wid
-			prev, i := h.find(key)
-			if prev == nil || !prev.r.same(r) {
+			prev, ok := h.keys.Get(key)
+			if !ok || !prev.r.same(r) {
 				if !tOK {
 					continue
 				}
 				h.evictIfNeeded(key)
-				if _, j := h.find(key); j >= 0 {
-					h.remove(j)
-				}
-				h.order = append(h.order, &entry{key: key, p: pLabel, w: wLabel, r: r, s: []sample{{at, pct}}})
+				h.keys.Renew(key, &entry{p: pLabel, w: wLabel, r: r, s: []sample{{at, pct}}})
 				changed = true
 				continue
 			}
@@ -306,8 +275,7 @@ func (h *History) Observe(payload any, at float64) (changed bool) {
 				prev.s = append(prev.s[:0:0], prev.s[n-h.capSamples:]...)
 			}
 			// Refresh insertion order so the key cap evicts least recently observed windows.
-			h.remove(i)
-			h.order = append(h.order, prev)
+			h.keys.Touch(key)
 			changed = true
 		}
 	}
@@ -369,8 +337,8 @@ func (h *History) Attach(payload any) (out any) {
 				if pid == "" || wid == "" {
 					continue
 				}
-				e, _ := h.find(pid + "|" + wid)
-				if e == nil || !e.r.same(resetOf(win["resetsAt"])) {
+				e, ok := h.keys.Get(pid + "|" + wid)
+				if !ok || !e.r.same(resetOf(win["resetsAt"])) {
 					continue
 				}
 				if len(e.s) >= 1 {
@@ -388,19 +356,16 @@ func (h *History) Attach(payload any) (out any) {
 
 // ExportState is exportState(): nil when empty, else {v:1, keys:{key:{p,w,r,s}}}.
 func (h *History) ExportState() map[string]any {
-	if len(h.order) == 0 {
+	if h.keys.Len() == 0 {
 		return nil
 	}
-	keys := make(map[string]any, len(h.order))
-	for n, e := range h.order {
-		if n >= maxKeys {
-			break
-		}
+	keys := make(map[string]any, h.keys.Len())
+	for key, e := range h.keys.All() {
 		s := e.s
 		if len(s) > h.capSamples {
 			s = s[len(s)-h.capSamples:]
 		}
-		keys[e.key] = map[string]any{"p": jsx.PtrOrNull(e.p), "w": jsx.PtrOrNull(e.w), "r": e.r.json(), "s": samplesView(s)}
+		keys[key] = map[string]any{"p": jsx.PtrOrNull(e.p), "w": jsx.PtrOrNull(e.w), "r": e.r.json(), "s": samplesView(s)}
 	}
 	return map[string]any{"v": 1.0, "keys": keys}
 }

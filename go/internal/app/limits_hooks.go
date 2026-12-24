@@ -93,8 +93,7 @@ func (a *App) initLimits(saved *history.State) {
 	}
 	l.hist = limithistory.New(limithistory.Options{State: jsx.MapOrNull(st.LimitSamples)})
 	l.al = planning.NewLimitAlerts(planning.AlertsOptions{
-		Alert: func(key, title, body string) { a.alertNote(key, title, body) },
-		Now:   jsx.NowMs, State: jsx.MapOrNull(st.Alerts),
+		Alert: a.alertNote, Now: jsx.NowMs, State: jsx.MapOrNull(st.Alerts),
 	})
 	override := filepath.Join(a.o.Home, ".config", "kulis", "limits.json")
 	if a.o.LimitsOverridePath != "" {

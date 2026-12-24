@@ -6,9 +6,9 @@
 //     ending in half a surrogate pair), and returned snippets are redacted once more, so a secret-like string never
 //     leaves through a result. A returned snippet is a window of at most 160 units around the first hit, ranges
 //     (UTF-16 offsets) relative to it.
-//   - Bounded: at most PerSession (500) live snippets per session and Global (50000) overall; the oldest
+//   - Bounded: at most perSession (500) live snippets per session and global (50000) overall; the oldest
 //     snippet (by its time) is evicted first. Nothing is persisted.
-//   - Events replayed with the same ev.Key are indexed once (bounded key set of Global keys).
+//   - Events replayed with the same ev.Key are indexed once (bounded key set of global keys).
 //   - Query is a case-insensitive AND of whitespace-separated tokens (substring match, NFC on both sides), newest ts
 //     first, with a deadline checked every 256 snippets (clock = the injected Now) and a result cap of 1..50.
 //   - Never panics: bad input degrades to no-op / empty results.
@@ -27,6 +27,7 @@ import (
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 	"kulis/internal/nfc"
+	"kulis/internal/ordmap"
 )
 
 const (
@@ -39,10 +40,8 @@ const (
 
 // Options configures New. Zero fields take the JS defaults.
 type Options struct {
-	Redact     func(s string) string // default: identity
-	Now        func() float64        // default: wall clock (epoch ms)
-	PerSession int                   // default 500
-	Global     int                   // default 50000
+	Redact func(s string) string // default: identity
+	Now    func() float64        // default: wall clock (epoch ms)
 }
 
 // Meta is the per-event context of Index ({harness, project} in JS).
@@ -93,29 +92,21 @@ type Search struct {
 	perSession int
 	global     int
 
-	queue    []*entry
-	head     int
-	live     int
-	bySid    map[string]*sessList
-	held     map[string]int // live snippets per event key: never indexed again, also when gone from seen
-	seen     map[string]struct{}
-	seenQ    []string
-	seenHead int
-	intern   map[string]string
+	queue  []*entry
+	head   int
+	live   int
+	bySid  map[string]*sessList
+	held   map[string]int // live snippets per event key: never indexed again, also when gone from seen
+	seen   ordmap.Map[string, struct{}]
+	intern map[string]string
 }
 
 // New is createSearch.
 func New(o Options) *Search {
-	s := &Search{redact: o.Redact, now: o.Now, perSession: o.PerSession, global: o.Global,
-		bySid: map[string]*sessList{}, held: map[string]int{}, seen: map[string]struct{}{}, intern: map[string]string{}}
+	s := &Search{redact: o.Redact, now: o.Now, perSession: 500, global: 50000,
+		bySid: map[string]*sessList{}, held: map[string]int{}, intern: map[string]string{}}
 	if s.now == nil {
 		s.now = jsx.NowMs
-	}
-	if s.perSession <= 0 {
-		s.perSession = 500
-	}
-	if s.global <= 0 {
-		s.global = 50000
 	}
 	return s
 }
@@ -145,9 +136,6 @@ func (s *Search) in(v string) string {
 	}
 	return v
 }
-
-// Size is size(): the number of live snippets.
-func (s *Search) Size() int { return s.live }
 
 // ---------------------------------------------------------------- text helpers
 
@@ -313,21 +301,11 @@ func (s *Search) evictOldest() {
 
 // seenKey reports whether an event was indexed before; k must be a string of its own (not part of a larger one).
 func (s *Search) seenKey(k string) bool {
-	if _, ok := s.seen[k]; ok || s.held[k] > 0 {
+	if s.seen.Has(k) || s.held[k] > 0 {
 		return true
 	}
-	s.seen[k] = struct{}{}
-	s.seenQ = append(s.seenQ, k)
-	if len(s.seen) > s.global {
-		old := s.seenQ[s.seenHead]
-		s.seenQ[s.seenHead] = ""
-		s.seenHead++
-		delete(s.seen, old)
-		if s.seenHead > 4096 && s.seenHead > len(s.seenQ)/2 {
-			s.seenQ = append([]string(nil), s.seenQ[s.seenHead:]...)
-			s.seenHead = 0
-		}
-	}
+	s.seen.Set(k, struct{}{})
+	s.seen.Trim(s.global)
 	return false
 }
 
@@ -579,18 +557,11 @@ func (s *Search) Query(q string, limit int, budgetMs float64) (res map[string]an
 }
 
 // ForgetSession is forgetSession(sid): drops every indexed entry of one session (late hidden-project discovery).
-func (s *Search) ForgetSession(sid string) (ok bool) {
-	defer func() {
-		if recover() != nil {
-			ok = false
-		}
-	}()
-	if sid == "" {
-		return false
-	}
+func (s *Search) ForgetSession(sid string) {
+	defer func() { _ = recover() }()
 	l := s.bySid[sid]
 	if l == nil {
-		return false
+		return
 	}
 	// Unlinked first: kill() compacts a list it finds in bySid, and entries that moved would be skipped here.
 	delete(s.bySid, sid)
@@ -600,5 +571,4 @@ func (s *Search) ForgetSession(sid string) (ok bool) {
 		}
 	}
 	s.compact()
-	return true
 }

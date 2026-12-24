@@ -10,33 +10,31 @@
 //     raw prompts, tool args and paths are never stored.
 //   - ObserveRecords baselines known record values on the first call and later emits record events on
 //     improvements.
-//   - Session tracking is bounded (maxSessions) and stale ids are pruned; snapshots are fresh values.
+//   - Session tracking is bounded (maxSess) and stale ids are pruned; snapshots are fresh values.
 package dayfeed
 
 import (
 	"fmt"
 	"math"
 	"sort"
-	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 	"kulis/internal/store"
 )
 
 const (
-	dayMs            = 86_400_000
 	snapshotEventCap = 200
 	maxRecordKeys    = 50
-	staleSessionMs   = 2 * dayMs
-	maxJSDateMs      = 8.64e15
-	defaultMaxEvents = 500
-	defaultMaxSess   = 4000
-	statusFinished   = "finished"
-	statusActive     = "active"
-	nightOwlHour     = "nightOwlHour"
+	staleSessionMs   = 2 * calendar.DayMs
+	maxEvents        = 500
+	// The feed must remember every session of the store: one it has forgotten counts as started now (R99-A3).
+	maxSess        = 100_000
+	statusFinished = "finished"
+	statusActive   = "active"
+	nightOwlHour   = "nightOwlHour"
 )
-
-var waitKinds = map[string]bool{"input": true, "permission": true, "stalled": true}
 
 var knownRecordNames = []string{"longestSession", "biggestCall", "mostSubagents", "mostTokensDay", "peakParallel", "bestCacheHit", nightOwlHour}
 
@@ -52,13 +50,6 @@ var recordFields = map[string][]string{
 
 var genericRecordFields = []string{"value", "durationMs", "tokens", "count", "rate", "minutes"}
 
-func clampInt(v *float64, dflt, lo, hi int) int {
-	if v == nil || !jsx.IsFinite(*v) {
-		return dflt
-	}
-	return int(math.Min(float64(hi), math.Max(float64(lo), math.Floor(*v))))
-}
-
 type dayBounds struct {
 	start, end float64
 	label      string
@@ -66,16 +57,12 @@ type dayBounds struct {
 
 // localDay returns the local day bounds of ts (start inclusive, end exclusive) and its YYYY-MM-DD label.
 func localDay(ts float64) dayBounds {
-	if !jsx.IsFinite(ts) || math.Abs(ts) > maxJSDateMs {
+	if !jsx.IsFinite(ts) || math.Abs(ts) > calendar.MaxMs {
 		ts = jsx.NowMs()
 	}
-	d := time.UnixMilli(int64(math.Floor(ts))).In(time.Local)
-	y, m, day := d.Date()
-	return dayBounds{
-		start: jsx.LocalMidnight(y, m, day),
-		end:   jsx.LocalMidnight(y, m, day+1),
-		label: fmt.Sprintf("%d-%02d-%02d", y, int(m), day),
-	}
+	start, end := calendar.Bounds(ts)
+	day, _ := calendar.Day(ts)
+	return dayBounds{start: start, end: end, label: calendar.Label(day)}
 }
 
 func clampToDay(ts float64, b dayBounds) float64 {
@@ -126,21 +113,17 @@ type wrapped struct {
 }
 
 type known struct {
-	sid        string
-	status     string
-	attKind    string
-	attSince   float64 // NaN = null
-	lastSeen   float64
-	prev, next *known
+	status   string
+	attKind  string
+	attSince float64 // NaN = null
+	lastSeen float64
 }
 
 type sessCtx struct{ sid, harness, project, model, title string }
 
-// Options configures New. MaxEvents (1..5000, default 500) and MaxSessions (1..100000, default 4000).
+// Options configures New.
 type Options struct {
-	Now         func() float64
-	MaxEvents   *float64
-	MaxSessions *float64
+	Now func() float64
 }
 
 // Feed is the day feed. Not safe for concurrent use.
@@ -149,8 +132,7 @@ type Feed struct {
 	capEvents, capSess int
 	events             []wrapped
 	seq                int
-	known              map[string]*known
-	head, tail         *known // LRU order: head = least recently seen
+	known              ordmap.Map[string, known] // by session id, the least recently seen first
 	seeded             bool
 	recordBase         map[string]float64
 	recordsSeeded      bool
@@ -162,8 +144,7 @@ func New(o Options) *Feed {
 	if now == nil {
 		now = jsx.NowMs
 	}
-	return &Feed{now: now, capEvents: clampInt(o.MaxEvents, defaultMaxEvents, 1, 5000), capSess: clampInt(o.MaxSessions, defaultMaxSess, 1, 100000),
-		known: map[string]*known{}, recordBase: map[string]float64{}}
+	return &Feed{now: now, capEvents: maxEvents, capSess: maxSess, recordBase: map[string]float64{}}
 }
 
 func (f *Feed) resolveAt(at float64) float64 {
@@ -171,40 +152,6 @@ func (f *Feed) resolveAt(at float64) float64 {
 		return at
 	}
 	return jsx.NowOr(f.now)
-}
-
-func (f *Feed) unlink(k *known) {
-	if k.prev != nil {
-		k.prev.next = k.next
-	} else {
-		f.head = k.next
-	}
-	if k.next != nil {
-		k.next.prev = k.prev
-	} else {
-		f.tail = k.prev
-	}
-	k.prev, k.next = nil, nil
-}
-
-func (f *Feed) forgetKnown(sid string) {
-	if k := f.known[sid]; k != nil {
-		f.unlink(k)
-		delete(f.known, sid)
-	}
-}
-
-// setKnown is known.delete(sid); known.set(sid, ...): the entry moves to the newest end.
-func (f *Feed) setKnown(sid, status, attKind string, attSince, lastSeen float64) {
-	f.forgetKnown(sid)
-	k := &known{sid: sid, status: status, attKind: attKind, attSince: attSince, lastSeen: lastSeen, prev: f.tail}
-	if f.tail != nil {
-		f.tail.next = k
-	} else {
-		f.head = k
-	}
-	f.tail = k
-	f.known[sid] = k
 }
 
 func (f *Feed) push(ev *feedEvent) {
@@ -253,16 +200,12 @@ func (f *Feed) trimEvents() {
 
 func (f *Feed) pruneKnown(t float64) {
 	cutoff := t - staleSessionMs
-	for k := f.head; k != nil; {
-		next := k.next
+	for sid, k := range f.known.All() {
 		if k.lastSeen < cutoff {
-			f.forgetKnown(k.sid)
+			f.known.Delete(sid)
 		}
-		k = next
 	}
-	for len(f.known) > f.capSess && f.head != nil {
-		f.forgetKnown(f.head.sid)
-	}
+	f.known.Trim(f.capSess)
 }
 
 func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun bool) {
@@ -291,12 +234,13 @@ func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun
 
 	attKind := ""
 	attSince := math.NaN()
-	if !finished && s.Attention != nil && waitKinds[s.Attention.Kind] {
+	if !finished && s.Attention != nil && store.NeedsHuman(s.Attention.Kind) {
 		attKind = s.Attention.Kind
 		attSince = or(s.Attention.Since)
 	}
 
-	prev := f.known[sid]
+	prev, had := f.known.Get(sid)
+	f.known.Renew(sid, known{status, attKind, attSince, t})
 	if firstRun {
 		if jsx.IsFinite(startedAt) && startedAt >= b.start {
 			f.pushEvent("session_started", startedTs, ctx, "", nil)
@@ -304,10 +248,9 @@ func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun
 		if finished && jsx.IsFinite(lastActivityAt) && lastActivityAt >= b.start {
 			f.pushEvent("session_finished", activityTs, ctx, "", nil)
 		}
-		f.setKnown(sid, status, attKind, attSince, t)
 		return
 	}
-	if prev == nil {
+	if !had {
 		f.pushEvent("session_started", startedTs, ctx, "", nil)
 		if finished {
 			f.pushEvent("session_finished", activityTs, ctx, "", nil)
@@ -315,7 +258,6 @@ func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun
 		if attKind != "" {
 			f.pushEvent("waiting_started", clampToDay(or(attSince), b), ctx, attKind, nil)
 		}
-		f.setKnown(sid, status, attKind, attSince, t)
 		return
 	}
 	if prev.attKind != attKind {
@@ -331,7 +273,6 @@ func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun
 	if prev.status != statusFinished && finished {
 		f.pushEvent("session_finished", activityTs, ctx, "", nil)
 	}
-	f.setKnown(sid, status, attKind, attSince, t)
 }
 
 // Observe feeds the current live store sessions (nil = JS null: nothing is scanned and the feed is not seeded).
@@ -508,7 +449,7 @@ func (f *Feed) ForgetSession(sid string) {
 	if sid == "" {
 		return
 	}
-	f.forgetKnown(sid)
+	f.known.Delete(sid)
 	kept := f.events[:0]
 	for _, w := range f.events {
 		if w.ev.sessionID != sid {

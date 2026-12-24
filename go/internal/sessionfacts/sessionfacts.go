@@ -11,6 +11,7 @@
 package sessionfacts
 
 import (
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -90,40 +91,22 @@ type Merged struct {
 	Dropped int          `json:"dropped"`
 }
 
-// MergeFiles is mergeFiles(own, subs): per-session edit lists of a session (first) and its subagents merged into
-// rows, most edits first (then newest, then path), plus the dropped total. A nil list is skipped.
-func MergeFiles(own *insights.FileList, subs []*insights.FileList) Merged {
-	m := map[string]*MergedFile{}
-	var order []*MergedFile
-	dropped := 0
-	add := func(list *insights.FileList, isSub bool) {
-		if list == nil {
-			return
-		}
-		dropped += list.Dropped
-		for _, f := range list.Files {
-			e := m[f.Path]
-			if e == nil {
-				e = &MergedFile{Path: f.Path}
-				m[f.Path] = e
-				order = append(order, e)
-			}
-			e.Edits += f.Edits
-			if isSub {
-				e.Sub += f.Edits
-			}
-			if f.LastTs > e.LastTs { // NaN never compares greater (JS Number.isFinite check)
-				e.LastTs = f.LastTs
-			}
-		}
-	}
-	add(own, false)
+// MergeFiles is mergeFiles(own, subs): the edit lists of a session and of its subagents merged into rows, most edits
+// first (then newest, then path), plus the dropped total.
+func MergeFiles(own insights.FileList, subs []insights.FileList) Merged {
+	dropped := own.Dropped
+	lists := []insights.SessionFiles{{Sid: "own", Files: own.Files}}
 	for _, s := range subs {
-		add(s, true)
+		dropped += s.Dropped
+		lists = append(lists, insights.SessionFiles{Sid: "sub", Files: s.Files})
 	}
-	files := make([]MergedFile, 0, len(order))
-	for _, e := range order {
-		files = append(files, *e)
+	files := []MergedFile{}
+	for _, m := range insights.MergeFiles(lists) {
+		last := m.LastTs
+		if math.IsNaN(last) {
+			last = 0
+		}
+		files = append(files, MergedFile{Path: m.Path, Edits: m.Edits, Sub: m.BySession["sub"], LastTs: last})
 	}
 	sort.SliceStable(files, func(i, j int) bool {
 		x, y := files[i], files[j]

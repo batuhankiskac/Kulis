@@ -34,7 +34,7 @@ const (
 	maxUsageRecords  = 5000
 	maxTokenValue    = 1e15
 	maxRetries       = 9999
-	defaultMaxRuns   = 200
+	maxRuns          = 200
 	maxRunIDLen      = 80
 	runKeySeparator  = "\u0000"
 	statusCompleted  = "completed"
@@ -114,13 +114,6 @@ type TimelineRow struct {
 	AgentMs       float64  `json:"agentMs"`
 }
 
-// PhaseStart is an API-shaped phase object ({title, startedAt}) used by PhaseEconomics when a run carries no
-// PhaseTimeline (the JS fallback for runs whose `phases` are objects).
-type PhaseStart struct {
-	Title     string
-	StartedAt *float64
-}
-
 // Run is a listed run (deep copy). Current/CallID/EndedAt nil = JS null.
 type Run struct {
 	Key           string             `json:"key"`
@@ -139,8 +132,6 @@ type Run struct {
 	ReworkCount   int                `json:"reworkCount"`
 	Retries       int                `json:"retries"`
 	Agents        []Agent            `json:"agents"`
-	// PhaseStarts is only read by PhaseEconomics when PhaseTimeline is nil (API-shaped fallback).
-	PhaseStarts []PhaseStart `json:"-"`
 }
 
 // ---- internal state -----------------------------------------------------------------------------------------
@@ -175,10 +166,9 @@ type run struct {
 	retries                        int
 }
 
-// Options configures New. Now nil = wall clock; MaxRuns < 1 = 200.
+// Options configures New. Now nil = wall clock.
 type Options struct {
-	Now     func() float64
-	MaxRuns float64
+	Now func() float64
 }
 
 // Runs tracks workflow runs. Not safe for concurrent use (the app serialises ingest).
@@ -190,15 +180,11 @@ type Runs struct {
 
 // New is createWorkflowRuns.
 func New(o Options) *Runs {
-	c := defaultMaxRuns
-	if jsx.IsFinite(o.MaxRuns) && o.MaxRuns >= 1 {
-		c = int(math.Floor(o.MaxRuns))
-	}
 	now := o.Now
 	if now == nil {
 		now = jsx.NowMs
 	}
-	return &Runs{now: now, capRuns: c, runs: map[string]*run{}}
+	return &Runs{now: now, capRuns: maxRuns, runs: map[string]*run{}}
 }
 
 func (w *Runs) safeNow() float64 {
@@ -620,49 +606,6 @@ func assembleTimeline(starts []phaseStart, declared []string, done bool, endedAt
 	return rows
 }
 
-// phaseTimelineFor reconstructs timeline rows from a run (PhaseTimeline when present, else phases + times).
-func phaseTimelineFor(r *Run) []TimelineRow {
-	if r.PhaseTimeline != nil {
-		return append([]TimelineRow(nil), r.PhaseTimeline...)
-	}
-	declared := []string{}
-	starts := []phaseStart{}
-	order := 0.0
-	if len(r.PhaseStarts) > 0 {
-		for _, p := range r.PhaseStarts {
-			t := jsx.TrimHead(p.Title, maxPhaseLen)
-			if t != "" {
-				declared = append(declared, t)
-				if v := val(p.StartedAt); jsx.IsFinite(v) {
-					starts = append(starts, phaseStart{t, v, order})
-					order++
-				}
-			}
-			if len(declared) > maxPhases {
-				break
-			}
-		}
-	} else {
-		for _, p := range r.Phases {
-			if t := jsx.TrimHead(p, maxPhaseLen); t != "" {
-				declared = append(declared, t)
-			}
-			if len(declared) > maxPhases {
-				break
-			}
-		}
-	}
-	if len(starts) == 0 && r.PhaseTimes != nil {
-		for _, title := range declared {
-			if t, ok := r.PhaseTimes[title]; ok && jsx.IsFinite(t) {
-				starts = append(starts, phaseStart{title, t, order})
-				order++
-			}
-		}
-	}
-	return assembleTimeline(starts, declared, r.Done, val(r.EndedAt), r.LastTs, r.Agents)
-}
-
 // DerivePhases returns the display phase rows [{title, status, startedAt}] of a run (JS derivePhases).
 // The caller passes the run with the effective Done flag (app.js: {...r, done}).
 func DerivePhases(r *Run) (out []any) {
@@ -764,7 +707,7 @@ func PhaseEconomics(r *Run, usage []sessusage.Row) (res map[string]any) {
 		agents, i                    int
 	}
 	entries := []entry{}
-	for i, e := range phaseTimelineFor(r) {
+	for i, e := range r.PhaseTimeline {
 		s := val(e.StartedAt)
 		if !jsx.IsFinite(s) {
 			continue

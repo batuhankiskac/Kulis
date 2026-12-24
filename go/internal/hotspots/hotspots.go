@@ -3,13 +3,14 @@
 //
 // Invariants:
 //   - Aggregation is keyed by RAW path (cut to 2000 UTF-16 units); Shorten is applied only to the output row.
-//   - FilesOf returning nil or panicking counts as empty.
 //   - Conflicts count rows where either endpoint is one of the given session ids, once per row per path.
 //   - Inputs are never mutated; output is sorted edits desc, lastTs desc (missing last), path asc and capped at
-//     MaxFiles.
+//     maxFiles.
 package hotspots
 
 import (
+	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,169 +18,107 @@ import (
 	"kulis/internal/jsx"
 )
 
-const maxPathLen = 2000
+const (
+	maxPathLen = 2000
+	maxFiles   = 120
+)
 
-// Session is one {id, harness} input row.
+// Session is one input row: a session and the files it edited.
 type Session struct {
 	ID      string
 	Harness string
+	Files   []insights.FileEdit
 }
 
 // Options are the buildHotspots arguments.
 type Options struct {
 	Sessions  []Session
-	FilesOf   func(sid string) []insights.FileEdit // e.g. func(sid) { return ins.Files(sid).Files }
-	Conflicts []insights.Conflict                  // e.g. ins.RawConflicts(now)
-	Shorten   func(p string) string                // default: identity
-	MaxFiles  *int                                 // nil = 120
-}
-
-type row struct {
-	path      string
-	edits     float64
-	firstTs   *float64
-	lastTs    *float64
-	sids      map[string]bool
-	harnesses map[string]bool
+	Conflicts []insights.Conflict   // e.g. ins.RawConflicts(now)
+	Shorten   func(p string) string // default: identity
 }
 
 // Build is buildHotspots(o): {files: [{path, edits, sessions, conflicts, firstTs, lastTs, harnesses}], totalFiles,
 // truncated}. firstTs/lastTs are nil when no valid timestamp was seen.
-func Build(o Options) map[string]any {
-	limit := 120
-	if o.MaxFiles != nil {
-		limit = *o.MaxFiles
-		if limit < 0 {
-			limit = 0
-		}
-	}
-	type sess struct{ id, harness string }
-	var ids []sess
-	idSet := map[string]bool{}
+func Build(o Options) map[string]any { return build(o, maxFiles) }
+
+func build(o Options, limit int) map[string]any {
+	harnessOf := map[string]string{}
+	var lists []insights.SessionFiles
 	for _, s := range o.Sessions {
-		if s.ID == "" || idSet[s.ID] {
+		if _, dup := harnessOf[s.ID]; s.ID == "" || dup {
 			continue
 		}
-		idSet[s.ID] = true
-		ids = append(ids, sess{s.ID, strings.TrimSpace(s.Harness)})
-	}
-
-	byPath := map[string]*row{}
-	var order []*row
-	for _, s := range ids {
-		var list []insights.FileEdit
-		if o.FilesOf != nil {
-			func() {
-				defer func() {
-					if recover() != nil {
-						list = nil
-					}
-				}()
-				list = o.FilesOf(s.id)
-			}()
+		harnessOf[s.ID] = strings.TrimSpace(s.Harness)
+		files := slices.Clone(s.Files)
+		for i := range files {
+			files[i].Path = jsx.Head(files[i].Path, maxPathLen)
 		}
-		for _, f := range list {
-			if f.Path == "" {
-				continue
-			}
-			raw := jsx.Head(f.Path, maxPathLen)
-			r := byPath[raw]
-			if r == nil {
-				r = &row{path: raw, sids: map[string]bool{}, harnesses: map[string]bool{}}
-				byPath[raw] = r
-				order = append(order, r)
-			}
-			r.sids[s.id] = true
-			if s.harness != "" {
-				r.harnesses[s.harness] = true
-			}
-			if f.Edits > 0 {
-				r.edits += float64(f.Edits)
-			}
-			if jsx.IsFinite(f.FirstTs) && (r.firstTs == nil || f.FirstTs < *r.firstTs) {
-				v := f.FirstTs
-				r.firstTs = &v
-			}
-			if jsx.IsFinite(f.LastTs) && (r.lastTs == nil || f.LastTs > *r.lastTs) {
-				v := f.LastTs
-				r.lastTs = &v
-			}
-		}
+		lists = append(lists, insights.SessionFiles{Sid: s.ID, Files: files})
 	}
 
 	conflictCounts := map[string]int{}
 	for _, c := range o.Conflicts {
-		if c.Path == "" || (!idSet[c.A] && !idSet[c.B]) {
-			continue
+		_, a := harnessOf[c.A]
+		_, b := harnessOf[c.B]
+		if c.Path != "" && (a || b) {
+			conflictCounts[jsx.Head(c.Path, maxPathLen)]++
 		}
-		conflictCounts[jsx.Head(c.Path, maxPathLen)]++
 	}
 
-	type outRow struct {
-		raw, path string
-		r         *row
+	type row struct {
+		*insights.MergedFile
+		shown string
 	}
-	rows := make([]outRow, 0, len(order))
-	for _, r := range order {
-		shown := r.path
-		if o.Shorten != nil {
-			func() {
-				defer func() {
-					if recover() != nil {
-						shown = r.path
-					}
-				}()
-				shown = o.Shorten(r.path)
-			}()
-		}
-		if shown == "" {
-			shown = r.path
-		}
-		rows = append(rows, outRow{raw: r.path, path: shown, r: r})
+	rows := []row{}
+	for _, m := range insights.MergeFiles(lists) {
+		rows = append(rows, row{m, shorten(o.Shorten, m.Path)})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
-		if a.r.edits != b.r.edits {
-			return a.r.edits > b.r.edits
+		if a.Edits != b.Edits {
+			return a.Edits > b.Edits
 		}
-		al, bl := a.r.lastTs, b.r.lastTs
-		if (al == nil) != (bl == nil) {
-			return bl == nil
+		if aNone, bNone := math.IsNaN(a.LastTs), math.IsNaN(b.LastTs); aNone != bNone {
+			return bNone
+		} else if !aNone && a.LastTs != b.LastTs {
+			return a.LastTs > b.LastTs
 		}
-		if al != nil && *al != *bl {
-			return *al > *bl
+		if a.shown != b.shown {
+			return a.shown < b.shown
 		}
-		if a.path != b.path {
-			return a.path < b.path
-		}
-		return a.raw < b.raw
+		return a.Path < b.Path
 	})
 	total := len(rows)
 	files := []any{}
-	for i, x := range rows {
-		if i >= limit {
-			break
-		}
-		names := make([]string, 0, len(x.r.harnesses))
-		for h := range x.r.harnesses {
-			names = append(names, h)
+	for _, x := range rows[:min(total, limit)] {
+		var names []string
+		for sid := range x.BySession {
+			if h := harnessOf[sid]; h != "" {
+				names = append(names, h)
+			}
 		}
 		sort.Strings(names)
-		hs := make([]any, len(names))
-		for k, h := range names {
-			hs[k] = h
-		}
-		var first, lastTs any
-		if x.r.firstTs != nil {
-			first = *x.r.firstTs
-		}
-		if x.r.lastTs != nil {
-			lastTs = *x.r.lastTs
+		hs := []any{}
+		for _, h := range slices.Compact(names) {
+			hs = append(hs, h)
 		}
 		files = append(files, map[string]any{
-			"path": x.path, "edits": x.r.edits, "sessions": len(x.r.sids), "conflicts": conflictCounts[x.raw],
-			"firstTs": first, "lastTs": lastTs, "harnesses": hs,
+			"path": x.shown, "edits": float64(x.Edits), "sessions": len(x.BySession), "conflicts": conflictCounts[x.Path],
+			"firstTs": jsx.NumOrNull(x.FirstTs), "lastTs": jsx.NumOrNull(x.LastTs), "harnesses": hs,
 		})
 	}
 	return map[string]any{"files": files, "totalFiles": total, "truncated": total > limit}
+}
+
+// shorten falls back to the raw path when fn gives nothing.
+func shorten(fn func(string) string, raw string) (shown string) {
+	defer func() {
+		if recover() != nil || shown == "" {
+			shown = raw
+		}
+	}()
+	if fn != nil {
+		shown = fn(raw)
+	}
+	return shown
 }

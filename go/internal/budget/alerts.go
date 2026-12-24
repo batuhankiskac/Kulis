@@ -4,11 +4,11 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 )
 
 // AlertFunc is the injected alert sink. It returns true when the alert was delivered (JS: a non-null return);
@@ -25,31 +25,11 @@ type AlertsOptions struct {
 	Hidden func(project string) bool
 }
 
-type instance struct {
-	key   string
-	fired []float64 // insertion-ordered set
-}
-
-func (in *instance) has(v float64) bool {
-	for _, f := range in.fired {
-		if f == v {
-			return true
-		}
-	}
-	return false
-}
-
-func (in *instance) add(v float64) {
-	if !in.has(v) {
-		in.fired = append(in.fired, v)
-	}
-}
-
 // Alerts is createBudgetAlerts(): Observe(evaluation) and ExportState(). Not safe for concurrent use.
 type Alerts struct {
 	alert AlertFunc
 	now   func() float64
-	order []*instance // insertion order = recency (oldest first)
+	fired ordmap.Map[string, []float64] // instance -> the levels it fired; the least recently seen instance first
 }
 
 // NewAlerts is createBudgetAlerts({alert, now, state}).
@@ -63,13 +43,15 @@ func NewAlerts(o AlertsOptions) *Alerts {
 	}
 	a.load(o.State)
 	if o.Hidden != nil {
-		a.order = slices.DeleteFunc(a.order, func(in *instance) bool {
-			name, ok := strings.CutPrefix(in.key, "proj:")
+		for key := range a.fired.All() {
+			name, ok := strings.CutPrefix(key, "proj:")
 			if i := strings.LastIndexByte(name, ':'); i >= 0 {
 				name = name[:i] // the month
 			}
-			return ok && o.Hidden(name)
-		})
+			if ok && o.Hidden(name) {
+				a.fired.Delete(key)
+			}
+		}
 	}
 	return a
 }
@@ -88,7 +70,7 @@ func cleanKey(s string) string {
 func (a *Alerts) load(state any) {
 	defer func() {
 		if recover() != nil {
-			a.order = nil
+			a.fired.Clear()
 		}
 	}()
 	st, ok := jsx.Object(state)
@@ -113,14 +95,14 @@ func (a *Alerts) load(state any) {
 		if key == "" {
 			continue
 		}
-		in := &instance{key: key}
+		var levels []float64
 		if list, ok := src[raw].([]any); ok {
 			if len(list) > 8 {
 				list = list[:8]
 			}
 			for _, lv := range list {
 				if n, ok := jsx.Finite(lv); ok {
-					in.add(n)
+					levels = withLevel(levels, n)
 				}
 			}
 		} else if list, ok := src[raw].([]float64); ok {
@@ -129,36 +111,21 @@ func (a *Alerts) load(state any) {
 			}
 			for _, n := range list {
 				if jsx.IsFinite(n) {
-					in.add(n)
+					levels = withLevel(levels, n)
 				}
 			}
 		}
-		if len(in.fired) > 0 {
-			a.remove(key)
-			a.order = append(a.order, in)
+		if len(levels) > 0 {
+			a.fired.Renew(key, levels)
 		}
 	}
 }
 
-func (a *Alerts) find(key string) (*instance, int) {
-	for i, in := range a.order {
-		if in.key == key {
-			return in, i
-		}
+func withLevel(levels []float64, v float64) []float64 {
+	if slices.Contains(levels, v) {
+		return levels
 	}
-	return nil, -1
-}
-
-func (a *Alerts) remove(key string) {
-	if _, i := a.find(key); i >= 0 {
-		a.order = append(a.order[:i], a.order[i+1:]...)
-	}
-}
-
-func (a *Alerts) prune() {
-	if n := len(a.order) - maxAlertInstances; n > 0 {
-		a.order = append(a.order[:0:0], a.order[n:]...)
-	}
+	return append(levels, v)
 }
 
 func (a *Alerts) fire(key, title, body string) (ok bool) {
@@ -168,18 +135,6 @@ func (a *Alerts) fire(key, title, body string) (ok bool) {
 		}
 	}()
 	return a.alert(key, title, body)
-}
-
-// touch moves key to the most recent position, creating it when missing.
-func (a *Alerts) touch(key string) *instance {
-	in, i := a.find(key)
-	if i >= 0 {
-		a.order = append(a.order[:i], a.order[i+1:]...)
-	} else {
-		in = &instance{key: key}
-	}
-	a.order = append(a.order, in)
-	return in
 }
 
 func money(x float64) string   { return "$" + toFixed2(jsx.RoundTo(x, 100)) }
@@ -192,13 +147,11 @@ func (a *Alerts) consider(baseKey, label, periodPhrase string, spent, budget, pc
 	if !ok1 || !ok2 || !ok3 {
 		return
 	}
-	fired, _ := a.find(baseKey)
-	warnCrossed := p >= warnPct && !(fired != nil && fired.has(warnPct))
-	critCrossed := p >= critPct && !(fired != nil && fired.has(critPct))
+	fired, _ := a.fired.Get(baseKey)
+	warnCrossed := p >= warnPct && !slices.Contains(fired, warnPct)
+	critCrossed := p >= critPct && !slices.Contains(fired, critPct)
 	if !warnCrossed && !critCrossed {
-		if fired != nil {
-			a.touch(baseKey)
-		}
+		a.fired.Touch(baseKey)
 		return
 	}
 	var levels []float64
@@ -224,34 +177,18 @@ func (a *Alerts) consider(baseKey, label, periodPhrase string, spent, budget, pc
 	if !a.fire(key, title, body) {
 		return
 	}
-	set := a.touch(baseKey)
 	for _, l := range levels {
-		set.add(l)
+		fired = withLevel(fired, l)
 	}
+	a.fired.Renew(baseKey, fired)
 }
 
-func pad2(n int) string {
-	if n < 10 {
-		return "0" + strconv.Itoa(n)
-	}
-	return strconv.Itoa(n)
-}
-
-func localTime(t float64) time.Time { return time.UnixMilli(int64(math.Trunc(t))).In(time.Local) }
-
-func ymd(d time.Time) string {
-	return strconv.Itoa(d.Year()) + "-" + pad2(int(d.Month())) + "-" + pad2(d.Day())
-}
-
-func dayKey(t float64) string { return ymd(localTime(t)) }
-func monthKey(t float64) string {
-	d := localTime(t)
-	return strconv.Itoa(d.Year()) + "-" + pad2(int(d.Month()))
-}
-func weekKey(t float64) string {
-	d := localTime(t)
-	offset := (int(d.Weekday()) + 6) % 7 // Monday = 0
-	return ymd(time.Date(d.Year(), d.Month(), d.Day()-offset, 12, 0, 0, 0, time.Local))
+// periodKeys are the labels of the local day, of its ISO week (the Monday) and of its month.
+func periodKeys(t float64) (day, week, month string) {
+	d, _ := calendar.Day(t)
+	day = calendar.Label(d)
+	monday := d - int64(calendar.Weekday(d)+6)%7
+	return day, calendar.Label(monday), day[:len("2006-01")]
 }
 
 // Observe is observe(evaluation, at): evaluation is Evaluate's result (or its generic JSON form); at NaN = now().
@@ -266,7 +203,7 @@ func (a *Alerts) Observe(evaluation any, at float64) {
 	if !jsx.IsFinite(t) {
 		t = a.now()
 	}
-	if !jsx.IsFinite(t) || math.Abs(t) > 8.64e15 {
+	if !jsx.IsFinite(t) || math.Abs(t) > calendar.MaxMs {
 		return
 	}
 	warnPct := DefaultWarnPct
@@ -278,7 +215,7 @@ func (a *Alerts) Observe(evaluation any, at float64) {
 		critPct = n
 	}
 	wins, _ := jsx.Object(ev["windows"])
-	day, week, month := dayKey(t), weekKey(t), monthKey(t)
+	day, week, month := periodKeys(t)
 	check := func(wv any, baseKey, label, phrase string) {
 		w, ok := jsx.Object(wv)
 		if !ok || w["budgetUsd"] == nil || w["usedPct"] == nil {
@@ -306,24 +243,24 @@ func (a *Alerts) Observe(evaluation any, at float64) {
 			a.consider("proj:"+name+":"+month, "Project", "in the last 30 days", p["spentUsd"], p["budgetUsd"], p["usedPct"], warnPct, critPct, `Project "`+name+`":`)
 		}
 	}
-	a.prune()
+	a.fired.Trim(maxAlertInstances)
 }
 
 // ExportState is exportState(): nil when nothing fired, else {v:1, instances:{key:[levels ascending]}}.
 func (a *Alerts) ExportState() map[string]any {
-	a.prune()
-	if len(a.order) == 0 {
+	a.fired.Trim(maxAlertInstances)
+	if a.fired.Len() == 0 {
 		return nil
 	}
-	out := make(map[string]any, len(a.order))
-	for _, in := range a.order {
-		levels := append([]float64(nil), in.fired...)
+	out := make(map[string]any, a.fired.Len())
+	for key, fired := range a.fired.All() {
+		levels := append([]float64(nil), fired...)
 		sort.Float64s(levels)
 		l := make([]any, len(levels))
 		for i, v := range levels {
 			l[i] = v
 		}
-		out[in.key] = l
+		out[key] = l
 	}
 	return map[string]any{"v": 1.0, "instances": out}
 }

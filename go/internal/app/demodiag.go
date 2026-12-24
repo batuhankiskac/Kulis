@@ -1,6 +1,9 @@
 package app
 
-import "kulis/internal/event"
+import (
+	"kulis/internal/event"
+	"kulis/internal/testhealth"
+)
 
 // seedDemoDiagnostics adds deterministic tool/test diagnostics for the demo (app.js seedDemoDiagnostics).
 func (a *App) seedDemoDiagnostics(at float64) {
@@ -39,7 +42,7 @@ func (a *App) seedDemoDiagnostics(at float64) {
 		resEv := event.Event{Type: "tool_result", Key: "demo:diag:" + r.sid + ":r", Harness: r.harness, SessionID: r.sid, Ts: ts + r.durMs, CallID: r.sid, OK: &ok}
 		a.x.tools.Observe(&toolEv)
 		a.x.tools.Observe(&resEv)
-		a.x.tests.Observe(&toolEv, testhealthMeta(r.project, r.harness))
-		a.x.tests.Observe(&resEv, testhealthMeta(r.project, r.harness))
+		a.x.tests.Observe(&toolEv, testhealth.Meta{Project: r.project, Harness: r.harness})
+		a.x.tests.Observe(&resEv, testhealth.Meta{Project: r.project, Harness: r.harness})
 	}
 }

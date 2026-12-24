@@ -29,9 +29,7 @@ func sid(ev *event.Event, s string) *event.Event { ev.SessionID = s; return ev }
 
 var yes, no = event.B(true), event.B(false)
 
-func meta(p string) Meta     { return Meta{Project: p, Harness: "claude"} }
-func num(v float64) *float64 { return &v }
-
+func meta(p string) Meta { return Meta{Project: p, Harness: "claude"} }
 func norm(t *testing.T, v any) any {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -249,7 +247,8 @@ func TestSortUnknownMalformed(t *testing.T) {
 }
 
 func TestCaps(t *testing.T) {
-	h := New(Options{MaxProjects: num(2), MaxRunsPerProject: num(3), MaxPending: num(1)})
+	h := New(Options{})
+	h.capProjects, h.capRuns, h.capPen = 2, 3, 1
 	addProject := func(name string, start float64) {
 		h.Observe(toolEv(name+"-t", start, name+"-c", "npm test"), meta(name))
 		h.Observe(resultEv(name+"-r", start+100, name+"-c", yes), meta(name))
@@ -260,7 +259,8 @@ func TestCaps(t *testing.T) {
 	s := h.Snapshot(T0 + 1000)
 	eqJSON(t, []any{proj(s, 0)["project"], proj(s, 1)["project"], len(s["projects"].([]any))}, []any{"p3", "p2", 2}, "project cap")
 
-	h2 := New(Options{MaxRunsPerProject: num(3)})
+	h2 := New(Options{})
+	h2.capRuns = 3
 	for i := 0; i < 5; i++ {
 		ts := T0 + float64(i)*1000
 		c := "c" + string(rune('0'+i))
@@ -275,7 +275,8 @@ func TestCaps(t *testing.T) {
 	}
 	eqJSON(t, []any{p["pass"].(int) + p["fail"].(int), tss}, []any{5, []any{T0 + 2000, T0 + 3000, T0 + 4000}}, "timeline cap")
 
-	h3 := New(Options{MaxPending: num(1)})
+	h3 := New(Options{})
+	h3.capPen = 1
 	h3.Observe(toolEv("p1", T0, "c1", "npm test"), meta("p"))
 	h3.Observe(toolEv("p2", T0+10, "c2", "npm test"), meta("p"))
 	h3.Observe(resultEv("p3", T0+20, "c1", yes), meta("p"))

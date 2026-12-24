@@ -301,7 +301,7 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 		if win != nil && jsx.IsFinite(win.reset) {
 			for _, x := range l.claudeLog {
 				xw, ok := x.windows[wid]
-				if x.ts >= at-planWindowMs && ok && jsx.IsFinite(xw.ResetsAt) && math.Abs(xw.ResetsAt-win.reset) < instanceTolMs {
+				if x.ts >= at-planWindowMs && ok && jsx.IsFinite(xw.ResetsAt) && planning.SameWindow(xw.ResetsAt, win.reset) {
 					samples = append(samples, planning.Sample{Ts: x.ts, UsedPct: xw.Pct, ResetsAt: nan})
 				}
 			}
@@ -475,7 +475,7 @@ func (l *Limits) codexProvider(at float64, present func(string) bool, medianUsd 
 			if !estimated && jsx.IsFinite(w.resetsAt) {
 				for _, x := range l.codex.recent {
 					xw := x.win(id)
-					if x.ts >= at-planWindowMs && xw != nil && jsx.IsFinite(xw.resetsAt) && math.Abs(xw.resetsAt-w.resetsAt) < instanceTolMs {
+					if x.ts >= at-planWindowMs && xw != nil && jsx.IsFinite(xw.resetsAt) && planning.SameWindow(xw.resetsAt, w.resetsAt) {
 						samples = append(samples, planning.Sample{Ts: x.ts, UsedPct: xw.usedPct, ResetsAt: nan})
 					}
 				}
@@ -551,7 +551,7 @@ func (l *Limits) goProvider(at float64, present func(string) bool) map[string]an
 			if !estimated && jsx.IsFinite(w.resetsAt) {
 				for _, x := range l.gor.recent {
 					xw, ok := x.windows[g.id]
-					if x.ts >= at-planWindowMs && ok && jsx.IsFinite(xw.resetsAt) && math.Abs(xw.resetsAt-w.resetsAt) < instanceTolMs {
+					if x.ts >= at-planWindowMs && ok && jsx.IsFinite(xw.resetsAt) && planning.SameWindow(xw.resetsAt, w.resetsAt) {
 						pts = append(pts, x)
 					}
 				}

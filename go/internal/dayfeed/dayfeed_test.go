@@ -312,14 +312,15 @@ func TestRecordsNullNotSeededAndGenericNames(t *testing.T) {
 }
 
 func TestSnapshotCaps(t *testing.T) {
-	feed := New(Options{MaxEvents: f(500)})
+	feed := New(Options{})
 	for i := 0; i < 220; i++ {
 		feed.AddAlert(Alert{Kind: fmt.Sprintf("k%d", i), Level: "info", At: f(t0 + float64(i))})
 	}
 	snap := feed.Snapshot(t0 + 300)
 	ev := evs(snap)
 	eqJSON(t, []any{len(ev), ev[0]["alertKind"], ev[199]["alertKind"], summary(snap)["alerts"]}, []any{200, "k219", "k20", 220}, "cap 200")
-	small := New(Options{MaxEvents: f(5)})
+	small := New(Options{})
+	small.capEvents = 5
 	for i := 0; i < 8; i++ {
 		small.AddAlert(Alert{Kind: fmt.Sprintf("s%d", i), At: f(t0 + float64(i))})
 	}
@@ -383,7 +384,8 @@ func TestMalformedSessions(t *testing.T) {
 }
 
 func TestSessionLRU(t *testing.T) {
-	feed := New(Options{MaxSessions: f(2)})
+	feed := New(Options{})
+	feed.capSess = 2
 	feed.Observe([]*store.Session{}, t0)
 	mk := func(id string) *store.Session {
 		return session(id, func(s *store.Session) { s.StartedAt, s.LastActivityAt = t0, t0 })

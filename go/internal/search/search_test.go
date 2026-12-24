@@ -106,12 +106,12 @@ func TestClipAndWindow(t *testing.T) {
 }
 
 func TestCaps(t *testing.T) {
-	s := New(Options{PerSession: 3, Global: 5})
+	s := capped(3, 5, Options{})
 	for i := 0; i < 6; i++ {
 		s.Index(msg("a", float64(i), fmt.Sprintf("alpha %d", i), "", ""), Meta{})
 	}
-	if s.Size() != 3 {
-		t.Fatal(s.Size())
+	if s.live != 3 {
+		t.Fatal(s.live)
 	}
 	var ts []float64
 	for _, r := range results(s.Query("alpha", 50, NaN)) {
@@ -126,8 +126,8 @@ func TestCaps(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		s.Index(msg("c", float64(20+i), fmt.Sprintf("gamma %d", i), "", ""), Meta{})
 	}
-	if s.Size() != 5 || len(results(s.Query("alpha", 50, NaN))) != 0 {
-		t.Fatal(s.Size())
+	if s.live != 5 || len(results(s.Query("alpha", 50, NaN))) != 0 {
+		t.Fatal(s.live)
 	}
 }
 
@@ -135,8 +135,8 @@ func TestDuplicateKeys(t *testing.T) {
 	s := New(Options{})
 	s.Index(msg("a", 1, "same", "user", "k1"), Meta{})
 	s.Index(msg("a", 1, "same", "user", "k1"), Meta{})
-	if s.Size() != 1 {
-		t.Fatal(s.Size())
+	if s.live != 1 {
+		t.Fatal(s.live)
 	}
 }
 
@@ -183,21 +183,20 @@ func TestGarbage(t *testing.T) {
 	s2 := New(Options{Redact: func(string) string { panic("x") }, Now: func() float64 { panic("y") }})
 	s2.Index(msg("a", NaN, "text", "", ""), Meta{})
 	_ = s2.Query("text", 50, NaN)
-	if s.ForgetSession("") || s.ForgetSession("nobody") {
-		t.Fatal("forget")
-	}
+	s.ForgetSession("")
+	s.ForgetSession("nobody")
 }
 
 func TestPerSessionEvictionNoDeadRetained(t *testing.T) {
-	s := New(Options{PerSession: 5, Global: 1000})
+	s := capped(5, 1000, Options{})
 	for i := 0; i < 20000; i++ {
 		s.Index(msg("a", float64(i), fmt.Sprintf("needle %d", i), "user", fmt.Sprintf("k%d", i)), Meta{})
 	}
-	if s.Size() != 5 {
-		t.Fatal(s.Size())
+	if s.live != 5 {
+		t.Fatal(s.live)
 	}
 	calls := 0
-	s2 := New(Options{PerSession: 5, Global: 1000, Now: func() float64 { calls++; return float64(calls) }})
+	s2 := capped(5, 1000, Options{Now: func() float64 { calls++; return float64(calls) }})
 	for i := 0; i < 20000; i++ {
 		s2.Index(msg("a", float64(i), fmt.Sprintf("needle %d", i), "user", fmt.Sprintf("k%d", i)), Meta{})
 	}
@@ -209,12 +208,12 @@ func TestPerSessionEvictionNoDeadRetained(t *testing.T) {
 }
 
 func TestGlobalEviction(t *testing.T) {
-	s := New(Options{PerSession: 500, Global: 100})
+	s := capped(500, 100, Options{})
 	for i := 0; i < 20000; i++ {
 		s.Index(msg("a", float64(i), fmt.Sprintf("needle %d", i), "user", fmt.Sprintf("k%d", i)), Meta{})
 	}
-	if s.Size() != 100 || len(results(s.Query("needle", 50, NaN))) != 50 {
-		t.Fatal(s.Size())
+	if s.live != 100 || len(results(s.Query("needle", 50, NaN))) != 50 {
+		t.Fatal(s.live)
 	}
 	if l := s.bySid["a"]; len(l.list)-l.head > 2*l.count+64 {
 		t.Fatal("session list grew", len(l.list), l.head)
@@ -306,8 +305,9 @@ func TestForgetSession(t *testing.T) {
 	s := New(Options{})
 	s.Index(msg("a", 1, "alpha one", "", ""), Meta{})
 	s.Index(msg("b", 2, "alpha two", "", ""), Meta{})
-	if !s.ForgetSession("a") || s.Size() != 1 {
-		t.Fatal(s.Size())
+	s.ForgetSession("a")
+	if s.live != 1 {
+		t.Fatal(s.live)
 	}
 	r := results(s.Query("alpha", 50, NaN))
 	if len(r) != 1 || r[0]["sid"] != "b" {
@@ -325,4 +325,10 @@ func TestWindowAstral(t *testing.T) {
 	if sliceUnits(sn, ab[0].(int), ab[1].(int)) != "needle" || strings.ContainsRune(sn, utf8.RuneError) || len(utf16.Encode([]rune(sn))) > 160 {
 		t.Fatal(sn, ab)
 	}
+}
+
+func capped(perSession, global int, o Options) *Search {
+	s := New(o)
+	s.perSession, s.global = perSession, global
+	return s
 }

@@ -15,7 +15,7 @@ func TestObserveWithAFullListStaysCheap(t *testing.T) {
 		w.Observe(Obs{Key: fmt.Sprint("k", n), Sid: "s", Ts: 1e12 - 1e6 + float64(n), Harness: "claude", Model: "m", Tokens: &event.Tokens{In: 1}})
 		n++
 	}
-	for n < 3*defaultMaxRows {
+	for n < 3*maxRows {
 		add()
 	}
 	res := testing.Benchmark(func(b *testing.B) {
@@ -27,11 +27,11 @@ func TestObserveWithAFullListStaysCheap(t *testing.T) {
 	if got := res.AllocedBytesPerOp(); got > 20_000 {
 		t.Errorf("%d bytes allocated per call", got)
 	}
-	if len(w.records) > defaultMaxRows+defaultMaxRows/4 {
+	if len(w.records) > maxRows+maxRows/4 {
 		t.Errorf("list grew to %d rows", len(w.records))
 	}
 	w.trimRecords() // as Snapshot does; between trims the list may hold a quarter more
-	if len(w.records) != defaultMaxRows || w.records[len(w.records)-1].ts != 1e12-1e6+float64(n-1) || cap(w.records) > 3*defaultMaxRows {
+	if len(w.records) != maxRows || w.records[len(w.records)-1].ts != 1e12-1e6+float64(n-1) || cap(w.records) > 3*maxRows {
 		t.Errorf("list: %d rows, room for %d", len(w.records), cap(w.records))
 	}
 }

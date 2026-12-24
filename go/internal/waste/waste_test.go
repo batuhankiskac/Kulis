@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -57,8 +56,6 @@ func win(s map[string]any, k string) map[string]any {
 	return s["windows"].(map[string]any)[k].(map[string]any)
 }
 
-func stuck(s map[string]any) map[string]any { return s["stuck"].(map[string]any) }
-
 func TestEmptyAndMalformed(t *testing.T) {
 	w := New(Options{Now: func() float64 { return NOW }})
 	w.Observe(Obs{})
@@ -71,7 +68,6 @@ func TestEmptyAndMalformed(t *testing.T) {
 		eqJSON(t, win(s, k), empty, k)
 	}
 	eqJSON(t, s["rows"], map[string]any{"byHarness": []any{}, "byModel": []any{}, "byProject": []any{}}, "rows")
-	eqJSON(t, s["stuck"], map[string]any{"active": 0, "reasons": map[string]any{"repeat": 0, "error": 0, "burn": 0}, "sessions": []any{}}, "stuck")
 	w.Observe(Obs{Ts: NOW, StopReason: "error"})
 	a := win(w.Snapshot(NOW), "today")
 	eqJSON(t, []any{a["failedCalls"], a["failedTokens"], a["failedPartial"]}, []any{1, 0, true}, "after")
@@ -129,7 +125,8 @@ func TestUnpriced(t *testing.T) {
 }
 
 func TestRetryWindow(t *testing.T) {
-	w := New(Options{Now: func() float64 { return NOW }, RetryWindowMs: f(60_000)})
+	w := New(Options{Now: func() float64 { return NOW }})
+	w.retryMs = 60_000
 	t0 := NOW - 600_000
 	add := func(key, sid string, ts float64, status int, tok int64, api *float64) {
 		w.Observe(obs(func(o *Obs) {
@@ -152,66 +149,30 @@ func TestRetryWindow(t *testing.T) {
 	eqJSON(t, []any{wn["retryCalls"], wn["retryTokens"], wn["retryApiUsd"], wn["failedCalls"]}, []any{3, 33, 1.5, 4}, "retries")
 }
 
-func sessIDs(s map[string]any) []string {
-	out := []string{}
-	for _, x := range stuck(s)["sessions"].([]any) {
-		out = append(out, x.(map[string]any)["id"].(string))
-	}
-	return out
-}
-
 func TestStuck(t *testing.T) {
 	w := New(Options{Now: func() float64 { return NOW }})
-	a, b, c, d, e := NOW-5000, NOW-4000, NOW-3000, NOW-2000, NOW-1000
-	add := func(key, sid string, ts float64, reason string, tok int64, api *float64, cost *float64) {
+	add := func(key, sid string, ts float64, stuck bool, tok int64, api *float64) {
 		w.Observe(obs(func(o *Obs) {
-			o.Key, o.Sid, o.Ts, o.Tokens, o.ApiEquivalentUsd, o.Cost = key, sid, ts, in(tok), api, cost
-			if reason != "" {
-				o.Stuck = &Stuck{Reason: reason}
-			}
+			o.Key, o.Sid, o.Ts, o.Tokens, o.ApiEquivalentUsd, o.Stuck = key, sid, ts, in(tok), api, stuck
 		}))
 	}
-	add("k1", "s1", a, "repeat", 10, f(1), nil)
+	add("k1", "s1", NOW-5000, true, 10, f(1))
+	eqJSON(t, win(w.Snapshot(NOW), "today")["stuckCalls"], 1, "calls")
+	add("k2", "s1", NOW-4000, true, 20, nil)
+	ts := win(w.Snapshot(NOW), "today")
+	eqJSON(t, []any{ts["stuckCalls"], ts["stuckTokens"], ts["stuckApiUsd"]}, []any{2, 30, 1}, "one unpriced")
+	add("k3", "s2", NOW-3000, true, 5, f(2))
+	add("k4", "s1", NOW-2000, true, 1, f(3))
+	add("k5", "s2", NOW-1000, true, 0, nil)
 	s := w.Snapshot(NOW)
-	eqJSON(t, stuck(s), map[string]any{"active": 1, "reasons": map[string]any{"repeat": 1, "error": 0, "burn": 0},
-		"sessions": []any{map[string]any{"id": "s1", "reason": "repeat", "since": a, "cost": nil}}}, "first")
-	eqJSON(t, win(s, "today")["stuckCalls"], 1, "calls")
-	add("k2", "s1", b, "repeat", 20, nil, nil)
-	s = w.Snapshot(NOW)
-	ts := win(s, "today")
-	eqJSON(t, []any{stuck(s)["active"], ts["stuckCalls"], ts["stuckTokens"], ts["stuckApiUsd"]}, []any{1, 2, 30, 1}, "same reason")
-	eqJSON(t, stuck(s)["sessions"].([]any)[0].(map[string]any)["since"], a, "since kept")
-	add("k3", "s2", c, "burn", 5, f(2), nil)
-	s = w.Snapshot(NOW)
-	eqJSON(t, stuck(s)["reasons"], map[string]any{"repeat": 1, "error": 0, "burn": 1}, "two")
-	eqJSON(t, sessIDs(s), []string{"s2", "s1"}, "order")
-	add("k4", "s1", d, "error", 1, f(3), nil)
-	s = w.Snapshot(NOW)
-	eqJSON(t, stuck(s)["reasons"], map[string]any{"repeat": 0, "error": 1, "burn": 1}, "change")
-	for _, x := range stuck(s)["sessions"].([]any) {
-		if m := x.(map[string]any); m["id"] == "s1" && (m["reason"] != "error" || m["since"] != d) {
-			t.Fatal("reason change")
-		}
-	}
-	add("k5", "s2", e, "burn", 0, nil, f(7.5))
-	s = w.Snapshot(NOW)
-	for _, x := range stuck(s)["sessions"].([]any) {
-		if m := x.(map[string]any); m["id"] == "s2" && m["cost"] != 7.5 {
-			t.Fatal("cost")
-		}
-	}
 	eqJSON(t, []any{win(s, "today")["stuckCalls"], win(s, "today")["stuckApiUsd"]}, []any{5, 6}, "five")
-	add("k6", "s1", e+100, "", 1, f(1), nil)
+	add("k6", "s1", NOW-900, false, 1, f(1))
 	s = w.Snapshot(NOW)
-	eqJSON(t, []any{stuck(s)["active"], stuck(s)["reasons"], sessIDs(s), win(s, "today")["stuckCalls"]},
-		[]any{1, map[string]any{"repeat": 0, "error": 0, "burn": 1}, []string{"s2"}, 5}, "cleared")
-	add("k7", "s9", e+200, "weird", 100, f(1), nil)
-	s = w.Snapshot(NOW)
-	eqJSON(t, []any{stuck(s)["active"], win(s, "today")["stuckCalls"], win(s, "today")["stuckTokens"]}, []any{1, 5, 36}, "weird")
+	eqJSON(t, []any{win(s, "today")["stuckCalls"], win(s, "today")["stuckTokens"]}, []any{5, 36}, "cleared")
 	u := New(Options{Now: func() float64 { return NOW }})
-	u.Observe(obs(func(o *Obs) { o.Ts, o.Stuck, o.ApiEquivalentUsd = NOW-1000, &Stuck{Reason: "repeat"}, nil }))
+	u.Observe(obs(func(o *Obs) { o.Ts, o.Stuck, o.ApiEquivalentUsd = NOW-1000, true, nil }))
 	us := u.Snapshot(NOW)
-	eqJSON(t, []any{win(us, "today")["stuckCalls"], win(us, "today")["stuckApiUsd"], stuck(us)["active"]}, []any{1, nil, 1}, "unpriced stuck")
+	eqJSON(t, []any{win(us, "today")["stuckCalls"], win(us, "today")["stuckApiUsd"]}, []any{1, nil}, "unpriced stuck")
 }
 
 func TestLocalDayWindows(t *testing.T) {
@@ -234,21 +195,22 @@ func TestLocalDayWindows(t *testing.T) {
 }
 
 func TestCaps(t *testing.T) {
-	w := New(Options{Now: func() float64 { return NOW }, MaxRows: 3})
+	w := New(Options{Now: func() float64 { return NOW }})
+	w.rowsCap = 3
 	for n := 0; n < 5; n++ {
 		w.Observe(obs(func(o *Obs) {
 			o.Key, o.Ts, o.ErrorStatus, o.Tokens = fmt.Sprintf("cap%d", n), NOW-5000+float64(n), i(500), in(10)
 		}))
 	}
 	eqJSON(t, []any{win(w.Snapshot(NOW), "today")["failedCalls"], win(w.Snapshot(NOW), "today")["failedTokens"]}, []any{3, 30}, "rows cap")
-	ss := New(Options{Now: func() float64 { return NOW }, MaxSessions: 2})
+	ss := New(Options{Now: func() float64 { return NOW }})
+	ss.sessCap = 2
 	for _, sid := range []string{"s1", "s2", "s3"} {
-		ss.Observe(obs(func(o *Obs) { o.Key, o.Sid, o.Ts, o.Stuck = "sess-"+sid, sid, NOW-1000, &Stuck{Reason: "repeat"} }))
+		ss.Observe(obs(func(o *Obs) { o.Key, o.Sid, o.Ts = "sess-"+sid, sid, NOW-1000 }))
 	}
-	snap := ss.Snapshot(NOW)
-	got := sessIDs(snap)
-	sort.Strings(got)
-	eqJSON(t, []any{stuck(snap)["active"], got}, []any{2, []string{"s2", "s3"}}, "sessions cap")
+	if ss.sessions.Len() != 2 || ss.sessions.Has("s1") {
+		t.Fatal("sessions cap")
+	}
 	many := New(Options{Now: func() float64 { return NOW }})
 	for n := 0; n < 60; n++ {
 		many.Observe(obs(func(o *Obs) {

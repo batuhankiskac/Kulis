@@ -250,7 +250,7 @@ func (a *App) totals() map[string]any {
 		if s.Status == "running" {
 			running++
 		}
-		if s.Attention != nil && s.Attention.Kind != "tool-quiet" {
+		if s.Attention != nil && store.NeedsHuman(s.Attention.Kind) {
 			waiting++
 		}
 		tin += float64(s.Tokens.In)

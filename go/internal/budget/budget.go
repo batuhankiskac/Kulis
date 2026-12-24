@@ -15,7 +15,7 @@
 //   - Evaluate adds a pure `projection` block. Projections fail closed: an unpriced/partial window, a day fraction
 //     under 5% or a missing budget yields null rather than 0 or a made-up number. Budgets never block.
 //
-// Local calendar maths use time.Local (the JS uses the process time zone).
+// Local calendar maths come from package calendar (the process time zone).
 package budget
 
 import (
@@ -27,8 +27,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/jsx"
 
 	"kulis/internal/safe"
@@ -45,7 +45,6 @@ const (
 	maxProjects       = 100
 	maxConfigBytes    = 64 * 1024
 	maxAlertInstances = 200
-	dayMs             = 24 * 60 * 60 * 1000.0
 	minDayFraction    = 0.05
 )
 
@@ -274,13 +273,11 @@ func levelFor(pct, warnPct, critPct float64) string {
 
 // localDayFraction is the local fraction of the current day elapsed, 0..1 (DST-aware); invalid times yield 0.
 func localDayFraction(t float64) float64 {
-	if !jsx.IsFinite(t) || math.Abs(t) > 8.64e15 {
+	if !jsx.IsFinite(t) || math.Abs(t) > calendar.MaxMs {
 		return 0
 	}
 	t = math.Trunc(t) // new Date(t) keeps whole milliseconds
-	d := time.UnixMilli(int64(t)).In(time.Local)
-	start := jsx.LocalMidnight(d.Year(), d.Month(), d.Day())
-	end := jsx.LocalMidnight(d.Year(), d.Month(), d.Day()+1)
+	start, end := calendar.Bounds(t)
 	if !(end > start) {
 		return 0
 	}
@@ -551,7 +548,7 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 	}
 	hits := opt{}
 	if daysToBudget.ok {
-		hits = some(nowMs + float64(daysToBudget.v*dayMs))
+		hits = some(nowMs + float64(daysToBudget.v*calendar.DayMs))
 	}
 	next30d := map[string]any{
 		"paceUsd": pace.json(), "projectedUsd": p30.json(), "budgetUsd": monthly.json(),

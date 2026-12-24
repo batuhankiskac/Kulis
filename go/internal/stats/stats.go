@@ -5,7 +5,7 @@
 // Invariants:
 //   - AddUsage is idempotent per key (replace semantics); hour buckets, model cells and project cells are
 //     maintained by adding the new record and subtracting the old one.
-//   - Days and hours are LOCAL (utc + tz offset minutes).
+//   - Days and hours are LOCAL, at the UTC offset of each call's own time (package calendar).
 //   - Archive merge: for every (local day, harness) exactly one source (archive or live) is used.
 //
 // Memory: aggregation state is compact structs keyed by small comparable structs; label strings are interned so
@@ -19,8 +19,8 @@ import (
 	"math"
 	"strconv"
 	"sync"
-	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 	"kulis/internal/ordmap"
@@ -29,7 +29,7 @@ import (
 
 const (
 	activityTop        = 12
-	projectIdleGap     = 5 * minMs
+	projectIdleGap     = 5 * 60000.0
 	maxLastUsage       = 20000
 	modelCellsPerDay   = 64
 	projectCellsPerDay = 64
@@ -39,7 +39,7 @@ const (
 // Options configures New.
 type Options struct {
 	Now         func() float64 // epoch ms; default: wall clock
-	TzOffsetMin *float64       // local offset in minutes (east positive); default: the system's current offset
+	TzOffsetMin *float64       // a fixed local offset in minutes (east positive); default: the system's time zone
 }
 
 // Usage is one priced model call (the record the app hands to AddUsage).
@@ -198,7 +198,7 @@ type effData struct {
 type Stats struct {
 	mu  sync.Mutex
 	now func() float64
-	tz  float64
+	tz  calendar.Zone
 
 	intern  map[string]string
 	lintern map[labels]*labels
@@ -207,6 +207,7 @@ type Stats struct {
 	buckets         *ordmap.Map[bkey, *bucket]
 	mcells          *ordmap.Map[mkey, *mcell]
 	calls           *ordmap.Map[string, *callRec]
+	callsOf         map[string]int // session -> its number of calls
 	sessions        *ordmap.Map[string, *sessRec]
 	pcells          *ordmap.Map[pkey, *pcell]
 	lastUsageTs     *ordmap.Map[string, float64]
@@ -235,16 +236,9 @@ func New(opts Options) *Stats {
 	if now == nil {
 		now = jsx.NowMs
 	}
-	var tz float64
+	var tz calendar.Zone
 	if opts.TzOffsetMin != nil && jsx.IsFinite(*opts.TzOffsetMin) {
-		tz = *opts.TzOffsetMin
-	} else {
-		ms := now()
-		if !jsx.IsFinite(ms) {
-			ms = jsx.NowMs()
-		}
-		_, off := time.UnixMilli(int64(ms)).Zone()
-		tz = float64(off / 60)
+		tz = calendar.Fixed(*opts.TzOffsetMin)
 	}
 	return &Stats{
 		now: now, tz: tz,
@@ -254,6 +248,7 @@ func New(opts Options) *Stats {
 		buckets:         &ordmap.Map[bkey, *bucket]{},
 		mcells:          &ordmap.Map[mkey, *mcell]{},
 		calls:           &ordmap.Map[string, *callRec]{},
+		callsOf:         map[string]int{},
 		sessions:        &ordmap.Map[string, *sessRec]{},
 		pcells:          &ordmap.Map[pkey, *pcell]{},
 		lastUsageTs:     &ordmap.Map[string, float64]{},
@@ -264,9 +259,6 @@ func New(opts Options) *Stats {
 		archiveRecords:  map[string]any{},
 	}
 }
-
-// TzOffsetMin is the offset the instance uses for local days.
-func (s *Stats) TzOffsetMin() float64 { return s.tz }
 
 // in returns the shared copy of a label string (bounded: past internMax distinct labels, strings are not shared).
 func (s *Stats) in(v string) string {
@@ -312,15 +304,17 @@ func clampDay(f float64) int64 {
 	return int64(f)
 }
 
+// when returns the local day and hour of ts.
+func (s *Stats) when(ts float64) (day int64, hour int8) {
+	wall := s.tz.WallMs(ts)
+	hour = int8(math.Floor(math.Mod(math.Mod(wall, calendar.DayMs)+calendar.DayMs, calendar.DayMs) / calendar.HourMs))
+	return clampDay(math.Floor(wall / calendar.DayMs)), hour
+}
+
 func (s *Stats) dayOf(ts float64) int64 {
-	return clampDay(math.Floor((ts + float64(s.tz*minMs)) / dayMs))
+	day, _ := s.when(ts)
+	return day
 }
-
-func (s *Stats) hourOf(ts float64) int8 {
-	return int8(math.Floor(math.Mod(math.Mod(ts+float64(s.tz*minMs), dayMs)+dayMs, dayMs) / hourMs))
-}
-
-func weekdayOf(day int64) int { return int((((day + 4) % 7) + 7) % 7) }
 
 func (s *Stats) at(at float64) float64 {
 	if math.IsNaN(at) {
@@ -592,7 +586,7 @@ func orUnknown(v string) string {
 
 // AddUsage adds (or replaces, by Key) one call.
 func (s *Stats) AddUsage(u Usage) {
-	if !jsx.IsFinite(u.Ts) || math.Abs(u.Ts) > maxDateMs {
+	if !jsx.IsFinite(u.Ts) || math.Abs(u.Ts) > calendar.MaxMs {
 		return
 	}
 	s.mu.Lock()
@@ -603,8 +597,9 @@ func (s *Stats) AddUsage(u Usage) {
 		s.anon++
 	}
 	t := u.Tokens
+	day, hour := s.when(u.Ts)
 	r := &callRec{
-		key: key, ts: u.Ts, day: int32(s.dayOf(u.Ts)), hour: s.hourOf(u.Ts),
+		key: key, ts: u.Ts, day: int32(day), hour: hour,
 		labels: s.labelsOf(labels{s.in(orUnknown(u.Harness)), s.in(orUnknown(u.Provider)), s.in(orUnknown(u.Model)), s.in(u.Project)}),
 		in:     pos(float64(t.In)), out: pos(float64(t.Out)), cacheRead: pos(float64(t.CacheRead)), cacheWrite: pos(float64(t.CacheWrite)),
 		sessionID: u.SessionID,
@@ -656,10 +651,12 @@ func (s *Stats) AddUsage(u Usage) {
 	}
 	old, hadOld := s.calls.Get(key)
 	if hadOld {
+		s.uncount(old.sessionID)
 		s.bucketAdd(old, -1)
 		s.cellAdd(old, -1)
 	}
 	s.calls.Set(key, r)
+	s.callsOf[r.sessionID]++
 	s.bucketAdd(r, 1)
 	s.cellAdd(r, 1)
 	// Add before removing the old record so a same-cell re-add keeps its activeMs and session set.
@@ -675,6 +672,12 @@ func (s *Stats) AddUsage(u Usage) {
 	s.version++
 }
 
+func (s *Stats) uncount(sessionID string) {
+	if s.callsOf[sessionID]--; s.callsOf[sessionID] <= 0 {
+		delete(s.callsOf, sessionID)
+	}
+}
+
 // UpsertSession records or replaces a session summary.
 func (s *Stats) UpsertSession(x SessionInfo) {
 	s.mu.Lock()
@@ -688,18 +691,20 @@ func (s *Stats) UpsertSession(x SessionInfo) {
 	s.version++
 }
 
-// ForgetSession removes all live usage and session accounting for one session; false when nothing was known.
-func (s *Stats) ForgetSession(id string) bool {
+// ForgetSession removes all live usage and session accounting for one session.
+func (s *Stats) ForgetSession(id string) {
 	if id == "" {
-		return false
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	changed := false
 	var drop []*callRec
-	for _, r := range s.calls.All() {
-		if r.sessionID == id {
-			drop = append(drop, r)
+	if s.callsOf[id] > 0 { // most sessions the app forgets were never counted: no walk over every call for them
+		for _, r := range s.calls.All() {
+			if r.sessionID == id {
+				drop = append(drop, r)
+			}
 		}
 	}
 	for _, r := range drop {
@@ -710,6 +715,7 @@ func (s *Stats) ForgetSession(id string) bool {
 		}
 		s.projectAdd(r, -1, nil)
 		s.calls.Delete(r.key)
+		s.uncount(id)
 		changed = true
 	}
 	if parts, ok := s.activeBySession.Get(id); ok {
@@ -728,12 +734,11 @@ func (s *Stats) ForgetSession(id string) bool {
 		changed = true
 	}
 	if !changed {
-		return false
+		return
 	}
 	s.settleLastErrors()
 	s.settleProjects()
 	s.version++
-	return true
 }
 
 // ---------------------------------------------------------------- effective data (archive merge)

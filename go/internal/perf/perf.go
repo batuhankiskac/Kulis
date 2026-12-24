@@ -86,46 +86,60 @@ type ErrClass struct {
 	Status *int
 }
 
-var (
-	reTimeout    = regexp.MustCompile(`(?i)time(d)?[\s-]?out|etimedout`)
-	reOverloaded = regexp.MustCompile(`(?i)overloaded`)
-)
+const ws = `[` + jsx.SpaceClass + `]`
 
-// ClassifyError classifies a failed call; nil when it is not an error ('aborted' and normal stops are not).
-func ClassifyError(stopReason string, errorStatus *int, errorText string) *ErrClass {
-	if errorStatus == nil && stopReason != "error" {
+// errorText tells the class of a failed call from its message, the most telling class first.
+var errorText = []struct {
+	kind string
+	re   *regexp.Regexp
+}{
+	{"rate_limit", regexp.MustCompile(`(?i)rate(?:` + ws + `|[_-])?limit|too many requests|quota|throttl`)},
+	{"auth", regexp.MustCompile(`(?i)unauthori[sz]ed|forbidden|invalid api key|api(?:` + ws + `|[_-])?key|authenticat|permission denied`)},
+	{"timeout", regexp.MustCompile(`(?i)time(d)?(?:` + ws + `|-)?out|etimedout|deadline exceeded`)},
+	{"overloaded", reOverloaded},
+	{"network", regexp.MustCompile(`(?i)network|econn(reset|refused|aborted)|enotfound|eai_again|\bdns\b|socket hang up|fetch failed|connection (reset|refused|closed|error)|offline`)},
+	{"server", regexp.MustCompile(`(?i)internal server|bad gateway|service unavailable|server error`)},
+}
+
+var reOverloaded = regexp.MustCompile(`(?i)overloaded`)
+
+// ClassifyError classifies a failed call; nil when it is not an error ('aborted' and normal stops are not). A status
+// that names the reason decides; for the vague ones (another 4xx, none at all) the message is asked first.
+func ClassifyError(stopReason string, status *int, text string) *ErrClass {
+	if status == nil && stopReason != "error" {
 		return nil
 	}
-	if errorStatus != nil {
-		st := *errorStatus
-		s := &st
-		switch {
-		case st == 429:
-			return &ErrClass{"rate_limit", s}
-		case st >= 520 && st <= 530:
-			return &ErrClass{"tunnel", s}
-		case st >= 500 && st <= 599:
-			return &ErrClass{"server", s}
-		case st == 401 || st == 403:
-			return &ErrClass{"auth", s}
-		case st >= 400 && st <= 499:
-			return &ErrClass{"client", s}
-		}
-		if reTimeout.MatchString(errorText) {
-			return &ErrClass{"timeout", s}
-		}
-		if reOverloaded.MatchString(errorText) {
-			return &ErrClass{"overloaded", s}
-		}
-		return &ErrClass{"other", s}
+	if status == nil {
+		return &ErrClass{kindOf(0, text), nil}
 	}
-	if reTimeout.MatchString(errorText) {
-		return &ErrClass{"timeout", nil}
+	st := *status
+	return &ErrClass{kindOf(st, text), &st}
+}
+
+func kindOf(status int, text string) string {
+	switch {
+	case status == 429:
+		return "rate_limit"
+	case status == 401 || status == 403:
+		return "auth"
+	case status == 408:
+		return "timeout"
+	case status == 529 && reOverloaded.MatchString(text): // a provider's own code, inside the range of the tunnel's
+		return "overloaded"
+	case status >= 520 && status <= 530:
+		return "tunnel"
+	case status >= 500 && status <= 599:
+		return "server"
 	}
-	if reOverloaded.MatchString(errorText) {
-		return &ErrClass{"overloaded", nil}
+	for _, c := range errorText {
+		if c.re.MatchString(text) {
+			return c.kind
+		}
 	}
-	return &ErrClass{"other", nil}
+	if status >= 400 && status <= 499 {
+		return "client"
+	}
+	return "other"
 }
 
 // CacheRatio is cacheRead / (in + cacheRead + cacheWrite); nil without prompt tokens.
@@ -205,9 +219,6 @@ func rangeOf(kind string) rng {
 // Hist is a sparse {bin: count} histogram (JSON keys are the bin numbers).
 type Hist map[int]int64
 
-// HistNew returns an empty histogram.
-func HistNew() Hist { return Hist{} }
-
 // BinOf is the bin index for v (clamped to the edge bins; NaN/non-positive land in bin 0).
 func BinOf(kind string, v float64) int {
 	r := rangeOf(kind)
@@ -233,11 +244,6 @@ func HistAddBin(h Hist, bin int, sign int64) int {
 		delete(h, bin)
 	}
 	return bin
-}
-
-// HistAdd adds v's bin.
-func HistAdd(h Hist, kind string, v float64, sign int64) int {
-	return HistAddBin(h, BinOf(kind, v), sign)
 }
 
 // HistQuantile is quantile p in [0,1] with geometric interpolation inside the bin; nil when empty.

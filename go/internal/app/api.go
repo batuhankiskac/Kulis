@@ -9,6 +9,7 @@ import (
 
 	"kulis/internal/jsx"
 	"kulis/internal/server"
+	"kulis/internal/store"
 	"kulis/internal/vault"
 )
 
@@ -37,7 +38,7 @@ func (a *App) summary() any {
 	var attention, active []any
 	list := a.store.List()
 	attention = []any{}
-	for _, s := range sortedSessions(filter(list, func(s *storeSession) bool { return s.Attention != nil && s.Attention.Kind != "tool-quiet" }),
+	for _, s := range sortedSessions(filter(list, func(s *storeSession) bool { return s.Attention != nil && store.NeedsHuman(s.Attention.Kind) }),
 		func(p, q *storeSession) bool { return p.Attention.Since < q.Attention.Since }) {
 		attention = append(attention, map[string]any{"id": s.ID, "label": a.label(s.ID), "kind": s.Attention.Kind})
 	}
@@ -118,15 +119,14 @@ func (a *App) api() *server.API {
 		"/api/models": func(q url.Values) (any, error) {
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			w, label := "d7", "7d"
-			switch q.Get("window") {
-			case "today":
-				w, label = "today", "today"
-			case "30d":
-				w, label = "d30", "30d"
+			w := q.Get("window")
+			switch w {
+			case "today", "30d":
+			default:
+				w = "7d"
 			}
 			at := jsx.NowMs()
-			return a.out(map[string]any{"window": label, "rows": a.stats.Compare(w, at), "providers": a.stats.ProviderHealth(w, at)}), nil
+			return a.out(map[string]any{"window": w, "rows": a.stats.Compare(w, at), "providers": a.stats.ProviderHealth(w, at)}), nil
 		},
 		"/api/activity": func(q url.Values) (any, error) {
 			a.mu.Lock()

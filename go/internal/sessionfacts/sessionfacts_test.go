@@ -44,9 +44,9 @@ func TestDescendantsAndMerge(t *testing.T) {
 	if d := Descendants("r", func(string) []string { panic("x") }, 5); d == nil {
 		t.Fatal("nil")
 	}
-	own := &insights.FileList{Files: []insights.FileEdit{{Path: "/x", Edits: 2, LastTs: 1}}, Dropped: 1}
-	sub := &insights.FileList{Files: []insights.FileEdit{{Path: "/x", Edits: 3, LastTs: 5}, {Path: "/y", Edits: 1, LastTs: 2}, {Path: "/z", Edits: 1, LastTs: math.NaN()}}}
-	m := MergeFiles(own, []*insights.FileList{sub, nil})
+	own := insights.FileList{Files: []insights.FileEdit{{Path: "/x", Edits: 2, LastTs: 1}}, Dropped: 1}
+	sub := insights.FileList{Files: []insights.FileEdit{{Path: "/x", Edits: 3, LastTs: 5}, {Path: "/y", Edits: 1, LastTs: 2}, {Path: "/z", Edits: 1, LastTs: math.NaN()}}}
+	m := MergeFiles(own, []insights.FileList{sub, {}})
 	b, _ := json.Marshal(m.Files[:2])
 	if string(b) != `[{"path":"/x","edits":5,"sub":3,"lastTs":5},{"path":"/y","edits":1,"sub":1,"lastTs":2}]` || m.Dropped != 1 {
 		t.Fatal(string(b), m.Dropped)

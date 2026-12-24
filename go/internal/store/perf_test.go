@@ -20,7 +20,7 @@ func noSpeed(e *E) { e.DurationMs, e.TtftMs, e.SpeedBasis = nil, nil, "" }
 func TestPerfUsageFields(t *testing.T) {
 	st := mkAt(T0, Config{})
 	ap(st, perfUse(1, stop("error"), errStatus(530), errText("tunnel down")))
-	r := st.UsageRecords()[0]
+	r := oneRecord(t, st)
 	eq(t, *r.DurationMs, 2000.0)
 	eq(t, *r.TtftMs, 500.0)
 	eq(t, r.SpeedBasis, "measured")
@@ -85,4 +85,15 @@ func TestPerfHTMLError(t *testing.T) {
 	st := mkAt(T0, Config{})
 	ap(st, perfUse(1, stop("error"), errStatus(530), errText("<html><body>Cloudflare tunnel</body></html>")))
 	eq(t, *st.PerfOf("s1").Errors.Recent[0].Text, "HTML error page (status 530)")
+}
+
+func oneRecord(t *testing.T, st *Store) *UsageRecord {
+	t.Helper()
+	if len(st.usages) != 1 {
+		t.Fatalf("%d usage records", len(st.usages))
+	}
+	for _, r := range st.usages {
+		return r
+	}
+	return nil
 }

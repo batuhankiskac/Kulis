@@ -184,7 +184,7 @@ when the harness wrote its own exit marker after the last activity.
 - `cache.savedUsd` is a notional API-equivalent figure, `null` when the model's input or cache-read price is unknown (never 0).
 - `ctx`: last call's prompt tokens (`in + cacheRead + cacheWrite`) against the model's window. `window`/`pct` are `null` and `level` is
   `unknown` for a model missing from the context table; `warn` from 80 %, `crit` from 95 %.
-- `errors.recent`: at most 5, oldest first. `kind`: `rate_limit|tunnel|server|auth|client|timeout|overloaded|other`. `text` is sanitised and
+- `errors.recent`: at most 5, oldest first. `kind`: `rate_limit|tunnel|server|auth|client|timeout|overloaded|network|other`. `text` is sanitised and
   at most 120 chars (HTML bodies collapse to `HTML error page (status N)`).
 
 `ModelRow` (per provider+model, harnesses merged): `{provider, model, harnesses[], calls, errors, errorRate|null, tpsP50|null, tpsP90|null,
@@ -303,8 +303,8 @@ failed calls in the last 10 minutes (at most every 5 minutes, cached 15 minutes,
 
 Older files load unchanged and an absent key loads as `null`. `net`: `{openrouter: {fetchedAt, prices: {modelId: {inPerM, outPerM, cacheReadPerM?}}}}`,
 only for models seen locally without a bundled price (at most 200; prices and timestamps only). `alerts`: the limit alert tracker (`{instances, current}`:
-window instance ids, the levels already notified, timestamps; at most 50 instances). `stats.projects`: the per-day project/branch cells above. Replay and search are
-never written. New optional top-level keys (all absent in older files, `null` when absent):
+window instance ids, the levels already notified, timestamps; at most 50 instances). `stats.projects`: the per-day project/branch cells above. `stats.tzAt`: the start of the
+local day the archive was written on (its `tz` is the offset at that time). Replay and search are never written. New optional top-level keys (all absent in older files, `null` when absent):
 
 * `budget`: the budget alert tracker state (`{v: 1, instances}` with fired thresholds per period instance, capped).
 * `prices`: the last observed list prices of used models (`{models: {"<provider>|<model>": {m, p, i, o, c, ts}}}`).

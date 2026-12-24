@@ -146,7 +146,8 @@ func TestSinceChangeNewEpisode(t *testing.T) {
 
 func TestAggregation(t *testing.T) {
 	now := AT
-	tr := New(Options{Now: func() float64 { return now }, MaxRecent: f(2)})
+	tr := New(Options{Now: func() float64 { return now }})
+	tr.capRecent = 2
 	tr.Observe([]*store.Session{
 		sess("a", att("input", AT-10*MIN), harness("claude")),
 		sess("b", att("input", AT-4*MIN), harness("omp")),
@@ -175,7 +176,8 @@ func TestAggregation(t *testing.T) {
 }
 
 func TestResolvedCapAndDays(t *testing.T) {
-	tr := New(Options{Now: func() float64 { return AT }, MaxResolved: f(3)})
+	tr := New(Options{Now: func() float64 { return AT }})
+	tr.capResolved = 3
 	for _, x := range []struct {
 		id string
 		m  float64
@@ -191,7 +193,7 @@ func TestResolvedCapAndDays(t *testing.T) {
 	t2.Observe(nil, y)
 	t2.Observe([]*store.Session{sess("new", att("input", AT-2*MIN), nil)}, AT)
 	st := t2.Snapshot(nil, AT)
-	if len(recent(st)) != 2 || dayKey(recent(st)[0].(map[string]any)["resolvedAt"].(float64)) != dayKey(y) {
+	if len(recent(st)) != 2 || recent(st)[0].(map[string]any)["resolvedAt"] != y {
 		t.Fatal("yesterday kept")
 	}
 	eqJSON(t, totals(st), map[string]any{"waiting": 0, "longestMs": 0, "resolvedToday": 1, "totalWaitedTodayMs": 2 * MIN,
@@ -217,7 +219,8 @@ func TestSnapshotDefaults(t *testing.T) {
 	if len(recent(tr.Snapshot(nil, AT))) != 1 || len(recent(tr.Snapshot(nil, AT))) != 1 {
 		t.Fatal("idempotent")
 	}
-	z := New(Options{MaxResolved: f(0), MaxRecent: f(0)})
+	z := New(Options{})
+	z.capResolved, z.capRecent = 0, 0
 	z.Observe([]*store.Session{sess("a", att("input", AT-MIN), nil)}, AT)
 	zs := z.Snapshot(nil, AT)
 	eqJSON(t, []any{recent(zs), totals(zs)["resolvedToday"]}, []any{[]any{}, 0}, "zero caps")

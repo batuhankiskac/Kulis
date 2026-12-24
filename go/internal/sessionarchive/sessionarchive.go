@@ -17,12 +17,16 @@ import (
 	"math"
 	"regexp"
 	"sort"
-	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/jsx"
 )
 
-const day = 86_400_000.0
+const (
+	maxSessions = 4000
+	maxPerDay   = 80
+	keepDays    = 400
+)
 
 var hashRe = regexp.MustCompile(`^[a-f0-9]{12}$`)
 
@@ -48,25 +52,6 @@ func nonNegF(p *float64) *float64 {
 	return nil
 }
 
-// TokenTotal is tokenTotal(tokens): a non-negative number as is, or the sum of the input/output/in/out/cacheRead/
-// cacheWrite fields of an object (map[string]any); anything else is 0.
-func TokenTotal(tokens any) float64 {
-	if n, ok := jsx.Finite(tokens); ok && n >= 0 {
-		return n
-	}
-	m, ok := tokens.(map[string]any)
-	if !ok {
-		return 0
-	}
-	sum := 0.0
-	for _, k := range []string{"input", "output", "cacheRead", "cacheWrite", "in", "out"} {
-		if x, ok := jsx.Finite(m[k]); ok && x >= 0 {
-			sum += x
-		}
-	}
-	return sum
-}
-
 type record struct {
 	h                                   string
 	ts, end, tokens                     float64
@@ -87,15 +72,6 @@ func (r *record) view(withKey bool) map[string]any {
 		m["projectKey"] = r.projectKey
 	}
 	return m
-}
-
-// localDay is the local calendar day of ts as a sortable integer (yyyymmdd); used only for the per-day cap.
-func localDay(ts float64) int64 {
-	if math.Abs(ts) > 8.64e15 {
-		return 0
-	}
-	d := time.UnixMilli(int64(math.Trunc(ts))).In(time.Local)
-	return int64(d.Year())*10000 + int64(d.Month())*100 + int64(d.Day())
 }
 
 func hashID(id string) string {
@@ -137,17 +113,13 @@ func compactRecord(v any) *record {
 	b, _ := m["basis"].(string)
 	r.basis = basisOf(b)
 	r.partial = m["partial"] == true
-	r.dayKey = localDay(ts)
+	r.dayKey, _ = calendar.Day(ts)
 	return r
 }
 
-// Options are createSessionArchive's. Zero values take the JS defaults (4000 sessions, 80 per day, 400 days).
-// KeepDays uses a pointer because 0 is a valid value (keep nothing older than now).
+// Options are createSessionArchive's.
 type Options struct {
-	Now         func() float64
-	MaxSessions int
-	MaxPerDay   int
-	KeepDays    *int
+	Now func() float64
 }
 
 // Archive is createSessionArchive().
@@ -190,26 +162,10 @@ func (a *Archive) del(h string) {
 	}
 }
 
-func clampInt(v, dflt, lo, hi int) int {
-	if v == 0 {
-		return dflt
-	}
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
-}
-
-// New is createSessionArchive({now, maxSessions, maxPerDay, keepDays}).
+// New is createSessionArchive({now}).
 func New(o Options) *Archive {
-	a := &Archive{now: o.Now, capSessions: clampInt(o.MaxSessions, 4000, 1, 100000), capDay: clampInt(o.MaxPerDay, 80, 1, 10000), capDays: 400, loadedNewest: math.NaN()}
+	a := &Archive{now: o.Now, capSessions: maxSessions, capDay: maxPerDay, capDays: keepDays, loadedNewest: math.NaN()}
 	a.clear()
-	if o.KeepDays != nil {
-		a.capDays = min(10000, max(0, *o.KeepDays))
-	}
 	return a
 }
 
@@ -257,7 +213,7 @@ func older(x, y *record) bool { return x.ts < y.ts || x.ts == y.ts && x.h > y.h 
 
 // pruneAge drops the records older than the archive keeps.
 func (a *Archive) pruneAge(now float64) {
-	cutoff := now - float64(float64(a.capDays)*day)
+	cutoff := now - float64(float64(a.capDays)*calendar.DayMs)
 	if a.oldest >= cutoff {
 		return
 	}
@@ -292,7 +248,7 @@ func (a *Archive) capAfter(r *record) {
 }
 
 // Input is the session summary app.js hands to upsert(). StartedAt/LastActivityAt are epoch ms (NaN = missing;
-// a missing StartedAt rejects the record). Tokens is the token total (see TokenTotal); negative/NaN counts as 0.
+// a missing StartedAt rejects the record). Tokens is the token total; negative/NaN counts as 0.
 // Basis is billed|notional|unpriced|none (anything else = null). Empty strings are JS null.
 type Input struct {
 	ID, Harness, Model, Project, ProjectKey, Basis string
@@ -327,7 +283,7 @@ func (a *Archive) Upsert(in Input) (ok bool) {
 	if r.basis != "unpriced" && r.basis != "none" {
 		r.api = nonNegF(in.ApiEquivalentUsd)
 	}
-	r.dayKey = localDay(r.ts)
+	r.dayKey, _ = calendar.Day(r.ts)
 	a.put(r)
 	// The age is counted from the newest loaded record when that is before now: a clock that is far ahead must not
 	// make every saved session "too old" and lose them with the next save.
@@ -372,7 +328,7 @@ func (a *Archive) List(o ListOptions) (out []any) {
 		t = jsx.NowOr(a.now)
 	}
 	lim := clampF(o.Limit, 200, 1, 500)
-	cutoff := t - float64(float64(d)*day)
+	cutoff := t - float64(float64(d)*calendar.DayMs)
 	var list []*record
 	for _, r := range a.m {
 		if r.ts >= cutoff {
@@ -437,19 +393,9 @@ func (a *Archive) LoadState(state any) {
 	a.prune()
 }
 
-// Count is count(): the number of archived records.
-func (a *Archive) Count() int { return len(a.m) }
-
-// Forget is forget(id): drops the archived record for a raw session id (late hidden-project discovery).
-func (a *Archive) Forget(id string) bool {
-	id = jsx.Trim(id)
-	if id == "" {
-		return false
+// ForgetSession drops the archived record of a raw session id (late hidden-project discovery).
+func (a *Archive) ForgetSession(id string) {
+	if id = jsx.Trim(id); id != "" {
+		a.del(hashID(id))
 	}
-	h := hashID(id)
-	if _, ok := a.m[h]; !ok {
-		return false
-	}
-	a.del(h)
-	return true
 }

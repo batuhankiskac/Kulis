@@ -36,7 +36,7 @@ func TestForget(t *testing.T) {
 	if len(m.ins.Conflicts(T0)) != 3 {
 		t.Fatalf("setup: %v", m.ins.Conflicts(T0))
 	}
-	m.ins.Forget("a")
+	m.ins.ForgetSession("a")
 	c := m.ins.Conflicts(T0)
 	if s := fmt.Sprint(c...); len(c) != 1 || strings.Contains(s, "a:a ") {
 		t.Errorf("conflicts %v", c)
@@ -129,7 +129,8 @@ func TestConflictSelfAndFar(t *testing.T) {
 	r := make1(nil)
 	r.ins.Observe(edit("a", T0, "/f"), nil)
 	r.ins.Observe(edit("a", T0+MIN, "/f"), nil)
-	r.ins.Observe(edit("b", T0+ConflictWindowMs+5*MIN, "/f"), nil)
+	*r.t = T0 + ConflictWindowMs + 5*MIN
+	r.ins.Observe(edit("b", *r.t, "/f"), nil)
 	if n := len(r.ins.Conflicts(T0 + 20*MIN)); n != 0 {
 		t.Fatal(n)
 	}
@@ -149,8 +150,8 @@ func TestConflictPerPathBounded(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		r.ins.Observe(edit(fmt.Sprintf("s%d", i), T0+float64(i), "/same"), nil)
 	}
-	if r.ins.Stats()["paths"] != 1 {
-		t.Fatal(r.ins.Stats())
+	if r.ins.paths.Len() != 1 {
+		t.Fatal(r.ins.paths.Len(), r.ins.frameCount)
 	}
 	if n := len(r.ins.EditsOf("/same")); n != perPath {
 		t.Fatal(n)
@@ -207,6 +208,7 @@ func TestStuckBurn(t *testing.T) {
 	ts := T0
 	for i := 0; i < 24; i++ {
 		ts = T0 + float64(i)*MIN
+		*r.t = ts
 		r.ins.Observe(usage("a", ts), nil)
 		r.ins.Observe(tool("a", ts+1, sigs[i%3]), nil)
 	}
@@ -320,7 +322,7 @@ func TestReplaySpanAndCaps(t *testing.T) {
 	for i := 0; i < 25000; i++ {
 		big.Observe(tool(fmt.Sprintf("s%d", i%50), T0+float64(i)*5000+float64(i%50), fmt.Sprintf("g%d", i)), nil)
 	}
-	if f := big.Stats()["frames"].(int); f > 20000 {
+	if f := big.frameCount; f > 20000 {
 		t.Fatal(f)
 	}
 }
@@ -366,7 +368,7 @@ func TestReplayCapWithoutNewMax(t *testing.T) {
 			r.ins.Observe(usage(fmt.Sprintf("s%d", s), T0+float64(i)*5000-3600000), nil)
 		}
 	}
-	if f := r.ins.Stats()["frames"].(int); f > 20000 {
+	if f := r.ins.frameCount; f > 20000 {
 		t.Fatal(f)
 	}
 }
@@ -476,8 +478,8 @@ func TestR12FarFuture(t *testing.T) {
 	r.ins.Observe(tool("s", T0, "a"), nil)
 	r.ins.Observe(tool("s", T0+20*86400e3, "b"), nil)
 	r.ins.Observe(tool("s", T0+1000, "c"), nil)
-	if r.ins.Stats()["frames"].(int) < 2 {
-		t.Fatal(r.ins.Stats())
+	if r.ins.frameCount < 2 {
+		t.Fatal(r.ins.paths.Len(), r.ins.frameCount)
 	}
 }
 
@@ -725,5 +727,14 @@ func TestToolCategory(t *testing.T) {
 		if got := ToolCategory(in); got != want {
 			t.Errorf("%q: %s want %s", in, got, want)
 		}
+	}
+}
+
+// A clock-skewed event counts at most as far ahead as in the store.
+func TestSkewCapIsTheStores(t *testing.T) {
+	ins := New(Options{Now: func() float64 { return T0 }})
+	ins.Observe(tool("s", T0+3*3600e3, "a"), nil)
+	if st, _ := ins.sess.Get("s"); st.lastTs != T0+event.MaxSkewMs {
+		t.Fatal(st.lastTs - T0)
 	}
 }

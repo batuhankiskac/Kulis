@@ -179,7 +179,7 @@ func TestAttention(t *testing.T) {
 }
 
 func TestSubagentMerge(t *testing.T) {
-	r := setup(func(o *Options) { o.SubWindowMs = 5000 })
+	r := setup(nil)
 	r.n.MarkReady()
 	sa := att("s0", "permission", 1)
 	sa.IsRoot = false

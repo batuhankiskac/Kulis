@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 )
@@ -47,7 +48,7 @@ func TestTodayDuringTheFirstScanInventsNoStarts(t *testing.T) {
 	home := realTemp(t)
 	for i := range 3 {
 		sid := fmt.Sprintf("1111111%d-0000-4000-8000-000000000000", i)
-		putFile(t, filepath.Join(home, ".claude", "projects", "-w-demo", sid+".jsonl"), claudeLine(sid, sid[:8], jsx.NowMs()-5*dayMs))
+		putFile(t, filepath.Join(home, ".claude", "projects", "-w-demo", sid+".jsonl"), claudeLine(sid, sid[:8], jsx.NowMs()-5*calendar.DayMs))
 	}
 	a, err := Start(Options{Home: home, RepoRoot: repoRoot(t), NoNetwork: true, OnListening: func(port int) { askJSON(t, port, "/api/today") }})
 	if err != nil {
@@ -73,7 +74,7 @@ func TestLimitsDuringTheFirstScanKeepSavedSamples(t *testing.T) {
 	putFile(t, filepath.Join(home, ".claude", "projects", "-w-demo", sid+".jsonl"), claudeLine(sid, "a", first)+claudeLine(sid, "b", now-60_000))
 	hist, _ := json.Marshal(map[string]any{"v": 1, "savedAt": now - 600_000, "stats": nil,
 		"limits": map[string]any{"claude": map[string]any{"tier": "zz-tier", "samples": map[string]any{
-			"five_hour": []any{map[string]any{"at": now - 2*dayMs, "usdPerPct": 0.01, "tier": "zz-tier"}}, "seven_day": []any{}}}},
+			"five_hour": []any{map[string]any{"at": now - 2*calendar.DayMs, "usdPerPct": 0.01, "tier": "zz-tier"}}, "seven_day": []any{}}}},
 		"limitSamples": map[string]any{"v": 1, "keys": map[string]any{"claude|five_hour": map[string]any{"p": "Claude", "w": "5-hour", "r": reset,
 			"s": []any{[]any{now - 3_000_000, 11}, []any{now - 2_000_000, 22}}}}}})
 	putFile(t, filepath.Join(home, ".config", "kulis", "history.json"), string(hist))

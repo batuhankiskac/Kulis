@@ -132,9 +132,6 @@ func TestMedian(t *testing.T) {
 			t.Fatalf("case %d", i)
 		}
 	}
-	if *MedianOf([]float64{4, 1, 3, 2}) != 2.5 {
-		t.Fatal()
-	}
 }
 
 func TestJSNumber(t *testing.T) {
@@ -178,7 +175,7 @@ type call struct{ key, title, body string }
 
 func setup(state any) (*LimitAlerts, *[]call) {
 	calls := &[]call{}
-	a := NewLimitAlerts(AlertsOptions{Alert: func(k, ti, b string) { *calls = append(*calls, call{k, ti, b}) }, Now: func() float64 { return tNow }, State: state})
+	a := NewLimitAlerts(AlertsOptions{Alert: func(k, ti, b string) bool { *calls = append(*calls, call{k, ti, b}); return true }, Now: func() float64 { return tNow }, State: state})
 	return a, calls
 }
 
@@ -313,7 +310,7 @@ func TestAlertsJunk(t *testing.T) {
 	if len(*c) != 0 {
 		t.Fatal()
 	}
-	p := NewLimitAlerts(AlertsOptions{Alert: func(string, string, string) { panic("boom") }, Now: func() float64 { return tNow }})
+	p := NewLimitAlerts(AlertsOptions{Alert: func(string, string, string) bool { panic("boom") }, Now: func() float64 { return tNow }})
 	p.Observe(payload(99.0, po{}))
 }
 
@@ -337,5 +334,44 @@ func TestAlertsStable(t *testing.T) {
 	s2, _ := json.Marshal(a.ExportState())
 	if string(s1) != string(s2) {
 		t.Fatal()
+	}
+}
+
+// A notice the notifier withholds (it is not ready yet) is raised again, until it goes out once.
+func TestAlertsWithheldAreRetried(t *testing.T) {
+	ready, tt := false, tNow
+	var got []string
+	a := NewLimitAlerts(AlertsOptions{Now: func() float64 { return tt }, Alert: func(k, _, _ string) bool {
+		if ready {
+			got = append(got, k)
+		}
+		return ready
+	}})
+	a.Observe(payload(85.0, po{}))
+	if n := len(a.ExportState().Instances[0].Fired); n != 0 {
+		t.Fatal("a withheld level counts as fired", n)
+	}
+	ready = true
+	a.Observe(payload(85.0, po{}))
+	a.Observe(payload(85.0, po{}))
+	if len(got) != 1 {
+		t.Fatal(got)
+	}
+	ready, tt = false, r1t+1000
+	a.Observe(payload(1.0, po{reset: r2t}))
+	ready = true
+	a.Observe(payload(1.0, po{reset: r2t}))
+	a.Observe(payload(1.0, po{reset: r2t}))
+	if len(got) != 2 || !strings.HasPrefix(got[1], "limit-reset:") {
+		t.Fatal(got)
+	}
+	// Not hours later.
+	ready, tt = false, r2t+1000
+	a.Observe(payload(90.0, po{reset: r2t}))
+	a.Observe(payload(1.0, po{reset: r2t + 5*tH}))
+	ready, tt = true, r2t+staleResetMs+1000
+	a.Observe(payload(1.0, po{reset: r2t + 5*tH}))
+	if len(got) != 2 {
+		t.Fatal(got)
 	}
 }

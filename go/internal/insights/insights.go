@@ -28,6 +28,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"kulis/internal/calendar"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 	"kulis/internal/ordmap"
@@ -41,11 +42,17 @@ const (
 	StuckMinCalls = 15
 )
 
+// Reasons of a stuck session.
+const (
+	ReasonRepeat = "repeat" // the same call again and again
+	ReasonError  = "error"  // the same error again and again
+	ReasonBurn   = "burn"   // tokens without progress
+)
+
 // ConflictWindowMs is CONFLICT_WINDOW_MS.
 const ConflictWindowMs = 10 * 60000
 
 const (
-	dayMs            = 24 * 3600000
 	bucketMs         = 5000
 	maxFrames        = 20000
 	maxPaths         = 5000
@@ -56,7 +63,7 @@ const (
 	burnGapMs        = 5 * 60000
 	maxSnapshots     = 2000
 	maxAlertKeys     = 2000
-	maxSkewMs        = 6 * 3600e3
+	maxNoted         = 100000
 	alertMaxAgeMs    = 15 * 60000
 	staleMs          = 30 * 60000
 	filesPerSession  = 100
@@ -222,11 +229,13 @@ type Insights struct {
 	maxTs      float64
 	lastEvict  float64
 	seq        uint64
+	noted      map[string]struct{} // sessions that can have left a trace
+	notedFull  bool                // some are missing from noted: any session can have left a trace
 }
 
 // New is createInsights.
 func New(o Options) *Insights {
-	in := &Insights{now: o.Now, alert: o.Alert, shorten: o.Shorten, label: o.Label, ring: map[float64]map[frameKey]*frame{}}
+	in := &Insights{now: o.Now, alert: o.Alert, shorten: o.Shorten, label: o.Label, ring: map[float64]map[frameKey]*frame{}, noted: map[string]struct{}{}}
 	if in.now == nil {
 		in.now = jsx.NowMs
 	}
@@ -286,7 +295,7 @@ func (in *Insights) safeAlert(key, title, body string) (sent bool) {
 // ---------------------------------------------------------------- replay ring
 
 func (in *Insights) evictOld() {
-	floor := math.Floor((math.Min(in.maxTs, jsx.NowOr(in.now)) - dayMs) / bucketMs)
+	floor := math.Floor((math.Min(in.maxTs, jsx.NowOr(in.now)) - calendar.DayMs) / bucketMs)
 	for b, m := range in.ring {
 		if b < floor {
 			in.frameCount -= len(m)
@@ -311,7 +320,7 @@ func (in *Insights) evictOld() {
 
 // addFrame inserts/merges one frame; returns the stored frame (or nil when too old). Order-independent merge.
 func (in *Insights) addFrame(f *frame) *frame {
-	if f.ts < math.Min(in.maxTs, jsx.NowOr(in.now))-dayMs {
+	if f.ts < math.Min(in.maxTs, jsx.NowOr(in.now))-calendar.DayMs {
 		return nil // a skewed-ahead maxTs must not shorten the ring
 	}
 	b := math.Floor(f.ts / bucketMs)
@@ -408,7 +417,7 @@ func evalBurn(st *sessState, ts float64) {
 	}
 	base := math.Max(st.burnSince, st.progressTs)
 	if ts-base >= StuckBurnMs && st.calls >= StuckMinCalls && st.burn == nil {
-		st.burn = &flag{reason: "burn", since: base}
+		st.burn = &flag{reason: ReasonBurn, since: base}
 	}
 }
 
@@ -420,9 +429,9 @@ func (in *Insights) raise(sid string, info *flag, ts float64) bool {
 	key := "stuck:" + sid + ":" + info.reason + ":" + jsx.NumString(info.since)
 	why := "burning tokens without edits or new tool calls"
 	switch info.reason {
-	case "repeat":
+	case ReasonRepeat:
 		why = "repeating the same tool call"
-	case "error":
+	case ReasonError:
 		why = "hitting the same error"
 	}
 	return in.safeAlert(key, "Agent may be stuck", in.lbl(sid)+" is "+why+".")
@@ -626,10 +635,25 @@ func (st *sessState) hasSig(sig string) bool {
 	return false
 }
 
-// Forget drops every trace of one session: edits, conflict pairs, replay frames and state. Used when a session turns
-// out to belong to a hidden project after its first events were already observed. Never panics.
-func (in *Insights) Forget(sid string) {
+func (in *Insights) note(sid string) {
+	if _, ok := in.noted[sid]; ok || in.notedFull {
+		return
+	}
+	if len(in.noted) >= maxNoted {
+		in.noted, in.notedFull = nil, true
+		return
+	}
+	in.noted[sid] = struct{}{}
+}
+
+// ForgetSession drops every trace of one session: edits, conflict pairs, replay frames and state. Used when a session
+// turns out to belong to a hidden project after its first events were already observed. Never panics.
+func (in *Insights) ForgetSession(sid string) {
 	defer func() { _ = recover() }()
+	if _, ok := in.noted[sid]; !ok && !in.notedFull {
+		return
+	}
+	delete(in.noted, sid)
 	in.sess.Delete(sid)
 	var emptied []string
 	for file, list := range in.paths.All() {
@@ -680,6 +704,7 @@ func (in *Insights) NoteParent(sid, parent string) {
 	if !ok || parent == "" || st.parent == parent || !jsx.IsFinite(st.minTs) || (st.parent != "" && st.spawnKind != "handoff") {
 		return
 	}
+	in.note(parent)
 	st.parent, st.spawnKind = parent, "handoff"
 	if st.spawnFrame != nil {
 		in.removeFrame(st.spawnFrame)
@@ -696,11 +721,12 @@ func (in *Insights) Observe(ev *event.Event, meta *Meta) {
 	sid := ev.SessionID
 	// Same skew cap as the store: one far-future ts would otherwise pin maxTs, evict the replay ring and reject
 	// every later real frame, and keep its session "fresh" forever.
-	ts := math.Min(ev.Ts, jsx.NowOr(in.now)+maxSkewMs)
+	ts := math.Min(ev.Ts, jsx.NowOr(in.now)+event.MaxSkewMs)
 	typ := ev.Type
 	if typ == "limits" {
 		return
 	}
+	in.note(sid)
 	st := in.stateOf(sid)
 	harness := ev.Harness
 	if harness == "" && meta != nil {
@@ -727,6 +753,7 @@ func (in *Insights) Observe(ev *event.Event, meta *Meta) {
 		parent = meta.ParentID
 	}
 	if parent != "" && st.parent == "" {
+		in.note(parent)
 		st.parent = parent
 		if ev.ParentSessionID != "" && !ev.InferredParent {
 			st.spawnKind = "spawn"
@@ -795,7 +822,7 @@ func (in *Insights) Observe(ev *event.Event, meta *Meta) {
 				st.calls = 1 // this call is the first of the new progress epoch
 			}
 			if st.run >= StuckSameSig && st.rep == nil {
-				st.rep = &flag{reason: "repeat", since: st.runSince}
+				st.rep = &flag{reason: ReasonRepeat, since: st.runSince}
 			}
 		} else {
 			st.calls++
@@ -811,7 +838,7 @@ func (in *Insights) Observe(ev *event.Event, meta *Meta) {
 			st.err = nil
 		}
 		if st.errRun >= StuckSameErr && st.err == nil {
-			st.err = &flag{reason: "error", since: st.errSince}
+			st.err = &flag{reason: ReasonError, since: st.errSince}
 		}
 	case typ == "usage":
 		if !st.hasBurn || ts-st.lastUsageTs > burnGapMs {
@@ -842,7 +869,7 @@ func (in *Insights) Observe(ev *event.Event, meta *Meta) {
 	if cur := current(st); cur != nil {
 		if st.ep == nil || st.ep.reason != cur.reason || st.ep.since != cur.since {
 			var tool *string
-			if cur.reason != "burn" && st.lastTool != nil {
+			if cur.reason != ReasonBurn && st.lastTool != nil {
 				t := *st.lastTool
 				tool = &t
 			}
@@ -1032,11 +1059,6 @@ func (in *Insights) EditsOf(file string) []Edit {
 	return out
 }
 
-// Stats is stats(): {frames, paths, sessions}.
-func (in *Insights) Stats() map[string]any {
-	return map[string]any{"frames": in.frameCount, "paths": in.paths.Len(), "sessions": in.sess.Len()}
-}
-
 // Replay is replay(from, to, stepMs): one snapshot {t, agents, edges, conflicts} per step over at most 24 h.
 // NaN arguments take the JS defaults (to = Now(), from = to - 24 h, step = 5 s).
 func (in *Insights) Replay(from, to, stepMs float64) []any {
@@ -1046,9 +1068,9 @@ func (in *Insights) Replay(from, to, stepMs float64) []any {
 	}
 	lo := from
 	if !jsx.IsFinite(lo) {
-		lo = hi - dayMs
+		lo = hi - calendar.DayMs
 	}
-	lo = math.Max(lo, hi-dayMs)
+	lo = math.Max(lo, hi-calendar.DayMs)
 	if lo > hi {
 		lo = hi
 	}

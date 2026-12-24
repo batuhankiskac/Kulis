@@ -29,6 +29,12 @@ type Attention struct {
 	Tool  string  `json:"tool,omitempty"`
 }
 
+// NeedsHuman reports whether an attention kind waits for the user: input, permission or stalled. The other one,
+// tool-quiet, only says that a tool has been silent for a while.
+func NeedsHuman(kind string) bool {
+	return kind == "input" || kind == "permission" || kind == "stalled"
+}
+
 // Subagents are the subagent counts of a progress summary.
 type Subagents struct {
 	Running  int `json:"running"`
@@ -156,23 +162,6 @@ type UsageRecord struct {
 	ErrorStatus  *int
 	ErrorText    string
 	seq          uint64 // insertion order into the owning session's recs (JS Map order)
-	ord          uint64 // insertion order of the key into the store's usage map (kept on replace)
-}
-
-// UsageView is a usageRecords() entry: a copy of the record plus the owning session's project.
-type UsageView struct {
-	UsageRecord
-	Project string
-}
-
-// MarshalJSON writes the JS usageRecords() entry shape.
-func (u UsageView) MarshalJSON() ([]byte, error) {
-	return json.Marshal(map[string]any{
-		"key": u.Key, "sessionId": u.SessionID, "harness": u.Harness, "model": jsx.NonEmpty(u.Model), "provider": jsx.NonEmpty(u.Provider),
-		"ts": u.Ts, "raw": u.Raw, "tokens": u.Tokens, "reportedCost": u.ReportedCost, "durationMs": u.DurationMs,
-		"ttftMs": u.TtftMs, "speedBasis": jsx.NonEmpty(u.SpeedBasis), "copied": u.Copied, "stopReason": jsx.NonEmpty(u.StopReason),
-		"errorStatus": u.ErrorStatus, "errorText": jsx.NonEmpty(u.ErrorText), "project": u.Project,
-	})
 }
 
 // Transition is a tick() transition: To is "finished" (with MidTurn) or "attention" (with Kind, Tool optional).

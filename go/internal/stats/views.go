@@ -2,18 +2,13 @@ package stats
 
 import (
 	"math"
-	"reflect"
 	"sort"
 
+	"kulis/internal/calendar"
 	"kulis/internal/jsx"
 	"kulis/internal/ordmap"
 	"kulis/internal/perf"
 )
-
-// Same reports whether two Compute results are the same memoized value (the app skips re-serialising then).
-func Same(a, b map[string]any) bool {
-	return a != nil && b != nil && reflect.ValueOf(a).UnsafePointer() == reflect.ValueOf(b).UnsafePointer()
-}
 
 type agg struct {
 	in, out, cacheRead, cacheWrite, total float64
@@ -264,7 +259,7 @@ func best(live map[string]any, old any, metric string) any {
 }
 
 // Compute is the stats payload (see the package doc). The result depends on `at` only through its local day
-// and is memoized per (version, day): the same map is returned while nothing changed (compare with Same).
+// and is memoized per (version, day): the same map is returned while nothing changed.
 // at NaN = now.
 func (s *Stats) Compute(at float64) map[string]any {
 	s.mu.Lock()
@@ -287,11 +282,8 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 	ft := float64(today)
 	windows := map[string]any{}
 	byWindow := map[string]any{}
-	for _, sp := range []struct {
-		name string
-		n    int64
-	}{{"today", 1}, {"d7", 7}, {"d30", 30}} {
-		minDay := float64(today - sp.n + 1)
+	for _, win := range calendar.Windows {
+		minDay := float64(win.First(today))
 		a := &agg{}
 		for _, b := range eff.buckets {
 			if float64(b.day) >= minDay && float64(b.day) <= ft {
@@ -308,8 +300,8 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 		}
 		o := a.finish(map[string]any{})
 		o["sessions"], o["agents"] = roots, agents
-		windows[sp.name] = o
-		byWindow[sp.name] = s.breakdown(eff, minDay, ft)
+		windows[win.Key()] = o
+		byWindow[win.Key()] = s.breakdown(eff, minDay, ft)
 	}
 	allRoots, allAgents := eff.undRoots, eff.undAgents
 	for _, c := range eff.counts.All() {
@@ -327,7 +319,7 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 			continue // a future stamp (skewed clock) is outside every window: no record either
 		}
 		tok := b.tok()
-		heat[weekdayOf(int64(b.day))][b.hour] += tok
+		heat[calendar.Weekday(int64(b.day))][b.hour] += tok
 		hourTotals[b.hour] += tok
 		v, _ := dayTokens.Get(b.day)
 		dayTokens.Set(b.day, v+tok)
@@ -363,7 +355,7 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 	for d, t := range dayTokens.All() {
 		if t > 0 && (mostDay == nil || t > mostDayTok) {
 			mostDayTok = t
-			mostDay = map[string]any{"day": dayLabel(int64(d)), "tokens": t}
+			mostDay = map[string]any{"day": calendar.Label(int64(d)), "tokens": t}
 		}
 	}
 	sorted := make([]int64, 0, len(activeDays))
@@ -414,7 +406,7 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 		for d := range dataDays {
 			first = min(first, d)
 		}
-		firstDay = dayLabel(first)
+		firstDay = calendar.Label(first)
 	}
 	return map[string]any{
 		"windows":     windows,
@@ -439,18 +431,15 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 
 // ---------------------------------------------------------------- compare / provider health
 
-var windowDays = map[string]int64{"today": 1, "d7": 7, "d30": 30}
-
 func (s *Stats) windowCells(window string, at float64) []*mcell {
-	n, ok := windowDays[window]
+	w, ok := calendar.ParseWindow(window)
 	if !ok {
-		n = 7
+		w = calendar.Week
 	}
 	today := s.dayOf(at)
-	minDay := today - n + 1
 	var out []*mcell
 	for _, c := range s.effective().models {
-		if int64(c.day) >= minDay && int64(c.day) <= today {
+		if w.Includes(int64(c.day), today) {
 			out = append(out, c)
 		}
 	}
@@ -682,8 +671,6 @@ func (s *Stats) ProviderHealth(window string, at float64) []any {
 
 // ---------------------------------------------------------------- projects
 
-var rangeDays = map[string]int64{"today": 1, "7d": 7, "30d": 30}
-
 // Projects returns per repo and branch usage for a range ('today' | '7d' | '30d' | anything else = all time).
 // at NaN = now.
 func (s *Stats) Projects(rng string, at float64) []any {
@@ -693,8 +680,8 @@ func (s *Stats) Projects(rng string, at float64) []any {
 	eff := s.effective()
 	today := s.dayOf(s.at(at))
 	minDay := math.Inf(-1)
-	if n, ok := rangeDays[rng]; ok {
-		minDay = float64(today - n + 1)
+	if w, ok := calendar.ParseWindow(rng); ok {
+		minDay = float64(w.First(today))
 	}
 	type acc struct {
 		label                                                  string
@@ -944,7 +931,7 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 			cs = jsx.RoundTo(r.cacheSaved, 1e9)
 		}
 		rows = append(rows, map[string]any{
-			"day":              dayLabel(minDay + int64(i)),
+			"day":              calendar.Label(minDay + int64(i)),
 			"calls":            r.calls,
 			"errors":           r.errors,
 			"errorRate":        errRate,
@@ -961,7 +948,7 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 			"models":           models,
 		})
 	}
-	return map[string]any{"days": float64(n), "tz": s.tz, "from": dayLabel(minDay), "rows": rows}
+	return map[string]any{"days": float64(n), "tz": s.tz.OffsetMin(ref), "from": calendar.Label(minDay), "rows": rows}
 }
 
 // ---------------------------------------------------------------- activity
@@ -973,7 +960,8 @@ func (s *Stats) Activity(days any, at float64) map[string]any {
 	defer s.mu.Unlock()
 	n := clampDays(days, 28)
 	eff := s.effective()
-	today := s.dayOf(s.at(at))
+	at = s.at(at)
+	today := s.dayOf(at)
 	minDay := today - int64(n) + 1
 	var inRange []*bucket
 	for _, b := range eff.buckets {
@@ -1062,5 +1050,5 @@ func (s *Stats) Activity(days any, at float64) map[string]any {
 	for i, a := range list {
 		rows[i] = []any{a[0], a[1], a[2], a[3], a[4], jsx.RoundTo(a[5], 1e9), a[6]}
 	}
-	return map[string]any{"days": float64(n), "from": dayLabel(minDay), "tz": s.tz, "projects": pList, "models": mList, "rows": rows}
+	return map[string]any{"days": float64(n), "from": calendar.Label(minDay), "tz": s.tz.OffsetMin(at), "projects": pList, "models": mList, "rows": rows}
 }

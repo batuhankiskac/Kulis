@@ -130,3 +130,36 @@ func (m *Map[K, V]) All() iter.Seq2[K, V] {
 		}
 	}
 }
+
+// TTL is a Map whose entries are good for TtlMs, at most Max of them: a hit makes an entry the newest, the oldest goes
+// first. Callers pass their clock.
+type TTL[K comparable, V any] struct {
+	Max   int
+	TtlMs float64
+	m     Map[K, stamped[V]]
+}
+
+type stamped[V any] struct {
+	v  V
+	at float64
+}
+
+// Get returns the value of k when it is still good.
+func (c *TTL[K, V]) Get(k K, now float64) (v V, ok bool) {
+	e, ok := c.m.Get(k)
+	if !ok {
+		return v, false
+	}
+	if age := now - e.at; age > c.TtlMs || age < 0 { // age < 0: the clock stepped back, the entry's age is unknown
+		c.m.Delete(k)
+		return v, false
+	}
+	c.m.Touch(k)
+	return e.v, true
+}
+
+// Set stores v as the newest entry.
+func (c *TTL[K, V]) Set(k K, v V, now float64) {
+	c.m.Renew(k, stamped[V]{v, now})
+	c.m.Trim(c.Max)
+}

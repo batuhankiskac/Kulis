@@ -13,12 +13,14 @@ func TestCapAfterInsertMatchesPrune(t *testing.T) {
 	now := 1.75e12
 	rnd := rand.New(rand.NewSource(3))
 	for _, caps := range [][2]int{{40, 5}, {12, 5}, {4, 9}, {3, 3}} {
-		a := New(Options{Now: func() float64 { return now }, MaxSessions: caps[0], MaxPerDay: caps[1]})
-		b := New(Options{Now: func() float64 { return now }, MaxSessions: caps[0], MaxPerDay: caps[1]})
+		a := New(Options{Now: func() float64 { return now }})
+		a.capSessions, a.capDay = caps[0], caps[1]
+		b := New(Options{Now: func() float64 { return now }})
+		b.capSessions, b.capDay = caps[0], caps[1]
 		for i := 0; i < 4000; i++ {
-			in := Input{ID: fmt.Sprint("s", rnd.Intn(120)), StartedAt: now - float64(rnd.Intn(12))*day - float64(rnd.Intn(4))*60_000}
+			in := Input{ID: fmt.Sprint("s", rnd.Intn(120)), StartedAt: now - float64(rnd.Intn(12))*D - float64(rnd.Intn(4))*60_000}
 			a.Upsert(in)
-			full := &record{h: hashID(in.ID), ts: in.StartedAt, end: in.StartedAt, dayKey: localDay(in.StartedAt)}
+			full := compactRecord(map[string]any{"h": hashID(in.ID), "ts": in.StartedAt})
 			b.put(full)
 			b.prune()
 			if !reflect.DeepEqual(sortedKeysOf(a), sortedKeysOf(b)) {
@@ -42,7 +44,7 @@ func TestUpdatesBeyondTheCapsAreCheap(t *testing.T) {
 	now := 1.75e12
 	a := New(Options{Now: func() float64 { return now }})
 	put := func(d, i int) {
-		a.Upsert(Input{ID: fmt.Sprint(d, "-", i), StartedAt: now - float64(d)*day + float64(i)})
+		a.Upsert(Input{ID: fmt.Sprint(d, "-", i), StartedAt: now - float64(d)*D + float64(i)})
 	}
 	for d := 1; d <= 60; d++ {
 		for i := 0; i < 80; i++ {

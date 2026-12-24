@@ -8,7 +8,8 @@ import (
 // R99-A2: the caps keep the newest calls and tools by their time; the first scan reads the newest files first, so the
 // first observed ones are not the oldest.
 func TestCapsKeepNewest(t *testing.T) {
-	h := New(Options{MaxTools: num(3)})
+	h := New(Options{})
+	h.capTools = 3
 	call := func(name string, ts, ms float64, ok bool) {
 		id := fmt.Sprint(name, ts)
 		h.Observe(tool("k"+id, name, ts, id))

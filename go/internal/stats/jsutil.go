@@ -1,18 +1,16 @@
 package stats
 
 // JavaScript semantics the reference relies on: insertion-ordered maps (JS Map), rounding, string order,
-// localeCompare, Number() parsing of query values, ISO day labels, and an untrusted-JSON accessor layer that
+// localeCompare, Number() parsing of query values, and an untrusted-JSON accessor layer that
 // reproduces JSON.parse + Object.entries order for the persisted archive.
 
 import (
 	"bytes"
 	"encoding/json"
 	"math"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"kulis/internal/jsx"
 )
@@ -135,55 +133,6 @@ func localeCompare(a, b string) int {
 		}
 	}
 	return 0
-}
-
-// ---------------------------------------------------------------- days
-
-const (
-	minMs  = 60000.0
-	hourMs = 3600000.0
-	dayMs  = 86400000.0
-	// maxDateMs is the largest |ms| a JS Date accepts.
-	maxDateMs = 8.64e15
-)
-
-var reDayLabel = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-
-// dayLabel is new Date(day * DAY).toISOString().slice(0, 10).
-func dayLabel(day int64) string {
-	t := time.UnixMilli(day * 86400000).UTC()
-	y, m, d := t.Date()
-	var b []byte
-	if y >= 0 && y <= 9999 {
-		b = strconv.AppendInt(b, int64(y)+10000, 10)[1:]
-	} else {
-		if y < 0 {
-			b = append(b, '-')
-			y = -y
-		} else {
-			b = append(b, '+')
-		}
-		b = strconv.AppendInt(b, int64(y)+1000000, 10)
-		b = append(b[:1], b[2:]...)
-	}
-	b = append(b, '-', byte('0'+int(m)/10), byte('0'+int(m)%10), '-', byte('0'+d/10), byte('0'+d%10))
-	if len(b) > 10 {
-		b = b[:10]
-	}
-	return string(b)
-}
-
-// labelDay is floor(Date.parse(label + 'T00:00:00Z') / DAY) for a label matching reDayLabel; ok=false = NaN.
-// V8 accepts days 1..31 in any month (rolling over), like time.Date.
-func labelDay(label string) (int64, bool) {
-	y, _ := strconv.Atoi(label[0:4])
-	m, _ := strconv.Atoi(label[5:7])
-	d, _ := strconv.Atoi(label[8:10])
-	if m < 1 || m > 12 || d < 1 || d > 31 {
-		return 0, false
-	}
-	t := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
-	return int64(math.Floor(float64(t.UnixMilli()) / dayMs)), true
 }
 
 // ---------------------------------------------------------------- untrusted JSON (archive)

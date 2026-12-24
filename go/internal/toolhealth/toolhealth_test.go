@@ -22,8 +22,6 @@ func errorEv(key string, ts float64, callID string) *event.Event {
 	return &event.Event{Type: "tool_error", Key: key, SessionID: "s1", CallID: callID, Ts: ts}
 }
 
-func num(v float64) *float64 { return &v }
-
 func norm(t *testing.T, v any) any {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -189,7 +187,8 @@ func TestMalformed(t *testing.T) {
 }
 
 func TestCaps(t *testing.T) {
-	th := New(Options{MaxTools: num(2), MaxMcp: num(1), MaxPending: num(1), MaxSeen: num(1)})
+	th := New(Options{})
+	th.capTools, th.capMcp, th.capPending, th.capSeen = 2, 1, 1, 1
 	th.Observe(tool("k1", "A", 100, "c1"))
 	th.Observe(tool("k1", "A", 100, "c1"))
 	th.Observe(tool("k2", "B", 200, "c2"))
@@ -202,14 +201,16 @@ func TestCaps(t *testing.T) {
 	if a := findTool(s, "A"); a != nil && a["calls"] != 1 {
 		t.Fatal("A recount")
 	}
-	th2 := New(Options{MaxPending: num(1)})
+	th2 := New(Options{})
+	th2.capPending = 1
 	th2.Observe(tool("p1", "Bash", 100, "c1"))
 	th2.Observe(tool("p2", "Bash", 200, "c2"))
 	th2.Observe(result("p3", 300, "c1", true))
 	th2.Observe(result("p4", 350, "c2", true))
 	row := findTool(th2.Snapshot(0), "Bash")
 	eqJSON(t, []any{row["calls"], row["latencySamples"], row["p50Ms"]}, []any{2, 1, 150}, "pending cap")
-	th3 := New(Options{MaxMcp: num(1)})
+	th3 := New(Options{})
+	th3.capMcp = 1
 	th3.Observe(tool("s1", "mcp__one__a", 10, "c1"))
 	th3.Observe(tool("s2", "mcp__two__b", 20, "c2"))
 	th3.Observe(tool("s3", "mcp__two__c", 30, "c3"))

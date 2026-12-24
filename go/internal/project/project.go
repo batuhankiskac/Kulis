@@ -183,42 +183,6 @@ func resolvePath(dir, p string) string {
 	return filepath.Join(dir, p)
 }
 
-type ttlEntry[V any] struct {
-	v  V
-	at float64
-}
-
-// ttlLRU is a Map with insertion-order LRU and a TTL; get refreshes recency.
-type ttlLRU[V any] struct {
-	m   ordmap.Map[string, ttlEntry[V]]
-	max int
-	ttl float64
-	now func() float64
-}
-
-func (c *ttlLRU[V]) get(k string) (V, bool) {
-	e, ok := c.m.Get(k)
-	var zero V
-	if !ok {
-		return zero, false
-	}
-	age := c.now() - e.at
-	if age > c.ttl || age < 0 { // age < 0: the clock stepped back, the entry's age is unknown
-		c.m.Delete(k)
-		return zero, false
-	}
-	c.m.Touch(k)
-	return e.v, true
-}
-
-func (c *ttlLRU[V]) set(k string, v V) {
-	c.m.Delete(k)
-	c.m.Set(k, ttlEntry[V]{v: v, at: c.now()})
-	if c.m.Len() > c.max {
-		c.m.DropOldest()
-	}
-}
-
 type optStr struct {
 	s  string
 	ok bool
@@ -231,9 +195,9 @@ type Resolver struct {
 	stat     func(p string) (StatInfo, error)
 	now      func() float64
 	fs       bool
-	projects ttlLRU[Project]
-	branches ttlLRU[optStr]
-	reflogs  ttlLRU[optStr]
+	projects ordmap.TTL[string, Project]
+	branches ordmap.TTL[string, optStr]
+	reflogs  ordmap.TTL[string, optStr]
 	gitdirs  ordmap.Map[string, string] // root -> directory holding HEAD (bounded with the project cache)
 
 	wait    time.Duration
@@ -307,13 +271,10 @@ func New(o Options) *Resolver {
 	if r.stat == nil {
 		r.stat = osStat
 	}
-	if r.now == nil {
-		r.now = jsx.NowMs
-	}
-	clock := func() float64 { return jsx.NowOr(r.now) }
-	r.projects = ttlLRU[Project]{max: maxEntries, ttl: projectTTLMs, now: clock}
-	r.branches = ttlLRU[optStr]{max: maxEntries, ttl: branchTTLMs, now: clock}
-	r.reflogs = ttlLRU[optStr]{max: maxReflogEntries, ttl: reflogTTLMs, now: clock}
+	r.now = func() float64 { return jsx.NowOr(o.Now) }
+	r.projects = ordmap.TTL[string, Project]{Max: maxEntries, TtlMs: projectTTLMs}
+	r.branches = ordmap.TTL[string, optStr]{Max: maxEntries, TtlMs: branchTTLMs}
+	r.reflogs = ordmap.TTL[string, optStr]{Max: maxReflogEntries, TtlMs: reflogTTLMs}
 	return r
 }
 
@@ -468,7 +429,7 @@ func (r *Resolver) ResolveProject(cwd string) (p *Project) {
 		return nil
 	}
 	cwdN := cleanAbs(safe.PlainPath(cwd))
-	if hit, ok := r.projects.get(cwdN); ok {
+	if hit, ok := r.projects.Get(cwdN, r.now()); ok {
 		c := hit
 		return &c
 	}
@@ -482,7 +443,7 @@ func (r *Resolver) ResolveProject(cwd string) (p *Project) {
 	}
 	pr := MakeProject(root)
 	pr.Unsure = unsure
-	r.projects.set(cwdN, pr)
+	r.projects.Set(cwdN, pr, r.now())
 	c := pr
 	return &c
 }
@@ -521,7 +482,7 @@ func (r *Resolver) ResolveBranch(root, hint string) (b string, ok bool) {
 	if !r.fs || root == "" {
 		return "", false
 	}
-	if c, hit := r.branches.get(root); hit {
+	if c, hit := r.branches.Get(root, r.now()); hit {
 		return c.s, c.ok
 	}
 	var res optStr
@@ -530,7 +491,7 @@ func (r *Resolver) ResolveBranch(root, hint string) (b string, ok bool) {
 			res = optStr{h, true}
 		}
 	}
-	r.branches.set(root, res)
+	r.branches.Set(root, res, r.now())
 	return res.s, res.ok
 }
 
@@ -545,11 +506,11 @@ func (r *Resolver) ReadReflog(root string) (t string, ok bool) {
 	if !r.fs || root == "" || strings.ContainsRune(root, 0) || !jsx.IsAbs(root) {
 		return "", false
 	}
-	if c, hit := r.reflogs.get(root); hit {
+	if c, hit := r.reflogs.Get(root, r.now()); hit {
 		return c.s, c.ok
 	}
 	var res optStr
 	res.s, res.ok = r.safeReadReflog(filepath.Join(r.gitdirFor(root), "logs", "HEAD"))
-	r.reflogs.set(root, res)
+	r.reflogs.Set(root, res, r.now())
 	return res.s, res.ok
 }
