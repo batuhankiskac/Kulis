@@ -230,20 +230,20 @@ test('AC11 truncated index shows a notice; a complete one does not', async () =>
   try { await b.view.show(); await flush(); assert.doesNotMatch(b.root.textContent, /truncat/i); } finally { b.restore(); }
 });
 
-test('AC8 onVaultEvent refetches the index and the open note, and ignores a seen rev', async () => {
+test('AC8 a vault event refetches the index and the open note, and ignores a seen rev', async () => {
   const s = setup();
   try {
     await s.view.show('Projects/Alpha note.md'); await flush();
     const n = (re) => s.calls.filter((u) => re.test(u)).length;
     const idx0 = n(/^\/api\/vault\/index$/); const note0 = n(/^\/api\/vault\/note\?/);
     s.state.index = makeIndex({ rev: 5 });
-    await s.view.onVaultEvent({ rev: 5 }); await flush();
+    await s.view.onEvent('vault', { rev: 5 }); await flush();
     assert.equal(n(/^\/api\/vault\/index$/), idx0 + 1, 'index refetched');
     assert.equal(n(/^\/api\/vault\/note\?/), note0 + 1, 'open note re-rendered from a fresh fetch');
-    await s.view.onVaultEvent({ rev: 5 }); await flush();
+    await s.view.onEvent('vault', { rev: 5 }); await flush();
     assert.equal(n(/^\/api\/vault\/index$/), idx0 + 1, 'same rev ignored');
     assert.equal(n(/^\/api\/vault\/note\?/), note0 + 1);
-    await s.view.onVaultEvent({ rev: 6 }); await flush();
+    await s.view.onEvent('vault', { rev: 6 }); await flush();
     assert.equal(n(/^\/api\/vault\/index$/), idx0 + 2, 'new rev refetched');
   } finally { s.restore(); }
 });
@@ -297,10 +297,10 @@ test('review-4: a vault event during an in-flight index load is coalesced into o
     const idx0 = n();
     let release;
     s.state.index = new Promise((r) => { release = r; });
-    s.view.onVaultEvent({ rev: 5 }); await flush();
+    s.view.onEvent('vault', { rev: 5 }); await flush();
     assert.equal(n(), idx0 + 1, 'first reload started');
     s.state.index = makeIndex({ rev: 6 });
-    s.view.onVaultEvent({ rev: 6 }); s.view.onVaultEvent({ rev: 7 }); await flush();
+    s.view.onEvent('vault', { rev: 6 }); s.view.onEvent('vault', { rev: 7 }); await flush();
     assert.equal(n(), idx0 + 1, 'no parallel load while one is in flight');
     release(makeIndex({ rev: 5 }));
     await flush(); await flush();
@@ -489,8 +489,8 @@ test('without a sessions answer the note still renders and shows no writers sect
 
 test('the page wires the Brain view to the session drawer', async () => {
   const { readFileSync } = await import('node:fs');
-  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-  assert.match(app, /brain: createBrainView\(.*onSession: select/);
+  const registry = readFileSync(new URL('../web/views/index.js', import.meta.url), 'utf8');
+  assert.match(registry, /id: 'brain'.*createBrainView\(.*onSession: ctx\.select/);
 });
 
 test('R9-01 after a server restart (SSE hello -> resync) vault events with a restarted rev are not dropped', async () => {
@@ -499,13 +499,13 @@ test('R9-01 after a server restart (SSE hello -> resync) vault events with a res
     await s.view.show('Projects/Alpha note.md'); await flush();
     const n = (re) => s.calls.filter((u) => re.test(u)).length;
     s.state.index = makeIndex({ rev: 40 });
-    await s.view.onVaultEvent({ rev: 40 }); await flush();
+    await s.view.onEvent('vault', { rev: 40 }); await flush();
     // the server restarts: its rev counter starts again at 0
     s.state.index = makeIndex({ rev: 0 });
     s.view.resync(); await flush();
     const idx0 = n(/^\/api\/vault\/index$/);
     s.state.index = makeIndex({ rev: 2 });
-    await s.view.onVaultEvent({ rev: 2 }); await flush();
+    await s.view.onEvent('vault', { rev: 2 }); await flush();
     assert.equal(n(/^\/api\/vault\/index$/), idx0 + 1, 'event after the restart is applied');
   } finally { s.restore(); }
 });
@@ -528,10 +528,10 @@ test('R14-05 a live refresh keeps the note scroll position; a failed refetch kee
     await s.view.show('Projects/Alpha note.md'); await flush();
     const main = walkEls(s.root).find((e) => /brain-note/.test(e.className));
     main.scrollTop = 500;
-    await s.view.onVaultEvent({ rev: 9 }); await flush();
+    await s.view.onEvent('vault', { rev: 9 }); await flush();
     assert.equal(main.scrollTop, 500, 'scroll kept on a live refresh');
     fail = true;
-    await s.view.onVaultEvent({ rev: 10 }); await flush();
+    await s.view.onEvent('vault', { rev: 10 }); await flush();
     assert.match(s.root.textContent, /UNIQUE-BODY-MARKER/, 'note body kept after a blip');
     assert.doesNotMatch(s.root.textContent, /not available/);
     fail = false;
@@ -554,7 +554,7 @@ test('R14-06 a hidden folder is un-hidden when the legend disappears (single gro
     ix.nodes = keep.map((n) => ({ ...n, g: 0 })); ix.groups = ['Projects']; ix.edges = [];
     ix.tree = { name: 'demo-vault', path: '', dirs: [{ name: 'Projects', path: 'Projects', dirs: [], notes: keep.map((n) => n.id), images: [] }], notes: [], images: [] };
     s.state.index = ix;
-    await s.view.onVaultEvent({ rev: 3 }); await flush();
+    await s.view.onEvent('vault', { rev: 3 }); await flush();
     assert.equal(legBtns().length, 0);
     assert.deepEqual(JSON.parse(store['kulis.brain.graph']).off, [], 'nothing left hidden with no control to undo it');
   } finally { s.restore(); }
@@ -567,7 +567,7 @@ test('R15-05 a live refresh after the open note was deleted says it is not avail
     await s.view.show('Projects/Alpha note.md'); await flush();
     gone = true;
     const ix = makeIndex(); ix.nodes = ix.nodes.filter((n) => n.id !== 'Projects/Alpha note.md'); s.state.index = ix;
-    await s.view.onVaultEvent({ rev: 9 }); await flush();
+    await s.view.onEvent('vault', { rev: 9 }); await flush();
     assert.doesNotMatch(s.root.textContent, /UNIQUE-BODY-MARKER/, 'deleted note body still displayed');
   } finally { s.restore(); }
 });
@@ -580,7 +580,7 @@ test('R62-04: a live vault refresh keeps a folder the user collapsed collapsed',
     assert.equal(head().getAttribute('aria-expanded'), 'true');
     head().listeners.click[0]({});
     assert.equal(head().getAttribute('aria-expanded'), 'false');
-    await s.view.onVaultEvent({ rev: 99 }); await flush();
+    await s.view.onEvent('vault', { rev: 99 }); await flush();
     assert.equal(head().getAttribute('aria-expanded'), 'false');
   } finally { s.restore(); }
 });

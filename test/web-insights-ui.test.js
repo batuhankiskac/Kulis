@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pageHtml } from './fixtures/page.js';
 import { badgesOf, needsUser, countNeedingUser } from '../web/lib/attention.js';
 import { highlight, debounce, cleanRanges } from '../web/lib/search.js';
 
@@ -81,7 +82,7 @@ test('new UI assets: no remote origins, no pill radii, wiring present in index.h
   const block = css.slice(css.indexOf('top-bar limit gauge'));
   assert.ok(block.length > 500);
   assert.doesNotMatch(block, /border-radius:\s*(9|[1-9]\d)+px|border-radius:\s*50%/);
-  const html = read('index.html');
+  const html = pageHtml();
   for (const id of ['data-view="projects"', 'id="view-projects"', 'id="top-limit"', 'id="search"', 'id="search-results"', 'id="view-live"']) assert.ok(html.includes(id), id);
-  assert.match(read('app.js'), /'projects'/);
+  assert.match(read('views/index.js'), /'projects'/);
 });

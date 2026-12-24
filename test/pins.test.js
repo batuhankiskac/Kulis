@@ -1,6 +1,8 @@
 // Pins/local notes store + sessions view and drawer pin UI (fake DOM + in-memory storage).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createApi } from '../web/lib/api.js';
+import { createCurtain } from '../web/lib/curtain.js';
 
 const NOW = 1_800_000_000_000;
 const { createPinStore, PINS_KEY, MAX_PINS, MAX_NOTE } = await import('../web/lib/pins.js');
@@ -259,6 +261,7 @@ test('drawer: pin toggle, local note editor preserves draft/selection across re-
       getSession: (id) => (id === 's1' ? s : null),
       select() {},
       pins,
+      request: createApi({ curtain: createCurtain() }).request,
       isCurtainActive: () => curtain,
     });
     drawer.open('s1');
@@ -349,7 +352,7 @@ test('drawer: switching sessions never copies the previous note draft into the n
       ['s2', { id: 's2', harness: 'claude', status: 'running', startedAt: NOW - 60_000, lastActivityAt: NOW, tokens: {}, cost: {}, activity: [], title: 'Two', project: 'beta' }],
     ]);
     const root = dom.mk('aside');
-    const drawer = createDrawer(root, { getSession: (id) => map.get(id) ?? null, select() {}, pins });
+    const drawer = createDrawer(root, { getSession: (id) => map.get(id) ?? null, select() {}, pins, request: createApi({ curtain: createCurtain() }).request });
     drawer.open('s1');
     let ta = root.querySelectorAll('textarea').find((t) => t.classList.contains('pin-note'));
     assert.equal(ta.value, 'note one');

@@ -134,3 +134,27 @@ export function createHealthView(root) {
     },
   };
 }
+
+const PRICING_MS = 15000;
+
+/** The Health section: the view above plus the data only it shows. Pricing polls while it is showing; the rest is fetched on entry and on health events. */
+export function createHealthPage(root, { fetchJson, invalidate }) {
+  const view = createHealthView(root);
+  let pricing = null, providers = null, status = null, visible = false, timer = null;
+  async function refreshPricing() { const p = await fetchJson('/api/pricing'); if (p) { pricing = p; invalidate(); } }
+  async function refreshProviders() {
+    const h = await fetchJson('/api/health'); if (h && Array.isArray(h.providerHealth)) { providers = h.providerHealth; invalidate(); }
+    const st = await fetchJson('/api/provider-status'); if (st && typeof st === 'object') { status = st; invalidate(); } // best-effort: absent on older servers
+  }
+  return {
+    show() {
+      visible = true;
+      timer ??= setInterval(() => { if (!document.hidden) refreshPricing(); }, PRICING_MS);
+      refreshProviders();
+    },
+    hide() { visible = false; clearInterval(timer); timer = null; },
+    update(state) { view.update({ health: state.health, pricing, providers, status }); },
+    resync() { refreshPricing(); },
+    onEvent(type) { if (type === 'health' && visible) { refreshPricing(); refreshProviders(); } },
+  };
+}

@@ -1,6 +1,8 @@
 // Fake-DOM tests for the session film card, compare mode in the sessions view and masked drawer details.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createApi } from '../web/lib/api.js';
+import { createCurtain } from '../web/lib/curtain.js';
 import { createPinStore } from '../web/lib/pins.js';
 
 const NOW = 1_800_000_000_000;
@@ -218,7 +220,7 @@ test('sessions view: compare mode picks two rows, replaces the oldest, opens and
   } finally { dom.restore(); }
 });
 
-test('drawer: detail data is masked once per render and the film card uses the masked copy', async () => {
+test('drawer: detail data is masked where it is fetched and the film card uses the masked copy', async () => {
   const dom = setupDom();
   const rawPayload = {
     timeline: [{ ts: NOW - 1000, type: 'message', text: 'SECRET raw text' }],
@@ -238,7 +240,7 @@ test('drawer: detail data is masked once per render and the film card uses the m
       return { ...d, timeline: d.timeline.map((e) => ({ ...e, text: String(e.text ?? '').replaceAll('SECRET', 'masked') })), vaultNotes: [] };
     };
     const root = dom.mk('aside');
-    const drawer = createDrawer(root, { getSession: (id) => (id === 's1' ? s : null), select() {}, pins: createPinStore(null), maskDetail });
+    const drawer = createDrawer(root, { getSession: (id) => (id === 's1' ? s : null), select() {}, pins: createPinStore(null), request: createApi({ curtain: { ...createCurtain(), active: () => true, maskDetail } }).request });
     drawer.open('s1');
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));

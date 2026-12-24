@@ -57,7 +57,7 @@ test('limits view: window with samples renders a sparkline and keeps its percent
     const root = mk('div');
     const view = createLimitsView(root);
     view.update({
-      loaded: true,
+      limitsLoaded: true,
       limits: payload([{
         id: '5h', label: '5-hour', usedPct: 62, resetsAt: now + 2 * HOUR + 60_000, windowMs: 5 * HOUR,
         samples: [[now - 30 * 60_000, 10], [now - 10 * 60_000, 62]],
@@ -84,7 +84,7 @@ test('limits view: malformed samples never throw and add no sparkline', () => {
       const root = mk('div');
       const view = createLimitsView(root);
       assert.doesNotThrow(() => view.update({
-        loaded: true,
+        limitsLoaded: true,
         limits: payload([{ id: '5h', usedPct: 42, resetsAt: now + HOUR, samples }]),
       }));
       assert.match(root.textContent, /42%/);
@@ -98,7 +98,7 @@ test('limits view: a window without samples renders no extra sparkline markup', 
     const now = Date.now();
     const root = mk('div');
     const view = createLimitsView(root);
-    view.update({ loaded: true, limits: payload([{ id: '5h', usedPct: 20, resetsAt: now + HOUR }]) });
+    view.update({ limitsLoaded: true, limits: payload([{ id: '5h', usedPct: 20, resetsAt: now + HOUR }]) });
     assert.match(root.textContent, /20%/);
     assert.equal(byClass(root, 'lim-spark').length, 0);
     assert.equal(walk(root).filter((n) => n.tagName === 'SVG').length, 0);

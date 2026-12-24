@@ -10,27 +10,11 @@ import { clip, shortModel, hLabel } from '../lib/format.js';
 import { attentionKind, needsUser } from '../lib/attention.js';
 import { el } from '../lib/dom.js';
 import { curtainOn } from '../lib/curtain.js';
+import { REGISTRY } from './index.js';
 
 export const RESULT_LIMIT = 30;
-export const PALETTE_VIEWS = [
-  ['live', 'Live'],
-  ['sessions', 'Sessions'],
-  ['waiting', 'Waiting'],
-  ['projects', 'Projects'],
-  ['brain', 'Brain'],
-  ['today', 'Today'],
-  ['limits', 'Limits'],
-  ['budget', 'Budget'],
-  ['runs', 'Workflows'],
-  ['models', 'Models'],
-  ['heatmap', 'Activity'],
-  ['health', 'Health'],
-  ['tools', 'Tools'],
-  ['tests', 'Tests'],
-  ['waste', 'Waste'],
-  ['trends', 'Trends'],
-  ['commits', 'Commits'],
-];
+/** [view id, label], in palette order. */
+export const PALETTE_VIEWS = [...REGISTRY].sort((a, b) => a.palettePlace - b.palettePlace).map((v) => [v.id, v.paletteLabel ?? v.label]);
 
 /** Navigation commands in palette order. */
 export function viewCommands() {

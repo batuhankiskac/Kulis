@@ -132,13 +132,13 @@ export function createLimitsView(root) {
   const body = el('div');
   root.append(el('div', 'note', 'How full each provider\'s usage limits are. Live readings are fetched from the provider with your existing login (switch off in limits.json or with KULIS_LIVE_LIMITS=0); cached ones are older official readings; estimates are computed from local logs and may drift.'), body);
   return {
-    /** limits: payload, or null when the endpoint is missing. loaded: whether a fetch has finished.
+    /** limits: payload, or null when the endpoint is missing. limitsLoaded: whether a fetch has finished.
      *  health (optional): /api/health payload; only health.claudeAuth is read, for one sentence on the Claude card. */
-    update({ limits, loaded, health }) {
+    update({ limits, limitsLoaded, health }) {
       body.replaceChildren();
       const now = Date.now();
       if (!limits) {
-        body.append(el('div', 'card empty', loaded ? 'This Kulis server does not report limits yet. Update Kulis to see them here.' : 'Reading limits…'));
+        body.append(el('div', 'card empty', limitsLoaded ? 'This Kulis server does not report limits yet. Update Kulis to see them here.' : 'Reading limits…'));
         return;
       }
       const ps = limits.providers ?? [];

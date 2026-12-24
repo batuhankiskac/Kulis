@@ -5,9 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pageHtml } from './fixtures/page.js';
 
 const WEB = join(import.meta.dirname, '..', 'web');
-const { VIEWS, SECTIONS, sectionOf, parseHash, initNav } = await import('../web/lib/nav.js');
+const { VIEWS, SECTIONS, sectionOf, parseHash, initNav } = await import('../web/views/nav.js');
 
 // ---- parseHash -------------------------------------------------------------------------------------------
 test('AC18 every view belongs to exactly one section', () => {
@@ -142,7 +143,7 @@ function build() {
   const nav = new El(doc, 'nav', { id: 'tabs' });
   const sub = new El(doc, 'nav', { id: 'subtabs' });
   doc.body.append(nav, sub);
-  const sectionLinks = SECTIONS.map((x) => { const a = new El(doc, 'a', { 'data-section': x.id, href: `#${x.views[0]}` }); a.textContent = x.label; return a; });
+  const sectionLinks = SECTIONS.map((x) => { const a = new El(doc, 'a', { 'data-section': x.id, href: `#${x.views[0]}` }); a.textContent = x.id; return a; });
   nav.append(...sectionLinks);
   const groups = SECTIONS.map((x) => {
     const g = new El(doc, 'div', { 'data-section': x.id });
@@ -156,7 +157,7 @@ const onSections = (d) => d.sectionLinks.filter((a) => a.classList.contains('on'
 const onViews = (d) => d.sub.querySelectorAll('a[data-view]').filter((a) => a.classList.contains('on')).map((a) => a.attrs['data-view']);
 
 test('AC18 initNav returns {setActive}; a view lights its section and its sub-tab', () => {
-  const d = build(); const nav = initNav(d.nav, d.sub, d.doc);
+  const d = build(); const nav = initNav(d.nav, d.sub);
   assert.equal(typeof nav.setActive, 'function');
   nav.setActive('waste');
   assert.deepEqual(onSections(d), ['usage']);
@@ -166,28 +167,25 @@ test('AC18 initNav returns {setActive}; a view lights its section and its sub-ta
 });
 
 test('AC18 single-view sections hide the strip', () => {
-  const d = build(); const nav = initNav(d.nav, d.sub, d.doc);
+  const d = build(); const nav = initNav(d.nav, d.sub);
   for (const v of ['live', 'brain']) { nav.setActive(v); assert.equal(d.sub.hidden, true, v); assert.deepEqual(onSections(d), [v]); }
 });
 
 test('AC18 a section link remembers the last view opened in it', () => {
-  const d = build(); const nav = initNav(d.nav, d.sub, d.doc);
+  const d = build(); const nav = initNav(d.nav, d.sub);
   nav.setActive('trends');
   nav.setActive('live');
   assert.equal(d.sectionLinks.find((a) => a.attrs['data-section'] === 'history').attrs.href, '#trends');
 });
 
-test('AC18 initNav is idempotent and tolerates a missing strip', () => {
-  const d = build();
-  const a = initNav(d.nav, d.sub, d.doc);
-  assert.equal(initNav(d.nav, d.sub, d.doc), a);
+test('AC18 initNav tolerates a missing strip', () => {
   const e = build();
-  assert.doesNotThrow(() => initNav(e.nav, null, e.doc).setActive('tools'));
+  assert.doesNotThrow(() => initNav(e.nav, null).setActive('tools'));
   assert.deepEqual(onSections(e), ['health']);
 });
 
 // ---- static markup ---------------------------------------------------------------------------------------
-const html = readFileSync(join(WEB, 'index.html'), 'utf8');
+const html = pageHtml();
 const tagsOf = (name) => html.match(new RegExp(`<${name}\\b[^>]*>`, 'gi')) ?? [];
 
 test('AC18 index.html: section links and a sub-tab for every view', () => {

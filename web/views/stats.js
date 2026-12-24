@@ -151,7 +151,7 @@ export function createStatsView(root, { fetchJson } = {}) {
     if (line) body.append(line);
   }
 
-  // Cache efficiency over the last 30 days, summed from the /api/models rows (fetched by app.js). Absent -> no line.
+  // Cache efficiency over the last 30 days, summed from the /api/models rows (fetched by views/trends-page.js). Absent -> no line.
   function cacheLine(models) {
     const rows = Array.isArray(models?.rows) ? models.rows : [];
     let read = 0, prompt = 0, saved = 0, priced = false;

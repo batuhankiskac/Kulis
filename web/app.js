@@ -1,35 +1,23 @@
 // app.js - browser entry: SSE client, state, router, KPI strip, burn-rate KPIs.
 //
 // Invariants (for the AI maintainer):
-//  - Read-only dashboard: the only network calls are same-origin GETs to /api/* (EventSource
-//    for /api/events, fetch for /api/stats and /api/pricing). No external origins, no telemetry.
+//  - Read-only dashboard: the only network calls are same-origin GETs to /api/* (EventSource here for
+//    /api/events, every fetch in lib/api.js). No external origins, no telemetry.
+//  - Every payload, fetched or pushed, passes lib/api.js, which masks it under Curtain.
+//  - The views come from the registry (views/index.js, the contract is there); nothing here names one of them, except
+//    that the totals strip belongs to 'live' and Curtain covers 'brain'.
 //  - State is replaced wholesale on every SSE 'hello' (reconnects resend a fresh snapshot;
 //    there is no resume), and patched per session id on 'patch'.
 //  - Rendering is throttled: the score updates on change, DOM views repaint at most
 //    every RENDER_MS and only when visible. Animation pauses when the tab is hidden.
-import { createScore } from './views/score.js';
-import { createSessionsView, createDrawer } from './views/sessions.js';
-import { createStatsView, tokensOf, apiOf, billedOf, unpricedOf } from './views/stats.js';
-import { createRecordsView } from './views/records.js';
-import { createModelsView } from './views/models.js';
-import { createHeatmapView } from './views/heatmap.js';
-import { createHealthView } from './views/health.js';
-import { createLimitsView } from './views/limits.js';
-import { createProjectsView } from './views/projects.js';
-import { createBrainView } from './views/brain.js';
-import { createRunsView } from './views/runs.js';
-import { createBudgetView } from './views/budget.js';
-import { createWaitingView } from './views/waiting.js';
-import { createTodayView } from './views/today.js';
-import { createToolsView } from './views/tools.js';
-import { createTestsView } from './views/tests.js';
-import { createWasteView } from './views/waste.js';
-import { createTrendsView } from './views/trends.js';
-import { createCommitsView } from './views/commits.js';
+import { REGISTRY } from './views/index.js';
+import { parseHash, initNav, mountViews } from './views/nav.js';
+import { createDrawer } from './views/sessions.js';
+import { tokensOf, apiOf, billedOf, unpricedOf } from './views/stats.js';
 import { createPalette } from './views/palette.js';
 import { createPinStore } from './lib/pins.js';
 import { createCurtain } from './lib/curtain.js';
-import { parseHash, initNav } from './lib/nav.js';
+import { createApi } from './lib/api.js';
 import { countNeedingUser } from './lib/attention.js';
 import { mostUrgent, fmtReset, fullestWindow, topIndicator, roundPct } from './lib/limits.js';
 import { highlight, debounce, KIND_LABEL } from './lib/search.js';
@@ -42,10 +30,11 @@ import { el } from './lib/dom.js';
 const RENDER_MS = 700;
 const $ = (id) => document.getElementById(id);
 
-const state = { sessions: new Map(), stats: null, health: null, providers: null, models30: null, pricing: null, providerStatus: null, limits: null, limitsLoaded: false, demo: false, connected: false };
+const state = { sessions: new Map(), stats: null, health: null, limits: null, limitsLoaded: false, demo: false, connected: false };
 let view = 'live';
 const uiStorage = (() => { try { return window.localStorage; } catch { return null; } })();
 const curtain = createCurtain({ storage: uiStorage });
+const { request, getJson, event } = createApi({ curtain });
 const pins = createPinStore(uiStorage);
 const sound = createSound(uiStorage);
 const isCurtainActive = () => curtain.active();
@@ -56,37 +45,19 @@ initToasts($('toasts'));
 const drawer = createDrawer($('drawer'), {
   getSession: (id) => state.sessions.get(id),
   select: (id) => drawer.open(id),
-  maskDetail: (d) => (curtain.active() ? curtain.maskDetail(d) : d),
+  request,
   pins,
   isCurtainActive,
 });
 const select = (id) => drawer.open(id);
-const score = createScore({ canvas: $('score'), tip: $('score-tip'), bar: $('score-bar'), fetchJson: getJson, onSelect: select });
-// The live view is the Score only; it animates just while its view is showing.
-function applyLive() {
-  if (view === 'live') { score.resize(); score.start(); } else score.stop();
-}
-
-const views = {
-  today: createTodayView($('view-today'), { fetchJson: getJson, select }),
-  sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions, pins }),
-  waiting: createWaitingView($('view-waiting'), { fetchJson: getJson, select }),
-  projects: createProjectsView($('view-projects'), { fetchJson: getJson }),
-  limits: createLimitsView($('view-limits')),
-  budget: createBudgetView($('view-budget'), { fetchJson: getJson }),
-  runs: createRunsView($('view-runs'), { fetchJson: getJson, select }),
-  tools: createToolsView($('view-tools'), { fetchJson: getJson }),
-  tests: createTestsView($('view-tests'), { fetchJson: getJson }),
-  waste: createWasteView($('view-waste'), { fetchJson: getJson }),
-  trends: createTrendsView($('trends-part'), { fetchJson: getJson }),
-  commits: createCommitsView($('view-commits'), { fetchJson: getJson, select }),
-  stats: createStatsView($('stats-part'), { fetchJson: getJson }),
-  heatmap: createHeatmapView($('heatmap-part'), { fetchJson: getJson }),
-  models: createModelsView($('view-models'), { fetchJson: getJson, fetchStatus: () => getJson('/api/provider-status') }),
-  records: createRecordsView($('records-part')),
-  health: createHealthView($('view-health')),
-  brain: createBrainView($('view-brain'), { fetchJson: getJson, navigate: (h) => { location.hash = h; }, onSession: select, storage: uiStorage }),
+mountViews($('views'), $('subtabs'));
+const viewCtx = {
+  fetchJson: getJson, select, pins, storage: uiStorage,
+  navigate: (hash) => { if (typeof hash === 'string' && hash) location.hash = hash; },
+  getSessions: () => state.sessions,
+  invalidate: scheduleRender,
 };
+const views = new Map(REGISTRY.map((v) => [v.id, v.create($(`view-${v.id}`), viewCtx)]));
 const nav = initNav($('tabs'), $('subtabs'));
 
 // ---- burn rate (client-side: per-session deltas, summed over the last 30 s) -----------------------
@@ -199,21 +170,7 @@ function renderNow() {
   if (!dirtyViews) return;
   dirtyViews = false;
   renderKpis();
-  if (view === 'today') views.today.update();
-  else if (view === 'sessions') views.sessions.update();
-  else if (view === 'waiting') views.waiting.update();
-  else if (view === 'projects') views.projects.update();
-  else if (view === 'limits') views.limits.update({ limits: state.limits, loaded: state.limitsLoaded, health: state.health });
-  else if (view === 'budget') views.budget.update();
-  else if (view === 'runs') views.runs.update();
-  else if (view === 'tools') views.tools.update();
-  else if (view === 'tests') views.tests.update();
-  else if (view === 'waste') views.waste.update();
-  else if (view === 'trends') { views.trends.update(); views.stats.update(state.stats, state.models30); }
-  else if (view === 'commits') views.commits.update();
-  else if (view === 'models') views.models.update();
-  else if (view === 'heatmap') { views.heatmap.update(); views.records.update(state.stats); }
-  else if (view === 'health') views.health.update({ health: state.health, pricing: state.pricing, providers: state.providers, status: state.providerStatus });
+  views.get(view).update?.(state);
   if (pendingOpen && state.sessions.has(pendingOpen)) { const id = pendingOpen; pendingOpen = null; select(id); }
   drawer.update();
 }
@@ -222,69 +179,21 @@ function route() {
   const parsed = parseHash(location.hash || '#live');
   view = parsed.view;
   nav.setActive(view);
-  for (const s of document.querySelectorAll('.view')) s.hidden = s.id !== `view-${view}`;
   $('kpis').hidden = view !== 'live'; // the totals strip belongs to the live view; other views carry their own figures
-  applyLive();
-  if (view === 'health') refreshProviders();
-  if (view === 'trends') refreshModels30();
-  for (const name of ['models', 'heatmap', 'projects', 'runs', 'budget', 'waiting', 'today', 'tools', 'tests', 'waste', 'trends', 'commits']) {
-    if (view === name) views[name].show?.(); else views[name].hide?.();
+  for (const [id, v] of views) {
+    $(`view-${id}`).hidden = id !== view;
+    if (id !== view) v.hide?.();
   }
-  // Composed sections: the second part shows and hides with its host view (each part keeps its own lifecycle).
-  if (view === 'trends') views.stats.show?.(); else views.stats.hide?.();
-  if (view === 'brain') views.brain.show(parsed.arg); else views.brain.hide();
+  views.get(view).show?.(parsed.arg);
   dirtyViews = true; renderNow();
 }
 window.addEventListener('hashchange', route);
 
 // ---- data --------------------------------------------------------------------------------------------
-/** Curtain mode masks identifiable names/paths at the fetch boundary, so no raw name reaches the DOM. */
-function maskResponse(path, data) {
-  if (!curtain.active() || !data || typeof data !== 'object') return data;
-  const p = String(path).split('?')[0];
-  if (p === '/api/stats') return curtain.maskStats(data);
-  if (p === '/api/projects') return curtain.maskProjects(data);
-  if (p === '/api/activity') return curtain.maskActivity(data);
-  if (p === '/api/hotspots') return curtain.maskHotspots(data);
-  if (p === '/api/waiting') return curtain.maskWaiting(data);
-  if (p === '/api/budget') return curtain.maskBudget(data);
-  if (p === '/api/runs') return curtain.maskRuns(data);
-  if (p === '/api/tools') return curtain.maskTools(data);
-  if (p === '/api/tests') return curtain.maskTests(data);
-  if (p === '/api/waste') return curtain.maskWaste(data);
-  if (p === '/api/today') return curtain.maskToday(data);
-  if (p === '/api/commits') return curtain.maskCommits(data);
-  if (p === '/api/archive') {
-    const list = Array.isArray(data.sessions) ? data.sessions : [];
-    return {
-      ...data,
-      sessions: list.map((s) => {
-        if (!s || typeof s !== 'object' || !s.project) return s;
-        const m = curtain.maskProjects({ projects: [{ name: s.project }] });
-        return { ...s, project: m?.projects?.[0]?.name ?? s.project };
-      }),
-    };
-  }
-  return data;
-}
-async function getJson(path) {
-  try {
-    const r = await fetch(path, { headers: { Accept: 'application/json' } });
-    if (!r.ok) return null;
-    return maskResponse(path, await r.json());
-  } catch { return null; }
-}
 // An SSE frame that lands while a fetch is in flight is newer than that fetch's answer: the answer must not win.
 let statsGen = 0, limitsGen = 0;
 async function refreshStats() { const g = statsGen; const s = await getJson('/api/stats'); if (s && g === statsGen) { state.stats = s; scheduleRender(); } }
-// One-shot (route entry / SSE connect), never on a timer: feeds the cache-savings line of the stats view.
-async function refreshModels30() { const m = await getJson('/api/models?window=30d'); if (m) { state.models30 = m; scheduleRender(); } }
-async function refreshProviders() {
-  const h = await getJson('/api/health'); if (h && Array.isArray(h.providerHealth)) { state.providers = h.providerHealth; scheduleRender(); }
-  const st = await getJson('/api/provider-status'); if (st && typeof st === 'object') { state.providerStatus = st; scheduleRender(); } // best-effort: absent on older servers
-}
 async function refreshLimits() { const g = limitsGen; const l = await getJson('/api/limits'); state.limitsLoaded = true; if (l && Array.isArray(l.providers) && g === limitsGen) state.limits = l; scheduleRender(); }
-async function refreshPricing() { const p = await getJson('/api/pricing'); if (p) { state.pricing = p; scheduleRender(); } }
 
 function setLive(on) {
   state.connected = on;
@@ -305,45 +214,41 @@ function connect() {
   es.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (!m || m.v !== 1) return;
-    const d = m.data;
+    const d = event(m.type, m.data); // masked under Curtain; null for a kind it does not know
+    if (!d) return;
     switch (m.type) {
       case 'hello':
         // A (re)connect snapshot carries whatever accrued while disconnected: re-baseline the burn meter, or that
         // whole gap would count as growth inside one 30 s window.
         prevCost.clear(); samples.length = 0;
-        state.sessions = new Map((d.snapshot?.sessions ?? []).map((s) => [s.id, curtain.active() ? curtain.maskSession(s) : s]));
+        state.sessions = new Map((d.snapshot?.sessions ?? []).map((s) => [s.id, s]));
         state.health = d.snapshot?.health ?? state.health; if (d.snapshot?.health) state.health.receivedAt = Date.now(); learnHarnesses(state.health?.adapters);
         state.demo = !!d.snapshot?.demo;
         document.title = state.demo ? 'Kulis - backstage (demo)' : 'Kulis - backstage';
-        score.setSessions(state.sessions, { reset: true });
-        views.brain.resync?.();
-        refreshStats(); refreshPricing(); refreshLimits(); refreshModels30(); setLive(true);
+        for (const v of views.values()) v.resync?.(state);
+        refreshStats(); refreshLimits(); setLive(true);
         break;
       case 'patch': {
         const all = d.sessions ?? [];
         // Tombstones ({id, removed:true}): a pending start that got its transcript, or a session found to be hidden.
         for (const s of all) if (s && s.removed === true) state.sessions.delete(s.id);
-        const list = all.filter((s) => s && s.removed !== true);
-        const shown = curtain.active() ? list.map((s) => curtain.maskSession(s)) : list;
-        for (const s of shown) state.sessions.set(s.id, s);
-        score.setSessions(state.sessions); score.noteChanged(shown);
+        for (const s of all) if (s && s.removed !== true) state.sessions.set(s.id, s);
         break;
       }
-      case 'stats': statsGen++; state.stats = curtain.active() ? curtain.maskStats(d) : d; break;
-      case 'health': state.health = d; if (d && typeof d === 'object') d.receivedAt = Date.now(); learnHarnesses(d?.adapters); setLive(state.connected); if (view === 'health') { refreshPricing(); refreshProviders(); } break;
+      case 'stats': statsGen++; state.stats = d; break;
+      case 'health': state.health = d; d.receivedAt = Date.now(); learnHarnesses(d.adapters); setLive(state.connected); break;
       case 'limits': if (d && Array.isArray(d.providers)) { limitsGen++; state.limits = d; state.limitsLoaded = true; } break;
-      // Every frame is an unnamed SSE message with its type inside; the Brain view refetches on its own.
-      case 'vault': views.brain.onVaultEvent(d); return;
+      case 'vault': break; // the Brain view refetches on its own
       case 'notify': {
-        const masked = curtain.active() ? curtain.maskToast(d) : d;
-        const onOpen = d && state.sessions.has(d.id) ? () => select(d.id) : null;
-        toast(masked, onOpen ? { onClick: onOpen } : undefined);
-        if (d?.kind !== 'stalled') sound.chime();
+        const onOpen = state.sessions.has(d.id) ? () => select(d.id) : null;
+        toast(d, onOpen ? { onClick: onOpen } : undefined);
+        if (d.kind !== 'stalled') sound.chime();
         break;
       }
       default: return;
     }
-    scheduleRender();
+    if (m.type !== 'hello') for (const v of views.values()) v.onEvent?.(m.type, d, state);
+    if (m.type !== 'vault') scheduleRender();
   };
 }
 
@@ -432,7 +337,7 @@ const palette = createPalette({
   getSessions: () => state.sessions,
   pins,
   fetchJson: getJson,
-  navigate: (hash) => { if (typeof hash === 'string' && hash) location.hash = hash; },
+  navigate: viewCtx.navigate,
   openSession: openSessionId,
   toggleCurtain: () => curtainBtn.click(),
   toggleSound: () => { sound.set(!sound.enabled()); paintSound(); },
@@ -448,8 +353,6 @@ document.addEventListener('keydown', (e) => {
 // Native app hook: the macOS menu bar / hotkey opens a session in the drawer.
 window.kulisOpenSession = openSessionId;
 setInterval(() => { if (!document.hidden) { sampleBurn(); dirtyViews = true; scheduleRender(); } }, 1000);
-// Only the existing pricing poll runs on this timer; stats/providers refresh on navigation and SSE events, never by polling.
-setInterval(() => { if (!document.hidden && view === 'health') refreshPricing(); }, 15000);
 // Limits also arrive over SSE; this slow poll covers a server that only answers GET /api/limits.
 setInterval(() => { if (!document.hidden) refreshLimits(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleRender(); });

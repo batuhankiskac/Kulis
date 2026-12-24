@@ -2,7 +2,7 @@
 // Invariants (for the AI maintainer): no DOM, no clock (now is passed in), importable from Node (tested); never throws
 // on missing or odd fields, and returns plain strings/numbers only. File names come from the server already shortened;
 // lastSegment() keeps only the last segment so nothing path-like is shown. Vault links use the Brain view's own
-// '#brain/<encodeURIComponent(rel)>' hash (see lib/nav.js parseHash), never a raw path in the text. Tree walks are
+// '#brain/<encodeURIComponent(rel)>' hash (see views/nav.js parseHash), never a raw path in the text. Tree walks are
 // bounded (TREE_MAX nodes, visited set) so a cycle or a huge fan-out cannot hang the drawer.
 import { fmtDuration, fmtUsd, fmtAgo, shortModel, isNum, lastSegment } from './format.js';
 import { stuckText, needsUser, attentionSentence } from './attention.js';

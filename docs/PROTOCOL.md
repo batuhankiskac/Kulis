@@ -449,7 +449,7 @@ data: {"v":1,"type":"patch","seq":7,"data":{"sessions":[...]}}
 | Field | Meaning |
 | --- | --- |
 | `v` | Protocol version, always `1`. |
-| `type` | `hello`, `patch`, `stats`, `notify`, `health` or `limits`. |
+| `type` | `hello`, `patch`, `stats`, `notify`, `health`, `limits` or `vault`. |
 | `seq` | Per-connection counter, strictly increasing, starting at 1 with `hello`. |
 | `data` | Type-specific payload. |
 

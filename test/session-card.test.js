@@ -71,7 +71,7 @@ test('drawer vaultLinks: Brain hash format, names without extension, bad entries
 });
 
 test('nav parses the drawer vault link back to the vault-relative path', async () => {
-  const { parseHash } = await import('../web/lib/nav.js');
+  const { parseHash } = await import('../web/views/nav.js');
   const [l] = vaultLinks({ vaultNotes: [{ path: 'Ideas/My note #1.md', edits: 1 }] });
   assert.deepEqual(parseHash(l.href), { view: 'brain', arg: 'Ideas/My note #1.md' });
 });

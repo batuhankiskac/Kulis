@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
+import { pageHtml } from './fixtures/page.js';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { fmtUsd, fmtTokens, fmtDuration, fmtAgo } = await import('../web/lib/format.js');
@@ -74,7 +75,7 @@ test('AC17 score honors hidden tab and reduced motion', () => {
 });
 
 test('AC17 index.html hosts the score canvas and loads app module', () => {
-  const html = readFileSync(join(repo, 'web/index.html'), 'utf8');
+  const html = pageHtml();
   assert.match(html, /<canvas/i);
   assert.match(html, /app\.js/);
   assert.match(html, /styles\.css/);

@@ -1,7 +1,7 @@
 // views/drawer-cards.js - session drawer cards: summary ("So far" / "Summary"), subagent cost tree, vault notes edited.
 // Invariants (for the AI maintainer): render only, all logic lives in lib/drawer.js (tested in Node); text reaches the
 // DOM only through el()/textContent; file names are the server-shortened ones cut to their last segment; vault links are
-// plain <a href="#brain/..."> anchors so the router (lib/nav.js parseHash) opens the Brain view; read-only.
+// plain <a href="#brain/..."> anchors so the router (views/nav.js parseHash) opens the Brain view; read-only.
 import { fmtUsd, fmtPct } from '../lib/format.js';
 import { summaryModel, costTree, vaultLinks } from '../lib/drawer.js';
 import { el } from '../lib/dom.js';

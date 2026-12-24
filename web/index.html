@@ -48,46 +48,16 @@
     </div>
   </header>
 
-  <nav class="subtabs" id="subtabs" aria-label="Views in this section" hidden>
-    <div data-section="sessions" hidden><a href="#sessions" data-view="sessions">All sessions</a><a href="#waiting" data-view="waiting">Waiting</a><a href="#runs" data-view="runs">Workflows</a></div>
-    <div data-section="projects" hidden><a href="#projects" data-view="projects">Projects</a><a href="#commits" data-view="commits">Commits</a></div>
-    <div data-section="usage" hidden><a href="#limits" data-view="limits">Limits</a><a href="#budget" data-view="budget">Budget</a><a href="#waste" data-view="waste">Waste</a><a href="#models" data-view="models">Models</a></div>
-    <div data-section="history" hidden><a href="#today" data-view="today">Today</a><a href="#trends" data-view="trends">Trends</a><a href="#heatmap" data-view="heatmap">Activity</a></div>
-    <div data-section="health" hidden><a href="#health" data-view="health">Adapters</a><a href="#tools" data-view="tools">Tools</a><a href="#tests" data-view="tests">Tests</a></div>
-  </nav>
+  <!-- The sub-tabs and the sections of <main> are built from the view registry (views/index.js). -->
+  <nav class="subtabs" id="subtabs" aria-label="Views in this section" hidden></nav>
 
   <section class="kpis" id="kpis" aria-label="Live totals"></section>
 
-  <main>
-    <section class="view" id="view-live" hidden>
-      <div class="score-wrap" id="score-wrap">
-        <div class="score-bar" id="score-bar"></div>
-        <canvas id="score" aria-label="Score of the running agents: one line per agent, one note per tool call"></canvas>
-        <div class="tooltip" id="score-tip" hidden></div>
-      </div>
-    </section>
-    <section class="view" id="view-today" hidden></section>
-    <section class="view" id="view-sessions" hidden></section>
-    <section class="view" id="view-waiting" hidden></section>
-    <section class="view" id="view-projects" hidden></section>
-    <section class="view" id="view-brain" hidden></section>
-    <section class="view" id="view-limits" hidden></section>
-    <section class="view" id="view-budget" hidden></section>
-    <section class="view" id="view-runs" hidden></section>
-    <section class="view" id="view-tools" hidden></section>
-    <section class="view" id="view-tests" hidden></section>
-    <section class="view" id="view-waste" hidden></section>
-    <section class="view" id="view-trends" hidden><div id="trends-part"></div><div id="stats-part"></div></section>
-    <section class="view" id="view-commits" hidden></section>
-    <section class="view" id="view-models" hidden></section>
-    <section class="view" id="view-heatmap" hidden><div id="heatmap-part"></div><div id="records-part"></div></section>
-    <section class="view" id="view-health" hidden></section>
-  </main>
+  <main id="views"></main>
 
   <aside class="drawer" id="drawer" aria-hidden="true"></aside>
   <div id="palette-root"></div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
-  <script type="module" src="lib/nav.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

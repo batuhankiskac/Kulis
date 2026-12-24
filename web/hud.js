@@ -1,10 +1,15 @@
 // hud.js - browser controller for the mini HUD page.
-// Invariants: same-origin GET only; DOM built with createElement/textContent; tolerant of missing elements.
+// Invariants: same-origin GET only, through lib/api.js (Curtain is switched on the main page and masks the labels here
+// too); DOM built with createElement/textContent; tolerant of missing elements.
 import { hudModel } from './lib/hud.js';
 import { el } from './lib/dom.js';
+import { createApi } from './lib/api.js';
+import { createCurtain } from './lib/curtain.js';
 
 const POLL_MS = 3000;
 const $ = (id) => document.getElementById(id);
+const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+const api = createApi({ curtain: createCurtain({ storage, follow: true }) });
 
 function setText(id, text) {
   const e = $(id);
@@ -67,10 +72,8 @@ function renderOffline() {
 }
 
 async function load() {
+  const data = await api.getJson('/api/summary');
   try {
-    const res = await fetch('/api/summary', { cache: 'no-store', headers: { accept: 'application/json' } });
-    if (!res || !res.ok) throw new Error('bad response');
-    const data = await res.json();
     if (!data || typeof data !== 'object') throw new Error('empty summary');
     render(hudModel(data, Date.now()));
   } catch {
@@ -93,4 +96,5 @@ function stop() {
 if (typeof document !== 'undefined') {
   start();
   window.addEventListener('pagehide', stop);
+  window.addEventListener('storage', load); // Curtain toggled on the main page: do not wait for the next poll
 }

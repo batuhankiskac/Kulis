@@ -330,10 +330,10 @@ function appendPerf(root, s, detail, now) {
   }
 }
 
-export function createDrawer(root, { getSession, select, maskDetail = (x) => x, pins, isCurtainActive }) {
+export function createDrawer(root, { getSession, select, request, pins, isCurtainActive }) {
   let openId = null;
   let renderedId = null;
-  // Timeline detail from GET /api/session. null = not loaded or endpoint missing (falls back to s.activity).
+  // Timeline detail from GET /api/session (request: lib/api.js, so it arrives masked under Curtain). null = not loaded or endpoint missing (falls back to s.activity).
   let detail = null, detailId = null, pollTimer = 0, missing = false;
   // Per-open token: every open()/close() bumps it, so a fetch still in flight from an earlier open (even of the
   // same session) ends its polling chain instead of running next to the new one.
@@ -362,13 +362,10 @@ export function createDrawer(root, { getSession, select, maskDetail = (x) => x, 
     clearTimeout(pollTimer);
     if (openId !== id || tok !== gen) return;
     if (!document.hidden) {
-      let d = null;
-      try {
-        const r = await fetch(`/api/session?id=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
-        if (r.ok) d = await r.json(); else missing = r.status === 404 || r.status === 501;
-        // The session is gone on the server (evicted, restart): its old timeline and waiting note are stale.
-        if (r.status === 404 && openId === id && tok === gen && detailId === id && detail) { detail = null; render(); }
-      } catch { /* offline or server restarting: keep what we have */ }
+      const { status, data: d } = await request(`/api/session?id=${encodeURIComponent(id)}`);
+      if (status >= 400) missing = status === 404 || status === 501; // status 0 = offline or server restarting: keep what we have
+      // The session is gone on the server (evicted, restart): its old timeline and waiting note are stale.
+      if (status === 404 && openId === id && tok === gen && detailId === id && detail) { detail = null; render(); }
       if (openId !== id || tok !== gen) return; // the user moved on (or reopened) while the request was in flight
       if (d && Array.isArray(d.timeline)) { detail = d; detailId = id; missing = false; render(); }
     }
@@ -481,7 +478,7 @@ export function createDrawer(root, { getSession, select, maskDetail = (x) => x, 
     root.append(x, el('h2', '', s.title || s.project || s.id));
     const head = el('div', 'row'); head.append(harnessChip(s.harness), el('span', `chip-status s-${s.status}`, `● ${s.status}`), costChip(s.cost));
     root.append(head);
-    const dd = detail && detailId === s.id ? maskDetail(detail) : null;
+    const dd = detail && detailId === s.id ? detail : null;
     const pinned = myPins.isPinned(s.id);
     const actions = el('div', 'drawer-actions');
     pinButton = el('button', `icon-btn pin-toggle${pinned ? ' on' : ''}`, pinned ? 'Unpin' : 'Pin');

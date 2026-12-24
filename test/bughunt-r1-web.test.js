@@ -183,7 +183,7 @@ test('W2 note click during a vault-event reload discards the new index', async (
     const idx2 = makeIndex({ rev: 2 }); idx2.nodes.push({ id: 'Home2/NewNote.md', t: 'NewNote', g: 0, d: 1 }); idx2.tree.notes.push('Home2/NewNote.md');
     const origGet = Object.getOwnPropertyDescriptor(s.state, 'index');
     Object.defineProperty(s.state, 'index', { get() { return gate.then(() => idx2); }, configurable: true });
-    s.view.onVaultEvent({ rev: 2 });
+    s.view.onEvent('vault', { rev: 2 });
     await flush(3);
     await s.view.show('Projects/Alpha note.md'); // user clicks a note meanwhile (showNote bumps the shared token)
     release(); await flush();

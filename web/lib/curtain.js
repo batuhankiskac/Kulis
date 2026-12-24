@@ -1,4 +1,5 @@
-// curtain.js - pure masking layer for the live Curtain privacy mode (no DOM, tested from Node).
+// curtain.js - pure masking layer for the live Curtain privacy mode (no DOM, tested from Node). Which mask a payload
+// gets is decided in one place: the tables of lib/api.js.
 // Aliases live in memory per instance, so the same original keeps one label across calls and views,
 // while original names never appear in masked output. Inputs are never mutated; missing or malformed
 // fields are tolerated and fail closed.
@@ -61,20 +62,26 @@ function toastBody(kind) {
   }
 }
 
-/**
- * @param {{storage?: {getItem?: Function, setItem?: Function} | null}} [opts]
- */
 /** Is Curtain on, asked through an injected probe. No probe: off. A probe that throws: on, so local text stays hidden. */
 export function curtainOn(isCurtainActive) {
   try { return typeof isCurtainActive === 'function' ? !!isCurtainActive() : false; }
   catch { return true; }
 }
 
-export function createCurtain({ storage = null } = {}) {
+/**
+ * @param {object} [o]
+ * @param {{getItem?: Function, setItem?: Function} | null} [o.storage]
+ * @param {boolean} [o.follow] the switch is on another page (the HUD): read the stored choice again on every question
+ */
+export function createCurtain({ storage = null, follow = false } = {}) {
   let active = false;
-  try {
-    if (storage && typeof storage.getItem === 'function') active = storage.getItem(KEY) === '1';
-  } catch { active = false; }
+  const readStored = () => {
+    try {
+      if (storage && typeof storage.getItem === 'function') active = storage.getItem(KEY) === '1';
+    } catch { /* storage blocked: keep the last known choice */ }
+    return active;
+  };
+  readStored();
 
   const persist = () => {
     try {
@@ -293,6 +300,14 @@ export function createCurtain({ storage = null } = {}) {
       for (const [k, v] of Object.entries(cfg.projects)) mapped[projectAlias(k)] = v;
       cfg.projects = mapped;
     }
+    // A config warning quotes the project it is about: `project "<name>" budget must be ...`.
+    if (Array.isArray(out.warnings)) {
+      out.warnings = out.warnings.map((w) => {
+        if (typeof w !== 'string') return w == null ? w : '[hidden]';
+        const shown = w.replace(/"([\s\S]*)"/, (_, name) => `"${projectAlias(name)}"`);
+        return shown === w && w.includes('"') ? '[hidden]' : shown;
+      });
+    }
     return out;
   }
 
@@ -434,8 +449,70 @@ export function createCurtain({ storage = null } = {}) {
     return out;
   }
 
+  function maskArchive(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    out.sessions = (Array.isArray(out.sessions) ? out.sessions : [])
+      .map((s) => (isPlainObj(s) && s.project ? { ...s, project: projectAlias(String(s.project)) } : s));
+    return out;
+  }
+
+  /** The digest the HUD polls: a label is "<harness> · <title or project>". */
+  function maskSummary(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    for (const key of ['attention', 'active']) {
+      if (!Array.isArray(out[key])) continue;
+      out[key] = out[key].map((e) => (isPlainObj(e) && typeof e.label === 'string' && e.label !== ''
+        ? { ...e, label: agentAlias(typeof e.id === 'string' && e.id !== '' ? e.id : e.label) }
+        : e));
+    }
+    return out;
+  }
+
+  const hideLastErrors = (list) => (Array.isArray(list)
+    ? list.map((p) => (isPlainObj(p) && p.lastErrorText != null ? { ...p, lastErrorText: '[hidden]' } : p))
+    : list);
+
+  function maskModels(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    out.providers = hideLastErrors(out.providers);
+    return out;
+  }
+
+  // Fixed texts stay: the setup rows, the history state (movedTo is always history.json.bad-<ms>), the hidden.json
+  // warnings (they give positions, never names) and the reason of an adapter that works or is not installed.
+  function maskHealth(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    if (Object.hasOwn(out, 'providerHealth')) out.providerHealth = hideLastErrors(out.providerHealth);
+    if (Array.isArray(out.adapters)) {
+      // A failed adapter's reason is the error itself, which can name a file; without one the view explains the state.
+      out.adapters = out.adapters.map((a) => (isPlainObj(a) && !['ok', 'absent', 'unknown-format'].includes(a.state) ? { ...a, reason: '' } : a));
+    }
+    return out;
+  }
+
+  function maskPricing(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    // A warning can quote the path or the content of a pricing file.
+    if (Array.isArray(out.warnings)) out.warnings = out.warnings.map(() => '[hidden]');
+    return out;
+  }
+
+  function maskReplay(payload) {
+    if (!isObj(payload)) return payload;
+    const out = cloneDeep(payload);
+    for (const f of Array.isArray(out.frames) ? out.frames : []) {
+      if (isPlainObj(f) && Array.isArray(f.conflicts)) f.conflicts = f.conflicts.map((c) => (isPlainObj(c) ? { ...c, path: fileAlias(c.path) } : c));
+    }
+    return out;
+  }
+
   return {
-    active: () => active,
+    active: () => (follow ? readStored() : active),
     setActive(on) { active = !!on; persist(); },
     maskSession,
     maskDetail,
@@ -452,5 +529,11 @@ export function createCurtain({ storage = null } = {}) {
     maskWaste,
     maskToday,
     maskCommits,
+    maskArchive,
+    maskSummary,
+    maskModels,
+    maskHealth,
+    maskPricing,
+    maskReplay,
   };
 }

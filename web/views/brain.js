@@ -628,7 +628,9 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
         return null;
       });
     },
-    onVaultEvent(ev) {
+    /** The SSE vault event says only that something changed: the view refetches on its own. */
+    onEvent(type, ev) {
+      if (type !== 'vault') return;
       const rev = ev?.rev;
       if (!Number.isFinite(rev) || rev <= seenRev) return;
       seenRev = rev;
