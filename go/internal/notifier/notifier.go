@@ -9,7 +9,6 @@ package notifier
 
 import (
 	"math"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -48,14 +47,6 @@ const (
 	subWindowMs = 5000 // finished subagents are told together
 )
 
-// GoosPlatform maps runtime.GOOS to the JS process.platform name.
-func GoosPlatform() string {
-	if runtime.GOOS == "windows" {
-		return "win32"
-	}
-	return runtime.GOOS
-}
-
 type attn struct{ title, level string }
 
 var attention = map[string]attn{
@@ -83,7 +74,7 @@ func New(o Options) *Notifier {
 		o.Now = jsx.NowMs
 	}
 	if o.Platform == "" {
-		o.Platform = GoosPlatform()
+		o.Platform = jsx.Platform()
 	}
 	platformSender := senderFor(o.Platform)
 	n := &Notifier{o: o, nativeEnabled: o.Notify && platformSender != nil, batchAt: math.Inf(-1), subAt: math.Inf(-1)}

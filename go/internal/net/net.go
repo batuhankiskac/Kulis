@@ -321,9 +321,6 @@ func New(c Config) *Client {
 	return &Client{doer: c.Doer, now: c.Now, off: c.Env != nil && EnvOff(c.Env["KULIS_NET"])}
 }
 
-// Off reports whether the KULIS_NET off switch is set.
-func (c *Client) Off() bool { return c.off }
-
 // Fetch is FetchJSON with the client's Doer and clock (unless the options name their own).
 func (c *Client) Fetch(url string, o Options) Result {
 	if c.off {

@@ -11,7 +11,6 @@
 package updatecheck
 
 import (
-	"math"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -105,13 +104,12 @@ type Options struct {
 
 // Check is createUpdateCheck.
 type Check struct {
-	o        Options
-	mu       sync.Mutex
-	latest   string
-	link     string
-	has      bool
-	lastTry  float64
-	inflight chan struct{}
+	o      Options
+	mu     sync.Mutex
+	latest string
+	link   string
+	has    bool
+	sched  knet.Schedule
 }
 
 // New is createUpdateCheck.
@@ -119,7 +117,7 @@ func New(o Options) *Check {
 	if o.Now == nil {
 		o.Now = jsx.NowMs
 	}
-	return &Check{o: o, lastTry: math.Inf(-1)}
+	return &Check{o: o}
 }
 
 func (c *Check) doFetch() {
@@ -148,34 +146,22 @@ func (c *Check) doFetch() {
 	c.mu.Unlock()
 }
 
-// MaybeFetch fetches at most once per 24 h (a stepped-back clock retries). Concurrent calls share one fetch.
+// MaybeFetch fetches at most once per 24 h (a stepped-back clock retries).
 func (c *Check) MaybeFetch() {
 	defer func() { _ = recover() }()
 	if c.o.URL == "" || c.o.Fetch == nil {
 		return
 	}
 	c.mu.Lock()
-	if ch := c.inflight; ch != nil {
-		c.mu.Unlock()
-		<-ch
-		return
-	}
 	t := c.o.Now()
-	if c.lastTry <= t && t-c.lastTry < dayMs {
-		c.mu.Unlock()
-		return
+	due := c.sched.Due(t)
+	if due {
+		c.sched.Wait(t, dayMs)
 	}
-	c.lastTry = t
-	ch := make(chan struct{})
-	c.inflight = ch
 	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		c.inflight = nil
-		c.mu.Unlock()
-		close(ch)
-	}()
-	c.doFetch()
+	if due {
+		c.doFetch()
+	}
 }
 
 // Get is {current, latest, url, newer}; latest/url are nil until a valid release was seen.

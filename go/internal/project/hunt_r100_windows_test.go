@@ -71,7 +71,7 @@ func TestProjectPathForms(t *testing.T) {
 func TestHeadCanBeReplacedWhileOpen(t *testing.T) {
 	_, dir := repo(t)
 	head := filepath.Join(dir, ".git", "HEAD")
-	f, err := openGit(head)
+	f, err := safe.OpenNoFollow(head)
 	if err != nil {
 		t.Fatal(err)
 	}

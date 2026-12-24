@@ -23,7 +23,6 @@ import (
 	"io/fs"
 	"maps"
 	"math"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -79,8 +78,7 @@ type LoadResult struct {
 	Error    string
 }
 
-// NormalizeConfig is normalizeBudgetConfig(raw): raw is a config object (map[string]any, Config, *Config), a JSON
-// string / []byte, or nil. It returns a clean config plus warnings. Project entries beyond the cap are chosen in
+// NormalizeConfig is normalizeBudgetConfig(raw): raw is a decoded config object or nil. It returns a clean config plus warnings. Project entries beyond the cap are chosen in
 // key order (a decoded JSON object has no insertion order in Go).
 func NormalizeConfig(raw any) (config Config, warnings []string) {
 	warnings = []string{}
@@ -90,32 +88,10 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 			config = DefaultConfig()
 		}
 	}()
-	input := raw
-	switch x := raw.(type) {
-	case string:
-		v, err := jsx.ParseJSONText([]byte(x))
-		if err != nil {
-			return config, append(warnings, "budget config is not valid JSON; using defaults")
-		}
-		input = v
-	case []byte:
-		v, err := jsx.ParseJSONText(x)
-		if err != nil {
-			return config, append(warnings, "budget config is not valid JSON; using defaults")
-		}
-		input = v
-	case Config:
-		input = x.Map()
-	case *Config:
-		if x == nil {
-			return config, warnings
-		}
-		input = x.Map()
-	}
-	if input == nil {
+	if raw == nil {
 		return config, warnings
 	}
-	in, ok := jsx.Object(input)
+	in, ok := jsx.Object(raw)
 	if !ok {
 		return config, append(warnings, "budget config must be an object; using defaults")
 	}
@@ -222,26 +198,20 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 	if o.OverridePath != "" {
 		path = o.OverridePath
 	} else if o.Home != "" {
-		path = filepath.Join(o.Home, ".config", "kulis", "budget.json")
+		path = filepath.Join(safe.KulisStateDir(o.Home), "budget.json")
 	}
 	if path == "" {
 		return LoadResult{Config: DefaultConfig(), Warnings: []string{}}
 	}
-	st, err := os.Lstat(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return LoadResult{Config: DefaultConfig(), Warnings: []string{}}
-		}
-		return fail("budget config could not be read; using defaults")
-	}
-	if st.Mode()&fs.ModeSymlink != 0 || !safe.IsRegular(st) {
+	b, err := safe.ReadConfigFile(path, maxConfigBytes, false)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return LoadResult{Config: DefaultConfig(), Warnings: []string{}}
+	case errors.Is(err, safe.ErrNotRegular):
 		return fail("budget config must be a regular file; using defaults")
-	}
-	if st.Size() > maxConfigBytes {
+	case errors.Is(err, safe.ErrTooLarge):
 		return fail("budget config exceeds " + strconv.Itoa(maxConfigBytes/1024) + " KB; using defaults")
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
+	case err != nil:
 		return fail("budget config could not be read; using defaults")
 	}
 	parsed, err := jsx.ParseJSONText(b)

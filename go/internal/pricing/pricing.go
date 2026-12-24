@@ -11,12 +11,10 @@
 package pricing
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"math"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -133,43 +131,17 @@ func (t *Table) ModelsView() []any {
 	return out
 }
 
-type readErr struct {
-	msg    string
-	enoent bool
-}
+// maxFileBytes is the size limit of the pricing and context files.
+const maxFileBytes = 4 * 1024 * 1024
 
-// readJSON reads JSON: regular file only, <= 4 MiB, a UTF-8 BOM tolerated.
-func readJSON(p string) (any, *readErr) {
-	st, err := os.Stat(p)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, &readErr{fmt.Sprintf("ENOENT: no such file or directory, stat '%s'", p), true}
-		}
-		return nil, &readErr{msg: err.Error()}
-	}
-	if !safe.IsRegular(st) {
-		return nil, &readErr{msg: "not a regular file"}
-	}
-	if st.Size() > 4*1024*1024 {
-		return nil, &readErr{msg: "file too large"}
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return nil, &readErr{msg: err.Error()}
-	}
-	b = bytes.TrimPrefix(b, []byte("\xEF\xBB\xBF"))
-	var v any
-	if err := jsx.ParseJSON(b, &v); err != nil {
-		return nil, &readErr{msg: err.Error()}
-	}
-	return v, nil
-}
-
-// ReadJSONFile is the shared loader (also used by ctxwin). ENOENT is reported separately.
+// ReadJSONFile reads one of the JSON tables (also used by ctxwin). ENOENT is reported separately.
 func ReadJSONFile(p string) (v any, errMsg string, enoent bool) {
-	v, e := readJSON(p)
-	if e != nil {
-		return nil, e.msg, e.enoent
+	b, err := safe.ReadConfigFile(p, maxFileBytes, true)
+	if err == nil {
+		err = jsx.ParseJSON(b, &v)
+	}
+	if err != nil {
+		return nil, err.Error(), errors.Is(err, fs.ErrNotExist)
 	}
 	return v, "", false
 }

@@ -6,14 +6,10 @@ import (
 	"errors"
 	"os"
 	"syscall"
-
-	"kulis/internal/safe"
 )
 
-const readFlags = 0
-
-// openNoFollow refuses a symlink (checked with Lstat: no O_NOFOLLOW here).
-func openNoFollow(p string, flag int) (*os.File, error) {
+// openForRewrite opens p for the in-place rewrite, refusing a symlink (checked with Lstat: no O_NOFOLLOW here).
+func openForRewrite(p string) (*os.File, error) {
 	st, err := os.Lstat(p)
 	if err != nil {
 		return nil, err
@@ -21,10 +17,7 @@ func openNoFollow(p string, flag int) (*os.File, error) {
 	if st.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("symlink refused")
 	}
-	if flag == os.O_RDONLY {
-		return safe.OpenShared(p) // the claude CLI must be able to replace its login file meanwhile
-	}
-	return os.OpenFile(p, flag, 0)
+	return os.OpenFile(p, os.O_RDWR, 0)
 }
 
 // canWriteCredentials: Windows reports every folder as writable (only the read-only attribute is checked), so

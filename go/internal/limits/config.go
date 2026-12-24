@@ -6,12 +6,11 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
-	"os"
-	"regexp"
 	"slices"
-	"strings"
 
 	"kulis/internal/jsx"
+	knet "kulis/internal/net"
+	"kulis/internal/safe"
 )
 
 // Config is loadLimitsConfig()'s result: the bundled limits.json merged with the user override.
@@ -25,6 +24,8 @@ type Config struct {
 	Live    *bool
 	Network map[string]bool
 }
+
+const maxFileBytes = 4 * 1024 * 1024
 
 // LoadOptions are loadLimitsConfig's options ("" = no file).
 type LoadOptions struct {
@@ -84,14 +85,13 @@ func LoadConfig(o LoadOptions) *Config {
 		if p == "" {
 			return fileCfg{}
 		}
-		b, err := os.ReadFile(p)
+		b, err := safe.ReadConfigFile(p, maxFileBytes, true)
 		if err != nil {
 			if !(errors.Is(err, fs.ErrNotExist) && label == "override") {
 				warnings = append(warnings, label+" limits unreadable: "+errText(err))
 			}
 			return fileCfg{}
 		}
-		b = bytes.TrimPrefix(b, []byte("\uFEFF")) // a BOM (Notepad's UTF-8) is not a syntax error
 		var v any
 		if err := jsx.ParseJSON(b, &v); err != nil {
 			warnings = append(warnings, label+" limits unreadable: "+errText(err))
@@ -231,21 +231,11 @@ type Switches struct {
 	Status bool `json:"status"`
 }
 
-var envOffRe = regexp.MustCompile(`(?i)^(0|false|off|no)$`)
-
-func envOff(env map[string]string, k string) bool {
-	if env == nil {
-		return false
-	}
-	v, ok := env[k]
-	return ok && envOffRe.MatchString(strings.TrimSpace(v))
-}
-
 // ResolveNetworkSwitches is resolveNetworkSwitches({config, env, demo}): which network features are on, all true by
 // default. demo and KULIS_NET=0 turn all three off; KULIS_LIVE_LIMITS=0 turns live limits off; config
 // network:{...} / live set each one. config may be nil. Pure.
 func ResolveNetworkSwitches(config *Config, env map[string]string, demo bool) Switches {
-	if demo || envOff(env, "KULIS_NET") {
+	if demo || knet.EnvOff(env["KULIS_NET"]) {
 		return Switches{}
 	}
 	var n map[string]bool
@@ -264,7 +254,7 @@ func ResolveNetworkSwitches(config *Config, env map[string]string, demo bool) Sw
 		return true
 	}
 	return Switches{
-		Live:   pick("live", live) && !envOff(env, "KULIS_LIVE_LIMITS"),
+		Live:   pick("live", live) && !knet.EnvOff(env["KULIS_LIVE_LIMITS"]),
 		Prices: pick("prices", nil),
 		Status: pick("status", nil),
 	}
@@ -282,5 +272,5 @@ func ResolveClaudeTokenRefresh(config *Config, env map[string]string, demo bool)
 			return false
 		}
 	}
-	return !envOff(env, "KULIS_CLAUDE_TOKEN_REFRESH")
+	return !knet.EnvOff(env["KULIS_CLAUDE_TOKEN_REFRESH"])
 }

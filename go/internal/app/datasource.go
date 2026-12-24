@@ -13,6 +13,7 @@ import (
 	"kulis/internal/limits"
 	"kulis/internal/pricing"
 	"kulis/internal/project"
+	"kulis/internal/safe"
 	"kulis/internal/setupstatus"
 	"kulis/internal/store"
 	"kulis/internal/testhealth"
@@ -49,7 +50,7 @@ type source interface {
 type liveSource struct{ a *App }
 
 func (s liveSource) userFile(name string) string {
-	return filepath.Join(s.a.o.Home, ".config", "kulis", name)
+	return filepath.Join(safe.KulisStateDir(s.a.o.Home), name)
 }
 
 func (s liveSource) hidden() hidden.LoadResult {

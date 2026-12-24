@@ -411,15 +411,6 @@ func BuildCatalog(items []CatalogItem, extraAliases map[string]string) *Catalog 
 	return c
 }
 
-// BuildCatalogPaths is buildCatalog over plain relative paths.
-func BuildCatalogPaths(paths []string) *Catalog {
-	items := make([]CatalogItem, len(paths))
-	for i, p := range paths {
-		items[i] = CatalogItem{Rel: p}
-	}
-	return BuildCatalog(items, nil)
-}
-
 // suffixIndex maps the last k path segments (lower case, no note extension) to the first rel in candidate order.
 func (c *Catalog) suffixIndex(k int) map[string]string {
 	c.mu.Lock()

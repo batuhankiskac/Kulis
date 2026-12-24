@@ -17,18 +17,18 @@
 package livelimits
 
 import (
-	"encoding/json"
+	"cmp"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"kulis/internal/credentials"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 	knet "kulis/internal/net"
+	"kulis/internal/safe"
 )
 
 const (
@@ -39,11 +39,36 @@ const (
 	OpencodeGoUsageURL = "https://opencode.ai/inference/go/v1/usage"
 )
 
-// Providers in poll order.
-var Providers = []string{"claude", "codex", "opencode-go"}
+// source is one provider: where its plan usage is read and how.
+type source struct {
+	id, url string
+	// headers adds what the endpoint needs besides the Authorization header; nil = nothing.
+	headers func(c *credentials.Token, h map[string]string)
+	// parse returns the zero reading when the body holds no usable window.
+	parse func(body any, atMs float64) event.LiveReading
+}
 
-// OpencodeGoWindows are the OpenCode Go window keys in display order.
-var OpencodeGoWindows = []string{"rolling", "weekly", "monthly"}
+// sources are the providers in poll order.
+var sources = []source{
+	{
+		id: "claude", url: ClaudeUsageURL,
+		headers: func(_ *credentials.Token, h map[string]string) { h["anthropic-beta"] = "oauth-2025-04-20" },
+		parse:   func(j any, _ float64) event.LiveReading { return event.LiveReading{Windows: ParseClaudeUsage(j)} },
+	},
+	{
+		id: "codex", url: CodexUsageURL,
+		headers: func(c *credentials.Token, h map[string]string) {
+			if c.AccountID != "" {
+				h["ChatGPT-Account-Id"] = c.AccountID
+			}
+		},
+		parse: func(j any, at float64) event.LiveReading { return event.LiveReading{Codex: ParseCodexUsage(j, &at)} },
+	},
+	{
+		id: "opencode-go", url: OpencodeGoUsageURL,
+		parse: func(j any, _ float64) event.LiveReading { return event.LiveReading{Windows: ParseOpencodeGoUsage(j)} },
+	},
+}
 
 // ---------------------------------------------------------------- parsers
 
@@ -53,27 +78,10 @@ func pctOf(v any) (float64, bool) {
 	return n, ok && n >= 0 && n <= 100
 }
 
-// jsDateParse approximates Date.parse for the ISO forms the endpoints send (date-time with a zone is absolute,
-// a date-time without a zone is local time, a bare date is UTC) plus RFC 1123. NaN when unparseable.
-func jsDateParse(s string) float64 {
-	s = strings.TrimSpace(s)
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999Z0700", "2006-01-02T15:04Z07:00", "2006-01-02", "2006-01", time.RFC1123, time.RFC1123Z} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return float64(t.UnixMilli())
-		}
-	}
-	for _, layout := range []string{"2006-01-02T15:04:05.999999999", "2006-01-02T15:04"} {
-		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
-			return float64(t.UnixMilli())
-		}
-	}
-	return math.NaN()
-}
-
 // resetMs is epoch ms from an ISO string / ms / seconds, or nil.
 func resetMs(v any) *float64 {
 	if s, ok := v.(string); ok && s != "" {
-		t := jsDateParse(s)
+		t := safe.ParseDate(strings.TrimSpace(s))
 		if math.IsNaN(t) {
 			return nil
 		}
@@ -95,68 +103,11 @@ func stringOrNil(v any) any {
 	return nil
 }
 
-// Window is one {pct, resetsAt} window of a Claude or OpenCode Go reading.
-type Window struct {
-	Pct      float64  `json:"pct"`
-	ResetsAt *float64 `json:"resetsAt"`
-}
-
-// WindowsReading is {windows:{...}}; Order keeps the JS key order for MarshalJSON.
-type WindowsReading struct {
-	Windows map[string]Window
-	Order   []string
-}
-
-// MarshalJSON writes {"windows":{...}} with the windows in Order.
-func (r WindowsReading) MarshalJSON() ([]byte, error) {
-	var b strings.Builder
-	b.WriteString(`{"windows":{`)
-	for i, k := range r.Order {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		kb, _ := json.Marshal(k)
-		wb, err := json.Marshal(r.Windows[k])
-		if err != nil {
-			return nil, err
-		}
-		b.Write(kb)
-		b.WriteByte(':')
-		b.Write(wb)
-	}
-	b.WriteString("}}")
-	return []byte(b.String()), nil
-}
-
-// Map is the generic JSON view (what limits.IngestLive accepts).
-func (r WindowsReading) Map() map[string]any {
-	ws := map[string]any{}
-	for k, w := range r.Windows {
-		var ra any
-		if w.ResetsAt != nil {
-			ra = *w.ResetsAt
-		}
-		ws[k] = map[string]any{"pct": w.Pct, "resetsAt": ra}
-	}
-	return map[string]any{"windows": ws}
-}
-
 var claudeKeyRe = regexp.MustCompile(`^seven_day(_[a-z0-9]+)*$`)
 
-func claudeKeyRank(k string) int {
-	switch k {
-	case "five_hour":
-		return 0
-	case "seven_day":
-		return 1
-	}
-	return 2
-}
-
-// ParseClaudeUsage turns the Claude /api/oauth/usage body into {windows:{five_hour?, seven_day?,
-// seven_day_*?: {pct, resetsAt}}} or nil. Same per-window shape as limits.ParseClaudeAccount windows. A Go map
-// carries no key order, so windows are ordered five_hour, seven_day, then the other seven_day_* by name. Pure.
-func ParseClaudeUsage(j any) (out *WindowsReading) {
+// ParseClaudeUsage turns the Claude /api/oauth/usage body into its windows five_hour, seven_day and
+// seven_day_*, or nil when none is usable. Pure.
+func ParseClaudeUsage(j any) (out map[string]event.PlanWindow) {
 	defer func() {
 		if recover() != nil {
 			out = nil
@@ -166,7 +117,7 @@ func ParseClaudeUsage(j any) (out *WindowsReading) {
 	if !ok {
 		return nil
 	}
-	r := &WindowsReading{Windows: map[string]Window{}}
+	ws := map[string]event.PlanWindow{}
 	for key, v := range m {
 		if key != "five_hour" && !claudeKeyRe.MatchString(key) {
 			continue
@@ -179,20 +130,12 @@ func ParseClaudeUsage(j any) (out *WindowsReading) {
 		if !ok {
 			continue
 		}
-		r.Windows[key] = Window{Pct: pct, ResetsAt: resetMs(stringOrNil(w["resets_at"]))}
-		r.Order = append(r.Order, key)
+		ws[key] = event.PlanWindow{Pct: pct, ResetsAt: resetMs(stringOrNil(w["resets_at"]))}
 	}
-	if len(r.Order) == 0 {
+	if len(ws) == 0 {
 		return nil
 	}
-	sort.Slice(r.Order, func(a, b int) bool {
-		ra, rb := claudeKeyRank(r.Order[a]), claudeKeyRank(r.Order[b])
-		if ra != rb {
-			return ra < rb
-		}
-		return r.Order[a] < r.Order[b]
-	})
-	return r
+	return ws
 }
 
 func codexWindow(v any, atMs *float64) *event.LimitWindow {
@@ -250,9 +193,9 @@ func ParseCodexUsage(j any, atMs *float64) (out *event.LimitsReading) {
 	return &event.LimitsReading{Provider: "openai", PlanType: plan, Primary: primary, Secondary: secondary}
 }
 
-// ParseOpencodeGoUsage turns the OpenCode Go usage body into {windows:{rolling?, weekly?, monthly?: {pct,
-// resetsAt}}} or nil when no window is usable. Pure.
-func ParseOpencodeGoUsage(j any) (out *WindowsReading) {
+// ParseOpencodeGoUsage turns the OpenCode Go usage body into its windows rolling, weekly and monthly, or
+// nil when none is usable. Pure.
+func ParseOpencodeGoUsage(j any) (out map[string]event.PlanWindow) {
 	defer func() {
 		if recover() != nil {
 			out = nil
@@ -266,8 +209,8 @@ func ParseOpencodeGoUsage(j any) (out *WindowsReading) {
 	if !ok {
 		return nil
 	}
-	r := &WindowsReading{Windows: map[string]Window{}}
-	for _, key := range OpencodeGoWindows {
+	ws := map[string]event.PlanWindow{}
+	for _, key := range []string{"rolling", "weekly", "monthly"} {
 		w, ok := u[key].(map[string]any)
 		if !ok {
 			continue
@@ -276,13 +219,12 @@ func ParseOpencodeGoUsage(j any) (out *WindowsReading) {
 		if !ok {
 			continue
 		}
-		r.Windows[key] = Window{Pct: pct, ResetsAt: resetMs(stringOrNil(w["resetsAt"]))}
-		r.Order = append(r.Order, key)
+		ws[key] = event.PlanWindow{Pct: pct, ResetsAt: resetMs(stringOrNil(w["resetsAt"]))}
 	}
-	if len(r.Order) == 0 {
+	if len(ws) == 0 {
 		return nil
 	}
-	return r
+	return ws
 }
 
 // ---------------------------------------------------------------- poller
@@ -292,22 +234,16 @@ type TokenReader func() *credentials.Token
 
 // Options configures New. Fetch is normally (*net.Client).Fetch.
 type Options struct {
-	Now               func() float64
-	Fetch             knet.Fetch
-	ReadClaudeToken   TokenReader
-	ReadCodexToken    TokenReader
-	ReadOpencodeGoKey TokenReader
-	// OnReading receives a *WindowsReading (claude, opencode-go) or an *event.LimitsReading (codex); both are
-	// accepted as-is by limits.IngestLive.
-	OnReading func(provider string, reading any, atMs float64)
-	Enabled   map[string]bool
+	Now   func() float64
+	Fetch knet.Fetch
+	// Tokens holds the credential reader of every provider to poll (claude, codex, opencode-go). One without an entry
+	// is off.
+	Tokens    map[string]TokenReader
+	OnReading func(provider string, reading event.LiveReading, atMs float64)
 }
 
 type provState struct {
-	nextAt   float64
-	setAt    float64
-	hasSetAt bool
-	failures int
+	sched    knet.Schedule
 	inflight chan struct{}
 	state    string
 	lastOkAt *float64
@@ -318,7 +254,6 @@ type provState struct {
 type LiveLimits struct {
 	o  Options
 	mu sync.Mutex
-	on map[string]bool
 	st map[string]*provState
 }
 
@@ -327,14 +262,13 @@ func New(o Options) *LiveLimits {
 	if o.Now == nil {
 		o.Now = jsx.NowMs
 	}
-	l := &LiveLimits{o: o, on: map[string]bool{}, st: map[string]*provState{}}
-	for _, p := range Providers {
-		l.on[p] = o.Enabled[p]
+	l := &LiveLimits{o: o, st: map[string]*provState{}}
+	for _, src := range sources {
 		s := &provState{state: "off"}
-		if l.on[p] {
+		if _, on := o.Tokens[src.id]; on {
 			s.state = "idle"
 		}
-		l.st[p] = s
+		l.st[src.id] = s
 	}
 	return l
 }
@@ -348,29 +282,16 @@ func (l *LiveLimits) now() (t float64) {
 	return l.o.Now()
 }
 
-func backoffMs(failures int) float64 {
-	return math.Min(float64(MinIntervalMs*math.Pow(2, float64(min(failures, 10)))), MaxBackoffMs)
-}
-
 func (l *LiveLimits) readCred(provider string) (c *credentials.Token) {
 	defer func() {
 		if recover() != nil {
 			c = nil
 		}
 	}()
-	var r TokenReader
-	switch provider {
-	case "claude":
-		r = l.o.ReadClaudeToken
-	case "codex":
-		r = l.o.ReadCodexToken
-	default:
-		r = l.o.ReadOpencodeGoKey
+	if r := l.o.Tokens[provider]; r != nil {
+		return r()
 	}
-	if r == nil {
-		return nil
-	}
-	return r()
+	return nil
 }
 
 func (l *LiveLimits) fetch(url string, headers map[string]string) (res knet.Result) {
@@ -385,7 +306,7 @@ func (l *LiveLimits) fetch(url string, headers map[string]string) (res knet.Resu
 	return l.o.Fetch(url, knet.Options{Headers: headers})
 }
 
-func (l *LiveLimits) deliver(provider string, reading any, at float64) {
+func (l *LiveLimits) deliver(provider string, reading event.LiveReading, at float64) {
 	defer func() { _ = recover() }() // a consumer bug must not break polling
 	if l.o.OnReading != nil {
 		l.o.OnReading(provider, reading, at)
@@ -393,20 +314,27 @@ func (l *LiveLimits) deliver(provider string, reading any, at float64) {
 }
 
 // set updates a provider's state under the lock.
-func (l *LiveLimits) set(s *provState, f func()) {
+func (l *LiveLimits) set(f func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	f()
-	s.setAt, s.hasSetAt = l.now(), true
 }
 
-func (l *LiveLimits) run(provider string) {
-	s := l.st[provider]
+// failed notes a failure at t: the wait doubles from twice the poll interval, never shorter than Retry-After.
+func (l *LiveLimits) failed(s *provState, t float64, kind string, retryAfterS *float64) {
+	l.set(func() {
+		s.sched.Fail(t, 2*MinIntervalMs, MaxBackoffMs, retryAfterS)
+		s.state = "backoff"
+		s.kind = kind
+	})
+}
+
+func (l *LiveLimits) run(src source, s *provState) {
 	t0 := l.now()
-	cred := l.readCred(provider)
+	cred := l.readCred(src.id)
 	if cred == nil || cred.Token == "" {
-		l.set(s, func() {
-			s.nextAt = t0 + MinIntervalMs
+		l.set(func() {
+			s.sched.Wait(t0, MinIntervalMs)
 			s.state = "no-credentials"
 			s.kind = ""
 		})
@@ -414,92 +342,48 @@ func (l *LiveLimits) run(provider string) {
 	}
 	// The only place a credential becomes a header. `headers` is not retained or passed anywhere else.
 	headers := map[string]string{"Authorization": "Bearer " + cred.Token}
-	var url string
-	switch provider {
-	case "claude":
-		url = ClaudeUsageURL
-		headers["anthropic-beta"] = "oauth-2025-04-20"
-	case "codex":
-		url = CodexUsageURL
-		if cred.AccountID != "" {
-			headers["ChatGPT-Account-Id"] = cred.AccountID
-		}
-	default:
-		url = OpencodeGoUsageURL
+	if src.headers != nil {
+		src.headers(cred, headers)
 	}
 	cred = nil
 
-	res := l.fetch(url, headers)
+	res := l.fetch(src.url, headers)
 	headers = nil
 	t1 := l.now()
-	var kind string
-	var retryAfterS float64
-	if res.OK {
-		var reading any
-		switch provider {
-		case "claude":
-			if r := ParseClaudeUsage(res.JSON); r != nil {
-				reading = r
-			}
-		case "codex":
-			if r := ParseCodexUsage(res.JSON, jsx.Ptr(t1)); r != nil {
-				reading = r
-			}
-		default:
-			if r := ParseOpencodeGoUsage(res.JSON); r != nil {
-				reading = r
-			}
-		}
-		if reading != nil {
-			l.deliver(provider, reading, t1)
-			l.set(s, func() {
-				s.failures = 0
-				s.nextAt = t1 + MinIntervalMs
-				s.state = "ok"
-				s.lastOkAt = jsx.Ptr(t1)
-				s.kind = ""
-			})
-			return
-		}
-		kind = "badjson"
-	} else {
-		kind = res.Kind
-		if kind == "" {
-			kind = "network"
-		}
-		if res.RetryAfterS != nil && *res.RetryAfterS > 0 && !math.IsInf(*res.RetryAfterS, 0) {
-			retryAfterS = *res.RetryAfterS
-		}
+	if !res.OK {
+		l.failed(s, t1, cmp.Or(res.Kind, "network"), res.RetryAfterS)
+		return
 	}
-	l.set(s, func() {
-		s.failures++
-		s.nextAt = t1 + math.Max(backoffMs(s.failures), float64(retryAfterS*1000))
-		s.state = "backoff"
-		s.kind = kind
+	reading := src.parse(res.JSON, t1)
+	if reading.Windows == nil && reading.Codex == nil {
+		l.failed(s, t1, "badjson", nil)
+		return
+	}
+	l.deliver(src.id, reading, t1)
+	l.set(func() {
+		s.sched.OK(t1, MinIntervalMs)
+		s.state = "ok"
+		s.lastOkAt = jsx.Ptr(t1)
+		s.kind = ""
 	})
 }
 
 // Poll polls one provider when it is due. It blocks until the exchange (its own or one already in flight for
 // the provider) finishes. Unknown or disabled providers return at once. Never panics.
 func (l *LiveLimits) Poll(provider string) {
-	l.mu.Lock()
-	s := l.st[provider]
-	if s == nil || !l.on[provider] {
-		l.mu.Unlock()
+	i := slices.IndexFunc(sources, func(s source) bool { return s.id == provider })
+	if _, on := l.o.Tokens[provider]; i < 0 || !on {
 		return
 	}
+	l.mu.Lock()
+	s := l.st[provider]
 	if s.inflight != nil {
 		ch := s.inflight
 		l.mu.Unlock()
 		<-ch
 		return
 	}
-	now := l.now()
-	// A deadline further ahead than any interval this module sets (1 h backoff, Retry-After capped at a day) was
-	// set while the clock ran ahead and has since stepped back: it is due now. A deadline set later than now
-	// means the clock stepped back (by any amount): due now too.
-	wait := s.nextAt - now
-	if wait > 0 && wait <= math.Max(MaxBackoffMs, 86_400_000) && !(s.hasSetAt && s.setAt > now) {
+	if !s.sched.Due(l.now()) {
 		l.mu.Unlock()
 		return
 	}
@@ -508,30 +392,25 @@ func (l *LiveLimits) Poll(provider string) {
 	l.mu.Unlock()
 	defer func() {
 		if recover() != nil {
-			l.set(s, func() {
-				s.failures++
-				s.nextAt = l.now() + backoffMs(s.failures)
-				s.state = "backoff"
-				s.kind = "network"
-			})
+			l.failed(s, l.now(), "network", nil)
 		}
 		l.mu.Lock()
 		s.inflight = nil
 		l.mu.Unlock()
 		close(ch)
 	}()
-	l.run(provider)
+	l.run(sources[i], s)
 }
 
 // PollAll polls every provider concurrently and waits for all of them.
 func (l *LiveLimits) PollAll() {
 	var wg sync.WaitGroup
-	for _, p := range Providers {
+	for _, src := range sources {
 		wg.Add(1)
 		go func(p string) {
 			defer wg.Done()
 			l.Poll(p)
-		}(p)
+		}(src.id)
 	}
 	wg.Wait()
 }
@@ -541,17 +420,17 @@ func (l *LiveLimits) Status() map[string]any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := map[string]any{}
-	for _, p := range Providers {
-		s := l.st[p]
+	for _, src := range sources {
+		s := l.st[src.id]
 		var last any
 		if s.lastOkAt != nil {
 			last = *s.lastOkAt
 		}
-		e := map[string]any{"state": s.state, "lastOkAt": last, "failures": s.failures}
+		e := map[string]any{"state": s.state, "lastOkAt": last, "failures": s.sched.Failures}
 		if s.kind != "" {
 			e["kind"] = s.kind
 		}
-		out[p] = e
+		out[src.id] = e
 	}
 	return out
 }

@@ -75,15 +75,20 @@ const MaxFutureMs = 31 * 24 * 3600e3
 var (
 	digitsOnly = regexp.MustCompile(`^\d+(\.\d+)?$`)
 	// ISO-like dates the adapters see; the second form is what V8's fallback parser also accepts.
-	isoRe = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:([Tt ])(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?( ?(?:Z|z|UTC|GMT|[+-]\d{2}:?\d{2}))?$`)
+	isoRe = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:([Tt ])(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?( ?(?:Z|z|UTC|GMT|[+-]\d{2}:?\d{2}))?$`)
 )
 
 // ParseDate is Date.parse for the date formats Kulis meets: ISO 8601 / RFC 3339 with or without fraction and
-// zone (Z, ±hh:mm, ±hhmm), date-only (UTC when zero-padded ISO), and a date-time without zone (local time).
-// Out-of-range days roll over like V8. Anything else -> NaN.
+// zone (Z, ±hh:mm, ±hhmm), date-only (UTC when zero-padded ISO), a date-time without zone (local time), a year and
+// month (UTC), and RFC 1123. Out-of-range days roll over like V8. Anything else -> NaN.
 func ParseDate(s string) float64 {
 	m := isoRe.FindStringSubmatch(s)
 	if m == nil {
+		for _, layout := range []string{"2006-01", time.RFC1123, time.RFC1123Z} {
+			if t, err := time.Parse(layout, s); err == nil {
+				return float64(t.UnixMilli())
+			}
+		}
 		return math.NaN()
 	}
 	atoi := func(x string) int { n, _ := strconv.Atoi(x); return n }

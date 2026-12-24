@@ -280,7 +280,7 @@ func TestParseHead(t *testing.T) {
 	}
 }
 
-func TestReadReflogCache(t *testing.T) {
+func TestReadReflog(t *testing.T) {
 	tt := 1000.0
 	fs := newFake([]string{R("/work/repo/.git")}, map[string]string{R("/work/repo/.git/HEAD"): "ref: refs/heads/main\n", R("/work/repo/.git/logs/HEAD"): "line1\n"})
 	res := New(fs.opts(func() float64 { return tt }))
@@ -307,11 +307,6 @@ func TestReadReflogCache(t *testing.T) {
 		t.Fatal(intro, lastRead)
 	}
 	fs.files[R("/work/repo/.git/logs/HEAD")] = "line2\n"
-	tt += 14999
-	if s, _ := res.ReadReflog(R("/work/repo")); s != "line1\n" {
-		t.Fatal(s)
-	}
-	tt += 2
 	if s, _ := res.ReadReflog(R("/work/repo")); s != "line2\n" {
 		t.Fatal(s)
 	}

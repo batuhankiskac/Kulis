@@ -14,16 +14,13 @@
 //     No git process is ever run.
 //   - The app calls the resolver under its lock, so a read that does not answer (a folder on a dead network share) is
 //     given up after fsWait and counts as "not found"; see bounded.
-//   - Bounded: LRU of 500 cwd -> project entries (5 min TTL), 500 root -> branch entries (30 s TTL) and 64 root ->
-//     reflog entries (15 s TTL); the walk is capped at 64 levels. NoFsAccess (demo, tests) performs NO reads: the
-//     key derives from the cwd string.
+//   - Bounded: LRU of 500 cwd -> project entries (5 min TTL) and 500 root -> branch entries (30 s TTL); the
+//     walk is capped at 64 levels. NoFsAccess (demo, tests) performs NO reads: the key derives from the cwd string.
 package project
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,12 +35,10 @@ import (
 )
 
 const (
-	maxEntries       = 500
-	maxReflogEntries = 64 // reflog texts are up to 512 KiB each: keep this cache small
-	projectTTLMs     = 5 * 60000
-	branchTTLMs      = 30000
-	reflogTTLMs      = 15000
-	maxDepth         = 64
+	maxEntries   = 500
+	projectTTLMs = 5 * 60000
+	branchTTLMs  = 30000
+	maxDepth     = 64
 	// GitFileMax is the size cap of a .git pointer / HEAD read.
 	GitFileMax = 4096
 	// ReflogFileMax is the size cap of a reflog read.
@@ -81,33 +76,11 @@ type Options struct {
 	Wait time.Duration
 }
 
-var errTooBig = errors.New("project: file too large or not a regular file")
-
-// readGitFile reads a tiny .git pointer/HEAD or a reflog by handle: fstat on the open handle for type and size.
+// readGitFile reads a tiny .git pointer/HEAD or a reflog: no leaf turned into a link or a FIFO after the guard's lstat
+// (R80-01), and shared, so that git can replace HEAD (a rename over it) meanwhile.
 func readGitFile(p string, max int) (string, error) {
-	if max <= 0 {
-		return "", errTooBig
-	}
-	f, err := openGit(p)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !safe.IsRegular(st) || st.Size() > int64(max) {
-		return "", errTooBig
-	}
-	buf, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
-	if err != nil {
-		return "", err
-	}
-	if len(buf) > max {
-		return "", errTooBig
-	}
-	return string(buf), nil
+	b, err := safe.ReadNoFollow(p, int64(max))
+	return string(b), err
 }
 
 func osStat(p string) (StatInfo, error) {
@@ -197,7 +170,6 @@ type Resolver struct {
 	fs       bool
 	projects ordmap.TTL[string, Project]
 	branches ordmap.TTL[string, optStr]
-	reflogs  ordmap.TTL[string, optStr]
 	gitdirs  ordmap.Map[string, string] // root -> directory holding HEAD (bounded with the project cache)
 
 	wait    time.Duration
@@ -274,7 +246,6 @@ func New(o Options) *Resolver {
 	r.now = func() float64 { return jsx.NowOr(o.Now) }
 	r.projects = ordmap.TTL[string, Project]{Max: maxEntries, TtlMs: projectTTLMs}
 	r.branches = ordmap.TTL[string, optStr]{Max: maxEntries, TtlMs: branchTTLMs}
-	r.reflogs = ordmap.TTL[string, optStr]{Max: maxReflogEntries, TtlMs: reflogTTLMs}
 	return r
 }
 
@@ -496,7 +467,8 @@ func (r *Resolver) ResolveBranch(root, hint string) (b string, ok bool) {
 }
 
 // ReadReflog is readReflog(root): the raw reflog text (`<gitdir>/logs/HEAD`) or ok=false. The root is only used to
-// locate the file and is never part of the result. Cached 15 s per root.
+// locate the file and is never part of the result. Not cached: repocommits keeps what it
+// parses from it.
 func (r *Resolver) ReadReflog(root string) (t string, ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -506,11 +478,5 @@ func (r *Resolver) ReadReflog(root string) (t string, ok bool) {
 	if !r.fs || root == "" || strings.ContainsRune(root, 0) || !jsx.IsAbs(root) {
 		return "", false
 	}
-	if c, hit := r.reflogs.Get(root, r.now()); hit {
-		return c.s, c.ok
-	}
-	var res optStr
-	res.s, res.ok = r.safeReadReflog(filepath.Join(r.gitdirFor(root), "logs", "HEAD"))
-	r.reflogs.Set(root, res, r.now())
-	return res.s, res.ok
+	return r.safeReadReflog(filepath.Join(r.gitdirFor(root), "logs", "HEAD"))
 }

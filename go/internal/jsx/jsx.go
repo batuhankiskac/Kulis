@@ -178,15 +178,6 @@ func (re *Re) ReplaceFunc(s string, fn func(m *Match) string) string {
 	return out
 }
 
-// ReplaceFirstFunc is s.replace(/re/, fn) (first match only).
-func (re *Re) ReplaceFirstFunc(s string, fn func(m *Match) string) string {
-	out, err := re.r.ReplaceFunc(s, func(m regexp2.Match) string { return fn(toMatch(&m)) }, -1, 1)
-	if err != nil {
-		return s
-	}
-	return out
-}
-
 // Replace is s.replace(/re/g, lit) with a literal replacement (no $ expansion).
 func (re *Re) Replace(s, lit string) string {
 	return re.ReplaceFunc(s, func(*Match) string { return lit })

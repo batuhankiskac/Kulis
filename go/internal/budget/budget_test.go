@@ -99,12 +99,6 @@ func TestNormalizeCapAndStrings(t *testing.T) {
 	if !strings.Contains(strings.Join(w, "|"), "capped") {
 		t.Fatal(w)
 	}
-	fs, _ := NormalizeConfig(`{"dailyUsd":4}`)
-	eq(t, *fs.DailyUsd, 4.0)
-	bad, bw := NormalizeConfig("{nope")
-	if bad.DailyUsd != nil || len(bw) != 1 {
-		t.Fatal(bw)
-	}
 	_, aw := NormalizeConfig([]any{1.0, 2.0})
 	eq(t, len(aw), 1)
 	pc, _ := NormalizeConfig(map[string]any{"projects": []any{}})

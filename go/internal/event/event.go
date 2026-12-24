@@ -85,6 +85,19 @@ type LimitsReading struct {
 	Secondary *LimitWindow `json:"secondary"`
 }
 
+// PlanWindow is one window of a live reading: how much of it is used (0..100) and when it starts again (nil = unknown).
+type PlanWindow struct {
+	Pct      float64
+	ResetsAt *float64 // epoch ms
+}
+
+// LiveReading is what a provider's own plan-usage endpoint answered: the windows by their id (claude, opencode-go), or
+// Codex' reading in the form its session files also carry.
+type LiveReading struct {
+	Windows map[string]PlanWindow
+	Codex   *LimitsReading
+}
+
 // Event is a NormalizedEvent.
 type Event struct {
 	Key             string

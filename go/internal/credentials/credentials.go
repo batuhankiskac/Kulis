@@ -154,36 +154,11 @@ func absHome(h string) string {
 	return a
 }
 
-var errUnacceptable = errors.New("not a regular file of acceptable size")
-
 // defaultReadFile reads regular files only, size checked before reading: a FIFO at the path would block, a device
 // or a huge file would be read whole. The open is non-blocking and refuses a symlink swapped in after the guard.
 func defaultReadFile(p string) (string, error) {
-	f, err := openNoFollow(p, os.O_RDONLY|readFlags)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !safe.IsRegular(st) || st.Size() > MaxFileBytes {
-		return "", errUnacceptable
-	}
-	b := make([]byte, 0, st.Size())
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := f.Read(buf)
-		b = append(b, buf[:n]...)
-		if len(b) > MaxFileBytes {
-			return "", errUnacceptable
-		}
-		if err != nil {
-			break
-		}
-	}
-	return string(b), nil
+	b, err := safe.ReadNoFollow(p, MaxFileBytes)
+	return string(b), err
 }
 
 // hasSpaceOrNul also counts U+0085, which JS does not take for a space.
@@ -376,29 +351,6 @@ func ReadClaudeCredentials(o Options) (rec *Record) {
 	return &Record{Source: "file", Doc: parseDocText(raw)}
 }
 
-// ReadClaudeToken is readClaudeToken(o): the Claude Code OAuth access token, nil when missing, unusable or expired
-// (expiresAt <= now + 30 s). Never panics.
-func ReadClaudeToken(o Options) (tok *Token) {
-	defer func() {
-		if recover() != nil {
-			tok = nil
-		}
-	}()
-	t := o.now()
-	rec := ReadClaudeCredentials(o)
-	if rec == nil {
-		return nil
-	}
-	f := ClaudeOauthFields(rec.Doc)
-	if f == nil {
-		return nil
-	}
-	if f.ExpiresAt != nil && *f.ExpiresAt <= t+skewMs {
-		return nil
-	}
-	return &Token{Token: f.AccessToken, ExpiresAt: f.ExpiresAt}
-}
-
 var accountRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 // KeychainAccount is the Keychain account name, the way the Claude Code CLI derives it.
@@ -523,19 +475,6 @@ func writeCredentialsFile(text, home string) (ok bool) {
 	return false
 }
 
-// writeInPlaceForTest is the in-place writer on ~/.claude/.credentials.json under home (same path and guard).
-func writeInPlaceForTest(home, text string) bool {
-	file := credentialsFile(home)
-	if safe.AssertClaudeCredentialsWritable(file, home) != nil {
-		return false
-	}
-	st, err := os.Lstat(file)
-	if err != nil {
-		return false
-	}
-	return writeInPlace(file, text, st)
-}
-
 // writeInPlace rewrites the regular file `file` in place (same file as st, no symlink followed), all bytes or
 // none: the old bytes are read first and written back if the new ones cannot all be written. Never panics.
 func writeInPlace(file, text string, st os.FileInfo) (ok bool) {
@@ -544,7 +483,7 @@ func writeInPlace(file, text string, st os.FileInfo) (ok bool) {
 			ok = false
 		}
 	}()
-	fd, err := openNoFollow(file, os.O_RDWR)
+	fd, err := openForRewrite(file)
 	if err != nil {
 		return false
 	}

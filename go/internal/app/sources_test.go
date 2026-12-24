@@ -6,6 +6,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/harness"
+	"kulis/internal/jsx"
 )
 
 // An adapter without a table entry could read nothing; an entry without an adapter would be an open allowlist nobody
@@ -28,7 +29,7 @@ func TestAdaptersAndTableAgree(t *testing.T) {
 
 func TestNoAdapterFindsAnythingWithoutFiles(t *testing.T) {
 	for _, home := range []string{"", t.TempDir()} {
-		env := harness.Env{Home: home, Platform: platform()}
+		env := harness.Env{Home: home, Platform: jsx.Platform()}
 		for _, a := range builtinAdapters() {
 			if d := a.Detect(env); d.State != "absent" {
 				t.Errorf("%s in home %q: %+v", a.ID(), home, d)

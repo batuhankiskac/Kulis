@@ -49,7 +49,7 @@ const (
 	WriteWarning      = "Claude CLI credentials could not be updated; if the claude CLI says you are logged out, run /login"
 )
 
-// skewMs: an access token must outlive this to be handed out (same skew as credentials.ReadClaudeToken).
+// skewMs: an access token must outlive this to be handed out (same skew as credentials.ReadCodexToken).
 const skewMs = 30_000.0
 
 // growthChars is the head-room for the write-size pre-check (new tokens / expiry / scopes may grow the JSON).
@@ -167,15 +167,9 @@ func MergeCredentials(doc *credentials.Doc, nc Credentials) *credentials.Doc {
 type Store interface {
 	Read() *credentials.Record
 	Write(source string, doc *credentials.Doc) bool
-}
-
-// FitsWriter is the optional size pre-check of a Store.
-type FitsWriter interface {
+	// FitsWrite: would a write of doc grown by extraChars be accepted?
 	FitsWrite(source string, doc *credentials.Doc, extraChars int) bool
-}
-
-// CanWriter is the optional writability check of a Store.
-type CanWriter interface {
+	// CanWrite: can source be rewritten at all?
 	CanWrite(source string) bool
 }
 
@@ -209,11 +203,9 @@ func (f *fields) creds() Credentials {
 // memLogin is a refreshed login that could not be written back. Memory only.
 type memLogin struct {
 	fields
-	storeFp     string
-	src         string
-	failures    int
-	writeSetAt  float64
-	nextWriteAt float64
+	storeFp string
+	src     string
+	write   knet.Schedule
 }
 
 type storeRead struct {
@@ -246,9 +238,8 @@ type Auth struct {
 	st        pubState
 	blockedFp string
 	back      struct {
-		fp            string
-		failures      int
-		nextAt, setAt float64
+		fp string
+		knet.Schedule
 	}
 	refreshedFp string
 	mem         *memLogin
@@ -421,38 +412,31 @@ func (a *Auth) writeBack(cur *storeRead, nc *fields) bool {
 	return after != nil && after.f != nil && after.f.accessToken == nc.accessToken
 }
 
-func (a *Auth) keepInMemory(nc fields, storeFp string, t float64, failures int, src string) {
-	a.mem = &memLogin{fields: nc, storeFp: storeFp, src: src, failures: failures, writeSetAt: t,
-		nextWriteAt: t + math.Min(float64(WriteRetryStartMs*math.Pow(2, float64(max(0, failures-1)))), BackoffMaxMs)}
+// keepInMemory holds a login whose write has just failed; write is the schedule of the tries before.
+func (a *Auth) keepInMemory(nc fields, storeFp string, t float64, write knet.Schedule, src string) {
+	write.Fail(t, WriteRetryStartMs, BackoffMaxMs, nil)
+	a.mem = &memLogin{fields: nc, storeFp: storeFp, src: src, write: write}
 	a.st.tokenState = "write_failed"
 	a.st.warning = true
 	a.st.reason = "write_retry"
 }
 
 func (a *Auth) fitsWrite(source string, doc *credentials.Doc) (ok bool) {
-	fw, has := a.store.(FitsWriter)
-	if !has {
-		return true
-	}
 	defer func() {
 		if recover() != nil {
 			ok = false
 		}
 	}()
-	return fw.FitsWrite(source, doc, growthChars)
+	return a.store.FitsWrite(source, doc, growthChars)
 }
 
 func (a *Auth) canWrite(source string) (ok bool) {
-	cw, has := a.store.(CanWriter)
-	if !has {
-		return true
-	}
 	defer func() {
 		if recover() != nil {
 			ok = false
 		}
 	}()
-	return cw.CanWrite(source)
+	return a.store.CanWrite(source)
 }
 
 func (a *Auth) post(body map[string]any) (res knet.Result) {
@@ -507,7 +491,7 @@ func (a *Auth) resolve() *credentials.Token {
 			a.st.warning = false
 		} else {
 			m := a.mem
-			if t >= m.nextWriteAt || m.nextWriteAt-t > BackoffMaxMs || m.writeSetAt > t {
+			if m.write.Due(t) {
 				if a.writeBack(cur, &m.fields) {
 					f := &fields{accessToken: m.accessToken, expiresAt: m.expiresAt}
 					a.mem = nil
@@ -516,7 +500,7 @@ func (a *Auth) resolve() *credentials.Token {
 					a.st.reason = ""
 					return hand(f)
 				}
-				a.keepInMemory(m.fields, m.storeFp, t, m.failures+1, m.src)
+				a.keepInMemory(m.fields, m.storeFp, t, m.write, m.src)
 			}
 			if usable(&a.mem.fields, t) && (!a.enabled || a.mem.expiresAt == nil || *a.mem.expiresAt > t+RefreshAheadMs) {
 				return hand(&a.mem.fields)
@@ -568,10 +552,9 @@ func (a *Auth) resolve() *credentials.Token {
 		return gate("invalid_grant", "refresh_failed")
 	}
 	if a.back.fp != effFp {
-		a.back.fp, a.back.failures, a.back.nextAt = effFp, 0, 0
+		a.back.fp, a.back.Schedule = effFp, knet.Schedule{}
 	}
-	// A deadline further ahead than any backoff (6 h, or a Retry-After up to a day) means the clock stepped back.
-	if t < a.back.nextAt && a.back.nextAt-t <= math.Max(BackoffMaxMs, 86_400_000) && !(a.back.setAt > t) {
+	if !a.back.Due(t) {
 		return gate("backoff", "refresh_failed")
 	}
 	if !a.fitsWrite(cur.source, MergeCredentials(cur.doc, eff.creds())) {
@@ -648,13 +631,7 @@ func (a *Auth) resolve() *credentials.Token {
 			}
 			return nil
 		}
-		a.back.failures++
-		ra := 0.0
-		if res.RetryAfterS != nil && jsx.IsFinite(*res.RetryAfterS) && *res.RetryAfterS > 0 {
-			ra = float64(*res.RetryAfterS * 1000)
-		}
-		a.back.setAt = t1
-		a.back.nextAt = t1 + math.Max(math.Min(float64(BackoffStartMs*math.Pow(2, float64(a.back.failures-1))), BackoffMaxMs), ra)
+		a.back.Fail(t1, BackoffStartMs, BackoffMaxMs, res.RetryAfterS)
 		if a.mem == nil {
 			a.st.tokenState = "refresh_failed"
 		}
@@ -664,7 +641,7 @@ func (a *Auth) resolve() *credentials.Token {
 		}
 		return nil
 	}
-	a.back.failures, a.back.nextAt = 0, 0
+	a.back.Schedule = knet.Schedule{}
 	a.st.lastRefreshAt = jsx.Ptr(t1)
 	a.refreshedFp = fp(nc.AccessToken)
 	ncf := fields{accessToken: nc.AccessToken, refreshToken: nc.RefreshToken, expiresAt: nc.ExpiresAt, refreshTokenExpiresAt: nc.RefreshTokenExpiresAt, scopes: nc.Scopes}
@@ -677,7 +654,7 @@ func (a *Auth) resolve() *credentials.Token {
 	cas := a.readStore()
 	// A different store answering says nothing about the store we refreshed: keep the rotated token.
 	if cas == nil || cas.f == nil || cas.source != cur.source {
-		a.keepInMemory(ncf, basisFp, t1, 1, cur.source)
+		a.keepInMemory(ncf, basisFp, t1, knet.Schedule{}, cur.source)
 		return hand(&ncf)
 	}
 	if fp(cas.f.refreshToken) != basisFp {
@@ -701,12 +678,11 @@ func (a *Auth) resolve() *credentials.Token {
 		a.st.reason = ""
 		return hand(&ncf)
 	}
-	a.keepInMemory(ncf, basisFp, t1, 1, cur.source)
+	a.keepInMemory(ncf, basisFp, t1, knet.Schedule{}, cur.source)
 	return hand(&ncf)
 }
 
-// GetToken returns {token, expiresAt} or nil; same contract as credentials.ReadClaudeToken. Concurrent calls
-// share one resolution. Never panics.
+// GetToken returns {token, expiresAt} or nil when there is no usable token. Concurrent calls share one resolution. Never panics.
 func (a *Auth) GetToken() *credentials.Token {
 	a.mu.Lock()
 	if f := a.inflight; f != nil {

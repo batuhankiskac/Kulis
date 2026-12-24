@@ -95,6 +95,42 @@ func (f *fakeFS) guard(id, p string, _ harness.Env) error {
 
 func nowF() float64 { return NOW }
 
+// writeInPlaceForTest is the in-place writer on ~/.claude/.credentials.json under home (same path and guard).
+func writeInPlaceForTest(home, text string) bool {
+	file := credentialsFile(home)
+	if safe.AssertClaudeCredentialsWritable(file, home) != nil {
+		return false
+	}
+	st, err := os.Lstat(file)
+	if err != nil {
+		return false
+	}
+	return writeInPlace(file, text, st)
+}
+
+// ReadClaudeToken is readClaudeToken(o): the Claude Code OAuth access token, nil when missing, unusable or expired
+// (expiresAt <= now + 30 s). Never panics.
+func ReadClaudeToken(o Options) (tok *Token) {
+	defer func() {
+		if recover() != nil {
+			tok = nil
+		}
+	}()
+	t := o.now()
+	rec := ReadClaudeCredentials(o)
+	if rec == nil {
+		return nil
+	}
+	f := ClaudeOauthFields(rec.Doc)
+	if f == nil {
+		return nil
+	}
+	if f.ExpiresAt != nil && *f.ExpiresAt <= t+skewMs {
+		return nil
+	}
+	return &Token{Token: f.AccessToken, ExpiresAt: f.ExpiresAt}
+}
+
 func TestDarwinKeychainRead(t *testing.T) {
 	var calls []execCall
 	f := &fakeFS{files: map[string]string{}}

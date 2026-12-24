@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -181,13 +180,6 @@ func hasFiles(dir string) bool {
 	return err == nil
 }
 
-func platform() string {
-	if runtime.GOOS == "windows" {
-		return "win32"
-	}
-	return runtime.GOOS
-}
-
 // givenMs keeps a time of 0 the user asked for: a zero field of store.Config means the default. The value next to zero
 // compares with every age like 0 does.
 func givenMs(v float64) float64 {
@@ -323,7 +315,7 @@ func (a *App) setupRegistry() {
 			vars[k] = v
 		}
 	}
-	env := harness.Env{Home: a.o.Home, Platform: platform(), Vars: vars, Now: jsx.NowMs()}
+	env := harness.Env{Home: a.o.Home, Platform: jsx.Platform(), Vars: vars, Now: jsx.NowMs()}
 	list := a.o.Adapters
 	if list == nil {
 		list = builtinAdapters()

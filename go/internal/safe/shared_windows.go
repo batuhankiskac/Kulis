@@ -3,6 +3,7 @@
 package safe
 
 import (
+	"errors"
 	"os"
 	"sort"
 	"syscall"
@@ -20,6 +21,18 @@ func OpenShared(path string) (*os.File, error) {
 		}
 	}
 	return os.Open(path) // over-long paths, and the usual error values
+}
+
+// OpenNoFollow is OpenShared for a file that must not be a link. There is no O_NOFOLLOW here: Lstat checks it first.
+func OpenNoFollow(path string) (*os.File, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if IsLink(st) {
+		return nil, errors.New("link refused")
+	}
+	return OpenShared(path)
 }
 
 // folderAttr reports the folder attribute, which Mode leaves out for a junction.

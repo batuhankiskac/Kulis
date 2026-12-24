@@ -9,12 +9,9 @@ import (
 	"syscall"
 )
 
-// readFlags keep open() of a FIFO from blocking.
-const readFlags = syscall.O_NONBLOCK
-
-// openNoFollow opens p refusing a symlink at the last component (O_NOFOLLOW).
-func openNoFollow(p string, flag int) (*os.File, error) {
-	return os.OpenFile(p, flag|syscall.O_NOFOLLOW, 0)
+// openForRewrite opens p for the in-place rewrite, refusing a symlink at the last component (O_NOFOLLOW).
+func openForRewrite(p string) (*os.File, error) {
+	return os.OpenFile(p, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 }
 
 // canWriteCredentials: the folder is writable (rename-replace) or the file itself is (in place).

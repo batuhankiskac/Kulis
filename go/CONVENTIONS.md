@@ -31,6 +31,8 @@ change it.
   through `safe.AssertKulisWritable`.
 - Loopback only: the server binds `127.0.0.1`. No outbound network except through `internal/net` (host allowlist,
   no redirects, size caps).
+- A file the user edits in `~/.config/kulis` is read with `safe.ReadConfigFile`; a date with `safe.ParseDate`; when to
+  fetch again is a `net.Schedule`.
 - Memory matters: stream files line by line, never hold whole transcripts, keep only the summaries the API needs,
   and bound every cache and map.
 - Every string that leaves the process goes through `internal/redact`, except the raw vault routes (see

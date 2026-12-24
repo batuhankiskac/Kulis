@@ -9,20 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
-)
 
-// Platform is runtime.GOOS in Node's names (darwin | linux | win32).
-func Platform() string {
-	if runtime.GOOS == "windows" {
-		return "win32"
-	}
-	return runtime.GOOS
-}
+	"kulis/internal/jsx"
+)
 
 var chromium = map[string][]string{
 	"darwin": {"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", "/Applications/Chromium.app/Contents/MacOS/Chromium"},
@@ -32,7 +25,7 @@ var chromium = map[string][]string{
 
 // FindChromium returns a browser that can open a chromeless --app window, or "".
 func FindChromium() string {
-	for _, p := range chromium[Platform()] {
+	for _, p := range chromium[jsx.Platform()] {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			return p
 		}
@@ -62,7 +55,7 @@ func OpenBrowserWindow(url string) bool {
 
 // WindowProfileDir is where the standalone window keeps its own browser profile.
 func WindowProfileDir(home string) string {
-	switch Platform() {
+	switch jsx.Platform() {
 	case "win32":
 		base := os.Getenv("LOCALAPPDATA")
 		if base == "" {
@@ -90,7 +83,7 @@ func WaitProfileFree(home string) {
 // profileInUse reads the lock Chromium keeps in a profile that is open: a link named "<host>-<pid>", on Windows a file
 // that nobody else can open for writing. A lock left by a browser that is gone does not count.
 func profileInUse(dir string) bool {
-	if Platform() == "win32" {
+	if jsx.Platform() == "win32" {
 		f, err := os.OpenFile(filepath.Join(dir, "lockfile"), os.O_WRONLY, 0)
 		if err == nil {
 			f.Close()

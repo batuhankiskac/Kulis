@@ -2,6 +2,7 @@ package livelimits
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"net/url"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"kulis/internal/credentials"
+	"kulis/internal/event"
 	"kulis/internal/jsx"
 	"kulis/internal/limits"
 	knet "kulis/internal/net"
@@ -55,7 +57,7 @@ type fetchRec struct {
 
 type reading struct {
 	provider string
-	reading  any
+	reading  event.LiveReading
 	at       float64
 }
 
@@ -88,6 +90,11 @@ func rig(o rigOpts) *rigT {
 		o.codexTok = &credentials.Token{Token: SENTINEL, AccountID: "acct-1", ExpiresAt: jsx.Ptr(T0 + 9e6)}
 	}
 	r := &rigT{t: T0, reads: map[string]int{"claude": 0, "codex": 0}}
+	tokens := map[string]TokenReader{
+		"claude": func() *credentials.Token { r.mu.Lock(); r.reads["claude"]++; r.mu.Unlock(); return o.claudeTok },
+		"codex":  func() *credentials.Token { r.mu.Lock(); r.reads["codex"]++; r.mu.Unlock(); return o.codexTok },
+	}
+	maps.DeleteFunc(tokens, func(p string, _ TokenReader) bool { return !o.enabled[p] })
 	r.ll = New(Options{
 		Now: func() float64 { r.mu.Lock(); defer r.mu.Unlock(); return r.t },
 		Fetch: func(u string, fo knet.Options) knet.Result {
@@ -110,14 +117,12 @@ func rig(o rigOpts) *rigT {
 			}
 			return knet.Result{OK: true, Status: 200, JSON: codexBody(41.0)}
 		},
-		ReadClaudeToken: func() *credentials.Token { r.mu.Lock(); r.reads["claude"]++; r.mu.Unlock(); return o.claudeTok },
-		ReadCodexToken:  func() *credentials.Token { r.mu.Lock(); r.reads["codex"]++; r.mu.Unlock(); return o.codexTok },
-		OnReading: func(p string, rd any, at float64) {
+		Tokens: tokens,
+		OnReading: func(p string, rd event.LiveReading, at float64) {
 			r.mu.Lock()
 			r.readings = append(r.readings, reading{p, rd, at})
 			r.mu.Unlock()
 		},
-		Enabled: o.enabled,
 	})
 	return r
 }
@@ -167,7 +172,7 @@ func TestSuccessfulPoll(t *testing.T) {
 		t.Fatal(r.fetches)
 	}
 	rd := r.readings[0]
-	if rd.provider != "claude" || rd.at != T0 || rd.reading.(*WindowsReading).Windows["five_hour"].Pct != 37 {
+	if rd.provider != "claude" || rd.at != T0 || rd.reading.Windows["five_hour"].Pct != 37 {
 		t.Fatal(rd)
 	}
 	if r.fetches[0].headers["anthropic-beta"] != "oauth-2025-04-20" || r.fetches[0].headers["Authorization"] != "Bearer "+SENTINEL {
@@ -399,11 +404,12 @@ func TestIdle(t *testing.T) {
 func TestNeverPanics(t *testing.T) {
 	boom := func() { panic("explode " + SENTINEL) }
 	ll := New(Options{Now: func() float64 { return T0 },
-		Fetch:           func(string, knet.Options) knet.Result { boom(); return knet.Result{} },
-		ReadClaudeToken: func() *credentials.Token { boom(); return nil },
-		ReadCodexToken:  func() *credentials.Token { boom(); return nil },
-		OnReading:       func(string, any, float64) { boom() },
-		Enabled:         map[string]bool{"claude": true, "codex": true}})
+		Fetch: func(string, knet.Options) knet.Result { boom(); return knet.Result{} },
+		Tokens: map[string]TokenReader{
+			"claude": func() *credentials.Token { boom(); return nil },
+			"codex":  func() *credentials.Token { boom(); return nil },
+		},
+		OnReading: func(string, event.LiveReading, float64) { boom() }})
 	ll.Poll("claude")
 	ll.Poll("codex")
 	ll.PollAll()
@@ -411,16 +417,15 @@ func TestNeverPanics(t *testing.T) {
 		t.Fatal()
 	}
 	ll2 := New(Options{Now: func() float64 { return T0 },
-		Fetch:           func(string, knet.Options) knet.Result { return knet.Result{OK: true, Status: 200, JSON: defClaude()} },
-		ReadClaudeToken: func() *credentials.Token { return &credentials.Token{Token: SENTINEL} },
-		OnReading:       func(string, any, float64) { boom() },
-		Enabled:         map[string]bool{"claude": true}})
+		Fetch:     func(string, knet.Options) knet.Result { return knet.Result{OK: true, Status: 200, JSON: defClaude()} },
+		Tokens:    map[string]TokenReader{"claude": func() *credentials.Token { return &credentials.Token{Token: SENTINEL} }},
+		OnReading: func(string, event.LiveReading, float64) { boom() }})
 	ll2.Poll("claude")
 	if s := ll2.Status()["claude"].(map[string]any); s["state"] != "ok" || strings.Contains(toJSON(s), SENTINEL) {
 		t.Fatal(s)
 	}
 	// a nil Fetch and nil readers do not panic either
-	New(Options{Enabled: map[string]bool{"claude": true, "codex": true, "opencode-go": true}}).PollAll()
+	New(Options{Tokens: map[string]TokenReader{"claude": nil, "codex": nil, "opencode-go": nil}}).PollAll()
 }
 
 func TestSentinelNowhere(t *testing.T) {
@@ -451,7 +456,10 @@ func TestSentinelNowhere(t *testing.T) {
 func TestStatusShape(t *testing.T) {
 	r := rig(rigOpts{respond: func(string) knet.Result { return knet.Result{Kind: "timeout"} }})
 	r.ll.Poll("claude")
-	for _, p := range Providers {
+	if got := slices.Sorted(maps.Keys(r.ll.Status())); !reflect.DeepEqual(got, []string{"claude", "codex", "opencode-go"}) {
+		t.Fatal(got)
+	}
+	for p := range r.ll.Status() {
 		for k := range st(r, p) {
 			if !slices.Contains([]string{"state", "lastOkAt", "failures", "kind"}, k) {
 				t.Fatal(k)
@@ -469,17 +477,17 @@ func TestParseClaudeUsageMatchesAccount(t *testing.T) {
 	if acct == nil || acct.Reading == nil {
 		t.Fatal(acct)
 	}
-	for k, w := range live.Windows {
+	for k, w := range live {
 		a := acct.Reading.Windows[k]
 		if a.Pct != w.Pct || w.ResetsAt == nil || a.ResetsAt != *w.ResetsAt {
 			t.Fatal(k, a, w)
 		}
 	}
-	if len(live.Windows) != len(acct.Reading.Windows) {
+	if len(live) != len(acct.Reading.Windows) {
 		t.Fatal()
 	}
-	if g := toJSON(live); g != `{"windows":{"five_hour":{"pct":45,"resetsAt":`+toJSON(T0+2*3_600_000)+`},"seven_day":{"pct":43,"resetsAt":`+toJSON(T0+3*86_400_000)+`}}}` {
-		t.Fatal(g)
+	if !reflect.DeepEqual(live, map[string]event.PlanWindow{"five_hour": {Pct: 45, ResetsAt: jsx.Ptr(T0 + 2*3_600_000)}, "seven_day": {Pct: 43, ResetsAt: jsx.Ptr(T0 + 3*86_400_000)}}) {
+		t.Fatal(live)
 	}
 }
 
@@ -494,16 +502,16 @@ func TestParseClaudeUsageFilters(t *testing.T) {
 		"Seven_day_x":          map[string]any{"utilization": 1.0},
 	}
 	p := ParseClaudeUsage(body)
-	if !reflect.DeepEqual(p.Order, []string{"seven_day_opus"}) || p.Windows["seven_day_opus"].Pct != 20 || *p.Windows["seven_day_opus"].ResetsAt != T0+1000 {
+	if len(p) != 1 || p["seven_day_opus"].Pct != 20 || *p["seven_day_opus"].ResetsAt != T0+1000 {
 		t.Fatal(p)
 	}
 	for _, v := range []float64{0, 100} {
-		if ParseClaudeUsage(map[string]any{"five_hour": map[string]any{"utilization": v, "resets_at": iso(T0)}}).Windows["five_hour"].Pct != v {
+		if ParseClaudeUsage(map[string]any{"five_hour": map[string]any{"utilization": v, "resets_at": iso(T0)}})["five_hour"].Pct != v {
 			t.Fatal(v)
 		}
 	}
 	for _, ra := range []any{"not a date", nil, 12345.0, map[string]any{}} {
-		if ParseClaudeUsage(map[string]any{"five_hour": map[string]any{"utilization": 10.0, "resets_at": ra}}).Windows["five_hour"].ResetsAt != nil {
+		if ParseClaudeUsage(map[string]any{"five_hour": map[string]any{"utilization": 10.0, "resets_at": ra}})["five_hour"].ResetsAt != nil {
 			t.Fatal(ra)
 		}
 	}
@@ -516,12 +524,14 @@ func TestParseClaudeUsageFilters(t *testing.T) {
 	if strings.Contains(toJSON(p), "SECRET-FIELD") {
 		t.Fatal()
 	}
-	// key order: five_hour, seven_day, then the rest by name
 	p = ParseClaudeUsage(map[string]any{"seven_day_z": map[string]any{"utilization": 1.0}, "seven_day": map[string]any{"utilization": 1.0}, "five_hour": map[string]any{"utilization": 1.0}, "seven_day_a": map[string]any{"utilization": 1.0}})
-	if !reflect.DeepEqual(p.Order, []string{"five_hour", "seven_day", "seven_day_a", "seven_day_z"}) {
-		t.Fatal(p.Order)
+	if !reflect.DeepEqual(ids(p), []string{"five_hour", "seven_day", "seven_day_a", "seven_day_z"}) {
+		t.Fatal(ids(p))
 	}
 }
+
+// ids are the window ids of a reading, sorted.
+func ids(ws map[string]event.PlanWindow) []string { return slices.Sorted(maps.Keys(ws)) }
 
 func lw(usedPct, mins, resets float64) string {
 	return `{"usedPct":` + toJSON(usedPct) + `,"windowMinutes":` + toJSON(mins) + `,"resetsAt":` + toJSON(resets) + `}`
@@ -604,22 +614,19 @@ func goBody(rolling, weekly, monthly any) map[string]any {
 
 func TestParseOpencodeGoUsage(t *testing.T) {
 	r := ParseOpencodeGoUsage(goBody(0.0, 3.0, 1.0))
-	if !reflect.DeepEqual(r.Order, []string{"rolling", "weekly", "monthly"}) {
-		t.Fatal(r.Order)
-	}
-	if g := toJSON(r); g != `{"windows":{"rolling":{"pct":0,"resetsAt":`+toJSON(GT0+4*HOUR)+`},"weekly":{"pct":3,"resetsAt":`+toJSON(GT0+2*DAY)+`},"monthly":{"pct":1,"resetsAt":`+toJSON(GT0+20*DAY)+`}}}` {
-		t.Fatal(g)
+	if !reflect.DeepEqual(r, map[string]event.PlanWindow{"rolling": {Pct: 0, ResetsAt: jsx.Ptr(GT0 + 4*HOUR)}, "weekly": {Pct: 3, ResetsAt: jsx.Ptr(GT0 + 2*DAY)}, "monthly": {Pct: 1, ResetsAt: jsx.Ptr(GT0 + 20*DAY)}}) {
+		t.Fatal(r)
 	}
 	if ParseOpencodeGoUsage(goBody(140.0, -1.0, "5")) != nil {
 		t.Fatal()
 	}
-	if !reflect.DeepEqual(ParseOpencodeGoUsage(goBody(101.0, 3.0, 1.0)).Order, []string{"weekly", "monthly"}) {
+	if !reflect.DeepEqual(ids(ParseOpencodeGoUsage(goBody(101.0, 3.0, 1.0))), []string{"monthly", "weekly"}) {
 		t.Fatal()
 	}
-	if g := toJSON(ParseOpencodeGoUsage(map[string]any{"usage": map[string]any{"weekly": map[string]any{"percent": 7.0}}})); g != `{"windows":{"weekly":{"pct":7,"resetsAt":null}}}` {
+	if g := ParseOpencodeGoUsage(map[string]any{"usage": map[string]any{"weekly": map[string]any{"percent": 7.0}}}); !reflect.DeepEqual(g, map[string]event.PlanWindow{"weekly": {Pct: 7}}) {
 		t.Fatal(g)
 	}
-	if !reflect.DeepEqual(ParseOpencodeGoUsage(map[string]any{"usage": map[string]any{"monthly": map[string]any{"percent": 2.0, "resetsAt": "x"}}}).Order, []string{"monthly"}) {
+	if !reflect.DeepEqual(ids(ParseOpencodeGoUsage(map[string]any{"usage": map[string]any{"monthly": map[string]any{"percent": 2.0, "resetsAt": "x"}}})), []string{"monthly"}) {
 		t.Fatal()
 	}
 	for _, j := range []any{nil, 1.0, "x", []any{}, map[string]any{}, map[string]any{"usage": nil}, map[string]any{"usage": map[string]any{}},
@@ -643,9 +650,8 @@ func goRig(key *credentials.Token, respond func(string) knet.Result) (*LiveLimit
 			}
 			return knet.Result{OK: true, Status: 200, JSON: goBody(0.0, 3.0, 1.0)}
 		},
-		ReadOpencodeGoKey: func() *credentials.Token { return key },
-		OnReading:         func(p string, r any, at float64) { readings = append(readings, reading{p, r, at}) },
-		Enabled:           map[string]bool{"opencode-go": true},
+		Tokens:    map[string]TokenReader{"opencode-go": func() *credentials.Token { return key }},
+		OnReading: func(p string, r event.LiveReading, at float64) { readings = append(readings, reading{p, r, at}) },
 	})
 	return ll, &tm, &fetches, &readings
 }
@@ -658,7 +664,7 @@ func TestGoPoller(t *testing.T) {
 		t.Fatal(*fetches)
 	}
 	rd := (*readings)[0]
-	if rd.provider != "opencode-go" || rd.at != GT0 || !reflect.DeepEqual(rd.reading.(*WindowsReading).Order, []string{"rolling", "weekly", "monthly"}) {
+	if rd.provider != "opencode-go" || rd.at != GT0 || !reflect.DeepEqual(ids(rd.reading.Windows), []string{"monthly", "rolling", "weekly"}) {
 		t.Fatal(rd)
 	}
 	if !reflect.DeepEqual(ll.Status()["opencode-go"], map[string]any{"state": "ok", "lastOkAt": GT0, "failures": 0}) || ll.Status()["claude"].(map[string]any)["state"] != "off" {
@@ -700,11 +706,10 @@ func TestGoPoller(t *testing.T) {
 	if junk.Status()["opencode-go"].(map[string]any)["kind"] != "badjson" {
 		t.Fatal()
 	}
-	// disabled: the key reader is never called
-	reads := 0
-	off := New(Options{Fetch: func(string, knet.Options) knet.Result { panic("no") }, ReadOpencodeGoKey: func() *credentials.Token { reads++; return &credentials.Token{Token: gs} }, Enabled: map[string]bool{"claude": true}})
+	// disabled
+	off := New(Options{Fetch: func(string, knet.Options) knet.Result { panic("no") }, Tokens: map[string]TokenReader{"claude": nil}})
 	off.PollAll()
-	if reads != 0 || off.Status()["opencode-go"].(map[string]any)["state"] != "off" {
+	if off.Status()["opencode-go"].(map[string]any)["state"] != "off" {
 		t.Fatal()
 	}
 }
@@ -712,13 +717,13 @@ func TestGoPoller(t *testing.T) {
 // Readings feed limits.IngestLive as-is.
 func TestReadingsFeedLimits(t *testing.T) {
 	lim := limits.New(limits.Options{Now: func() float64 { return GT0 }})
-	if !lim.IngestLive("opencode-go", ParseOpencodeGoUsage(goBody(12.0, 30.0, 8.0)), GT0) {
+	if !lim.IngestLive("opencode-go", event.LiveReading{Windows: ParseOpencodeGoUsage(goBody(12.0, 30.0, 8.0))}, GT0) {
 		t.Fatal("go")
 	}
-	if !lim.IngestLive("claude", ParseClaudeUsage(claudeBody(10, 20, GT0+HOUR)), GT0) {
+	if !lim.IngestLive("claude", event.LiveReading{Windows: ParseClaudeUsage(claudeBody(10, 20, GT0+HOUR))}, GT0) {
 		t.Fatal("claude")
 	}
-	if !lim.IngestLive("codex", ParseCodexUsage(codexBody(41.0), jsx.Ptr(GT0)), GT0) {
+	if !lim.IngestLive("codex", event.LiveReading{Codex: ParseCodexUsage(codexBody(41.0), jsx.Ptr(GT0))}, GT0) {
 		t.Fatal("codex")
 	}
 }
@@ -728,8 +733,8 @@ func TestClockStepBack(t *testing.T) {
 	for _, step := range []float64{30 * DAY, 20 * HOUR} {
 		tm := 1_800_000_000_000.0 + step
 		calls := 0
-		ll := New(Options{Now: func() float64 { return tm }, Enabled: map[string]bool{"claude": true},
-			ReadClaudeToken: func() *credentials.Token { return &credentials.Token{Token: "x"} },
+		ll := New(Options{Now: func() float64 { return tm },
+			Tokens: map[string]TokenReader{"claude": func() *credentials.Token { return &credentials.Token{Token: "x"} }},
 			Fetch: func(string, knet.Options) knet.Result {
 				calls++
 				return knet.Result{OK: true, JSON: map[string]any{"five_hour": map[string]any{"utilization": 10.0, "resets_at": iso(tm + HOUR)}}}
@@ -742,17 +747,6 @@ func TestClockStepBack(t *testing.T) {
 		}
 		if calls < 2 {
 			t.Fatal(step, calls)
-		}
-	}
-}
-
-func TestJsDateParse(t *testing.T) {
-	if jsDateParse("2026-01-20T12:00:00.000Z") != T0 || jsDateParse("2026-01-20T13:00:00+01:00") != T0 || jsDateParse("2026-01-20") != float64(time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC).UnixMilli()) {
-		t.Fatal()
-	}
-	for _, s := range []string{"", "x", "1780000000", "soon"} {
-		if !math.IsNaN(jsDateParse(s)) {
-			t.Fatal(s)
 		}
 	}
 }

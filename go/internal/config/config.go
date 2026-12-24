@@ -113,27 +113,19 @@ func danglingOnPath(file string) bool {
 
 // readFile reads and parses the config file: the object, or a reason ("none" for a missing file).
 func readFile(file string) (map[string]any, string) {
-	st, err := os.Stat(file)
-	if err != nil {
+	b, err := safe.ReadConfigFile(file, MaxBytes, true)
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		// Only a file that is not there counts as no config; anything else (EACCES, ELOOP, a link whose target is
 		// gone) is a config the user set up but Kulis cannot read: it fails closed.
-		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-			return nil, ReasonUnreadable
-		}
 		if danglingOnPath(file) {
 			return nil, ReasonUnreadable
 		}
 		return nil, ReasonNone
-	}
-	if !safe.IsRegular(st) {
-		return nil, ReasonUnreadable
-	}
-	if st.Size() > MaxBytes {
+	case errors.Is(err, safe.ErrTooLarge):
 		return nil, ReasonTooLarge
-	}
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return nil, ReasonBadJSON
+	case err != nil:
+		return nil, ReasonUnreadable
 	}
 	v, err := jsx.ParseJSONText(b)
 	if err != nil {
@@ -162,7 +154,7 @@ func ReadVaultConfig(o Options) (res VaultConfig) {
 	}()
 	file := o.OverridePath
 	if file == "" && o.Home != "" {
-		file = filepath.Join(o.Home, ".config", "kulis", "vault.json")
+		file = filepath.Join(safe.KulisStateDir(o.Home), "vault.json")
 	}
 	var data map[string]any
 	reason := ReasonNone

@@ -8,7 +8,7 @@
 //     clipped/scrubbed through safe.Clip; shas and timestamps are validated (malformed, absurd or future lines are
 //     skipped).
 //   - ParseReflog returns newest first, deduped by (sha, ts, message), capped by limit (max 1000).
-//   - Commits reads per root via the injected ReadReflog(root), caches parsed entries by root+branch for CacheMs
+//   - Commits reads per root via the injected ReadReflog(root), caches parsed entries by root+branch for cacheMs
 //     (bounded), and never returns or logs root - projects carry only key/name/branch/commits.
 //   - Matching: commit/merge entries (only) match the nearest same-project session whose active interval
 //     [startedAt, lastActivityAt] lies within +/-30 min of the commit ts: smallest distance to the interval wins,
@@ -17,6 +17,7 @@
 package repocommits
 
 import (
+	"cmp"
 	"math"
 	"regexp"
 	"sort"
@@ -35,6 +36,7 @@ const (
 	maxMessage     = 120
 	maxSessions    = 10000
 	matchWindowMs  = 30 * 60 * 1000
+	cacheMs        = 15000
 	minTsSec       = 315532800 // 1980-01-01: anything earlier cannot be a real git reflog timestamp
 	// DefaultLimit is the JS default of parseReflog's limit.
 	DefaultLimit = 200
@@ -176,20 +178,6 @@ func ParseReflog(text string, limit int, nowMs float64) (out []Entry) {
 	return out
 }
 
-func clampInt(v *int, def, min, max int) int {
-	n := def
-	if v != nil {
-		n = *v
-	}
-	if n < min {
-		n = min
-	}
-	if n > max {
-		n = max
-	}
-	return n
-}
-
 // refFromMessage is the optional ref hint derived from a reflog message (never from free-form commit subjects).
 func refFromMessage(kind, message string) string {
 	var m []string
@@ -247,12 +235,11 @@ func matchSession(list []*sessIv, ts float64) any {
 	return map[string]any{"id": best.id, "harness": h, "distanceMs": bestD}
 }
 
-// Options configures New; nil fields take the JS defaults.
+// Options configures New.
 type Options struct {
 	Now           func() float64
-	MaxProjects   *int // default 20, clamped 0..100
-	MaxPerProject *int // default 50, clamped 0..200
-	CacheMs       *int // default 15000, clamped 0..600000 (0 disables the cache)
+	MaxProjects   int // 0 = 20
+	MaxPerProject int // 0 = 50
 }
 
 // ProjectIn is one candidate project. Root is used only to read the reflog and as a cache key.
@@ -291,11 +278,9 @@ type Commits struct {
 
 // New is createRepoCommits(o).
 func New(o Options) *Commits {
-	c := &Commits{now: o.Now}
-	c.maxP = clampInt(o.MaxProjects, 20, 0, 100)
-	c.maxPer = clampInt(o.MaxPerProject, 50, 0, 200)
-	c.cache.TtlMs = float64(clampInt(o.CacheMs, 15000, 0, 10*60000))
-	c.cache.Max = min(200, max(8, c.maxP*4))
+	c := &Commits{now: o.Now, maxP: cmp.Or(o.MaxProjects, 20), maxPer: cmp.Or(o.MaxPerProject, 50)}
+	c.cache.TtlMs = cacheMs
+	c.cache.Max = max(8, c.maxP*4)
 	return c
 }
 
@@ -307,15 +292,9 @@ func (c *Commits) resolveAt(at float64) float64 {
 }
 
 func (c *Commits) readEntries(root, branch string, read func(string) (string, bool), at float64) []Entry {
-	if c.maxPer <= 0 {
-		return nil
-	}
 	key := root + "\x00" + branch
-	cached := c.cache.TtlMs > 0
-	if cached {
-		if hit, ok := c.cache.Get(key, at); ok {
-			return hit
-		}
+	if hit, ok := c.cache.Get(key, at); ok {
+		return hit
 	}
 	text, ok := "", false
 	if read != nil {
@@ -332,9 +311,7 @@ func (c *Commits) readEntries(root, branch string, read func(string) (string, bo
 	if ok {
 		entries = ParseReflog(text, c.maxPer, at)
 	}
-	if cached {
-		c.cache.Set(key, entries, at)
-	}
+	c.cache.Set(key, entries, at)
 	return entries
 }
 
@@ -348,9 +325,6 @@ func (c *Commits) Snapshot(in SnapshotInput) (res map[string]any) {
 			res = empty()
 		}
 	}()
-	if c.maxP == 0 || c.maxPer == 0 {
-		return empty()
-	}
 	// Newest session activity first, so a bounded candidate set never drops a recently active project by input order.
 	ordered := append([]ProjectIn(nil), in.Projects...)
 	lastTsOf := func(p ProjectIn) float64 {
@@ -361,12 +335,6 @@ func (c *Commits) Snapshot(in SnapshotInput) (res map[string]any) {
 	}
 	sort.SliceStable(ordered, func(i, j int) bool { return lastTsOf(ordered[i]) > lastTsOf(ordered[j]) })
 	processCap := c.maxP * 4
-	if processCap > 100 {
-		processCap = 100
-	}
-	if processCap < c.maxP {
-		processCap = c.maxP
-	}
 	var selected []ProjectIn
 	seen := map[string]bool{}
 	for _, p := range ordered {

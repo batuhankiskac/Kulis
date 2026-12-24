@@ -62,7 +62,7 @@ func (l *Limits) calibrate(reading *ClaudeReading, tier string) {
 		v   float64
 	}
 	var cands []cand
-	for _, wid := range []string{"five_hour", "seven_day"} {
+	for _, wid := range claudeWindows {
 		off, ok := reading.Windows[wid]
 		if !ok || !truthy(off.ResetsAt) || off.ResetsAt <= reading.FetchedAtMs {
 			continue
@@ -193,7 +193,7 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 
 	windows := []any{}
 	anyEstimated, anyPct, calibratedAny, suspect := false, false, false, false
-	for _, wid := range []string{"five_hour", "seven_day"} {
+	for _, wid := range claudeWindows {
 		W := cfgW[wid].windowMs
 		var off *ClaudeWindow
 		if reading != nil {
@@ -689,7 +689,7 @@ func (l *Limits) ExportState() map[string]any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	samples := map[string]any{}
-	for _, w := range []string{"five_hour", "seven_day"} {
+	for _, w := range claudeWindows {
 		xs := []any{}
 		for _, s := range l.claude.samples[w] {
 			m := map[string]any{"at": s.at, "usdPerPct": s.usdPerPct, "tier": nil}

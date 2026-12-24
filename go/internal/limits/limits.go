@@ -217,7 +217,7 @@ func (l *Limits) loadState(state any) {
 	}
 	root := asMap(s)
 	if c := asMap(root["claude"]); c != nil {
-		for _, w := range []string{"five_hour", "seven_day"} {
+		for _, w := range claudeWindows {
 			xs, _ := asMap(c["samples"])[w].([]any)
 			out := []sample{}
 			for _, xv := range xs {
@@ -276,7 +276,7 @@ func (l *Limits) loadState(state any) {
 	}
 	if x := asMap(root["codex"]); x != nil {
 		if r := asMap(x["reading"]); r != nil && truthy(numOf(r["ts"])) {
-			cr := &codexReading{ts: numOf(r["ts"]), primary: codexWinOf(r["primary"], false), secondary: codexWinOf(r["secondary"], false)}
+			cr := &codexReading{ts: numOf(r["ts"]), primary: savedCodexWin(r["primary"]), secondary: savedCodexWin(r["secondary"])}
 			if p, ok := r["planType"].(string); ok {
 				cr.planType = &p
 			}
@@ -288,7 +288,7 @@ func (l *Limits) loadState(state any) {
 	}
 	if g := asMap(root["opencodeGo"]); g != nil {
 		if r := asMap(g["reading"]); r != nil && truthy(numOf(r["ts"])) {
-			if ws := goWindowsOf(r["windows"]); ws != nil {
+			if ws := savedGoWindows(r["windows"]); ws != nil {
 				l.gor.reading = &goReading{ts: numOf(r["ts"]), windows: ws}
 			}
 		}
@@ -297,21 +297,27 @@ func (l *Limits) loadState(state any) {
 
 // ---------------------------------------------------------------- readings
 
-func codexWinOf(v any, strict bool) *codexWin {
+func codexWinOf(x *event.LimitWindow, strict bool) *codexWin {
+	if x == nil || !jsx.IsFinite(x.UsedPct) || !jsx.IsFinite(x.WindowMinutes) || x.WindowMinutes <= 0 {
+		return nil
+	}
+	if strict && (x.UsedPct < 0 || x.UsedPct > 100) {
+		return nil
+	}
+	return &codexWin{usedPct: x.UsedPct, windowMinutes: x.WindowMinutes, resetsAt: numOf(x.ResetsAt)}
+}
+
+// savedCodexWin reads a window from a persisted state.
+func savedCodexWin(v any) *codexWin {
 	x := asMap(v)
 	if x == nil {
 		return nil
 	}
-	u := numOf(x["usedPct"])
-	wm := numOf(x["windowMinutes"])
-	if !jsx.IsFinite(u) || !truthy(wm) || wm <= 0 {
-		return nil
-	}
-	if strict && (u < 0 || u > 100) {
-		return nil
-	}
-	return &codexWin{usedPct: u, windowMinutes: wm, resetsAt: numOf(x["resetsAt"])}
+	return codexWinOf(&event.LimitWindow{UsedPct: numOf(x["usedPct"]), WindowMinutes: numOf(x["windowMinutes"]), ResetsAt: jsx.Ptr(numOf(x["resetsAt"]))}, false)
 }
+
+// claudeWindows are the Claude windows in display order.
+var claudeWindows = []string{"five_hour", "seven_day"}
 
 // goWindows lists the OpenCode Go windows: id, label, fixed length in ms (0 = the calendar-month window).
 var goWindows = []struct {
@@ -319,27 +325,31 @@ var goWindows = []struct {
 	fixed     float64
 }{{"rolling", "5-hour", 5 * hour}, {"weekly", "Weekly", 7 * day}, {"monthly", "Monthly", 0}}
 
-func goWindowsOf(v any) map[string]goWin {
-	ws := asMap(v)
-	if ws == nil {
-		return nil
-	}
+// goWindowsOf keeps the known windows with a valid percentage; nil when there is none.
+func goWindowsOf(ws map[string]event.PlanWindow) map[string]goWin {
 	out := map[string]goWin{}
 	for _, g := range goWindows {
-		x := asMap(ws[g.id])
-		if x == nil {
-			continue
+		if x, ok := ws[g.id]; ok && validPct(x.Pct) {
+			out[g.id] = goWin{pct: x.Pct, resetsAt: numOf(x.ResetsAt)}
 		}
-		p := numOf(x["pct"])
-		if !jsx.IsFinite(p) || p < 0 || p > 100 {
-			continue
-		}
-		out[g.id] = goWin{pct: p, resetsAt: numOf(x["resetsAt"])}
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+func validPct(p float64) bool { return p >= 0 && p <= 100 }
+
+// savedGoWindows reads the windows from a persisted state.
+func savedGoWindows(v any) map[string]goWin {
+	ws := map[string]event.PlanWindow{}
+	for id, x := range asMap(v) {
+		if w := asMap(x); w != nil {
+			ws[id] = event.PlanWindow{Pct: numOf(w["pct"]), ResetsAt: jsx.Ptr(numOf(w["resetsAt"]))}
+		}
+	}
+	return goWindowsOf(ws)
 }
 
 // addMonthsUtc is t shifted by n calendar months in UTC, the day clamped to the target month's length.
@@ -592,27 +602,12 @@ func (l *Limits) Observe(ev event.Event) {
 	if lr == nil || lr.Provider != "codex" || !jsx.IsFinite(ev.Ts) {
 		return
 	}
-	m := map[string]any{"planType": nil, "primary": nil, "secondary": nil}
-	if lr.PlanType != nil {
-		m["planType"] = *lr.PlanType
-	}
-	w := func(x *event.LimitWindow) any {
-		if x == nil {
-			return nil
-		}
-		return map[string]any{"usedPct": x.UsedPct, "windowMinutes": x.WindowMinutes, "resetsAt": x.ResetsAt}
-	}
-	m["primary"] = w(lr.Primary)
-	m["secondary"] = w(lr.Secondary)
-	l.observeCodex(m, ev.Ts, "", false)
+	l.observeCodex(lr, ev.Ts, "", false)
 }
 
 // observeCodex is shared by rollout events and live readings. strict: reject usedPct outside 0..100 (live input).
-func (l *Limits) observeCodex(lv map[string]any, ts float64, origin string, strict bool) bool {
-	r := &codexReading{ts: ts, primary: codexWinOf(lv["primary"], strict), secondary: codexWinOf(lv["secondary"], strict), origin: origin}
-	if p, ok := lv["planType"].(string); ok {
-		r.planType = &p
-	}
+func (l *Limits) observeCodex(lv *event.LimitsReading, ts float64, origin string, strict bool) bool {
+	r := &codexReading{ts: ts, planType: lv.PlanType, primary: codexWinOf(lv.Primary, strict), secondary: codexWinOf(lv.Secondary, strict), origin: origin}
 	if strict && r.primary == nil && r.secondary == nil {
 		return false
 	}
@@ -638,8 +633,8 @@ func (l *Limits) observeCodex(lv map[string]any, ts float64, origin string, stri
 	return false
 }
 
-func (l *Limits) observeGo(reading map[string]any, ts float64) bool {
-	ws := goWindowsOf(reading["windows"])
+func (l *Limits) observeGo(live map[string]event.PlanWindow, ts float64) bool {
+	ws := goWindowsOf(live)
 	if ws == nil {
 		return false
 	}
@@ -681,27 +676,9 @@ func (l *Limits) logClaude(r *ClaudeReading) {
 	}
 }
 
-// toGeneric turns a typed reading into the generic JSON shape the JS code reads.
-func toGeneric(v any) map[string]any {
-	if m, ok := v.(map[string]any); ok {
-		return m
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil
-	}
-	var out any
-	if json.Unmarshal(b, &out) != nil {
-		return nil
-	}
-	return asMap(out)
-}
-
-// IngestLive is ingestLive(provider, reading, atMs): a live official reading (internal/livelimits). Returns true
-// when it became the current reading. reading is the generic shape the livelimits parsers return:
-// claude {windows:{five_hour?:{pct,resetsAt}, seven_day?:{...}}}; codex {planType, primary, secondary};
-// opencode-go {windows:{rolling?, weekly?, monthly?}}. Invalid percentages are dropped; never panics.
-func (l *Limits) IngestLive(provider string, reading any, atMs float64) (ok bool) {
+// IngestLive takes a live official reading (internal/livelimits). Returns true when it became the current reading.
+// Invalid percentages are dropped; never panics.
+func (l *Limits) IngestLive(provider string, r event.LiveReading, atMs float64) (ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	defer func() {
@@ -709,31 +686,23 @@ func (l *Limits) IngestLive(provider string, reading any, atMs float64) (ok bool
 			ok = false
 		}
 	}()
-	rm := toGeneric(reading)
-	if rm == nil || !truthy(atMs) {
+	if !truthy(atMs) {
 		return false
 	}
 	switch provider {
 	case "codex":
-		return l.observeCodex(rm, atMs, "live", true)
+		return r.Codex != nil && l.observeCodex(r.Codex, atMs, "live", true)
 	case "opencode-go":
-		return l.observeGo(rm, atMs)
+		return l.observeGo(r.Windows, atMs)
 	case "claude":
 	default:
 		return false
 	}
 	windows := map[string]ClaudeWindow{}
-	ws := asMap(rm["windows"])
-	for _, wid := range []string{"five_hour", "seven_day"} {
-		x := asMap(ws[wid])
-		if x == nil {
-			continue
+	for _, wid := range claudeWindows {
+		if x, ok := r.Windows[wid]; ok && validPct(x.Pct) {
+			windows[wid] = ClaudeWindow{Pct: x.Pct, ResetsAt: numOf(x.ResetsAt), StartedAt: nan}
 		}
-		p := numOf(x["pct"])
-		if !jsx.IsFinite(p) || p < 0 || p > 100 {
-			continue
-		}
-		windows[wid] = ClaudeWindow{Pct: p, ResetsAt: numOf(x["resetsAt"]), StartedAt: numOf(x["startedAt"])}
 	}
 	if len(windows) == 0 {
 		return false

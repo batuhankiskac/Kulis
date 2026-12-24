@@ -225,9 +225,6 @@ func TestClientOffSwitch(t *testing.T) {
 		t.Fatal(r, calls)
 	}
 	c := New(Config{Doer: d, Env: map[string]string{"KULIS_NET": ""}})
-	if c.Off() {
-		t.Fatal("off")
-	}
 	if r := c.Fetch(urlOK, Options{}); !r.OK || calls != 1 {
 		t.Fatal(r)
 	}

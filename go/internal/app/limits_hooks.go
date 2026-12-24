@@ -9,6 +9,7 @@ package app
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -97,7 +98,7 @@ func (a *App) initLimits(saved history.State) {
 	l.lim = limits.New(limits.Options{
 		Now: jsx.NowMs, Config: l.cfg, State: saved.Sections["limits"],
 		ReadClaudeAccount: limits.NewClaudeAccountReader(limits.AccountReaderOptions{Home: a.o.Home,
-			Env: &harness.Env{Home: a.o.Home, Platform: platform()}}),
+			Env: &harness.Env{Home: a.o.Home, Platform: jsx.Platform()}}),
 	})
 	if a.o.NoNetwork {
 		l.sw = limits.Switches{}
@@ -385,8 +386,7 @@ func (a *App) liveHealth() any {
 	if a.lw != nil && a.lw.live != nil {
 		return a.lw.live.Status()
 	}
-	off := map[string]any{"state": "off", "lastOkAt": nil, "failures": 0}
-	return map[string]any{"claude": off, "codex": off, "opencode-go": off}
+	return livelimits.New(livelimits.Options{}).Status() // every provider is off
 }
 
 func (a *App) networkHealth() any {
@@ -443,22 +443,23 @@ func (a *App) buildNetwork() {
 	if l.sw.Live {
 		env := envMap()
 		refresh := limits.ResolveClaudeTokenRefresh(l.cfg, env, a.o.Demo)
-		copts := credentials.Options{Env: &harness.Env{Home: a.o.Home, Platform: platform()}, Home: a.o.Home, Now: jsx.NowMs}
+		copts := credentials.Options{Env: &harness.Env{Home: a.o.Home, Platform: jsx.Platform()}, Home: a.o.Home, Now: jsx.NowMs}
 		store := credentials.NewClaudeCredentialStore(copts)
 		l.auth = claudeauth.New(claudeauth.Options{Now: jsx.NowMs, Store: store, Fetch: l.net.Fetch, Refresh: refresh})
 		l.live = livelimits.New(livelimits.Options{
 			Now: jsx.NowMs, Fetch: l.net.Fetch,
-			ReadClaudeToken: l.auth.GetToken,
-			ReadCodexToken:  func() *credentials.Token { return credentials.ReadCodexToken(copts) },
-			ReadOpencodeGoKey: func() *credentials.Token {
-				k := credentials.ReadOpencodeGoKey(copts)
-				if k != nil {
-					l.opencodeGoKeySeen.Store(true) // only the fact; the key goes straight back to the poller
-				}
-				return k
+			Tokens: map[string]livelimits.TokenReader{
+				"claude": l.auth.GetToken,
+				"codex":  func() *credentials.Token { return credentials.ReadCodexToken(copts) },
+				"opencode-go": func() *credentials.Token {
+					k := credentials.ReadOpencodeGoKey(copts)
+					if k != nil {
+						l.opencodeGoKeySeen.Store(true) // only the fact; the key goes straight back to the poller
+					}
+					return k
+				},
 			},
-			Enabled: map[string]bool{"claude": true, "codex": true, "opencode-go": true},
-			OnReading: func(provider string, reading any, at float64) {
+			OnReading: func(provider string, reading event.LiveReading, at float64) {
 				a.mu.Lock()
 				defer a.mu.Unlock()
 				if a.closed || !l.lim.IngestLive(provider, reading, at) {
@@ -523,7 +524,7 @@ func (a *App) extrasTick() {
 			}
 		}
 		if l.provStatus != nil && !a.isClosed() {
-			for _, prov := range []string{"anthropic", "openai"} {
+			for _, prov := range slices.Sorted(maps.Keys(kextras.StatusURLs)) {
 				a.mu.Lock()
 				n := a.errorCount(prov)
 				a.mu.Unlock()

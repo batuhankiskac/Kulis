@@ -17,14 +17,12 @@ package hidden
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"kulis/internal/jsx"
 	"kulis/internal/nfc"
@@ -152,8 +150,8 @@ func pathCovers(prefix, target string) bool {
 	return target == prefix || strings.HasPrefix(target, prefix+"/")
 }
 
-// NormalizeConfig is normalizeHiddenConfig(raw): raw is {projects, paths} (map[string]any, Config, *Config), a bare
-// projects array ([]any / []string), a JSON string / []byte of either, or nil.
+// NormalizeConfig is normalizeHiddenConfig(raw): raw is {projects, paths} (map[string]any or Config), a bare
+// projects array ([]any), or nil.
 func NormalizeConfig(raw any) (config Config, warnings []string) {
 	warnings = []string{}
 	config = emptyConfig()
@@ -162,36 +160,11 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 			config = emptyConfig()
 		}
 	}()
-	input := raw
-	switch x := raw.(type) {
-	case string:
-		v, err := jsx.ParseJSONText([]byte(x))
-		if err != nil {
-			return config, append(warnings, "hidden config is not valid JSON; using empty config")
-		}
-		input = v
-	case []byte:
-		v, err := jsx.ParseJSONText(x)
-		if err != nil {
-			return config, append(warnings, "hidden config is not valid JSON; using empty config")
-		}
-		input = v
-	case Config:
-		input = x.Map()
-	case *Config:
-		if x == nil {
-			return config, warnings
-		}
-		input = x.Map()
-	case []string:
-		l := make([]any, len(x))
-		for i, s := range x {
-			l[i] = s
-		}
-		input = l
+	if c, ok := raw.(Config); ok {
+		raw = c.Map()
 	}
 	var projectsRaw, pathsRaw any
-	switch x := input.(type) {
+	switch x := raw.(type) {
 	case nil:
 		return config, warnings
 	case []any:
@@ -304,30 +277,20 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 	if o.OverridePath != "" {
 		file = o.OverridePath
 	} else if o.Home != "" {
-		file = filepath.Join(o.Home, ".config", "kulis", "hidden.json")
+		file = filepath.Join(safe.KulisStateDir(o.Home), "hidden.json")
 	}
 	if file == "" {
 		return LoadResult{Config: emptyConfig(), Warnings: []string{}}
 	}
-	st, err := os.Lstat(file)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return LoadResult{Config: emptyConfig(), Warnings: []string{}}
-		}
-		return fail("hidden config could not be read; using empty config")
-	}
-	if st.Mode()&fs.ModeSymlink != 0 || !safe.IsRegular(st) {
+	b, err := safe.ReadConfigFile(file, maxConfigBytes, false)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return LoadResult{Config: emptyConfig(), Warnings: []string{}}
+	case errors.Is(err, safe.ErrNotRegular):
 		return fail("hidden config must be a regular file; using empty config")
-	}
-	if st.Size() > maxConfigBytes {
+	case errors.Is(err, safe.ErrTooLarge):
 		return fail("hidden config exceeds " + strconv.Itoa(maxConfigBytes/1024) + " KB; using empty config")
-	}
-	b, err := safe.ReadShared(file)
-	for try := 1; err != nil && try < 5; try++ {
-		time.Sleep(200 * time.Millisecond) // on Windows another program can hold the file for a moment
-		b, err = safe.ReadShared(file)
-	}
-	if err != nil {
+	case err != nil:
 		return fail("hidden config could not be read; using empty config")
 	}
 	parsed, err := jsx.ParseJSONText(b)
@@ -347,14 +310,6 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 	return LoadResult{Config: cfg, Warnings: warnings}
 }
 
-// Matcher is what the scrubbers query; *Filter implements it. A panicking implementation counts as "not hidden"
-// for that query.
-type Matcher interface {
-	IsHiddenProject(name string) bool
-	IsHiddenCwd(cwd string) bool
-	IsHiddenArchiveName(name string) bool
-}
-
 // Filter is createHiddenFilter()'s result. Safe for concurrent reads.
 type Filter struct {
 	projects  map[string]bool
@@ -364,7 +319,7 @@ type Filter struct {
 	HiddenCount int
 }
 
-// NewFilter is createHiddenFilter(config): config is a Config, *Config, or anything NormalizeConfig accepts.
+// NewFilter is createHiddenFilter(config): config is anything NormalizeConfig accepts.
 func NewFilter(config any) *Filter {
 	normalized, _ := NormalizeConfig(config)
 	f := &Filter{projects: map[string]bool{}, pathBases: map[string]bool{}}
@@ -440,32 +395,8 @@ func (f *Filter) IsHiddenArchiveName(name string) bool {
 	return b != "" && f.pathBases[b]
 }
 
-// safeMatcher wraps a Matcher so a panic or a non-string value degrades to "not hidden".
-type safeMatcher struct{ m Matcher }
-
-func guard(fn func(string) bool, v any) (hit bool) {
-	s, ok := v.(string)
-	if !ok {
-		return false
-	}
-	defer func() {
-		if recover() != nil {
-			hit = false
-		}
-	}()
-	return fn(s)
-}
-
-func (s safeMatcher) project(v any) bool { return guard(s.m.IsHiddenProject, v) }
-func (s safeMatcher) cwd(v any) bool     { return guard(s.m.IsHiddenCwd, v) }
-func (s safeMatcher) archive(v any) bool { return guard(s.m.IsHiddenArchiveName, v) }
-
-func coerce(m Matcher) safeMatcher {
-	if m == nil {
-		return safeMatcher{NewFilter(nil)}
-	}
-	if f, ok := m.(*Filter); ok && f == nil {
-		return safeMatcher{NewFilter(nil)}
-	}
-	return safeMatcher{m}
+// archived is IsHiddenArchiveName for a value read from an archive; anything but a string is not hidden.
+func (f *Filter) archived(v any) bool {
+	s, _ := v.(string)
+	return f.IsHiddenArchiveName(s)
 }

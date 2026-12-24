@@ -121,10 +121,7 @@ type OpenRouterPrices struct {
 	mu          sync.Mutex
 	catalog     map[string]entry
 	fetchedAt   *float64
-	nextAt      float64
-	nextSetAt   float64
-	failures    int
-	inflight    chan struct{}
+	sched       knet.Schedule
 	state       string
 	partial     bool
 	missed      bool
@@ -184,8 +181,7 @@ func (p *OpenRouterPrices) loadCached(c any) {
 	t := jsx.NowOr(p.now)
 	if fa >= 0 && fa <= t {
 		p.fetchedAt = &fa
-		p.nextAt = fa + day
-		p.nextSetAt = fa
+		p.sched.Wait(fa, day)
 	}
 	p.state = "ok"
 	p.partial = len(p.catalog) > 0
@@ -252,36 +248,22 @@ func (p *OpenRouterPrices) doFetch() (j any, ok bool) {
 	return r.JSON, r.OK
 }
 
-// Refresh fetches the catalog when due. Concurrent calls share one fetch. Never panics.
+// Refresh fetches the catalog when due. The app never calls it twice at a time. Never panics.
 func (p *OpenRouterPrices) Refresh() {
 	defer func() { _ = recover() }()
 	p.mu.Lock()
-	if ch := p.inflight; ch != nil {
-		p.mu.Unlock()
-		<-ch
-		return
-	}
 	t := jsx.NowOr(p.now)
-	// nextAt is at most a day ahead; further means the clock stepped back since it was set: due now.
-	if t < p.nextAt && p.nextAt-t <= day && !(p.nextSetAt > t) {
-		// failures > 0 means nextAt is a failure backoff: it must not be bypassed.
-		if !(p.partial && p.missed && p.failures == 0 && (t-p.lastEarlyAt >= earlyRefreshMs || p.lastEarlyAt > t)) {
+	if !p.sched.Due(t) {
+		// A failure backoff must not be bypassed.
+		if !(p.partial && p.missed && p.sched.Failures == 0 && (t-p.lastEarlyAt >= earlyRefreshMs || p.lastEarlyAt > t)) {
 			p.mu.Unlock()
 			return
 		}
 		p.lastEarlyAt = t
 	}
 	p.missed = false
-	ch := make(chan struct{})
-	p.inflight = ch
 	p.mu.Unlock()
 
-	defer func() {
-		p.mu.Lock()
-		p.inflight = nil
-		p.mu.Unlock()
-		close(ch)
-	}()
 	j, ok := p.doFetch()
 	var parsed map[string]entry
 	if ok {
@@ -293,17 +275,13 @@ func (p *OpenRouterPrices) Refresh() {
 		p.catalog = parsed
 		now := jsx.NowOr(p.now)
 		p.fetchedAt = &now
-		p.nextAt = now + day
-		p.nextSetAt = now
-		p.failures = 0
+		p.sched.OK(now, day)
 		p.state = "ok"
 		p.partial = false
 		p.missed = false
 		return
 	}
-	p.failures++
-	p.nextSetAt = jsx.NowOr(p.now)
-	p.nextAt = p.nextSetAt + math.Min(float64(15*minute*math.Pow(2, float64(p.failures-1))), day)
+	p.sched.Fail(jsx.NowOr(p.now), 15*minute, day, nil) // a Retry-After is not looked at here
 	p.state = "backoff"
 }
 
@@ -408,10 +386,9 @@ type ProviderStatus struct {
 	now    func() float64
 	redact func(string) string
 
-	mu       sync.Mutex
-	cache    map[string]statusEntry
-	lastTry  map[string]float64
-	inflight map[string]chan struct{}
+	mu    sync.Mutex
+	cache map[string]statusEntry
+	sched map[string]*knet.Schedule
 }
 
 // NewProviderStatus is createProviderStatus({fetchJson, now, redact}); redact nil = identity.
@@ -419,7 +396,7 @@ func NewProviderStatus(fetch knet.Fetch, now func() float64, redact func(string)
 	if now == nil {
 		now = jsx.NowMs
 	}
-	return &ProviderStatus{fetch: fetch, now: now, redact: redact, cache: map[string]statusEntry{}, lastTry: map[string]float64{}, inflight: map[string]chan struct{}{}}
+	return &ProviderStatus{fetch: fetch, now: now, redact: redact, cache: map[string]statusEntry{}, sched: map[string]*knet.Schedule{}}
 }
 
 func (s *ProviderStatus) clip(v any) (out string) {
@@ -496,33 +473,23 @@ func (s *ProviderStatus) MaybeFetch(provider string, recentErrorCount float64) {
 	}
 	t := jsx.NowOr(s.now)
 	s.mu.Lock()
-	if ch, ok := s.inflight[provider]; ok {
-		s.mu.Unlock()
-		<-ch
-		return
-	}
 	if hit, ok := s.cache[provider]; ok && t >= hit.fetchedAt && t-hit.fetchedAt < statusCacheMs {
 		s.mu.Unlock()
 		return // fresh cache: no fetch
 	}
-	lt, ok := s.lastTry[provider]
-	if !ok {
-		lt = math.Inf(-1)
+	sched := s.sched[provider]
+	if sched == nil {
+		sched = &knet.Schedule{}
+		s.sched[provider] = sched
 	}
-	if lt <= t && t-lt < statusMinIntervalMs {
-		s.mu.Unlock()
-		return // lt > t: the clock stepped back, try again
+	due := sched.Due(t)
+	if due {
+		sched.Wait(t, statusMinIntervalMs)
 	}
-	s.lastTry[provider] = t
-	ch := make(chan struct{})
-	s.inflight[provider] = ch
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.inflight, provider)
-		s.mu.Unlock()
-		close(ch)
-	}()
+	if !due {
+		return
+	}
 	s.doFetch(provider)
 }
 

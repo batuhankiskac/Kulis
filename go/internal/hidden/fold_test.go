@@ -1,6 +1,10 @@
 package hidden
 
-import "testing"
+import (
+	"testing"
+
+	"kulis/internal/jsx"
+)
 
 // A hidden project must match its folder however the two sides spell the same letters.
 func TestHiddenUnicodeSpelling(t *testing.T) {
@@ -18,7 +22,11 @@ func TestHiddenUnicodeSpelling(t *testing.T) {
 // A number JSON.parse accepts but a float64 cannot hold must not drop the whole config (that would show every project).
 func TestHiddenConfigHugeNumber(t *testing.T) {
 	for _, s := range []string{`{"v":1e999,"projects":["a"]}`, `{"projects":[1e999,"a"]}`, `[1e999,"a"]`} {
-		if c, _ := NormalizeConfig(s); len(c.Projects) != 1 || c.Projects[0] != "a" {
+		v, err := jsx.ParseJSONText([]byte(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, _ := NormalizeConfig(v); len(c.Projects) != 1 || c.Projects[0] != "a" {
 			t.Errorf("%s -> %v", s, c)
 		}
 	}

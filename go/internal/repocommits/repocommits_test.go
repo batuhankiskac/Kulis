@@ -62,8 +62,6 @@ func lines(ls ...L) string {
 
 func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-func ip(n int) *int { return &n }
-
 func TestParseKindsAndIdentity(t *testing.T) {
 	now := baseMs + 3600*1000
 	text := lines(
@@ -341,7 +339,7 @@ func TestSnapshotPrefersNewerProjects(t *testing.T) {
 		}
 		ps = append(ps, ProjectIn{Key: fmt.Sprintf("p%d#x", i), Name: fmt.Sprintf("p%d", i), Root: fmt.Sprintf("/r/p%d", i), Branch: "main", LastTs: lt})
 	}
-	res := New(Options{Now: func() float64 { return baseMs }, MaxProjects: ip(1)}).Snapshot(SnapshotInput{At: baseMs + 3600*1000, Projects: ps,
+	res := New(Options{Now: func() float64 { return baseMs }, MaxProjects: 1}).Snapshot(SnapshotInput{At: baseMs + 3600*1000, Projects: ps,
 		ReadReflog: func(root string) (string, bool) {
 			sec := int64(baseS + 100)
 			if strings.HasSuffix(root, "p4") {
@@ -367,7 +365,7 @@ func TestSnapshotBoundsAndSort(t *testing.T) {
 	if p := projects(two); p[0]["key"] != "newer#2" || p[1]["key"] != "older#1" || two["total"] != 2 {
 		t.Fatal(js(two))
 	}
-	capped := snap(snapArgs{opts: Options{MaxProjects: ip(2), MaxPerProject: ip(2)}, projects: []ProjectIn{
+	capped := snap(snapArgs{opts: Options{MaxProjects: 2, MaxPerProject: 2}, projects: []ProjectIn{
 		{Key: "p1#1", Name: "p1", Root: "/r/1", Branch: "main", LastTs: NaN},
 		{Key: "p2#2", Name: "p2", Root: "/r/2", Branch: "main", LastTs: NaN},
 		{Key: "p3#3", Name: "p3", Root: "/r/3", Branch: "main", LastTs: NaN},
@@ -403,7 +401,7 @@ func TestSnapshotCache(t *testing.T) {
 	var calls []string
 	text := reflogText([]L{{neu: sha("a"), sec: baseS + 100, msg: "commit: first"}})
 	read := func(root string) (string, bool) { calls = append(calls, root); return text, true }
-	reader := New(Options{Now: func() float64 { return tt }, CacheMs: ip(15000)})
+	reader := New(Options{Now: func() float64 { return tt }})
 	first := reader.Snapshot(SnapshotInput{At: tt, Projects: []ProjectIn{project}, ReadReflog: read})
 	if commits(projects(first)[0])[0]["message"] != "commit: first" || len(calls) != 1 {
 		t.Fatal(js(first))
@@ -421,12 +419,6 @@ func TestSnapshotCache(t *testing.T) {
 	dev.Branch = "dev"
 	reader.Snapshot(SnapshotInput{At: tt + 15001, Projects: []ProjectIn{dev}, ReadReflog: read})
 	if len(calls) != 3 {
-		t.Fatal(len(calls))
-	}
-	nocache := New(Options{Now: func() float64 { return tt }, CacheMs: ip(0)})
-	nocache.Snapshot(SnapshotInput{At: tt, Projects: []ProjectIn{project}, ReadReflog: read})
-	nocache.Snapshot(SnapshotInput{At: tt, Projects: []ProjectIn{project}, ReadReflog: read})
-	if len(calls) != 5 {
 		t.Fatal(len(calls))
 	}
 	broken := New(Options{Now: func() float64 { return tt }})
@@ -447,7 +439,7 @@ func TestSnapshotCache(t *testing.T) {
 func TestSnapshotCacheBounded(t *testing.T) {
 	tt := baseMs + 3600_000
 	counts := map[string]int{}
-	reader := New(Options{Now: func() float64 { return tt }, MaxProjects: ip(1), CacheMs: ip(60000)})
+	reader := New(Options{Now: func() float64 { return tt }, MaxProjects: 1})
 	read := func(r string) (string, bool) {
 		counts[r]++
 		return reflogText([]L{{neu: sha("a"), sec: baseS + 100, msg: "commit: x"}}), true

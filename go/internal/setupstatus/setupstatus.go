@@ -18,7 +18,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -287,14 +286,6 @@ func found(f FS, file string, win bool) (ok bool) {
 	return true
 }
 
-// Platform is runtime.GOOS in the JS process.platform naming (win32 for windows).
-func Platform() string {
-	if runtime.GOOS == "windows" {
-		return "win32"
-	}
-	return runtime.GOOS
-}
-
 // Options are readSetup's. Platform "" = this OS (JS names: linux, darwin, win32).
 // FS nil = OSFS.
 type Options struct {
@@ -311,7 +302,7 @@ func ReadSetup(o Options) map[string]any {
 	}
 	platform := o.Platform
 	if platform == "" {
-		platform = Platform()
+		platform = jsx.Platform()
 	}
 	rows := []any{skillsRow(o.Home, f), safeTeamRow(o.Home, f)}
 	for _, h := range helpers {

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"kulis/internal/harness"
 	"kulis/internal/jsx"
@@ -41,19 +40,6 @@ func norm(v any) string {
 func asMap(v any) map[string]any {
 	m, _ := v.(map[string]any)
 	return m
-}
-
-// parseISO is Date.parse for the ISO strings the readings carry; NaN when unparseable.
-func parseISO(s string) float64 {
-	if s == "" {
-		return nan
-	}
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02T15:04:05.999999999Z07:00", "2006-01-02"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return float64(t.UnixMilli())
-		}
-	}
-	return nan
 }
 
 // ---------------------------------------------------------------- Claude readings
@@ -156,7 +142,7 @@ func ParseClaudeAccount(j any) *Account {
 			}
 			ra := nan
 			if s, ok := w["resets_at"].(string); ok {
-				ra = parseISO(s)
+				ra = safe.ParseDate(s)
 			}
 			return &ClaudeWindow{Pct: math.Min(100, math.Max(0, p)), ResetsAt: ra, StartedAt: nan}
 		}
@@ -170,7 +156,7 @@ func ParseClaudeAccount(j any) *Account {
 		if seven != nil {
 			if bd != nil {
 				if s, ok := bd["window_started_at"].(string); ok {
-					if st := parseISO(s); jsx.IsFinite(st) {
+					if st := safe.ParseDate(s); jsx.IsFinite(st) {
 						seven.StartedAt = st
 					}
 				}

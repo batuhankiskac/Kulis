@@ -124,9 +124,9 @@ func (g *Gate) Scrub(section string, v any) any {
 	}
 	switch section {
 	case "stats":
-		return hidden.FilterArchivedStats(v, g)
+		return hidden.FilterArchivedStats(v, g.Filter)
 	case "sessions":
-		return hidden.FilterSessionArchive(v, g)
+		return hidden.FilterSessionArchive(v, g.Filter)
 	}
 	return v
 }

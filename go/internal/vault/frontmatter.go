@@ -853,9 +853,6 @@ func splitFrontmatter(input string) (sp split) {
 	return split{rest: text}
 }
 
-// ParseFrontmatter is parseFrontmatter: the frontmatter object, or nil when there is none or it is unparseable.
-func ParseFrontmatter(text string) *FM { return splitFrontmatter(text).data }
-
 // asList is asList: a list of trimmed non-empty strings from a list or a comma/newline separated string.
 func asList(v any) []string {
 	switch x := v.(type) {

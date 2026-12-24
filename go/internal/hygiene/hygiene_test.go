@@ -465,15 +465,14 @@ var writers = map[string]writer{
 	"internal/credentials/credentials.go": {[]string{"OpenFile", "Remove", "Rename", "Chmod"}, "token-refresh write-back to ~/.claude/.credentials.json: guarded, exclusive 0600 temp file, fsync, atomic rename"},
 	"internal/credentials/os_unix.go":     {[]string{"OpenFile"}, "in-place rewrite fallback of the same credentials file (O_NOFOLLOW) when rename is impossible"},
 	"internal/credentials/os_other.go":    {[]string{"OpenFile"}, "same in-place fallback on platforms without O_NOFOLLOW"},
-	"internal/safe/shared_other.go":       {[]string{"OpenFile"}, "read-only open (O_RDONLY|O_NONBLOCK) of an agent's file"},
-	"internal/project/readfile_unix.go":   {[]string{"OpenFile"}, "read-only open (O_RDONLY|O_NONBLOCK|O_NOFOLLOW) by handle"},
+	"internal/safe/shared_other.go":       {[]string{"OpenFile"}, "read-only opens (O_RDONLY|O_NONBLOCK, one with O_NOFOLLOW) of an agent's file"},
 	"internal/desktop/desktop.go":         {[]string{"OpenFile"}, "Windows only: probes whether the browser profile lockfile is held (opens it, writes nothing, closes)"},
 	"cmd/kulis/main.go":                   {[]string{"Create", "RemoveAll"}, "KULIS_CPUPROFILE/KULIS_HEAPPROFILE output files the user names, and `uninstall-app` removing ~/Applications/Kulis.app"},
 }
 
 // readOnlyOpeners must open with read flags only: the flag text may not contain any write flag.
 var readOnlyOpeners = map[string]bool{
-	"internal/safe/shared_other.go": true, "internal/project/readfile_unix.go": true,
+	"internal/safe/shared_other.go": true,
 }
 
 var writeFuncs = map[string]bool{

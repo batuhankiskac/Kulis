@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"kulis/internal/credentials"
+	"kulis/internal/event"
 	"kulis/internal/jsx"
 	"kulis/internal/livelimits"
 	knet "kulis/internal/net"
@@ -693,8 +694,8 @@ func TestFileStoreRefresh(t *testing.T) {
 func TestLiveLimitsUsesRefreshedToken(t *testing.T) {
 	r := rig(rigOpts{})
 	var readings int
-	ll := livelimits.New(livelimits.Options{Now: func() float64 { return r.t }, Fetch: r.n.fetch, ReadClaudeToken: r.auth.GetToken,
-		Enabled: map[string]bool{"claude": true}, OnReading: func(string, any, float64) { readings++ }})
+	ll := livelimits.New(livelimits.Options{Now: func() float64 { return r.t }, Fetch: r.n.fetch,
+		Tokens: map[string]livelimits.TokenReader{"claude": r.auth.GetToken}, OnReading: func(string, event.LiveReading, float64) { readings++ }})
 	ll.Poll("claude")
 	if len(r.n.posts) != 1 || len(r.n.gets) != 1 || r.n.gets[0].url != livelimits.ClaudeUsageURL || r.n.gets[0].headers.Get("Authorization") != "Bearer "+NEW_AT {
 		t.Fatal(r.n.gets)
@@ -780,6 +781,7 @@ type fnStore struct {
 func (s *fnStore) Read() *credentials.Record                    { return s.read() }
 func (s *fnStore) Write(src string, d *credentials.Doc) bool    { return s.write(src, d) }
 func (s *fnStore) FitsWrite(string, *credentials.Doc, int) bool { return true }
+func (s *fnStore) CanWrite(string) bool                         { return true }
 
 const T = 1_800_000_000_000.0
 

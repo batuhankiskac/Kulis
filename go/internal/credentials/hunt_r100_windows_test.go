@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"kulis/internal/safe"
 )
 
 // R100-D5, Windows: the claude CLI replaces its login file by a rename; reading it here must not make that fail.
@@ -14,7 +16,7 @@ func TestLoginCanBeReplacedWhileRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f, err := openNoFollow(p, os.O_RDONLY|readFlags)
+	f, err := safe.OpenNoFollow(p)
 	if err != nil {
 		t.Fatal(err)
 	}

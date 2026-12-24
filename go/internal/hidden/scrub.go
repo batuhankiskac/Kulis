@@ -107,14 +107,13 @@ func countBuckets(rows []any) (calls, tokens float64) {
 // (stats.ExportArchive / history.json `stats`). It drops bucket rows whose project is hidden, day/harness cells
 // that become empty (recomputing calls/tokens from kept buckets), project cells of hidden projects, archived model
 // cells for any day where a hidden project had activity, and records naming a hidden project. Everything else is
-// kept; the input is never mutated. m nil = nothing hidden.
-func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
+// kept; the input is never mutated. A nil filter = nothing hidden.
+func FilterArchivedStats(stats any, f *Filter) (result map[string]any) {
 	defer func() {
 		if recover() != nil {
 			result = map[string]any{"days": map[string]any{}, "records": map[string]any{}, "models": map[string]any{}, "projects": map[string]any{}}
 		}
 	}()
-	f := coerce(m)
 	src, ok := jsx.Object(stats)
 	if !ok {
 		src = map[string]any{}
@@ -157,7 +156,7 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 						dropped = true
 						continue
 					}
-					if f.archive(row[3]) {
+					if f.archived(row[3]) {
 						dropped = true
 						continue
 					}
@@ -221,7 +220,7 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 				if v, present := cell["pk"]; present && v != nil {
 					pk = v
 				}
-				if f.archive(cell["nm"]) || f.archive(pk) || f.archive(fromKey) {
+				if f.archived(cell["nm"]) || f.archived(pk) || f.archived(fromKey) {
 					affected[day] = true
 					continue
 				}
@@ -271,7 +270,7 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 				}
 				continue
 			}
-			if f.archive(rec["project"]) || f.archive(rec["projectKey"]) || f.archive(rec["name"]) {
+			if f.archived(rec["project"]) || f.archived(rec["projectKey"]) || f.archived(rec["name"]) {
 				continue
 			}
 			recsOut[k] = cloneObj(rec)
@@ -283,13 +282,12 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 
 // FilterSessionArchive is filterSessionArchive(list, filter): drops session-archive records (sessionarchive
 // ExportState shape) whose project, projectName, projectKey or cwd is hidden; returns copies, never mutates.
-func FilterSessionArchive(list any, m Matcher) (out []any) {
+func FilterSessionArchive(list any, f *Filter) (out []any) {
 	defer func() {
 		if recover() != nil {
 			out = []any{}
 		}
 	}()
-	f := coerce(m)
 	out = []any{}
 	l, ok := list.([]any)
 	if !ok {
@@ -300,7 +298,8 @@ func FilterSessionArchive(list any, m Matcher) (out []any) {
 		if !ok {
 			continue
 		}
-		if f.archive(rec["project"]) || f.archive(rec["projectName"]) || f.archive(rec["projectKey"]) || f.cwd(rec["cwd"]) {
+		cwd, _ := rec["cwd"].(string)
+		if f.archived(rec["project"]) || f.archived(rec["projectName"]) || f.archived(rec["projectKey"]) || f.IsHiddenCwd(cwd) {
 			continue
 		}
 		out = append(out, cloneObj(rec))

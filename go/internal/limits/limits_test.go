@@ -15,6 +15,7 @@ import (
 
 	"kulis/internal/event"
 	"kulis/internal/harness"
+	"kulis/internal/jsx"
 	"kulis/internal/safe"
 )
 
@@ -584,34 +585,33 @@ func TestResolveClaudeTokenRefresh(t *testing.T) {
 	}
 }
 
-func liveClaude(five, seven *win5) map[string]any {
-	ws := map[string]any{}
+func planWin(pct, resetsAt float64) event.PlanWindow {
+	return event.PlanWindow{Pct: pct, ResetsAt: &resetsAt}
+}
+
+func fiveHour(pct, resetsAt float64) event.LiveReading {
+	return event.LiveReading{Windows: map[string]event.PlanWindow{"five_hour": planWin(pct, resetsAt)}}
+}
+
+func liveClaude(five, seven *win5) event.LiveReading {
+	ws := map[string]event.PlanWindow{}
 	if five != nil {
-		ws["five_hour"] = map[string]any{"pct": five.pct, "resetsAt": five.resetsAt}
+		ws["five_hour"] = planWin(five.pct, five.resetsAt)
 	}
 	if seven != nil {
-		ws["seven_day"] = map[string]any{"pct": seven.pct, "resetsAt": seven.resetsAt, "startedAt": seven.resetsAt - 7*D}
+		ws["seven_day"] = planWin(seven.pct, seven.resetsAt)
 	}
-	out := map[string]any{"windows": ws, "localShare": 1}
-	for k, v := range ws {
-		out[k] = v
-	}
-	return out
+	return event.LiveReading{Windows: ws}
 }
 
-func liveCodex(pct, resetsAt float64) map[string]any {
-	return map[string]any{"provider": "codex", "planType": "plus",
-		"primary":   map[string]any{"usedPct": pct, "windowMinutes": 300, "resetsAt": resetsAt},
-		"secondary": map[string]any{"usedPct": 30, "windowMinutes": 10080, "resetsAt": A + 3*D}}
+func liveCodex(pct, resetsAt float64) event.LiveReading {
+	return event.LiveReading{Codex: &event.LimitsReading{Provider: "codex", PlanType: jsx.Ptr("plus"),
+		Primary:   &event.LimitWindow{UsedPct: pct, WindowMinutes: 300, ResetsAt: &resetsAt},
+		Secondary: &event.LimitWindow{UsedPct: 30, WindowMinutes: 10080, ResetsAt: ptr(A + 3*D)}}}
 }
 
-func codexEvOf(ts float64, m map[string]any) event.Event {
-	w := func(v any) *event.LimitWindow {
-		x := v.(map[string]any)
-		return &event.LimitWindow{UsedPct: numOf(x["usedPct"]), WindowMinutes: numOf(x["windowMinutes"]), ResetsAt: ptr(numOf(x["resetsAt"]))}
-	}
-	p := m["planType"].(string)
-	return event.Event{Ts: ts, Limits: &event.LimitsReading{Provider: "codex", PlanType: &p, Primary: w(m["primary"]), Secondary: w(m["secondary"])}}
+func codexEvOf(ts float64, r event.LiveReading) event.Event {
+	return event.Event{Ts: ts, Limits: r.Codex}
 }
 
 func TestA6ClaudeLiveRecalibrates(t *testing.T) {
@@ -662,7 +662,7 @@ func TestA6LiveOlderThanAccount(t *testing.T) {
 func TestA6Garbage(t *testing.T) {
 	r := engine(nil, A, nil)
 	r.l.MarkReady()
-	for _, bad := range []any{nil, 5, "x", map[string]any{}, map[string]any{"windows": map[string]any{}}} {
+	for _, bad := range []event.LiveReading{{}, {Windows: map[string]event.PlanWindow{}}, {Windows: map[string]event.PlanWindow{"five_hour": {Pct: nan}}}, liveCodex(5, A)} {
 		r.l.IngestLive("claude", bad, A)
 	}
 	r.l.IngestLive("nope", liveClaude(&win5{40, A + 2*H}, nil), A)
@@ -855,11 +855,9 @@ var T0 = float64(time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC).UnixMilli())
 
 var goCfg = &Config{Providers: map[string]any{"opencode-go": map[string]any{"label": "OpenCode Go", "usage": []any{map[string]any{"provider": "opencode-go"}}}}, ProviderIDs: []string{"opencode-go"}}
 
-func goReadingOf(rolling, weekly, monthly, at float64) map[string]any {
-	return map[string]any{"windows": map[string]any{
-		"rolling": map[string]any{"pct": rolling, "resetsAt": at + 4*H},
-		"weekly":  map[string]any{"pct": weekly, "resetsAt": at + 2*D},
-		"monthly": map[string]any{"pct": monthly, "resetsAt": at + 20*D},
+func goReadingOf(rolling, weekly, monthly, at float64) event.LiveReading {
+	return event.LiveReading{Windows: map[string]event.PlanWindow{
+		"rolling": planWin(rolling, at+4*H), "weekly": planWin(weekly, at+2*D), "monthly": planWin(monthly, at+20*D),
 	}}
 }
 
@@ -909,8 +907,8 @@ func TestGoProvider(t *testing.T) {
 	if !ok {
 		t.Fatal()
 	}
-	if lim.IngestLive("opencode-go", map[string]any{"windows": map[string]any{"weekly": map[string]any{"pct": 1, "resetsAt": nil}}}, T0-1) ||
-		lim.IngestLive("opencode-go", map[string]any{"windows": map[string]any{"weekly": map[string]any{"pct": 101, "resetsAt": nil}}}, T0+5) {
+	if lim.IngestLive("opencode-go", event.LiveReading{Windows: map[string]event.PlanWindow{"weekly": {Pct: 1}}}, T0-1) ||
+		lim.IngestLive("opencode-go", event.LiveReading{Windows: map[string]event.PlanWindow{"weekly": {Pct: 101}}}, T0+5) {
 		t.Fatal()
 	}
 }
@@ -1011,13 +1009,13 @@ func TestR25_01FutureReading(t *testing.T) {
 	state := map[string]any{"claude": map[string]any{"reading": map[string]any{"fetchedAtMs": rT + 2*D, "windows": map[string]any{"five_hour": map[string]any{"pct": 90, "resetsAt": rT + 3*H}}, "localShare": 1, "origin": "live"}}}
 	l := New(Options{Now: func() float64 { return rT }, Config: claudeCfg, State: state})
 	l.MarkReady()
-	if !l.IngestLive("claude", map[string]any{"windows": map[string]any{"five_hour": map[string]any{"pct": 5, "resetsAt": rT + 4*H}}}, rT) {
+	if !l.IngestLive("claude", fiveHour(5, rT+4*H), rT) {
 		t.Fatal()
 	}
 	if first(l, rT)["usedPct"] != 5.0 {
 		t.Fatal()
 	}
-	if l.IngestLive("claude", map[string]any{"windows": map[string]any{"five_hour": map[string]any{"pct": 70, "resetsAt": rT + 4*H}}}, rT+D) {
+	if l.IngestLive("claude", fiveHour(70, rT+4*H), rT+D) {
 		t.Fatal()
 	}
 	if first(l, rT)["usedPct"] != 5.0 {
@@ -1028,7 +1026,7 @@ func TestR25_01FutureReading(t *testing.T) {
 func TestR25_02NotFull(t *testing.T) {
 	l := New(Options{Now: func() float64 { return rT }, Config: claudeCfg, State: map[string]any{"claude": map[string]any{"samples": map[string]any{"five_hour": []any{map[string]any{"at": rT - H, "usdPerPct": 1}}, "seven_day": []any{}}}}})
 	l.MarkReady()
-	l.IngestLive("claude", map[string]any{"windows": map[string]any{"five_hour": map[string]any{"pct": 99.96, "resetsAt": rT + 2*H}}}, rT)
+	l.IngestLive("claude", fiveHour(99.96, rT+2*H), rT)
 	w := first(l, rT)
 	if !(w["usedPct"].(float64) < 100) {
 		t.Fatal(w)
@@ -1068,11 +1066,11 @@ func TestR5_04OneSamplePerInstance(t *testing.T) {
 		L.AddUsage(Usage{Key: fmt.Sprint("k", i), Ts: T0 - 30*H + float64(i)*600e3, Harness: "claude", Provider: "anthropic", APIEquivalentUsd: 1})
 	}
 	L.MarkReady()
-	L.IngestLive("claude", map[string]any{"windows": map[string]any{"five_hour": map[string]any{"pct": 40, "resetsAt": T0 - 18*H}}}, tt)
+	L.IngestLive("claude", fiveHour(40, T0-18*H), tt)
 	L.Compute(tt, ComputeOptions{})
 	for i := 0; i < 24; i++ {
 		tt = T0 + float64(i)*300e3
-		L.IngestLive("claude", map[string]any{"windows": map[string]any{"five_hour": map[string]any{"pct": 20 + i, "resetsAt": T0 + 2*H}}}, tt)
+		L.IngestLive("claude", fiveHour(20+float64(i), T0+2*H), tt)
 		L.Compute(tt, ComputeOptions{})
 	}
 	xs := samplesOf(L, "five_hour")
@@ -1168,5 +1166,18 @@ func TestHelpers(t *testing.T) {
 	}
 	if addMonthsUtc(jan31, -1) != float64(time.Date(2025, 12, 31, 10, 0, 0, 0, time.UTC).UnixMilli()) {
 		t.Fatal()
+	}
+}
+
+// A user's limits.json that is no plain file, or is huge, is refused instead of blocking or filling the start.
+func TestLoadConfigRefusesOddFiles(t *testing.T) {
+	big := filepath.Join(t.TempDir(), "limits.json")
+	if err := os.WriteFile(big, []byte(`{"live":false}`+strings.Repeat(" ", maxFileBytes)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{t.TempDir(), big} {
+		if c := LoadConfig(LoadOptions{OverridePath: p}); len(c.Warnings) != 1 || c.Live != nil {
+			t.Errorf("%v %v", c.Warnings, c.Live)
+		}
 	}
 }

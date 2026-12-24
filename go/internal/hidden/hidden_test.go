@@ -61,13 +61,8 @@ func TestNormalize(t *testing.T) {
 	eq(t, n, emptyConfig())
 	n2, _ := NormalizeConfig(nil)
 	eq(t, n2, emptyConfig())
-	fj, _ := NormalizeConfig("\uFEFF" + `{"projects":["JsonRepo"],"paths":["/x/y/../z/"]}`)
+	fj, _ := NormalizeConfig(decode(`{"projects":["JsonRepo"],"paths":["/x/y/../z/"]}`))
 	eq(t, fj, Config{Projects: []string{"JsonRepo"}, Paths: []string{"/x/z"}})
-	bad, bw := NormalizeConfig("{nope")
-	eq(t, bad, emptyConfig())
-	if !strings.Contains(bw[0], "not valid JSON") {
-		t.Fatal(bw)
-	}
 	sc, sw := NormalizeConfig(map[string]any{"projects": "x", "paths": "y"})
 	eq(t, sc, emptyConfig())
 	eq(t, len(sw), 2)
@@ -265,12 +260,6 @@ func TestFilterArchivedStats(t *testing.T) {
 	eq(t, g(archive, "days", "2026-05-11", "claude", "buckets").([]any)[0].([]any)[0], 8.0)
 }
 
-type panicky struct{}
-
-func (panicky) IsHiddenProject(string) bool     { panic("x") }
-func (panicky) IsHiddenCwd(string) bool         { panic("x") }
-func (panicky) IsHiddenArchiveName(string) bool { panic("x") }
-
 func TestFilterArchivedStatsMalformed(t *testing.T) {
 	f := NewFilter(map[string]any{"projects": []any{"Hidden"}})
 	empty := FilterArchivedStats(nil, f)
@@ -291,8 +280,6 @@ func TestFilterArchivedStatsMalformed(t *testing.T) {
 	pk := FilterArchivedStats(byPk, f)
 	eq(t, keys(g(pk, "projects", "2026-01-03")), []string{"claude|Shown#123456|main"})
 	eq(t, g(pk, "models", "2026-01-03"), nil)
-	_ = FilterArchivedStats(map[string]any{"days": map[string]any{}}, panicky{})
-	_ = FilterArchivedStats(decode(archiveJSON), panicky{})
 	_ = FilterArchivedStats(decode(archiveJSON), nil)
 }
 
@@ -318,7 +305,6 @@ func TestFilterSessionArchive(t *testing.T) {
 	eq(t, g(bp[0], "h"), "bbbbbbbbbbbb")
 	eq(t, FilterSessionArchive(nil, f), []any{})
 	eq(t, FilterSessionArchive(map[string]any{}, f), []any{})
-	_ = FilterSessionArchive(list, panicky{})
 }
 
 func TestPathBases(t *testing.T) {
