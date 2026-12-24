@@ -102,12 +102,9 @@ func (a *App) applyUsageEvent(ev event.Event, stuck *insights.StuckState) {
 	a.stats.AddUsage(u)
 	a.noteUsageLimits(ev, provider, pr.ApiEquivalentUsd)
 	a.try("waste", func() {
-		o := waste.Obs{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Harness: ev.Harness, Model: model, Provider: provider,
+		a.waste.Observe(waste.Obs{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Harness: ev.Harness, Model: model, Provider: provider,
 			Project: u.Project, Tokens: ev.Tokens, ApiEquivalentUsd: pr.ApiEquivalentUsd, BilledUsd: pr.BilledUsd, Basis: pr.Basis,
-			StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus, ErrorText: ev.ErrorText, Stuck: stuck != nil}
-		if !a.waste.Amend(o) {
-			a.waste.Observe(o)
-		}
+			StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus, ErrorText: ev.ErrorText, Stuck: stuck != nil})
 	})
 	a.dirty[ev.SessionID] = struct{}{}
 }
@@ -132,7 +129,7 @@ func (a *App) statsPayload() map[string]any {
 }
 
 func (a *App) modelsView(q url.Values) any {
-	w := oneOf(q.Get("window"), "7d", "today", "30d")
+	w := windowOf(q.Get("window"))
 	at := jsx.NowMs()
 	return map[string]any{"window": w, "rows": a.stats.Compare(w, at), "providers": a.stats.ProviderHealth(w, at)}
 }
@@ -147,7 +144,7 @@ func (a *App) activityOf(q url.Values) any {
 
 func (a *App) trendsView(url.Values) any {
 	at := jsx.NowMs()
-	return trends.Build(a.stats.Daily(60.0, at), trends.Options{At: at, SeriesDays: 30.0})
+	return trends.Build(a.stats.Daily(60.0, at), at)
 }
 
 func (a *App) wasteView(url.Values) any {

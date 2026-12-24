@@ -962,13 +962,8 @@ func (in *Insights) Peers(sid string, at float64) []string {
 
 // StuckState is the stuck(sid) result {reason, since}.
 type StuckState struct {
-	Reason string  `json:"reason"`
-	Since  float64 `json:"since"`
-}
-
-// View is the JSON object {reason, since}.
-func (s *StuckState) View() map[string]any {
-	return map[string]any{"reason": s.Reason, "since": s.Since}
+	Reason string
+	Since  float64
 }
 
 // Stuck is stuck(sid, at): nil when not stuck (or silent for 30 min by the clock). at NaN = Now().

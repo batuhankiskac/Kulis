@@ -18,7 +18,7 @@ func perfUse(i int, o ...opt) E {
 func noSpeed(e *E) { e.DurationMs, e.TtftMs, e.SpeedBasis = nil, nil, "" }
 
 func TestPerfUsageFields(t *testing.T) {
-	st := mkAt(T0, Config{})
+	st := mkAt(T0)
 	ap(st, perfUse(1, stop("error"), errStatus(530), errText("tunnel down")))
 	r := oneRecord(t, st)
 	eq(t, *r.DurationMs, 2000.0)
@@ -45,7 +45,7 @@ func TestPerfOfRingLive(t *testing.T) {
 }
 
 func TestPerfBounds(t *testing.T) {
-	st := mkAt(T0, Config{})
+	st := mkAt(T0)
 	var evs []E
 	for i := 1; i <= 40; i++ {
 		evs = append(evs, perfUse(i))
@@ -65,7 +65,7 @@ func TestPerfBounds(t *testing.T) {
 }
 
 func TestPerfReplayReplace(t *testing.T) {
-	st := mkAt(T0, Config{})
+	st := mkAt(T0)
 	e := perfUse(1, stop("error"), errStatus(503), func(e *E) { e.SpeedBasis = "" })
 	ok(t, len(ap(st, e)) >= 1)
 	eq(t, len(ap(st, e)), 0)
@@ -82,7 +82,7 @@ func TestPerfHTMLError(t *testing.T) {
 	if perf.SanitizeError("<html>x</html>", nil) == "<html>x</html>" {
 		t.Skip("perf.SanitizeError is still the stub")
 	}
-	st := mkAt(T0, Config{})
+	st := mkAt(T0)
 	ap(st, perfUse(1, stop("error"), errStatus(530), errText("<html><body>Cloudflare tunnel</body></html>")))
 	eq(t, *st.PerfOf("s1").Errors.Recent[0].Text, "HTML error page (status 530)")
 }

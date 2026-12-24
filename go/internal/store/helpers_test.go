@@ -60,8 +60,8 @@ func toks(in, out, cr, cw int64) opt {
 func errStatus(n int) opt  { return func(e *E) { e.ErrorStatus = &n } }
 func errText(x string) opt { return func(e *E) { e.ErrorText = x } }
 
-func mkAt(now float64, cfg Config) *Store {
-	return New(Options{Now: func() float64 { return now }, Cfg: cfg})
+func mkAt(now float64) *Store {
+	return New(Options{Now: func() float64 { return now }})
 }
 
 func ap(s *Store, evs ...E) map[string]struct{} { return s.Apply(evs) }
@@ -78,12 +78,12 @@ func ids(m map[string]struct{}) []string {
 func alive(idList ...string) map[string]Hint {
 	m := map[string]Hint{}
 	for _, id := range idList {
-		m[id] = Hint{PidAlive: bp(true), RegistryStatus: "busy"}
+		m[id] = Hint{PidAlive: true, RegistryStatus: "busy"}
 	}
 	return m
 }
 
-func hintMap(id string, alive *bool, reg string) map[string]Hint {
+func hintMap(id string, alive bool, reg string) map[string]Hint {
 	return map[string]Hint{id: {PidAlive: alive, RegistryStatus: reg}}
 }
 

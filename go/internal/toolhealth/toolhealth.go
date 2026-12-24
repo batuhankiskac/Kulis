@@ -131,7 +131,7 @@ func New(o Options) *Health {
 }
 
 func (h *Health) remember(key string) bool {
-	if key == "" || h.capSeen <= 0 {
+	if key == "" {
 		return true
 	}
 	if h.seen.Has(key) {
@@ -146,9 +146,6 @@ func (h *Health) ensureTool(name, mcp string) *toolRow {
 	if row := h.tools[name]; row != nil {
 		row.mcp = mcp
 		return row
-	}
-	if h.capTools <= 0 {
-		return nil
 	}
 	row := &toolRow{name: name, mcp: mcp, lastTs: math.NaN(), lastErrorAt: math.NaN()}
 	h.tools[name] = row
@@ -267,9 +264,6 @@ func (h *Health) onTool(ev *event.Event) {
 		return
 	}
 	row := h.ensureTool(cl.Name, cl.Mcp)
-	if row == nil {
-		return
-	}
 	row.calls++
 	if h.track {
 		if row.sids == nil {
@@ -279,9 +273,6 @@ func (h *Health) onTool(ev *event.Event) {
 	}
 	ts := ev.Ts
 	touchTs(row, ts)
-	if h.capPending <= 0 {
-		return
-	}
 	if ck := callKeyOf(ev); ck != "" && jsx.IsFinite(ts) {
 		h.pending.Renew(ck, &pendingCall{name: cl.Name, startTs: ts, errorTs: math.NaN()})
 		h.pending.Trim(h.capPending)

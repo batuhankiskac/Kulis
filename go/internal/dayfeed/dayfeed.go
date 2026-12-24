@@ -15,7 +15,9 @@ package dayfeed
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 
 	"kulis/internal/calendar"
@@ -36,19 +38,8 @@ const (
 	nightOwlHour   = "nightOwlHour"
 )
 
-var knownRecordNames = []string{"longestSession", "biggestCall", "mostSubagents", "mostTokensDay", "peakParallel", "bestCacheHit", nightOwlHour}
-
-var recordFields = map[string][]string{
-	"longestSession": {"durationMs"},
-	"biggestCall":    {"tokens"},
-	"mostSubagents":  {"count"},
-	"mostTokensDay":  {"tokens"},
-	"peakParallel":   {"count"},
-	"bestCacheHit":   {"rate"},
-	nightOwlHour:     {"value"},
-}
-
-var genericRecordFields = []string{"value", "durationMs", "tokens", "count", "rate", "minutes"}
+// recordFields are the fields that can hold a record's number.
+var recordFields = []string{"value", "durationMs", "tokens", "count", "rate", "minutes"}
 
 type dayBounds struct {
 	start, end float64
@@ -332,49 +323,23 @@ func (f *Feed) AddAlert(info Alert) (res map[string]any) {
 	return ev.view()
 }
 
-func toNum(v any) (float64, bool) {
-	switch x := v.(type) {
-	case float64:
-		return x, true
-	case float32:
-		return float64(x), true
-	case int:
-		return float64(x), true
-	case int64:
-		return float64(x), true
-	case int32:
-		return float64(x), true
-	case uint:
-		return float64(x), true
-	case uint64:
-		return float64(x), true
-	case uint32:
-		return float64(x), true
+// recordValue is the number of a record: the value itself or its first field with one. Never negative.
+func recordValue(raw any) (float64, bool) {
+	if n, ok := jsx.Finite(raw); ok {
+		return n, n >= 0
 	}
-	return 0, false
-}
-
-func recordValue(name string, raw any) (float64, bool) {
-	if n, ok := toNum(raw); ok {
-		return n, jsx.IsFinite(n) && n >= 0
-	}
-	obj, ok := raw.(map[string]any)
-	if !ok || obj == nil {
-		return 0, false
-	}
-	for _, fields := range [][]string{recordFields[name], genericRecordFields} {
-		for _, k := range fields {
-			if n, ok := toNum(obj[k]); ok && jsx.IsFinite(n) && n >= 0 {
-				return n, true
-			}
+	obj, _ := raw.(map[string]any)
+	for _, k := range recordFields {
+		if n, ok := jsx.Finite(obj[k]); ok && n >= 0 {
+			return n, true
 		}
 	}
 	return 0, false
 }
 
 // ObserveRecords baselines the stats records on the first call; later improvements (nightOwlHour: any change)
-// emit record events. records nil = JS null (ignored, not a baseline). Unknown record names are handled after
-// the known ones in sorted order (Go maps have no insertion order). (app.js: dayFeed.observeRecords(records, at))
+// emit record events. records nil = JS null (ignored, not a baseline). Records are handled in the order
+// of their names (Go maps have no insertion order). (app.js: dayFeed.observeRecords(records, at))
 func (f *Feed) ObserveRecords(records map[string]any, at float64) {
 	defer func() { _ = recover() }()
 	if records == nil {
@@ -385,58 +350,24 @@ func (f *Feed) ObserveRecords(records map[string]any, at float64) {
 	ts := clampToDay(t, b)
 	firstRun := !f.recordsSeeded
 	handled := 0
-	handle := func(rawName string) {
+	for _, rawName := range slices.Sorted(maps.Keys(records)) {
 		if handled >= maxRecordKeys {
-			return
+			break
 		}
-		value, ok := recordValue(rawName, records[rawName])
-		if !ok {
-			return
-		}
+		value, ok := recordValue(records[rawName])
 		name := jsx.TrimHead(rawName, 60)
-		if name == "" {
-			return
+		if !ok || name == "" {
+			continue
 		}
 		handled++
 		prev, had := f.recordBase[name]
 		if firstRun {
 			f.recordBase[name] = value
-			return
+			continue
 		}
-		improved := !had
-		if had {
-			if name == nightOwlHour {
-				improved = value != prev
-			} else {
-				improved = value > prev
-			}
-		}
-		if improved {
+		if !had || value > prev || (name == nightOwlHour && value != prev) {
 			f.recordBase[name] = value
-			v := value
-			f.push(&feedEvent{typ: "record", ts: jsx.Round(ts), recordName: name, value: &v})
-		}
-	}
-	isKnown := map[string]bool{}
-	for _, name := range knownRecordNames {
-		isKnown[name] = true
-		if _, ok := records[name]; ok {
-			handle(name)
-		}
-	}
-	if handled < maxRecordKeys {
-		others := []string{}
-		for k := range records {
-			if !isKnown[k] {
-				others = append(others, k)
-			}
-		}
-		sort.Strings(others)
-		for _, k := range others {
-			if handled >= maxRecordKeys {
-				break
-			}
-			handle(k)
+			f.push(&feedEvent{typ: "record", ts: jsx.Round(ts), recordName: name, value: &value})
 		}
 	}
 	f.recordsSeeded = true

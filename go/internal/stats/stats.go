@@ -113,7 +113,7 @@ type callRec struct {
 	day                                         int32
 	hour                                        int8
 	basis                                       uint8
-	tpsBin, ttftBin, prefillBin                 int8 // -1 = null
+	tpsBin, ttftBin                             int8 // -1 = null
 	hasAPIEq, hasCacheSaved                     bool
 	*labels                                     // shared (interned) label tuple
 	*plabels                                    // shared project tuple
@@ -143,7 +143,7 @@ type mcell struct {
 	in, out, cacheRead, cacheWrite, api, billed float64
 	cacheSaved, pricedCalls, apiPricedCalls     float64
 	measuredCalls, estimatedCalls               float64
-	hM, hE, hT, hP                              perf.Hist
+	hM, hE, hT                                  perf.Hist
 }
 
 type pkey struct {
@@ -221,7 +221,6 @@ type Stats struct {
 	anon    int64
 	version int64
 	eff     *effData
-	der     *derived
 	memo    struct {
 		ok      bool
 		version int64
@@ -412,9 +411,6 @@ func (s *Stats) cellAdd(r *callRec, sign float64) {
 	if r.ttftBin >= 0 {
 		histBump(&c.hT, r.ttftBin, sign)
 	}
-	if r.prefillBin >= 0 {
-		histBump(&c.hP, r.prefillBin, sign)
-	}
 	if c.calls <= 0 {
 		s.mcells.Delete(ck)
 	}
@@ -603,7 +599,7 @@ func (s *Stats) AddUsage(u Usage) {
 		labels: s.labelsOf(labels{s.in(orUnknown(u.Harness)), s.in(orUnknown(u.Provider)), s.in(orUnknown(u.Model)), s.in(u.Project)}),
 		in:     pos(float64(t.In)), out: pos(float64(t.Out)), cacheRead: pos(float64(t.CacheRead)), cacheWrite: pos(float64(t.CacheWrite)),
 		sessionID: u.SessionID,
-		tpsBin:    -1, ttftBin: -1, prefillBin: -1,
+		tpsBin:    -1, ttftBin: -1,
 	}
 	if v, ok := finitePtr(u.ApiEquivalentUsd); ok {
 		r.api, r.hasAPIEq = v, true
@@ -637,9 +633,6 @@ func (s *Stats) AddUsage(u Usage) {
 		r.tpsBin = int8(perf.BinOf("tps", sp.Tps))
 		if sp.TtftMs != nil {
 			r.ttftBin = int8(perf.BinOf("ttft", *sp.TtftMs))
-		}
-		if sp.PrefillTps != nil {
-			r.prefillBin = int8(perf.BinOf("tps", *sp.PrefillTps))
 		}
 	}
 	if ce := perf.ClassifyError(u.StopReason, u.ErrorStatus, u.ErrorText); ce != nil {

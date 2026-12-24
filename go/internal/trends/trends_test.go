@@ -72,7 +72,7 @@ func TestMalformed(t *testing.T) {
 	nullD := map[string]any{"tokensPct": nil, "apiPct": nil, "callsPct": nil, "errorRatePts": nil, "cacheHitPts": nil, "speedPct": nil}
 	for i, bad := range []any{nil, 5.0, "x", []any{}, map[string]any{}, map[string]any{"rows": nil}, map[string]any{"rows": "nope"},
 		map[string]any{"rows": []any{nil, 3.0, map[string]any{}, map[string]any{"day": "x"}}}} {
-		tr := Build(bad, Options{At: 12345})
+		tr := Build(bad, 12345)
 		eq(t, tr["generatedAt"], 12345.0, i)
 		eq(t, tr["series"], []any{}, i)
 		eq(t, tr["models"], []any{}, i)
@@ -86,9 +86,10 @@ func TestMalformed(t *testing.T) {
 
 func TestSeries(t *testing.T) {
 	rows := seriesRows(10, func(off, _ int) map[string]any { return mkRow(off, map[string]any{"calls": float64(10 + off)}) })
-	tr := Build(map[string]any{"rows": rows}, Options{At: 99, SeriesDays: 3})
+	tr := Build(map[string]any{"rows": rows}, 99)
 	s := tr["series"].([]any)
-	eq(t, len(s), 3)
+	eq(t, len(s), 10)
+	s = s[7:]
 	eq(t, get(s[2], "day"), dayLabel(0))
 	eq(t, get(s[2], "calls"), 10.0)
 	eq(t, get(s[0], "calls"), 8.0)
@@ -97,10 +98,7 @@ func TestSeries(t *testing.T) {
 	eq(t, get(s[0], "errorRate"), 0.0)
 	eq(t, get(s[0], "cacheHit"), 0.2)
 	eq(t, get(s[0], "speedTps"), 100.0)
-	eq(t, len(Build(map[string]any{"rows": rows}, Options{At: 99, SeriesDays: 100})["series"].([]any)), 10)
-	eq(t, len(Build(map[string]any{"rows": rows}, Options{At: 99, SeriesDays: 0})["series"].([]any)), 0)
-	eq(t, len(Build(map[string]any{"rows": rows}, Options{At: 99, SeriesDays: " 2 "})["series"].([]any)), 2)
-	eq(t, len(Build(rows, Options{At: 99})["series"].([]any)), 10)
+	eq(t, len(Build(rows, 99)["series"].([]any)), 10)
 }
 
 func TestComparisons(t *testing.T) {
@@ -114,7 +112,7 @@ func TestComparisons(t *testing.T) {
 			"tokens":           map[string]any{"in": 90.0, "out": 60.0, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 150.0},
 			"apiEquivalentUsd": 15.0, "cacheHit": 0.3, "speedTps": 75.0})
 	})
-	tr := Build(map[string]any{"rows": rows}, Options{At: 1})
+	tr := Build(map[string]any{"rows": rows}, 1)
 	d7 := get(tr, "comparisons", "d7")
 	eq(t, get(d7, "current", "calls"), 105.0)
 	eq(t, get(d7, "previous", "calls"), 70.0)
@@ -149,7 +147,7 @@ func TestZeroBases(t *testing.T) {
 			"apiEquivalentUsd": nil, "cacheHit": 0.5, "speedTps": 120.0,
 			"models": []any{map[string]any{"model": "x", "tokens": 10.0, "apiEquivalentUsd": nil, "calls": 1.0}}})
 	})
-	d7 := get(Build(map[string]any{"rows": rows}, Options{At: math.NaN()}), "comparisons", "d7")
+	d7 := get(Build(map[string]any{"rows": rows}, math.NaN()), "comparisons", "d7")
 	eq(t, get(d7, "previous", "calls"), 0.0)
 	eq(t, get(d7, "previous", "tokens"), 0.0)
 	for _, k := range []string{"apiEquivalentUsd", "errorRate", "cacheHit", "speedTps"} {
@@ -165,7 +163,7 @@ func TestZeroBases(t *testing.T) {
 		}
 		return mkRow(off, map[string]any{"apiEquivalentUsd": 5.0, "tokens": map[string]any{"total": 1.0}})
 	})
-	eq(t, get(Build(map[string]any{"rows": rows2}, Options{At: math.NaN()}), "comparisons", "d7", "deltas", "apiPct"), nil)
+	eq(t, get(Build(map[string]any{"rows": rows2}, math.NaN()), "comparisons", "d7", "deltas", "apiPct"), nil)
 }
 
 func near(t *testing.T, a any, b float64) {
@@ -178,17 +176,17 @@ func near(t *testing.T, a any, b float64) {
 func TestWeighting(t *testing.T) {
 	a := mkRow(-1, map[string]any{"tokens": map[string]any{"in": 100.0, "out": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 100.0}, "cacheHit": 0.2, "speedTps": 100.0, "calls": 1.0})
 	b := mkRow(0, map[string]any{"tokens": map[string]any{"in": 300.0, "out": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 300.0}, "cacheHit": 0.6, "speedTps": 200.0, "calls": 5.0})
-	cur := get(Build(map[string]any{"rows": []any{a, b}}, Options{At: 1}), "comparisons", "d7", "current")
+	cur := get(Build(map[string]any{"rows": []any{a, b}}, 1), "comparisons", "d7", "current")
 	near(t, get(cur, "cacheHit"), (0.2*100+0.6*300)/400)
 	near(t, get(cur, "speedTps"), (100*100+200*300)/400.0)
 	c := mkRow(-1, map[string]any{"tokens": map[string]any{"total": 0.0}, "cacheHit": 0.2, "speedTps": 100.0, "calls": 1.0})
 	d := mkRow(0, map[string]any{"tokens": map[string]any{"total": 0.0}, "cacheHit": 0.6, "speedTps": 200.0, "calls": 3.0})
-	cur2 := get(Build(map[string]any{"rows": []any{c, d}}, Options{At: 1}), "comparisons", "d7", "current")
+	cur2 := get(Build(map[string]any{"rows": []any{c, d}}, 1), "comparisons", "d7", "current")
 	near(t, get(cur2, "cacheHit"), (0.2*1+0.6*3)/4)
 	near(t, get(cur2, "speedTps"), (100*1+200*3)/4.0)
 	e := mkRow(-1, map[string]any{"tokens": map[string]any{"total": 0.0}, "cacheHit": 0.2, "speedTps": 100.0, "calls": 0.0})
 	f := mkRow(0, map[string]any{"tokens": map[string]any{"total": 0.0}, "cacheHit": 0.6, "speedTps": 200.0, "calls": 0.0})
-	cur3 := get(Build(map[string]any{"rows": []any{e, f}}, Options{At: 1}), "comparisons", "d7", "current")
+	cur3 := get(Build(map[string]any{"rows": []any{e, f}}, 1), "comparisons", "d7", "current")
 	near(t, get(cur3, "cacheHit"), 0.4)
 	near(t, get(cur3, "speedTps"), 150)
 }
@@ -211,7 +209,7 @@ func TestMovers(t *testing.T) {
 		}
 		return emptyRow(off)
 	})
-	ms := Build(map[string]any{"rows": rows}, Options{At: 1})["models"].([]any)
+	ms := Build(map[string]any{"rows": rows}, 1)["models"].([]any)
 	eq(t, len(ms), 10)
 	eq(t, get(ms[0], "model"), "m12")
 	eq(t, get(ms[0], "tokens"), 120.0)
@@ -237,7 +235,7 @@ func TestMovers(t *testing.T) {
 		}
 		return emptyRow(off)
 	})
-	ms2 := Build(map[string]any{"rows": rows2}, Options{At: 1})["models"].([]any)
+	ms2 := Build(map[string]any{"rows": rows2}, 1)["models"].([]any)
 	eq(t, len(ms2), 2)
 	nu, old := ms2[0], ms2[1]
 	eq(t, get(nu, "model"), "new")
@@ -252,7 +250,7 @@ func TestMovers(t *testing.T) {
 
 func TestUnsorted(t *testing.T) {
 	rows := []any{mkRow(0, toks(map[string]any{"total": 50.0})), mkRow(-1, toks(map[string]any{"in": 10.0, "out": 5.0}))}
-	s := Build(map[string]any{"rows": rows}, Options{At: 1, SeriesDays: 2.0})["series"].([]any)
+	s := Build(map[string]any{"rows": rows}, 1)["series"].([]any)
 	eq(t, get(s[0], "day"), dayLabel(-1))
 	eq(t, get(s[0], "tokens"), 15.0)
 	eq(t, get(s[1], "tokens"), 50.0)
@@ -280,7 +278,7 @@ func TestOverStatsDaily(t *testing.T) {
 	}
 	daily := st.Daily(60.0, now)
 	eq(t, len(daily["rows"].([]any)), 60)
-	tr := Build(daily, Options{At: now, SeriesDays: 30.0})
+	tr := Build(daily, now)
 	eq(t, len(tr["series"].([]any)), 30)
 	eq(t, get(tr, "comparisons", "d7", "current", "calls"), 28.0)
 	eq(t, get(tr, "comparisons", "d7", "previous", "calls"), 7.0)

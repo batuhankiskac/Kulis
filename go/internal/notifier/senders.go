@@ -31,11 +31,8 @@ func DefaultExec(name string, args []string, env []string, timeout time.Duration
 	}()
 }
 
-// OsascriptTimeout kills a hung osascript (a permission prompt, a wedged UI agent).
-const OsascriptTimeout = 10 * time.Second
-
-// NativeTimeout kills the other native senders.
-const NativeTimeout = 10 * time.Second
+// nativeTimeout kills a hung sender (a permission prompt, a wedged UI agent).
+const nativeTimeout = 10 * time.Second
 
 // PowershellAUMID is Windows PowerShell's own AppUserModelID: the fallback toast source.
 const PowershellAUMID = `{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe`
@@ -94,7 +91,7 @@ func OsascriptSend(title, body string, run Exec) {
 		run = DefaultExec
 	}
 	script := `display notification "` + EscapeAppleScript(clip(body, 200)) + `" with title "` + EscapeAppleScript(clip(title, 80)) + `"`
-	run("osascript", []string{"-e", script}, nil, OsascriptTimeout)
+	run("osascript", []string{"-e", script}, nil, nativeTimeout)
 }
 
 // NotifySendSend shows a Linux notification through notify-send (plain argv).
@@ -103,7 +100,7 @@ func NotifySendSend(title, body string, run Exec) {
 	if run == nil {
 		run = DefaultExec
 	}
-	run("notify-send", []string{"--app-name=Kulis", clip(title, 80), clip(body, 200)}, nil, NativeTimeout)
+	run("notify-send", []string{"--app-name=Kulis", clip(title, 80), clip(body, 200)}, nil, nativeTimeout)
 }
 
 // WindowsAppID picks the toast AppUserModelID: Kulis.Kulis when the installer's Start menu shortcut exists under
@@ -137,7 +134,7 @@ func PowershellSend(title, body string, run Exec, exists func(string) bool, appD
 	run("powershell.exe",
 		[]string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", ToastScript},
 		[]string{"KULIS_NOTE_TITLE=" + clip(title, 80), "KULIS_NOTE_BODY=" + clip(body, 200), "KULIS_NOTE_APPID=" + appID},
-		NativeTimeout)
+		nativeTimeout)
 }
 
 // senderFor returns the native sender of a JS platform name, or nil when unsupported.

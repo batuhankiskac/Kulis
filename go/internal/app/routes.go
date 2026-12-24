@@ -3,11 +3,11 @@ package app
 import (
 	"math"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"kulis/internal/calendar"
 	"kulis/internal/jsx"
 	"kulis/internal/server"
 	"kulis/internal/vault"
@@ -110,12 +110,13 @@ func (a *App) api() *server.API {
 
 // ---- query parameters --------------------------------------------------------------------------------------------
 
-// oneOf is v when it is def or one of the others, else def.
-func oneOf(v, def string, others ...string) string {
-	if slices.Contains(others, v) {
-		return v
+// windowOf is the window a query names, 7 days when it names none.
+func windowOf(name string) string {
+	w, ok := calendar.ParseWindow(name)
+	if !ok {
+		w = calendar.Week
 	}
-	return def
+	return w.Query()
 }
 
 func parseNum(s string) (float64, bool) {

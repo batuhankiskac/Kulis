@@ -23,7 +23,6 @@ import (
 	"io/fs"
 	"maps"
 	"math"
-	"path/filepath"
 	"sort"
 	"strconv"
 
@@ -175,17 +174,10 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 	return config, warnings
 }
 
-// LoadOptions are loadBudgetConfig's options: OverridePath wins over Home/.config/kulis/budget.json.
-type LoadOptions struct {
-	OverridePath string
-	Home         string
-	// Hidden names the projects that must not appear anywhere (hidden.json): their entries are read past, without a
-	// warning that would name them.
-	Hidden func(project string) bool
-}
-
-// LoadConfig is loadBudgetConfig(): read-only bounded loader for the budget override file. Never panics.
-func LoadConfig(o LoadOptions) (res LoadResult) {
+// LoadConfig is loadBudgetConfig(): read-only bounded loader for the user's budget file; "" = there is none. hidden
+// names the projects that must not appear anywhere (hidden.json): their entries are read past, without a warning that
+// would name them. Never panics.
+func LoadConfig(path string, hidden func(project string) bool) (res LoadResult) {
 	fail := func(msg string) LoadResult {
 		return LoadResult{Config: DefaultConfig(), Warnings: []string{msg}, Error: msg}
 	}
@@ -194,12 +186,6 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 			res = fail("budget config could not be loaded; using defaults")
 		}
 	}()
-	path := ""
-	if o.OverridePath != "" {
-		path = o.OverridePath
-	} else if o.Home != "" {
-		path = filepath.Join(safe.KulisStateDir(o.Home), "budget.json")
-	}
 	if path == "" {
 		return LoadResult{Config: DefaultConfig(), Warnings: []string{}}
 	}
@@ -222,8 +208,8 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 	if !ok {
 		return fail("budget config must be a JSON object; using defaults")
 	}
-	if projects, ok := jsx.Object(top["projects"]); ok && o.Hidden != nil {
-		maps.DeleteFunc(projects, func(name string, _ any) bool { return o.Hidden(name) })
+	if projects, ok := jsx.Object(top["projects"]); ok && hidden != nil {
+		maps.DeleteFunc(projects, func(name string, _ any) bool { return hidden(name) })
 	}
 	cfg, warnings := NormalizeConfig(parsed)
 	return LoadResult{Config: cfg, Warnings: warnings}

@@ -9,6 +9,7 @@
 package limits
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"math"
@@ -20,6 +21,7 @@ import (
 
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/planning"
 )
 
 const (
@@ -91,6 +93,15 @@ type codexReading struct {
 	origin             string
 }
 
+func (r *codexReading) at() float64 { return r.ts }
+
+func (r *codexReading) window(id string) (pct, resetsAt float64, ok bool) {
+	if w := r.win(id); w != nil {
+		return w.usedPct, w.resetsAt, true
+	}
+	return 0, 0, false
+}
+
 func (r *codexReading) win(id string) *codexWin {
 	if id == "primary" {
 		return r.primary
@@ -105,9 +116,65 @@ type goReading struct {
 	windows map[string]goWin
 }
 
-type logEntry struct {
-	ts      float64
-	windows map[string]ClaudeWindow
+func (r *goReading) at() float64 { return r.ts }
+
+func (r *goReading) window(id string) (pct, resetsAt float64, ok bool) {
+	w, ok := r.windows[id]
+	return w.pct, w.resetsAt, ok
+}
+
+func (r *ClaudeReading) at() float64 { return r.FetchedAtMs }
+
+func (r *ClaudeReading) window(id string) (pct, resetsAt float64, ok bool) {
+	w, ok := r.Windows[id]
+	return w.Pct, w.ResetsAt, ok
+}
+
+// official is what the three kinds of official readings have in common.
+type official interface {
+	comparable
+	at() float64
+	window(id string) (pct, resetsAt float64, ok bool)
+}
+
+// readings are one provider's official readings: the one that counts (zero = none) and the latest ones by time.
+type readings[R official] struct {
+	reading R
+	recent  []R
+}
+
+// log remembers r; a time it has already is the same moment seen twice.
+func (o *readings[R]) log(r R) {
+	if slices.ContainsFunc(o.recent, func(x R) bool { return x.at() == r.at() }) {
+		return
+	}
+	o.recent = append(o.recent, r)
+	slices.SortStableFunc(o.recent, func(a, b R) int { return cmp.Compare(a.at(), b.at()) })
+	if n := len(o.recent); n > maxRecent {
+		o.recent = slices.Clone(o.recent[n-maxRecent:])
+	}
+}
+
+// windowSamples are the percentages of the window instance that ends at reset in the readings of the last hours.
+func (o *readings[R]) windowSamples(id string, at, reset float64) []planning.Sample {
+	var out []planning.Sample
+	for _, x := range o.recent {
+		if pct, resetsAt, ok := x.window(id); ok && x.at() >= at-planWindowMs && planning.SameWindow(resetsAt, reset) {
+			out = append(out, planning.Sample{Ts: x.at(), UsedPct: pct, ResetsAt: nan})
+		}
+	}
+	return out
+}
+
+// offer logs r and makes it the reading that counts when it is newer. Reports whether it did.
+func offer[R official](l *Limits, o *readings[R], r R) bool {
+	o.log(r)
+	var none R
+	if o.reading != none && !l.replaces(r.at(), o.reading.at(), false) {
+		return false
+	}
+	o.reading = r
+	return true
 }
 
 // Limits is createLimits()'s engine.
@@ -131,23 +198,16 @@ type Limits struct {
 	}
 	groupsMemo map[string][]string
 	ready      bool
-	claudeLog  []logEntry
 
 	claude struct {
+		readings[*ClaudeReading]
 		samples    map[string][]sample
-		reading    *ClaudeReading
 		tier       string
 		calibrated []float64
 		rejected   *rejected
 	}
-	codex struct {
-		reading *codexReading
-		recent  []*codexReading
-	}
-	gor struct {
-		reading *goReading
-		recent  []*goReading
-	}
+	codex    readings[*codexReading]
+	gor      readings[*goReading]
 	matchers []matcher
 }
 
@@ -611,26 +671,7 @@ func (l *Limits) observeCodex(lv *event.LimitsReading, ts float64, origin string
 	if strict && r.primary == nil && r.secondary == nil {
 		return false
 	}
-	dup := false
-	for _, x := range l.codex.recent {
-		if x.ts == ts {
-			dup = true
-			break
-		}
-	}
-	if !dup {
-		l.codex.recent = append(l.codex.recent, r)
-		sort.SliceStable(l.codex.recent, func(i, j int) bool { return l.codex.recent[i].ts < l.codex.recent[j].ts })
-		if n := len(l.codex.recent); n > maxRecent {
-			l.codex.recent = append([]*codexReading(nil), l.codex.recent[n-maxRecent:]...)
-		}
-	}
-	// Newest wins; an equal ts is the same moment seen twice: keep the first.
-	if l.codex.reading == nil || l.replaces(ts, l.codex.reading.ts, false) {
-		l.codex.reading = r
-		return true
-	}
-	return false
+	return offer(l, &l.codex, r)
 }
 
 func (l *Limits) observeGo(live map[string]event.PlanWindow, ts float64) bool {
@@ -638,42 +679,7 @@ func (l *Limits) observeGo(live map[string]event.PlanWindow, ts float64) bool {
 	if ws == nil {
 		return false
 	}
-	r := &goReading{ts: ts, windows: ws}
-	dup := false
-	for _, x := range l.gor.recent {
-		if x.ts == ts {
-			dup = true
-			break
-		}
-	}
-	if !dup {
-		l.gor.recent = append(l.gor.recent, r)
-		sort.SliceStable(l.gor.recent, func(i, j int) bool { return l.gor.recent[i].ts < l.gor.recent[j].ts })
-		if n := len(l.gor.recent); n > maxRecent {
-			l.gor.recent = append([]*goReading(nil), l.gor.recent[n-maxRecent:]...)
-		}
-	}
-	if l.gor.reading == nil || l.replaces(ts, l.gor.reading.ts, false) {
-		l.gor.reading = r
-		return true
-	}
-	return false
-}
-
-func (l *Limits) logClaude(r *ClaudeReading) {
-	if r == nil || !truthy(r.FetchedAtMs) {
-		return
-	}
-	for _, x := range l.claudeLog {
-		if x.ts == r.FetchedAtMs {
-			return
-		}
-	}
-	l.claudeLog = append(l.claudeLog, logEntry{ts: r.FetchedAtMs, windows: r.Windows})
-	sort.SliceStable(l.claudeLog, func(i, j int) bool { return l.claudeLog[i].ts < l.claudeLog[j].ts })
-	if n := len(l.claudeLog); n > maxRecent {
-		l.claudeLog = append([]logEntry(nil), l.claudeLog[n-maxRecent:]...)
-	}
+	return offer(l, &l.gor, &goReading{ts: ts, windows: ws})
 }
 
 // IngestLive takes a live official reading (internal/livelimits). Returns true when it became the current reading.
@@ -689,15 +695,23 @@ func (l *Limits) IngestLive(provider string, r event.LiveReading, atMs float64) 
 	if !truthy(atMs) {
 		return false
 	}
-	switch provider {
-	case "codex":
-		return r.Codex != nil && l.observeCodex(r.Codex, atMs, "live", true)
-	case "opencode-go":
-		return l.observeGo(r.Windows, atMs)
-	case "claude":
-	default:
-		return false
+	for _, p := range officialProviders {
+		if p.id == provider {
+			return p.ingest(l, r, atMs)
+		}
 	}
+	return false
+}
+
+func (l *Limits) ingestCodex(r event.LiveReading, atMs float64) bool {
+	return r.Codex != nil && l.observeCodex(r.Codex, atMs, "live", true)
+}
+
+func (l *Limits) ingestGo(r event.LiveReading, atMs float64) bool {
+	return l.observeGo(r.Windows, atMs)
+}
+
+func (l *Limits) ingestClaude(r event.LiveReading, atMs float64) bool {
 	windows := map[string]ClaudeWindow{}
 	for _, wid := range claudeWindows {
 		if x, ok := r.Windows[wid]; ok && validPct(x.Pct) {
@@ -718,7 +732,7 @@ func (l *Limits) IngestLive(provider string, r event.LiveReading, atMs float64) 
 		share = cur.LocalShare
 	}
 	l.claude.reading = &ClaudeReading{FetchedAtMs: atMs, Windows: windows, LocalShare: share, Origin: "live"}
-	l.logClaude(l.claude.reading)
+	l.claude.log(l.claude.reading)
 	return true
 }
 

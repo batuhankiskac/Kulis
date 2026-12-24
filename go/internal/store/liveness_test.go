@@ -34,7 +34,7 @@ func TestLivenessDefaults(t *testing.T) {
 		age  float64
 		want string
 	}{{10_000, "running"}, {120_000, "idle"}, {400_000, "finished"}} {
-		if g := ComputeStatus(StatusInput{LastActivityAt: nowL - c.age}, nowL, Config{}); g != c.want {
+		if g := ComputeStatus(StatusInput{LastActivityAt: nowL - c.age}, nowL, DefaultCfg); g != c.want {
 			t.Errorf("default age %v: %s", c.age, g)
 		}
 	}
@@ -134,7 +134,7 @@ func TestMergeHints(t *testing.T) {
 	live := HintEntry{SessionID: "s", Pid: 2, RegistryStatus: "waiting", UpdatedAt: 100}
 	for _, list := range [][]HintEntry{{dead, live}, {live, dead}} {
 		h := MergeHints(list, alive)["s"]
-		if h.PidAlive == nil || !*h.PidAlive || h.RegistryStatus != "waiting" {
+		if !h.PidAlive || h.RegistryStatus != "waiting" {
 			t.Fatalf("%+v", h)
 		}
 	}

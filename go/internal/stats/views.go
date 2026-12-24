@@ -136,16 +136,18 @@ func (s *Stats) breakdown(eff *effData, minDay, maxDay float64) map[string]any {
 	return out
 }
 
-type derived struct {
-	version                                 int64
-	today                                   int64
-	peak, longest, most, biggest, bestCache map[string]any
+// bestEver are the records whose best is kept for good, with the number that decides.
+var bestEver = map[string]string{
+	"longestSession": "durationMs",
+	"biggestCall":    "tokens",
+	"mostSubagents":  "count",
+	"mostTokensDay":  "tokens",
+	"peakParallel":   "count",
+	"bestCacheHit":   "rate",
 }
 
-func (s *Stats) derived(today int64) *derived {
-	if s.der != nil && s.der.version == s.version && s.der.today == today {
-		return s.der
-	}
+// liveRecords are the records of the calls and sessions held here, all but mostTokensDay; nil = none yet.
+func (s *Stats) liveRecords(today int64) map[string]map[string]any {
 	future := func(ts float64) bool { return jsx.IsFinite(ts) && s.dayOf(ts) > today }
 	futureSession := func(x *sessRec) bool { return future(x.startedAt) || future(x.lastActivityAt) }
 	type evt struct {
@@ -234,8 +236,7 @@ func (s *Stats) derived(today int64) *derived {
 			}
 		}
 	}
-	s.der = &derived{version: s.version, today: today, peak: peak, longest: longest, most: most, biggest: biggest, bestCache: bestCache}
-	return s.der
+	return map[string]map[string]any{"peakParallel": peak, "longestSession": longest, "mostSubagents": most, "biggestCall": biggest, "bestCacheHit": bestCache}
 }
 
 // best merges one record best-ever: metric picks the comparable number; live wins ties.
@@ -386,8 +387,13 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 		current++
 		d--
 	}
-	dv := s.derived(today)
 	ar := s.archiveRecords
+	records := map[string]any{"nightOwlHour": nightOwl}
+	live := s.liveRecords(today)
+	live["mostTokensDay"] = mostDay
+	for k, metric := range bestEver {
+		records[k] = best(live[k], ar[k], metric)
+	}
 	streakBest := float64(bestRun)
 	if sb, ok := jsx.Finite(ar["streakBest"]); ok {
 		streakBest = math.Max(streakBest, sb)
@@ -416,16 +422,8 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 		"heatmap":     heatmap,
 		"busiestHour": busiest,
 		"streak":      map[string]any{"current": float64(current), "best": streakBest},
-		"records": map[string]any{
-			"longestSession": best(dv.longest, ar["longestSession"], "durationMs"),
-			"biggestCall":    best(dv.biggest, ar["biggestCall"], "tokens"),
-			"mostSubagents":  best(dv.most, ar["mostSubagents"], "count"),
-			"mostTokensDay":  best(mostDay, ar["mostTokensDay"], "tokens"),
-			"peakParallel":   best(dv.peak, ar["peakParallel"], "count"),
-			"bestCacheHit":   best(dv.bestCache, ar["bestCacheHit"], "rate"),
-			"nightOwlHour":   nightOwl,
-		},
-		"history": map[string]any{"firstDay": firstDay, "days": float64(len(dataDays))},
+		"records":     records,
+		"history":     map[string]any{"firstDay": firstDay, "days": float64(len(dataDays))},
 	}
 }
 

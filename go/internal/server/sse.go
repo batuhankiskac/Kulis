@@ -196,10 +196,6 @@ func (s *Server) onBus(typ string, payload any) {
 		}
 		for _, sess := range p.Sessions {
 			id, _ := sess["id"].(string)
-			if id == "" {
-				id = "__anon" + strconv.Itoa(s.anon)
-				s.anon++
-			}
 			put(id, sess)
 		}
 		for _, id := range p.Removed {
@@ -211,8 +207,6 @@ func (s *Server) onBus(typ string, payload any) {
 			s.pendingTimer = time.AfterFunc(time.Duration(s.o.PatchCoalesceMs)*time.Millisecond, s.flushPatch)
 		}
 		s.pmu.Unlock()
-	case "stats", "limits", "health", "notify":
-		s.broadcast(typ, payload)
 	case "vault":
 		// Vault live-update hint: {rev} only, never note names or text.
 		rev := any(nil)
@@ -220,6 +214,8 @@ func (s *Server) onBus(typ string, payload any) {
 			rev = m["rev"]
 		}
 		s.broadcast("vault", map[string]any{"rev": rev})
+	default:
+		s.broadcast(typ, payload)
 	}
 }
 

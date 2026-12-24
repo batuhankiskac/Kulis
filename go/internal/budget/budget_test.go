@@ -107,26 +107,24 @@ func TestNormalizeCapAndStrings(t *testing.T) {
 
 func itoa(i int) string { return jsx.NumString(float64(i)) }
 
+func budgetFile(dir string) string { return filepath.Join(dir, "budget.json") }
+
 func writeConfig(t *testing.T, home, text string) {
 	t.Helper()
-	dir := filepath.Join(home, ".config", "kulis")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "budget.json"), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(budgetFile(home), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestLoadQuiet(t *testing.T) {
 	dir := t.TempDir()
-	m := LoadConfig(LoadOptions{Home: dir})
+	m := LoadConfig(budgetFile(dir), nil)
 	eq(t, m.Error, "")
 	eq(t, m.Warnings, []string{})
 	if m.Config.DailyUsd != nil {
 		t.Fatal("daily")
 	}
-	n := LoadConfig(LoadOptions{})
+	n := LoadConfig("", nil)
 	eq(t, n.Error, "")
 	eq(t, n.Warnings, []string{})
 }
@@ -134,14 +132,14 @@ func TestLoadQuiet(t *testing.T) {
 func TestLoadBOMAndOverride(t *testing.T) {
 	dir := t.TempDir()
 	writeConfig(t, dir, "\uFEFF"+`{"dailyUsd":7,"projects":{"app":25}}`)
-	r := LoadConfig(LoadOptions{Home: dir})
+	r := LoadConfig(budgetFile(dir), nil)
 	eq(t, r.Error, "")
 	eq(t, r.Warnings, []string{})
 	eq(t, *r.Config.DailyUsd, 7.0)
 	eq(t, r.Config.Projects, map[string]float64{"app": 25})
 	alt := filepath.Join(dir, "alt.json")
 	_ = os.WriteFile(alt, []byte(`{"monthlyUsd":30}`), 0o600)
-	o := LoadConfig(LoadOptions{Home: dir, OverridePath: alt})
+	o := LoadConfig(alt, nil)
 	eq(t, o.Error, "")
 	eq(t, *o.Config.MonthlyUsd, 30.0)
 	if o.Config.DailyUsd != nil {
@@ -152,7 +150,7 @@ func TestLoadBOMAndOverride(t *testing.T) {
 func TestLoadErrors(t *testing.T) {
 	dir := t.TempDir()
 	writeConfig(t, dir, "{bad json")
-	bad := LoadConfig(LoadOptions{Home: dir})
+	bad := LoadConfig(budgetFile(dir), nil)
 	if bad.Error == "" || bad.Config.DailyUsd != nil || len(bad.Warnings) == 0 {
 		t.Fatal(bad)
 	}
@@ -160,27 +158,27 @@ func TestLoadErrors(t *testing.T) {
 		t.Fatal("path leaked")
 	}
 	writeConfig(t, dir, `{"dailyUsd":5,"pad":"`+strings.Repeat("x", 70*1024)+`"}`)
-	huge := LoadConfig(LoadOptions{Home: dir})
+	huge := LoadConfig(budgetFile(dir), nil)
 	if !strings.Contains(huge.Error, "KB") {
 		t.Fatal(huge.Error)
 	}
 	adir := filepath.Join(dir, "adir")
 	_ = os.Mkdir(adir, 0o700)
-	if LoadConfig(LoadOptions{OverridePath: adir}).Error == "" {
+	if LoadConfig(adir, nil).Error == "" {
 		t.Fatal("dir accepted")
 	}
 	link := filepath.Join(dir, "link.json")
-	if os.Symlink(filepath.Join(dir, ".config", "kulis", "budget.json"), link) == nil {
-		if e := LoadConfig(LoadOptions{OverridePath: link}).Error; !strings.Contains(e, "regular file") {
+	if os.Symlink(budgetFile(dir), link) == nil {
+		if e := LoadConfig(link, nil).Error; !strings.Contains(e, "regular file") {
 			t.Fatal(e)
 		}
 	}
 	scalar := filepath.Join(dir, "scalar.json")
 	_ = os.WriteFile(scalar, []byte("42"), 0o600)
-	if LoadConfig(LoadOptions{OverridePath: scalar}).Error == "" {
+	if LoadConfig(scalar, nil).Error == "" {
 		t.Fatal("scalar accepted")
 	}
-	w := LoadConfig(LoadOptions{OverridePath: "\x00bad"})
+	w := LoadConfig("\x00bad", nil)
 	if w.Config.DailyUsd != nil || w.Error == "" || len(w.Warnings) != 1 {
 		t.Fatal(w)
 	}

@@ -94,24 +94,6 @@ type Account struct {
 	Reading *ClaudeReading
 }
 
-// Map is the JSON view ({tier, reading}).
-func (a *Account) Map() map[string]any {
-	if a == nil {
-		return nil
-	}
-	m := map[string]any{"tier": nil, "reading": nil}
-	if a.Tier != "" {
-		m["tier"] = a.Tier
-	}
-	if a.Reading != nil {
-		m["reading"] = a.Reading.Map()
-	}
-	return m
-}
-
-// MarshalJSON encodes the JS shape.
-func (a *Account) MarshalJSON() ([]byte, error) { return json.Marshal(a.Map()) }
-
 var tierRe = regexp.MustCompile(`(?i)^[a-z0-9_.-]{1,64}$`)
 
 // ParseClaudeAccount is parseClaudeAccount(j): the parsed ~/.claude.json reduced to the plan-usage reading

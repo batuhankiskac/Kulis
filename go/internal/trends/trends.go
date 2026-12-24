@@ -19,8 +19,6 @@ import (
 	"math"
 	"regexp"
 	"sort"
-	"strconv"
-	"strings"
 
 	"kulis/internal/jsx"
 )
@@ -387,36 +385,12 @@ func emptyResult(at float64) map[string]any {
 	}
 }
 
-// Options for Build. At is the generation time in epoch ms (NaN/Inf = now). SeriesDays is a number or a numeric
-// string (nil/junk = 30), clamped to 0..365.
-type Options struct {
-	At         float64
-	SeriesDays any
-}
+// seriesDays is how many of the newest days the series has.
+const seriesDays = 30
 
-func seriesDays(v any) int {
-	raw := math.NaN()
-	switch x := v.(type) {
-	case string:
-		if s := strings.TrimSpace(x); s != "" {
-			if f, err := strconv.ParseFloat(s, 64); err == nil {
-				raw = f
-			}
-		}
-	default:
-		if n, ok := jsx.Finite(v); ok {
-			raw = n
-		}
-	}
-	if !jsx.IsFinite(raw) {
-		return 30
-	}
-	return int(math.Min(365, math.Max(0, math.Floor(raw))))
-}
-
-// Build is buildTrends(daily, {at, seriesDays}): {generatedAt, series, comparisons:{d7,d30}, models}.
-func Build(daily any, o Options) (out map[string]any) {
-	at := o.At
+// Build is buildTrends(daily): {generatedAt, series, comparisons:{d7,d30}, models}. at is the generation time in epoch
+// ms (NaN/Inf = now).
+func Build(daily any, at float64) (out map[string]any) {
 	if !jsx.IsFinite(at) {
 		at = jsx.NowMs()
 	}
@@ -452,11 +426,7 @@ func Build(daily any, o Options) (out map[string]any) {
 	sort.Slice(rows, func(i, j int) bool { return rows[i].day < rows[j].day })
 	rows = tail(rows, maxRows)
 
-	sd := seriesDays(o.SeriesDays)
-	var seriesRows []*row
-	if sd > 0 {
-		seriesRows = tail(rows, sd)
-	}
+	seriesRows := tail(rows, seriesDays)
 	series := make([]any, len(seriesRows))
 	for i, r := range seriesRows {
 		series[i] = map[string]any{

@@ -21,8 +21,7 @@ import (
 	"strings"
 )
 
-// Config holds the liveness/store thresholds in ms. A zero (or non-finite) field means "use the default"
-// (JS: {...DEFAULT_CFG, ...cfg}; nobody configures a 0 ms threshold).
+// Config holds the liveness/store thresholds in ms.
 //
 // PermissionMs: quiet time on an unstarted tool call before it is shown as "needs approval".
 // PendingHoldMs: a session with an unresolved tool call and no sign of a dead process is not finished before this
@@ -40,27 +39,6 @@ type Config struct {
 // DefaultCfg is DEFAULT_CFG.
 var DefaultCfg = Config{IdleMs: 90_000, FinishMs: 300_000, GraceMs: 20_000, PermissionMs: 45_000, StallMs: 600_000, SpawnWindowMs: 120_000, PendingHoldMs: 1_800_000}
 
-func pick(v, d float64) float64 {
-	if v == 0 || math.IsNaN(v) || math.IsInf(v, 0) {
-		return d
-	}
-	return v
-}
-
-// Merged returns DefaultCfg overridden by the set fields of c.
-func (c Config) Merged() Config {
-	d := DefaultCfg
-	return Config{
-		IdleMs:        pick(c.IdleMs, d.IdleMs),
-		FinishMs:      pick(c.FinishMs, d.FinishMs),
-		GraceMs:       pick(c.GraceMs, d.GraceMs),
-		PermissionMs:  pick(c.PermissionMs, d.PermissionMs),
-		StallMs:       pick(c.StallMs, d.StallMs),
-		SpawnWindowMs: pick(c.SpawnWindowMs, d.SpawnWindowMs),
-		PendingHoldMs: pick(c.PendingHoldMs, d.PendingHoldMs),
-	}
-}
-
 // IsTerminalStop: stop reasons that mean "the model ended its turn and now waits for the human".
 func IsTerminalStop(r string) bool { return r == "end_turn" || r == "stop" || r == "stop_sequence" }
 
@@ -75,8 +53,6 @@ type StatusInput struct {
 
 // ComputeStatus returns running|waiting|idle|finished. Only cfg.IdleMs and cfg.FinishMs are read.
 func ComputeStatus(in StatusInput, now float64, cfg Config) string {
-	idleMs := pick(cfg.IdleMs, DefaultCfg.IdleMs)
-	finishMs := pick(cfg.FinishMs, DefaultCfg.FinishMs)
 	reg := strings.ToLower(in.RegistryStatus)
 	last := in.LastActivityAt
 	if math.IsNaN(last) || math.IsInf(last, 0) {
@@ -100,19 +76,19 @@ func ComputeStatus(in StatusInput, now float64, cfg Config) string {
 	}
 	var status string
 	switch {
-	case age < idleMs:
+	case age < cfg.IdleMs:
 		if IsTerminalStop(in.LastStopReason) {
 			status = "waiting"
 		} else {
 			status = "running"
 		}
-	case age < finishMs:
+	case age < cfg.FinishMs:
 		status = "idle"
 	default:
 		status = "finished"
 	}
 	// Dead process + quiet transcript: do not wait for the full finishMs.
-	if dead && age >= idleMs {
+	if dead && age >= cfg.IdleMs {
 		return "finished"
 	}
 	// Live process is never "finished".
@@ -122,9 +98,9 @@ func ComputeStatus(in StatusInput, now float64, cfg Config) string {
 	return status
 }
 
-// Hint is a per-session liveness hint. PidAlive nil = unknown.
+// Hint is a per-session liveness hint.
 type Hint struct {
-	PidAlive       *bool
+	PidAlive       bool
 	RegistryStatus string
 }
 
@@ -148,15 +124,6 @@ func MergeHints(list []HintEntry, alive func(pid int) bool) map[string]Hint {
 		h  Hint
 		up float64
 	}
-	rank := func(h Hint) int {
-		if h.PidAlive == nil {
-			return 1
-		}
-		if *h.PidAlive {
-			return 2
-		}
-		return 0
-	}
 	num := func(v float64) float64 {
 		if math.IsNaN(v) {
 			return 0
@@ -168,10 +135,13 @@ func MergeHints(list []HintEntry, alive func(pid int) bool) map[string]Hint {
 		if e.SessionID == "" {
 			continue
 		}
-		a := alive(e.Pid)
-		c := cand{Hint{PidAlive: &a, RegistryStatus: e.RegistryStatus}, e.UpdatedAt}
+		c := cand{Hint{PidAlive: alive(e.Pid), RegistryStatus: e.RegistryStatus}, e.UpdatedAt}
 		prev, ok := out[e.SessionID]
-		if !ok || rank(c.h) > rank(prev.h) || (rank(c.h) == rank(prev.h) && num(c.up) > num(prev.up)) {
+		newer := num(c.up) > num(prev.up)
+		if c.h.PidAlive != prev.h.PidAlive {
+			newer = c.h.PidAlive
+		}
+		if !ok || newer {
 			out[e.SessionID] = c
 		}
 	}

@@ -77,26 +77,16 @@ func (r resolvedEp) view() map[string]any {
 	return map[string]any{"id": r.id, "harness": jsx.StrOrNull(r.harness), "kind": r.kind, "since": r.since, "resolvedAt": r.resolvedAt, "waitedMs": r.waitedMs}
 }
 
-// Options configures New.
-type Options struct {
-	Now func() float64
-}
-
 // Tracker is the wait tracker. Not safe for concurrent use.
 type Tracker struct {
-	now                    func() float64
 	capResolved, capRecent int
 	active                 *ordmap.Map[string, episode]
 	resolved               []resolvedEp
 }
 
 // New is createWaitTracker.
-func New(o Options) *Tracker {
-	now := o.Now
-	if now == nil {
-		now = jsx.NowMs
-	}
-	return &Tracker{now: now, capResolved: maxResolved, capRecent: maxRecent, active: &ordmap.Map[string, episode]{}}
+func New() *Tracker {
+	return &Tracker{capResolved: maxResolved, capRecent: maxRecent, active: &ordmap.Map[string, episode]{}}
 }
 
 func (w *Tracker) resolveEntry(ep episode, t float64) {
@@ -130,16 +120,9 @@ func (w *Tracker) observe(sessions []*store.Session, at float64) (out []*row) {
 			out = nil
 		}
 	}()
-	t := at
-	if !jsx.IsFinite(t) {
-		t = jsx.SafeNow(w.now)
-	}
-	if !jsx.IsFinite(t) {
-		return nil
-	}
 	rows := []*row{}
 	for _, s := range sessions {
-		if r := normalizeSession(s, t); r != nil {
+		if r := normalizeSession(s, at); r != nil {
 			rows = append(rows, r)
 		}
 	}
@@ -155,7 +138,7 @@ func (w *Tracker) observe(sessions []*store.Session, at float64) (out []*row) {
 	}
 	for k, ep := range w.active.All() {
 		if !current.Has(k) {
-			w.resolveEntry(ep, t)
+			w.resolveEntry(ep, at)
 		}
 	}
 	w.active = current
@@ -163,7 +146,7 @@ func (w *Tracker) observe(sessions []*store.Session, at float64) (out []*row) {
 }
 
 // Observe diffs the current sessions against the tracked episodes and returns the queue rows
-// ({id, harness, kind, since, waitedMs, status, tool, title, project, model}). A non-finite at uses now().
+// ({id, harness, kind, since, waitedMs, status, tool, title, project, model}).
 func (w *Tracker) Observe(sessions []*store.Session, at float64) []any {
 	rows := w.observe(sessions, at)
 	out := make([]any, 0, len(rows))
@@ -190,14 +173,7 @@ func median(xs []float64) float64 {
 // (app.js: waitTracker.snapshot(store.list(), clock()))
 func (w *Tracker) Snapshot(sessions []*store.Session, at float64) map[string]any {
 	queue := w.observe(sessions, at)
-	t := at
-	if !jsx.IsFinite(t) {
-		t = jsx.SafeNow(w.now)
-	}
-	if !jsx.IsFinite(t) {
-		t = 0
-	}
-	today, _ := calendar.Day(t)
+	today, _ := calendar.Day(at)
 	todayResolved := []resolvedEp{}
 	for _, r := range w.resolved {
 		if day, _ := calendar.Day(r.resolvedAt); day == today {
@@ -272,7 +248,7 @@ func (w *Tracker) Snapshot(sessions []*store.Session, at float64) map[string]any
 		}
 	}
 	return map[string]any{
-		"now":   t,
+		"now":   at,
 		"queue": qv,
 		"totals": map[string]any{
 			"waiting":            len(queue),

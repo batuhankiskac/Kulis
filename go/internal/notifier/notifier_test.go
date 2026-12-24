@@ -7,7 +7,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kulis/internal/store"
 )
+
+// Every state that waits for the user is worth a notification of its own.
+func TestEveryHumanKindHasText(t *testing.T) {
+	for _, kind := range store.HumanKinds {
+		if a := attention[kind]; a.title == "" || a.level == "" {
+			t.Errorf("no notification text for %q", kind)
+		}
+	}
+	if len(attention) != len(store.HumanKinds) {
+		t.Errorf("%d texts for %d kinds", len(attention), len(store.HumanKinds))
+	}
+}
 
 type sent struct{ title, body string }
 
@@ -338,7 +352,7 @@ func TestOsascript(t *testing.T) {
 	calls, run := fake()
 	OsascriptSend(`T"x`, "b\\y", run)
 	c := (*calls)[0]
-	if c.name != "osascript" || c.args[0] != "-e" || c.args[1] != `display notification "b\\y" with title "T\"x"` || c.timeout != OsascriptTimeout {
+	if c.name != "osascript" || c.args[0] != "-e" || c.args[1] != `display notification "b\\y" with title "T\"x"` || c.timeout != nativeTimeout {
 		t.Fatal(c)
 	}
 }

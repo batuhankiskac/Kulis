@@ -142,9 +142,9 @@ func TestParseClaudeAccount(t *testing.T) {
 	if r.Reading.LocalShare != math.Round((41.0/43)*1e4)/1e4 {
 		t.Fatal(r.Reading.LocalShare)
 	}
-	b, _ := json.Marshal(r)
+	b := fmt.Sprintf("%+v %+v", *r, *r.Reading)
 	for _, leak := range []string{"example.invalid", "acct-1", "secret-user-id", "prompt text", "/work/x", "disclaimer"} {
-		if strings.Contains(string(b), leak) {
+		if strings.Contains(b, leak) {
 			t.Fatal(leak)
 		}
 	}
@@ -492,7 +492,7 @@ func TestAccountReader(t *testing.T) {
 	}
 	f := filepath.Join(home, ".claude.json")
 	os.WriteFile(f, []byte(`{"projects":{"/x":[1,2,{"a":"b"}]},"oauthAccount":{"organizationRateLimitTier":"default_claude_max_20x","emailAddress":"x@example.invalid"}}`), 0o644)
-	jeq(t, read(), map[string]any{"tier": "default_claude_max_20x", "reading": nil})
+	jeq(t, read(), map[string]any{"Tier": "default_claude_max_20x", "Reading": nil})
 	os.WriteFile(f, []byte("{not json"), 0o644)
 	future := time.Now().Add(5 * time.Second)
 	os.Chtimes(f, future, future)
@@ -511,13 +511,11 @@ func TestAccountReader(t *testing.T) {
 
 // ---------------------------------------------------------------- limits-live (A5..A7)
 
-func cfgNet(n map[string]bool, live *bool) *Config { return &Config{Network: n, Live: live} }
+func cfgNet(n map[string]bool) *Config { return &Config{Network: n} }
 
 func TestResolveNetworkSwitches(t *testing.T) {
 	on := Switches{true, true, true}
 	off := Switches{}
-	f := false
-	tr := true
 	cases := []struct {
 		c    *Config
 		env  map[string]string
@@ -526,16 +524,15 @@ func TestResolveNetworkSwitches(t *testing.T) {
 	}{
 		{&Config{}, map[string]string{}, false, on},
 		{nil, nil, false, on},
-		{cfgNet(nil, &f), nil, false, Switches{false, true, true}},
-		{cfgNet(map[string]bool{"live": false}, nil), nil, false, Switches{false, true, true}},
-		{cfgNet(map[string]bool{"prices": false}, nil), nil, false, Switches{true, false, true}},
-		{cfgNet(map[string]bool{"status": false}, nil), nil, false, Switches{true, true, false}},
-		{cfgNet(map[string]bool{"live": false, "prices": false, "status": false}, nil), nil, false, off},
+		{cfgNet(map[string]bool{"live": false}), nil, false, Switches{false, true, true}},
+		{cfgNet(map[string]bool{"prices": false}), nil, false, Switches{true, false, true}},
+		{cfgNet(map[string]bool{"status": false}), nil, false, Switches{true, true, false}},
+		{cfgNet(map[string]bool{"live": false, "prices": false, "status": false}), nil, false, off},
 		{&Config{}, map[string]string{"KULIS_LIVE_LIMITS": "0"}, false, Switches{false, true, true}},
 		{&Config{}, map[string]string{"KULIS_NET": "0"}, false, off},
 		{&Config{}, nil, true, off},
-		{cfgNet(map[string]bool{"live": true, "prices": true, "status": true}, &tr), nil, true, off},
-		{cfgNet(map[string]bool{"live": true}, nil), map[string]string{"KULIS_NET": "0"}, false, off},
+		{cfgNet(map[string]bool{"live": true, "prices": true, "status": true}), nil, true, off},
+		{cfgNet(map[string]bool{"live": true}), map[string]string{"KULIS_NET": "0"}, false, off},
 	}
 	for i, c := range cases {
 		if got := ResolveNetworkSwitches(c.c, c.env, c.demo); got != c.want {
@@ -565,15 +562,14 @@ func TestResolveNetworkSwitches(t *testing.T) {
 }
 
 func TestResolveClaudeTokenRefresh(t *testing.T) {
-	f := false
 	if !ResolveClaudeTokenRefresh(&Config{}, nil, false) ||
-		ResolveClaudeTokenRefresh(cfgNet(map[string]bool{"claudeTokenRefresh": false}, nil), nil, false) ||
-		!ResolveClaudeTokenRefresh(cfgNet(map[string]bool{"claudeTokenRefresh": true}, nil), nil, false) ||
+		ResolveClaudeTokenRefresh(cfgNet(map[string]bool{"claudeTokenRefresh": false}), nil, false) ||
+		!ResolveClaudeTokenRefresh(cfgNet(map[string]bool{"claudeTokenRefresh": true}), nil, false) ||
 		ResolveClaudeTokenRefresh(&Config{}, map[string]string{"KULIS_CLAUDE_TOKEN_REFRESH": "0"}, false) ||
 		ResolveClaudeTokenRefresh(&Config{}, map[string]string{"KULIS_CLAUDE_TOKEN_REFRESH": "off"}, false) ||
 		ResolveClaudeTokenRefresh(&Config{}, map[string]string{"KULIS_LIVE_LIMITS": "0"}, false) ||
-		ResolveClaudeTokenRefresh(cfgNet(nil, &f), nil, false) ||
-		ResolveClaudeTokenRefresh(cfgNet(map[string]bool{"live": false, "claudeTokenRefresh": true}, nil), nil, false) ||
+		ResolveClaudeTokenRefresh(cfgNet(map[string]bool{"live": false}), nil, false) ||
+		ResolveClaudeTokenRefresh(cfgNet(map[string]bool{"live": false, "claudeTokenRefresh": true}), nil, false) ||
 		ResolveClaudeTokenRefresh(&Config{}, map[string]string{"KULIS_NET": "0"}, false) ||
 		ResolveClaudeTokenRefresh(&Config{}, nil, true) {
 		t.Fatal()
@@ -1176,8 +1172,8 @@ func TestLoadConfigRefusesOddFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{t.TempDir(), big} {
-		if c := LoadConfig(LoadOptions{OverridePath: p}); len(c.Warnings) != 1 || c.Live != nil {
-			t.Errorf("%v %v", c.Warnings, c.Live)
+		if c := LoadConfig(LoadOptions{OverridePath: p}); len(c.Warnings) != 1 || len(c.Network) != 0 {
+			t.Errorf("%v %v", c.Warnings, c.Network)
 		}
 	}
 }

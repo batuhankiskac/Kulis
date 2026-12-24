@@ -105,15 +105,6 @@ func (a *Alerts) load(state any) {
 					levels = withLevel(levels, n)
 				}
 			}
-		} else if list, ok := src[raw].([]float64); ok {
-			if len(list) > 8 {
-				list = list[:8]
-			}
-			for _, n := range list {
-				if jsx.IsFinite(n) {
-					levels = withLevel(levels, n)
-				}
-			}
 		}
 		if len(levels) > 0 {
 			a.fired.Renew(key, levels)

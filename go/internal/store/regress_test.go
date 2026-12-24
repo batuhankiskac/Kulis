@@ -19,17 +19,17 @@ func TestS1OneFinishPerLastActivity(t *testing.T) {
 	st := New(Options{Now: func() float64 { return tt }})
 	ap(st, ev("a", tt, "message", role("assistant"), text("hi"), key("k1")))
 	var all []Transition
-	live := hintMap("a", bp(true), "")
+	live := hintMap("a", true, "")
 	all = append(all, st.Tick(tt+1000, live)...)
 	all = append(all, st.Tick(tt+400_000, live)...)
-	dead := hintMap("a", bp(false), "")
+	dead := hintMap("a", false, "")
 	all = append(all, st.Tick(tt+410_000, dead)...)
 	all = append(all, st.Tick(tt+440_000, dead)...)
 	eq(t, len(finished(all)), 1)
 }
 
 func TestC1EmptyToolNameKeepsBatch(t *testing.T) {
-	st := mkAt(1e12, Config{})
+	st := mkAt(1e12)
 	ap(st, ev("s1", 1e12, "message", role("user"), text("hi")), ev("s1", 1e12+1, "tool", tool("", "")), ev("s2", 1e12+2, "message", role("user"), text("later")))
 	ok(t, st.Get("s2") != nil)
 	eq(t, st.Detail("s1").PendingTool.Name, "tool")
@@ -48,13 +48,13 @@ func TestX4FarFutureClamped(t *testing.T) {
 	tt += 3 * 3600e3
 	st.Tick(nan, nil)
 	ok(t, st.Get("F").Status != "running")
-	st2 := mkAt(1.7e12, Config{})
+	st2 := mkAt(1.7e12)
 	ap(st2, ev("G", 1.7e12+60_000, "message", role("user"), text("x"), key("g")))
 	eq(t, st2.Get("G").LastActivityAt, 1.7e12+60_000)
 }
 
 func TestX2OpaqueKeys(t *testing.T) {
-	st := mkAt(1.7e12, Config{})
+	st := mkAt(1.7e12)
 	e := func(k string) E { return ev("A", 1.7e12, "tool", tool("Read", "a.js"), key(k)) }
 	ap(st, e("/home/secret/file.jsonl:10"), e("/home/secret/file.jsonl:20"))
 	tl := st.Detail("A").Timeline
@@ -69,7 +69,7 @@ func TestX2OpaqueKeys(t *testing.T) {
 
 func TestR8_02ReplayedOlderEndTurn(t *testing.T) {
 	T := 1e12
-	st := mkAt(T+1000, Config{})
+	st := mkAt(T + 1000)
 	ap(st, ev("S", T, "message", text("a"), stop("end_turn"), key("k1")), ev("S", T+100, "message", role("user"), text("go"), key("k2")))
 	st.Tick(T+200, nil)
 	ap(st, ev("S", T, "message", text("a"), stop("end_turn"), key("k1")))
@@ -102,7 +102,7 @@ func TestR20_01AdoptionOrder(t *testing.T) {
 	sp := func(ts float64, k string) E { return spw("P", "claude", ts, k, "omp", cwd("/w")) }
 	ses := func(id string, ts float64) E { return mm(id, "omp", ts, id+jsx.NumString(ts), cwd("/w")) }
 	for _, order := range [][]string{{"Y", "X"}, {"X", "Y"}} {
-		st := mkAt(T+60000, Config{})
+		st := mkAt(T + 60000)
 		ap(st, sp(T, "s1"), sp(T+4000, "s2"))
 		for _, id := range order {
 			if id == "X" {
@@ -118,7 +118,7 @@ func TestR20_01AdoptionOrder(t *testing.T) {
 		eq(t, fmt.Sprint(c), "[X Y]")
 	}
 	for _, order := range [][]string{{"Y", "X"}, {"X", "Y"}} {
-		st := mkAt(T+60000, Config{})
+		st := mkAt(T + 60000)
 		ap(st, sp(T, "s1"))
 		for _, id := range order {
 			if id == "X" {
@@ -134,7 +134,7 @@ func TestR20_01AdoptionOrder(t *testing.T) {
 }
 
 func TestR20_02DoneCallsBounded(t *testing.T) {
-	st := mkAt(1_700_000_100_000, Config{})
+	st := mkAt(1_700_000_100_000)
 	var evs []E
 	for i := 0; i < doneCallsMax+50; i++ {
 		evs = append(evs, ev("A", 1_700_000_000_000+float64(i), "progress", key(fmt.Sprintf("A:r%d", i)), call(fmt.Sprintf("c%d", i))))
@@ -147,7 +147,7 @@ func TestR20_02DoneCallsBounded(t *testing.T) {
 func TestR21_02ReMatchOnEarlierStart(t *testing.T) {
 	T := 1_700_000_000_000.0
 	run := func(order string) string {
-		st := mkAt(T+600000, Config{})
+		st := mkAt(T + 600000)
 		ap(st, mm("P", "claude", T-5000, "Pm", cwd("/w")), spw("P", "claude", T+15000, "h", "omp"))
 		evs := map[byte]E{'a': mm("C", "omp", T+8000, "Ca", cwd("/w")), 'b': mm("C", "omp", T+107000, "Cb", cwd("/w"))}
 		for i := 0; i < len(order); i++ {
@@ -160,7 +160,7 @@ func TestR21_02ReMatchOnEarlierStart(t *testing.T) {
 
 func TestR21_03NoCycleClaimedChild(t *testing.T) {
 	T := 1_700_000_000_000.0
-	st := mkAt(T+60000, Config{})
+	st := mkAt(T + 60000)
 	ap(st, mm("P1", "claude", T-5000, "P1m", cwd("/w")))
 	ap(st, spw("P1", "claude", T+2000, "h1", "omp"))
 	ap(st, mm("X", "omp", T+1500, "Xm", cwd("/w")))
@@ -186,9 +186,9 @@ func TestR22_02NoMutualCycle(t *testing.T) {
 	T := 1_700_000_000_000.0
 	evs := []E{mm("A", "omp", T+1000, "Am", cwd("/w")), spw("A", "omp", T+1400, "h1", "omp"), mm("B", "omp", T+1500, "Bm", cwd("/w")),
 		spw("B", "omp", T+1600, "h2", "omp"), mm("C", "omp", T+1700, "Cm", cwd("/w"))}
-	a := mkAt(T+60000, Config{})
+	a := mkAt(T + 60000)
 	a.Apply(evs)
-	b := mkAt(T+60000, Config{})
+	b := mkAt(T + 60000)
 	for _, e := range evs {
 		ap(b, e)
 	}
@@ -204,7 +204,7 @@ func TestR22_03StartCwdTieBreak(t *testing.T) {
 	c1 := mm("C", "omp", T+1000, "C1", cwd("/w"))
 	c2 := mm("C", "omp", T+50000, "C2", cwd("/elsewhere"))
 	for _, ord := range [][]E{{c1, c2}, {c2, c1}} {
-		st := mkAt(T+600000, Config{})
+		st := mkAt(T + 600000)
 		st.Apply(base)
 		for _, e := range ord {
 			ap(st, e)
@@ -219,9 +219,9 @@ func TestR23_01PlanAppliedAsWhole(t *testing.T) {
 	T := 1_700_000_000_000.0
 	pre := []E{mm("D", "claude", T, "Dm", cwd("/w")), mm("A", "omp", T+1000, "Am", cwd("/w")), mm("C", "omp", T+1150, "Cm", cwd("/w")), spw("C", "omp", T+1200, "k2", "omp")}
 	late := []E{spw("A", "omp", T+1000, "k1", "omp"), spw("D", "claude", T+1100, "k3", "omp")}
-	a := mkAt(T+60000, Config{})
+	a := mkAt(T + 60000)
 	a.Apply(append(append([]E{}, pre...), late...))
-	b := mkAt(T+60000, Config{})
+	b := mkAt(T + 60000)
 	b.Apply(pre)
 	b.Apply(late)
 	eq(t, res(b, "A", "C", "D"), res(a, "A", "C", "D"))
@@ -229,7 +229,7 @@ func TestR23_01PlanAppliedAsWhole(t *testing.T) {
 
 func TestR23_02FreedHint(t *testing.T) {
 	T := 1_700_000_000_000.0
-	st := mkAt(T+600000, Config{})
+	st := mkAt(T + 600000)
 	st.Apply([]E{mm("P1", "claude", T-5000, "P1m", cwd("/w")), mm("P2", "claude", T-5000, "P2m", cwd("/w")), spw("P1", "claude", T, "h", "omp"),
 		mm("C", "omp", T+1000, "Cm", cwd("/w")), mm("D", "omp", T+3000, "Dm", cwd("/w"))})
 	eq(t, st.Get("C").ParentID, "P1")
@@ -244,10 +244,10 @@ func TestR24_01CrossHarness(t *testing.T) {
 	B := []E{mm("B", "omp", T+1300, "b0", cwd("/p")), spw("B", "omp", T+1600, "bh", "claude", cwd("/p"))}
 	out := map[string]bool{}
 	for _, evs := range [][]E{append(append([]E{}, A...), B...), append(append([]E{}, B...), A...)} {
-		st := mkAt(T+600000, Config{})
+		st := mkAt(T + 600000)
 		st.Apply(evs)
 		out[res(st, "A", "B")] = true
-		one := mkAt(T+600000, Config{})
+		one := mkAt(T + 600000)
 		for _, e := range evs {
 			ap(one, e)
 		}
@@ -271,7 +271,7 @@ func TestR25_06ManySpawns(t *testing.T) {
 		rev[len(evs)-1-i] = evs[i]
 	}
 	for _, order := range [][]E{evs, rev} {
-		st := mkAt(T+float64(N)*600_000, Config{})
+		st := mkAt(T + float64(N)*600_000)
 		st.Apply(order)
 		for i := 0; i < N; i++ {
 			eq(t, st.Get(fmt.Sprintf("O%d", i)).ParentID, fmt.Sprintf("C%d", i))
@@ -281,7 +281,7 @@ func TestR25_06ManySpawns(t *testing.T) {
 
 func TestR25_07CwdWithoutTs(t *testing.T) {
 	T := 1_700_000_000_000.0
-	st := mkAt(T+600_000, Config{})
+	st := mkAt(T + 600_000)
 	st.Apply([]E{mm("P", "claude", T, "p", cwd("/a")), spw("P", "claude", T+1000, "h", "omp"), mm("O1", "omp", T+2000, "o1", cwd("/b")), mm("O2", "omp", T+3000, "o2")})
 	ap(st, mm("O2", "omp", math.NaN(), "o2b", cwd("/a")))
 	before := res(st, "O1", "O2")
@@ -300,7 +300,7 @@ func TestR27_04ForkCopiesOwnedByParent(t *testing.T) {
 	fork := []E{ev("FORK", iso("2026-01-01T05:00:00Z"), "session", h("pi"), cwd("/p"), parent("ORIG", false)),
 		u("FORK", "a1", "2026-01-01T00:01:00Z", copied("ORIG")), u("FORK", "a2", "2026-01-01T00:02:00Z", copied("ORIG")), u("FORK", "b1", "2026-01-01T05:01:00Z")}
 	for _, order := range [][]E{append(append([]E{}, orig...), fork...), append(append([]E{}, fork...), orig...)} {
-		st := mkAt(iso("2026-01-02T00:00:00Z"), Config{})
+		st := mkAt(iso("2026-01-02T00:00:00Z"))
 		st.Apply(order)
 		eq(t, st.UsageOwner(k("a1", "2026-01-01T00:01:00Z")), "ORIG")
 		eq(t, st.UsageOwner(k("b1", "2026-01-01T05:01:00Z")), "FORK")
@@ -312,7 +312,7 @@ func TestR27_04ForkCopiesOwnedByParent(t *testing.T) {
 // review-fixes
 
 func TestGlobalUsageKeyCountedOnce(t *testing.T) {
-	st := mkAt(T0, Config{})
+	st := mkAt(T0)
 	ap(st, ev("sess-A", T0, "usage", key("claude:msg_1"), toks(100, 5, 0, 0)))
 	ap(st, ev("sess-B", T0, "usage", key("claude:msg_1"), toks(100, 5, 0, 0)))
 	eq(t, st.Snapshot().Totals.Tokens.In, int64(100))
@@ -320,9 +320,9 @@ func TestGlobalUsageKeyCountedOnce(t *testing.T) {
 
 func TestLivePidFinishOnce(t *testing.T) {
 	for _, reg := range []string{"idle", "waiting"} {
-		st := mkAt(T0, Config{IdleMs: 90_000, FinishMs: 300_000, GraceMs: 20_000})
+		st := mkAt(T0)
 		ap(st, ev("a", T0, "session", key("s")), ev("a", T0, "message", key("m"), text("hi")))
-		hints := hintMap("a", bp(true), reg)
+		hints := hintMap("a", true, reg)
 		st.Tick(T0+10_000, hints)
 		tr := append(st.Tick(T0+310_000, hints), st.Tick(T0+335_000, hints)...)
 		fin := finished(tr)
@@ -354,12 +354,12 @@ func TestPendingParallel(t *testing.T) {
 	ap(s, prog("P", T0+2*S, o, started(), call("a")))
 	eq(t, *s.Detail("P").PendingTool, PendingTool{Name: "bash", Since: T0 + S})
 	s.Tick(T0+3*S, alive("P"))
-	s.Tick(T0+S+cfgA.PermissionMs+S, alive("P"))
+	s.Tick(T0+S+DefaultCfg.PermissionMs+S, alive("P"))
 	eq(t, *s.Get("P").Attention, Attention{Kind: "permission", Since: T0 + S, Tool: "bash"})
 	ap(s, prog("P", T0+50*S, o, call("a")))
 	eq(t, s.Detail("P").PendingTool.Name, "bash")
 	s.Tick(T0+51*S, alive("P"))
-	s.Tick(T0+50*S+cfgA.PermissionMs+S, alive("P"))
+	s.Tick(T0+50*S+DefaultCfg.PermissionMs+S, alive("P"))
 	eq(t, s.Get("P").Attention.Kind, "permission")
 	ap(s, prog("P", T0+52*S, o, call("b")))
 	ap(s, toolEv("P", T0+S, "bash", o, call("b")))
@@ -386,13 +386,13 @@ func TestClaudeNeverPermission(t *testing.T) {
 	ap(s, sess("C", T0), toolEv("C", T0+S, "Bash", call("b1")), prog("C", T0+2*S, started(), call("b1")), prog("C", T0+3*S, call("b1")))
 	ap(s, toolEv("C", T0+4*S, "mcp__x__search", call("m1")))
 	s.Tick(T0+5*S, alive("C"))
-	s.Tick(T0+4*S+cfgA.PermissionMs+S, alive("C"))
+	s.Tick(T0+4*S+DefaultCfg.PermissionMs+S, alive("C"))
 	eq(t, s.Get("C").Attention.Kind, "tool-quiet")
 	o := h("omp")
 	ap(s, sess("O", T0, o), toolEv("O", T0+S, "bash", o, call("a")), prog("O", T0+2*S, o, started(), call("a")), prog("O", T0+3*S, o, call("a")))
 	ap(s, toolEv("O", T0+4*S, "Task", o, call("t")))
 	s.Tick(T0+5*S, alive("O"))
-	s.Tick(T0+4*S+cfgA.PermissionMs+S, alive("O"))
+	s.Tick(T0+4*S+DefaultCfg.PermissionMs+S, alive("O"))
 	ok(t, s.Get("O").Attention == nil)
 }
 
@@ -418,14 +418,14 @@ func TestLongSilentToolNotFinished(t *testing.T) {
 		ok(t, !x.tr.MidTurn)
 	}
 	dead := mkX()
-	dh := hintMap("X", bp(false), "")
+	dh := hintMap("X", false, "")
 	tr := append(append(dead.Tick(T0+10*MIN, dh), dead.Tick(T0+11*MIN, dh)...), dead.Tick(T0+12*MIN, dh)...)
 	fin := finished(tr)
 	ok(t, len(fin) > 0 && fin[0].MidTurn)
 }
 
 func TestTimelineDropAndFloor(t *testing.T) {
-	s := mkAt(T0+31*3_600_000, cfgA)
+	s := mkAt(T0 + 31*3_600_000)
 	batch := []E{sess("OLD", T0), msgEv("OLD", T0+S), msgEv("OLD", T0+2*S, role("user"))}
 	s.Apply(batch)
 	eq(t, len(s.Detail("OLD").Timeline), 2)
@@ -462,7 +462,7 @@ func TestTimelineTotalCap(t *testing.T) {
 // open-findings
 
 func TestF1SanitiseTokens(t *testing.T) {
-	st := mkAt(1000, Config{})
+	st := mkAt(1000)
 	ap(st, ev("s", 1, "usage", key("a"), h("x"), toks(1<<62, -4, 2, 0), cost(math.Inf(1))),
 		ev("s", 2, "usage", key("b"), h("x"), toks(5, 5, 0, 0), cost(-3)))
 	s := st.Get("s")
@@ -477,13 +477,13 @@ func TestF5CostExact(t *testing.T) {
 	mkU := func(i int, c float64) E {
 		return ev("s", float64(i+1), "usage", key(fmt.Sprintf("k%d", i)), h("x"), toks(1, 0, 0, 0), cost(c))
 	}
-	clean := mkAt(0, Config{})
+	clean := mkAt(0)
 	var evs []E
 	for i, c := range costs {
 		evs = append(evs, mkU(i, c))
 	}
 	clean.Apply(evs)
-	churn := mkAt(0, Config{})
+	churn := mkAt(0)
 	for round := 0; round < 20; round++ {
 		var b []E
 		add := 0.11

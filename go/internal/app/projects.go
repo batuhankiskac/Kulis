@@ -72,7 +72,10 @@ func (a *App) branchOfUsage(ev *event.Event, proj *project.Project) (string, boo
 const maxBranchHints = 100_000
 
 func (a *App) projectsView(q url.Values) any {
-	r := oneOf(q.Get("range"), "7d", "today", "30d", "all")
+	r := q.Get("range")
+	if r != "all" {
+		r = windowOf(r)
+	}
 	return map[string]any{"range": r, "projects": a.stats.Projects(r, jsx.NowMs())}
 }
 

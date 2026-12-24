@@ -24,7 +24,6 @@ import (
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 	"kulis/internal/perf"
-
 	"kulis/internal/safe"
 )
 
@@ -92,26 +91,22 @@ func CompileMatcher(match string) (m Matcher, err error) {
 
 // Entry is one prepared model entry.
 type Entry struct {
-	Match            string
+	Rule
 	InputPerM        float64
 	OutputPerM       float64
 	CacheReadPerM    *float64 // any JSON number as given (rate() checks happen at use)
 	CacheWritePerM   *float64
 	CacheWrite1hPerM *float64
-	Source           string // "override" | "bundled" (non-enumerable in JS: not in the view)
 
-	raw       map[string]any // the entry as loaded, for the /api/pricing view
-	re        Matcher
-	providers []string // nil = any provider
+	raw map[string]any // the entry as loaded, for the /api/pricing view
 }
 
 // Table is a loaded pricing table.
 type Table struct {
-	Updated         any            // bundled.updated ?? null
-	OverrideUpdated any            // override.updated ?? null
-	Providers       map[string]any // norm(id) -> provider object
-	Models          []*Entry
-	Warnings        []string
+	Updated   any            // bundled.updated ?? null
+	Providers map[string]any // norm(id) -> provider object
+	Models    []*Entry
+	Warnings  []string
 }
 
 // ModelsView is table.models as JSON.stringify sends it: each entry's own fields as loaded, without the fields that
@@ -134,16 +129,107 @@ func (t *Table) ModelsView() []any {
 // maxFileBytes is the size limit of the pricing and context files.
 const maxFileBytes = 4 * 1024 * 1024
 
-// ReadJSONFile reads one of the JSON tables (also used by ctxwin). ENOENT is reported separately.
-func ReadJSONFile(p string) (v any, errMsg string, enoent bool) {
+func readJSONFile(p string) (v any, err error) {
 	b, err := safe.ReadConfigFile(p, maxFileBytes, true)
 	if err == nil {
 		err = jsx.ParseJSON(b, &v)
 	}
 	if err != nil {
-		return nil, err.Error(), errors.Is(err, fs.ErrNotExist)
+		return nil, err
 	}
-	return v, "", false
+	return v, nil
+}
+
+// Layers is a JSON table that comes with Kulis (Bundled) and the user's own file of the same shape (Override), whose
+// entries come first. The context windows (ctxwin) are read the same way.
+type Layers struct {
+	Bundled, Override map[string]any
+	Warnings          []string
+}
+
+// ReadLayers reads both files; "" = path not given. what names the table in the warnings. A missing override file is
+// silent; a bad one is ignored with a warning.
+func ReadLayers(what, bundledPath, overridePath string) *Layers {
+	l := &Layers{Warnings: []string{}}
+	if bundledPath != "" {
+		v, err := readJSONFile(bundledPath)
+		m, ok := v.(map[string]any)
+		switch {
+		case err != nil:
+			l.warn("bundled " + what + " unreadable: " + err.Error())
+		case !ok:
+			l.warn("bundled " + what + " is not an object")
+		}
+		l.Bundled = m
+	}
+	if overridePath != "" {
+		v, err := readJSONFile(overridePath)
+		m, ok := v.(map[string]any)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			l.warn("override ignored: " + err.Error())
+		case !ok:
+			l.warn("override ignored: not a JSON object")
+		}
+		l.Override = m
+	}
+	return l
+}
+
+func (l *Layers) warn(msg string) { l.Warnings = append(l.Warnings, msg) }
+
+// Rule is what the entries of both tables share: the models and providers one is for.
+type Rule struct {
+	Match  string
+	Source string // "bundled", or the table's name for the user's file
+
+	re        Matcher
+	providers []string // nil = any provider
+}
+
+// Fits reports whether the entry is for model. An entry with providers must include provider (a Norm value) when one
+// is given.
+func (r *Rule) Fits(model, provider string) bool {
+	if r.providers != nil && provider != "" && !slices.Contains(r.providers, provider) {
+		return false
+	}
+	return r.re.Test(model)
+}
+
+// Entries reads the "models" lists of both files, the user's first, under the source name override. parse makes one
+// entry, or says what is wrong with it; a bad entry is skipped with a warning.
+func Entries[E any](l *Layers, override string, parse func(r Rule, e map[string]any) (entry *E, problem string)) []*E {
+	var out []*E
+	for _, f := range []struct {
+		source string
+		top    map[string]any
+	}{{override, l.Override}, {"bundled", l.Bundled}} {
+		list, present := f.top["models"]
+		arr, ok := list.([]any)
+		if present && !ok {
+			l.warn(f.source + `: "models" must be an array`)
+		}
+		for i, x := range arr {
+			e, _ := x.(map[string]any)
+			match, _ := e["match"].(string)
+			var entry *E
+			problem := `missing "match"`
+			if match != "" {
+				re, err := CompileMatcher(match)
+				entry, problem = parse(Rule{Match: match, Source: f.source, re: re, providers: providersOf(e)}, e)
+				if problem == "" && err != nil {
+					problem = err.Error()
+				}
+			}
+			if problem != "" {
+				l.warn(fmt.Sprintf(`%s: models[%d] skipped (%s)`, f.source, i, problem))
+				continue
+			}
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 func numPtr(v any) *float64 {
@@ -153,8 +239,8 @@ func numPtr(v any) *float64 {
 	return nil
 }
 
-// ProvidersOf is [].concat(e.provider).map(norm), or nil when the key is absent.
-func ProvidersOf(e map[string]any) []string {
+// providersOf is [].concat(e.provider).map(norm), or nil when the key is absent.
+func providersOf(e map[string]any) []string {
 	v, ok := e["provider"]
 	if !ok {
 		return nil
@@ -169,84 +255,29 @@ func ProvidersOf(e map[string]any) []string {
 	return []string{normAny(v)}
 }
 
-func prepareEntries(list any, present bool, source string, warnings *[]string) []*Entry {
-	var out []*Entry
-	if !present {
-		return out
-	}
-	arr, ok := list.([]any)
-	if !ok {
-		*warnings = append(*warnings, source+`: "models" must be an array`)
-		return out
-	}
-	for i, x := range arr {
-		e, _ := x.(map[string]any)
-		match, _ := e["match"].(string)
-		if e == nil || match == "" {
-			*warnings = append(*warnings, fmt.Sprintf(`%s: models[%d] skipped (missing "match")`, source, i))
-			continue
-		}
-		in, ok1 := jsx.Finite(e["inputPerM"])
-		outP, ok2 := jsx.Finite(e["outputPerM"])
-		if !ok1 || !ok2 {
-			*warnings = append(*warnings, fmt.Sprintf(`%s: models[%d] skipped (inputPerM/outputPerM must be numbers)`, source, i))
-			continue
-		}
-		re, err := CompileMatcher(match)
-		if err != nil {
-			*warnings = append(*warnings, fmt.Sprintf(`%s: models[%d] skipped (%s)`, source, i, err.Error()))
-			continue
-		}
-		out = append(out, &Entry{
-			Match: match, InputPerM: in, OutputPerM: outP,
-			CacheReadPerM: numPtr(e["cacheReadPerM"]), CacheWritePerM: numPtr(e["cacheWritePerM"]), CacheWrite1hPerM: numPtr(e["cacheWrite1hPerM"]),
-			Source: source, raw: e, re: re, providers: ProvidersOf(e),
-		})
-	}
-	return out
-}
-
 // Load is loadPricing({bundledPath, overridePath}): the bundled table with the optional user override merged ahead
-// of it. "" means the path is not given. A missing override file is silent; a bad one is ignored with a warning.
+// of it.
 func Load(bundledPath, overridePath string) *Table {
-	warnings := []string{}
-	var bundled map[string]any
-	if bundledPath != "" {
-		v, msg, _ := ReadJSONFile(bundledPath)
-		switch {
-		case msg != "":
-			warnings = append(warnings, "bundled pricing unreadable: "+msg)
-		case v != nil && isObject(v):
-			bundled, _ = v.(map[string]any) // an array is an object in JS but carries no fields
-		default:
-			warnings = append(warnings, "bundled pricing is not an object")
-		}
-	}
-	var override map[string]any
-	if overridePath != "" {
-		v, msg, enoent := ReadJSONFile(overridePath)
-		if msg != "" {
-			if !enoent {
-				warnings = append(warnings, "override ignored: "+msg)
-			}
-		} else if m, ok := v.(map[string]any); ok {
-			override = m
-		} else {
-			warnings = append(warnings, "override ignored: not a JSON object")
-		}
-	}
+	l := ReadLayers("pricing", bundledPath, overridePath)
 	providers := map[string]any{}
-	for _, src := range []any{bundled["providers"], override["providers"]} {
+	for _, src := range []any{l.Bundled["providers"], l.Override["providers"]} {
 		for id, v := range objectEntries(src) {
 			if v != nil && isObject(v) {
 				providers[Norm(id)] = copyObject(v)
 			}
 		}
 	}
-	om, op := override["models"]
-	bm, bp := bundled["models"]
-	models := append(prepareEntries(om, op, "override", &warnings), prepareEntries(bm, bp, "bundled", &warnings)...)
-	return &Table{Updated: bundled["updated"], OverrideUpdated: override["updated"], Providers: providers, Models: models, Warnings: warnings}
+	models := Entries(l, "override", func(r Rule, e map[string]any) (*Entry, string) {
+		in, ok1 := jsx.Finite(e["inputPerM"])
+		out, ok2 := jsx.Finite(e["outputPerM"])
+		if !ok1 || !ok2 {
+			return nil, "inputPerM/outputPerM must be numbers"
+		}
+		return &Entry{Rule: r, InputPerM: in, OutputPerM: out,
+			CacheReadPerM: numPtr(e["cacheReadPerM"]), CacheWritePerM: numPtr(e["cacheWritePerM"]), CacheWrite1hPerM: numPtr(e["cacheWrite1hPerM"]),
+			raw: e}, ""
+	})
+	return &Table{Updated: l.Bundled["updated"], Providers: providers, Models: models, Warnings: l.Warnings}
 }
 
 func isObject(v any) bool {
@@ -281,22 +312,14 @@ func copyObject(v any) map[string]any {
 	return out
 }
 
-// MatchModel is the first matching entry (override first) or nil. An entry with providers must include provider
-// when one is given.
+// MatchModel is the first matching entry (override first) or nil.
 func MatchModel(t *Table, model, provider string) *Entry {
 	if t == nil || model == "" {
 		return nil
 	}
-	return matchIn(t.Models, model, provider)
-}
-
-func matchIn(models []*Entry, model, provider string) *Entry {
 	p := Norm(provider)
-	for _, e := range models {
-		if e.providers != nil && p != "" && !slices.Contains(e.providers, p) {
-			continue
-		}
-		if e.re.Test(model) {
+	for _, e := range t.Models {
+		if e.Fits(model, p) {
 			return e
 		}
 	}
@@ -331,22 +354,6 @@ type Price struct {
 	BilledUsd        *float64
 	Basis            string // billed | notional | unpriced
 	Source           string // "" or "openrouter"
-}
-
-// View is the JSON shape of a Price.
-func (p Price) View() map[string]any {
-	m := map[string]any{"apiEquivalentUsd": fp(p.ApiEquivalentUsd), "billedUsd": fp(p.BilledUsd), "basis": p.Basis}
-	if p.Source != "" {
-		m["source"] = p.Source
-	}
-	return m
-}
-
-func fp(v *float64) any {
-	if v == nil {
-		return nil
-	}
-	return *v
 }
 
 func n(v float64) float64 {

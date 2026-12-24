@@ -59,20 +59,17 @@ type sess struct {
 	rows map[string]*Row
 }
 
+// maxPerSession is how many of its newest rows a session keeps.
+const maxPerSession = 240
+
 // Usage is the per-session store. Not safe for concurrent use.
 type Usage struct {
-	cap      int
 	seq      uint64
 	sessions map[string]*sess
 }
 
-// New with the per-session cap (default 240 when < 1).
-func New(maxPerSession int) *Usage {
-	if maxPerSession < 1 {
-		maxPerSession = 240
-	}
-	return &Usage{cap: maxPerSession, sessions: map[string]*sess{}}
-}
+// New is an empty store.
+func New() *Usage { return &Usage{sessions: map[string]*sess{}} }
 
 func clean(s string, max int) *string {
 	t := jsx.Slice(strings.TrimSpace(s), 0, max)
@@ -118,7 +115,7 @@ func (u *Usage) Record(r Rec) {
 	u.seq++
 	row.seq = u.seq
 	s.rows[*key] = row
-	for len(s.rows) > u.cap {
+	for len(s.rows) > maxPerSession {
 		var oldK string
 		var old *Row // the oldest by time: a call priced again later arrives last but is not a new one (R101-B3)
 		for k, v := range s.rows {

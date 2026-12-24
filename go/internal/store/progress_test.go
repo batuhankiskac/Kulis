@@ -12,7 +12,7 @@ import (
 var pn int
 
 func mkP(redact func(string) string) *Store {
-	return New(Options{Now: func() float64 { return T0 + 5000 }, Cfg: cfgStore, Redact: redact})
+	return New(Options{Now: func() float64 { return T0 + 5000 }, Redact: redact})
 }
 func psess(id string) E {
 	return ev(id, T0, "session", nokey(), cwd("/fake/proj"), model("m1"), provider("anthropic"), title("t"))

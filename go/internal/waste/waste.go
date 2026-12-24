@@ -2,7 +2,7 @@
 //
 // Invariants:
 //   - Observe accepts one normalized usage observation and never panics. `Key` dedupes observations
-//     (bounded map): a repeated key is ignored.
+//     (bounded map): a repeated key updates the call it names, and is ignored when that call is gone.
 //   - failed = errorStatus != 0 || stopReason == "error"; failed calls are bucketed into one category
 //     (perf.ClassifyError). Raw error text is only used for the category.
 //   - retry = a call whose session's previous observed usage (by ts) failed and ts - prevTs <= retryWindowMs.
@@ -87,14 +87,8 @@ type sessState struct {
 	lastFailed bool
 }
 
-// Options configures New.
-type Options struct {
-	Now func() float64
-}
-
 // Tracker is the waste tracker. Not safe for concurrent use.
 type Tracker struct {
-	now                       func() float64
 	rowsCap, sessCap, keysCap int
 	retryMs                   float64
 	records                   []record
@@ -104,17 +98,16 @@ type Tracker struct {
 }
 
 // New is createWasteTracker.
-func New(o Options) *Tracker {
-	now := o.Now
-	if now == nil {
-		now = jsx.NowMs
-	}
-	return &Tracker{now: now, rowsCap: maxRows, sessCap: maxSessions, keysCap: maxKeys, retryMs: retryWindowMs, held: map[string]int{}}
+func New() *Tracker {
+	return &Tracker{rowsCap: maxRows, sessCap: maxSessions, keysCap: maxKeys, retryMs: retryWindowMs, held: map[string]int{}}
 }
 
-// Observe records one usage observation. Never panics.
+// Observe records one usage observation, or gives the call that has its key the newer values. Never panics.
 func (w *Tracker) Observe(info Obs) {
 	defer func() { _ = recover() }()
+	if w.amend(info) {
+		return
+	}
 	ts := info.Ts
 	if !jsx.IsFinite(ts) {
 		return
@@ -172,11 +165,11 @@ func outcome(info *Obs) (failed bool, kind string) {
 	return false, ""
 }
 
-// Amend gives an already counted call its newer owner, labels, tokens, cost, time and outcome: a call is written again
+// amend gives an already counted call its newer owner, labels, tokens, cost, time and outcome: a call is written again
 // while its answer grows, and its model or price can arrive later. A start sees only the last version, so the report must
 // not depend on the first one (R101-B1). Whether it was a retry stays as first observed. The stuck state changes only
 // with the time: a call that is applied again for its price comes without one. False when the call is not in the list.
-func (w *Tracker) Amend(info Obs) bool {
+func (w *Tracker) amend(info Obs) bool {
 	i, ok := w.held[jsx.Head(info.Key, maxKey)]
 	if !ok || i < 0 {
 		return false
@@ -229,65 +222,66 @@ func usd(sum float64, priced int) any {
 	return nil
 }
 
+// sum adds up a set of calls. The USD sums only have the calls whose cost is known.
+type sum struct {
+	calls, priced, billedCalls int
+	tokens, api, billed        float64
+}
+
+func (s *sum) add(r *record) {
+	s.calls++
+	s.tokens += r.tokens
+	if jsx.IsFinite(r.api) {
+		s.priced++
+		s.api += r.api
+	}
+	if jsx.IsFinite(r.billed) {
+		s.billedCalls++
+		s.billed += r.billed
+	}
+}
+
+// partial: some of the calls have no known cost.
+func (s *sum) partial() bool { return s.priced < s.calls }
+
+func (s *sum) apiUsd() any { return usd(s.api, s.priced) }
+
+// sums are the wasted calls of one window or entity.
+type sums struct{ total, failed, retry, stuck sum }
+
+func (s *sums) add(r *record) {
+	s.total.add(r)
+	if r.failed {
+		s.failed.add(r)
+	}
+	if r.retry {
+		s.retry.add(r)
+	}
+	if r.stuck {
+		s.stuck.add(r)
+	}
+}
+
 func windowOf(list []*record) map[string]any {
-	var failedCalls, failedPriced, failedUnpriced, failedBilledN, retryCalls, retryPriced, stuckCalls, stuckPriced int
-	var failedTokens, failedApi, failedBilled, retryTokens, retryApi, stuckTokens, stuckApi float64
+	var a sums
 	type cat struct {
-		kind        string
-		calls       int
-		tokens, api float64
-		priced      int
+		kind string
+		sum
 	}
 	cats := map[string]*cat{}
-	catOrder := []string{}
+	cl := []*cat{}
 	for _, r := range list {
-		if r.failed {
-			failedCalls++
-			failedTokens += r.tokens
-			if jsx.IsFinite(r.api) {
-				failedPriced++
-				failedApi += r.api
-			} else {
-				failedUnpriced++
-			}
-			if jsx.IsFinite(r.billed) {
-				failedBilledN++
-				failedBilled += r.billed
-			}
-			k := r.kind
-			c := cats[k]
-			if c == nil {
-				c = &cat{kind: k}
-				cats[k] = c
-				catOrder = append(catOrder, k)
-			}
-			c.calls++
-			c.tokens += r.tokens
-			if jsx.IsFinite(r.api) {
-				c.priced++
-				c.api += r.api
-			}
+		a.add(r)
+		if !r.failed {
+			continue
 		}
-		if r.retry {
-			retryCalls++
-			retryTokens += r.tokens
-			if jsx.IsFinite(r.api) {
-				retryPriced++
-				retryApi += r.api
-			}
+		c := cats[r.kind]
+		if c == nil {
+			c = &cat{kind: r.kind}
+			cats[r.kind] = c
+			cl = append(cl, c)
 		}
-		if r.stuck {
-			stuckCalls++
-			stuckTokens += r.tokens
-			if jsx.IsFinite(r.api) {
-				stuckPriced++
-				stuckApi += r.api
-			}
-		}
-	}
-	cl := make([]*cat, 0, len(catOrder))
-	for _, k := range catOrder {
-		cl = append(cl, cats[k])
+		c.add(r)
 	}
 	sort.SliceStable(cl, func(i, j int) bool {
 		a, b := cl[i], cl[j]
@@ -301,30 +295,28 @@ func windowOf(list []*record) map[string]any {
 	})
 	categories := make([]any, 0, len(cl))
 	for _, c := range cl {
-		categories = append(categories, map[string]any{"kind": c.kind, "calls": c.calls, "tokens": c.tokens, "apiUsd": usd(c.api, c.priced)})
+		categories = append(categories, map[string]any{"kind": c.kind, "calls": c.calls, "tokens": c.tokens, "apiUsd": c.apiUsd()})
 	}
 	return map[string]any{
-		"failedCalls":     failedCalls,
-		"failedTokens":    failedTokens,
-		"failedApiUsd":    usd(failedApi, failedPriced),
-		"failedBilledUsd": usd(failedBilled, failedBilledN),
-		"failedPartial":   failedCalls > 0 && failedUnpriced > 0,
-		"retryCalls":      retryCalls,
-		"retryTokens":     retryTokens,
-		"retryApiUsd":     usd(retryApi, retryPriced),
-		"stuckCalls":      stuckCalls,
-		"stuckTokens":     stuckTokens,
-		"stuckApiUsd":     usd(stuckApi, stuckPriced),
+		"failedCalls":     a.failed.calls,
+		"failedTokens":    a.failed.tokens,
+		"failedApiUsd":    a.failed.apiUsd(),
+		"failedBilledUsd": usd(a.failed.billed, a.failed.billedCalls),
+		"failedPartial":   a.failed.partial(),
+		"retryCalls":      a.retry.calls,
+		"retryTokens":     a.retry.tokens,
+		"retryApiUsd":     a.retry.apiUsd(),
+		"stuckCalls":      a.stuck.calls,
+		"stuckTokens":     a.stuck.tokens,
+		"stuckApiUsd":     a.stuck.apiUsd(),
 		"categories":      categories,
 	}
 }
 
 func entityRows(list []*record, field func(*record) string) []any {
 	type agg struct {
-		name                                                  string
-		failedCalls, failedPriced, failedUnpriced, retryCalls int
-		retryPriced, stuckCalls, stuckPriced, totalCalls      int
-		failedTokens, failedApi, retryApi, stuckApi           float64
+		name string
+		sums
 	}
 	m := map[string]*agg{}
 	order := []*agg{}
@@ -336,43 +328,19 @@ func entityRows(list []*record, field func(*record) string) []any {
 			m[name] = a
 			order = append(order, a)
 		}
-		a.totalCalls++
-		if r.failed {
-			a.failedCalls++
-			a.failedTokens += r.tokens
-			if jsx.IsFinite(r.api) {
-				a.failedPriced++
-				a.failedApi += r.api
-			} else {
-				a.failedUnpriced++
-			}
-		}
-		if r.retry {
-			a.retryCalls++
-			if jsx.IsFinite(r.api) {
-				a.retryPriced++
-				a.retryApi += r.api
-			}
-		}
-		if r.stuck {
-			a.stuckCalls++
-			if jsx.IsFinite(r.api) {
-				a.stuckPriced++
-				a.stuckApi += r.api
-			}
-		}
+		a.add(r)
 	}
 	sort.SliceStable(order, func(i, j int) bool {
 		x, y := order[i], order[j]
 		switch {
-		case x.failedCalls != y.failedCalls:
-			return x.failedCalls > y.failedCalls
-		case x.failedTokens != y.failedTokens:
-			return x.failedTokens > y.failedTokens
-		case x.stuckCalls != y.stuckCalls:
-			return x.stuckCalls > y.stuckCalls
-		case x.totalCalls != y.totalCalls:
-			return x.totalCalls > y.totalCalls
+		case x.failed.calls != y.failed.calls:
+			return x.failed.calls > y.failed.calls
+		case x.failed.tokens != y.failed.tokens:
+			return x.failed.tokens > y.failed.tokens
+		case x.stuck.calls != y.stuck.calls:
+			return x.stuck.calls > y.stuck.calls
+		case x.total.calls != y.total.calls:
+			return x.total.calls > y.total.calls
 		}
 		return x.name < y.name
 	})
@@ -382,52 +350,46 @@ func entityRows(list []*record, field func(*record) string) []any {
 			break
 		}
 		out = append(out, map[string]any{
-			"name": a.name, "failedCalls": a.failedCalls, "failedTokens": a.failedTokens,
-			"failedApiUsd": usd(a.failedApi, a.failedPriced), "failedPartial": a.failedCalls > 0 && a.failedUnpriced > 0,
-			"retryCalls": a.retryCalls, "retryApiUsd": usd(a.retryApi, a.retryPriced),
-			"stuckCalls": a.stuckCalls, "stuckApiUsd": usd(a.stuckApi, a.stuckPriced), "totalCalls": a.totalCalls,
+			"name": a.name, "failedCalls": a.failed.calls, "failedTokens": a.failed.tokens,
+			"failedApiUsd": a.failed.apiUsd(), "failedPartial": a.failed.partial(),
+			"retryCalls": a.retry.calls, "retryApiUsd": a.retry.apiUsd(),
+			"stuckCalls": a.stuck.calls, "stuckApiUsd": a.stuck.apiUsd(), "totalCalls": a.total.calls,
 		})
 	}
 	return out
 }
 
 // Snapshot is the API view {generatedAt, windows: {today, d7, d30}, rows: {byHarness, byModel, byProject}}; the app
-// adds `stuck`, the sessions that are stuck now. A non-finite at falls back to now().
+// adds `stuck`, the sessions that are stuck now.
 func (w *Tracker) Snapshot(at float64) map[string]any {
-	ref := at
-	if !jsx.IsFinite(ref) {
-		ref = jsx.SafeNow(w.now)
-	}
-	if !jsx.IsFinite(ref) {
-		ref = jsx.NowMs()
-	}
 	w.trimRecords()
-	r30, r7, rToday := []*record{}, []*record{}, []*record{}
-	if today, ok := calendar.Day(ref); ok {
+	lists := make([][]*record, len(calendar.Windows))
+	if today, ok := calendar.Day(at); ok {
 		for i := range w.records {
 			r := &w.records[i]
 			d, ok := calendar.Day(r.ts)
 			if !ok {
 				continue
 			}
-			if calendar.Month.Includes(d, today) {
-				r30 = append(r30, r)
-			}
-			if calendar.Week.Includes(d, today) {
-				r7 = append(r7, r)
-			}
-			if d == today {
-				rToday = append(rToday, r)
+			for k, win := range calendar.Windows {
+				if win.Includes(d, today) {
+					lists[k] = append(lists[k], r)
+				}
 			}
 		}
 	}
+	windows := map[string]any{}
+	for k, win := range calendar.Windows {
+		windows[win.Key()] = windowOf(lists[k])
+	}
+	longest := lists[len(lists)-1]
 	return map[string]any{
-		"generatedAt": ref,
-		"windows":     map[string]any{"today": windowOf(rToday), "d7": windowOf(r7), "d30": windowOf(r30)},
+		"generatedAt": at,
+		"windows":     windows,
 		"rows": map[string]any{
-			"byHarness": entityRows(r30, func(r *record) string { return r.harness }),
-			"byModel":   entityRows(r30, func(r *record) string { return r.model }),
-			"byProject": entityRows(r30, func(r *record) string { return r.project }),
+			"byHarness": entityRows(longest, func(r *record) string { return r.harness }),
+			"byModel":   entityRows(longest, func(r *record) string { return r.model }),
+			"byProject": entityRows(longest, func(r *record) string { return r.project }),
 		},
 	}
 }

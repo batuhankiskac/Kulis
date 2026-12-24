@@ -116,11 +116,11 @@ func planStatusOK(s string) bool { return s == "pending" || s == "in_progress" |
 // keySet is a set of ids that can drop its oldest one.
 type keySet = ordmap.Map[string, struct{}]
 
-// Options configure New. Now defaults to the wall clock, Redact to the identity; Cfg zero fields use DefaultCfg.
+// Options configure New. Now defaults to the wall clock, Redact to the identity, IdleMs and FinishMs to DefaultCfg.
 type Options struct {
-	Now    func() float64
-	Cfg    Config
-	Redact func(string) string
+	Now              func() float64
+	IdleMs, FinishMs *float64
+	Redact           func(string) string
 }
 
 type pendCall struct {
@@ -287,12 +287,18 @@ type Store struct {
 // New creates a store (JS createStore).
 func New(opts Options) *Store {
 	st := &Store{
-		now: opts.Now, conf: opts.Cfg.Merged(), redact: opts.Redact,
+		now: opts.Now, conf: DefaultCfg, redact: opts.Redact,
 		sessions: map[string]*Session{}, meta: map[string]*meta{}, usages: map[string]*UsageRecord{},
 		parked: map[string][]string{}, spawns: map[string][]*spawnHint{}, interned: map[string]string{},
 	}
 	if st.now == nil {
 		st.now = jsx.NowMs
+	}
+	if opts.IdleMs != nil {
+		st.conf.IdleMs = *opts.IdleMs
+	}
+	if opts.FinishMs != nil {
+		st.conf.FinishMs = *opts.FinishMs
 	}
 	if st.redact == nil {
 		st.redact = func(s string) string { return s }
@@ -1318,25 +1324,6 @@ func recompute(s *Session, m *meta) bool {
 	return true
 }
 
-func asciiEqualFold(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := 0; i < len(a); i++ {
-		x, y := a[i], b[i]
-		if 'A' <= x && x <= 'Z' {
-			x += 'a' - 'A'
-		}
-		if 'A' <= y && y <= 'Z' {
-			y += 'a' - 'A'
-		}
-		if x != y {
-			return false
-		}
-	}
-	return true
-}
-
 func (st *Store) addDone(m *meta, k string) {
 	m.doneCalls.Set(k, struct{}{})
 	if m.doneCalls.Len() > doneCallsMax {
@@ -1550,7 +1537,7 @@ func (st *Store) applyOne(ev *event.Event, changed *changeSet) {
 		planned = st.applyPlan(m, ev, ts)
 	}
 	if s.Harness == "claude" && callKey != anon {
-		if ev.Type == "tool" && (asciiEqualFold(toolName, "agent") || asciiEqualFold(toolName, "task")) {
+		if ev.Type == "tool" && (strings.EqualFold(toolName, "agent") || strings.EqualFold(toolName, "task")) {
 			pl := planOf(m)
 			if !pl.agents.Has(callKey) && !m.doneCalls.Has(callKey) {
 				pl.agents.Set(callKey, &planAgent{})
@@ -1754,8 +1741,7 @@ func (st *Store) Tick(at float64, hints map[string]Hint) []Transition {
 		s := st.sessions[id]
 		m := st.meta[id]
 		hint, hasHint := hints[id]
-		hintAlive := hasHint && hint.PidAlive != nil && *hint.PidAlive
-		hintDead := hasHint && hint.PidAlive != nil && !*hint.PidAlive
+		hintAlive, hintDead := hint.PidAlive, hasHint && !hint.PidAlive
 		orchestratingNow := busyParents[id]
 		if len(m.timeline) > 0 && s.Status != "running" && s.Status != "waiting" && at-s.LastActivityAt > timelineKeepMs && !hintAlive {
 			st.dropTimeline(s, m)
@@ -1766,8 +1752,7 @@ func (st *Store) Tick(at float64, hints map[string]Hint) []Transition {
 		exited := m.exitTs >= s.LastActivityAt
 		in := StatusInput{LastActivityAt: s.LastActivityAt, LastStopReason: m.stopReason, Exited: exited}
 		if hasHint {
-			a := hintAlive
-			in.PidAlive = &a
+			in.PidAlive = &hint.PidAlive
 			in.RegistryStatus = hint.RegistryStatus
 		}
 		computed := ComputeStatus(in, at, conf)
@@ -1866,7 +1851,7 @@ func (st *Store) Tick(at float64, hints map[string]Hint) []Transition {
 			// "may be stuck" row on the Score and the Waiting counter for days. (Permission prompts above still win.)
 			case liveQuiet && quiet >= conf.PendingHoldMs:
 				kind = ""
-			case quiet >= conf.StallMs && !longTool && (p != nil || (hasHint && hintAlive && !liveQuiet)):
+			case quiet >= conf.StallMs && !longTool && (p != nil || (hintAlive && !liveQuiet)):
 				kind = "stalled"
 			case p != nil && quiet >= conf.PermissionMs && !longTool:
 				kind = "tool-quiet"
@@ -2012,25 +1997,6 @@ func (st *Store) PerfOf(id string) *Perf {
 		out.LastPrompt = &lp
 	}
 	return out
-}
-
-// Snapshot returns the live sessions (insertion order) plus totals.
-func (st *Store) Snapshot() Snapshot {
-	all := st.List()
-	var tokens Tokens
-	var costMicro int64
-	running := 0
-	for _, s := range all {
-		tokens.In += s.Tokens.In
-		tokens.Out += s.Tokens.Out
-		tokens.CacheRead += s.Tokens.CacheRead
-		tokens.CacheWrite += s.Tokens.CacheWrite
-		costMicro += st.meta[s.ID].costMicro
-		if s.Status == "running" {
-			running++
-		}
-	}
-	return Snapshot{Sessions: all, Totals: Totals{Sessions: len(all), Running: running, Tokens: tokens, ReportedCost: float64(costMicro) / micro}}
 }
 
 // Get returns the live session or nil.

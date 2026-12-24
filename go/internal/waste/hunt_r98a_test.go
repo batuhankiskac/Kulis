@@ -9,7 +9,7 @@ import (
 
 // R98-A1: with the row list full, one more call must not copy the whole list (a first scan brings hundreds of thousands).
 func TestObserveWithAFullListStaysCheap(t *testing.T) {
-	w := New(Options{Now: func() float64 { return 1e12 }})
+	w := New()
 	n := 0
 	add := func() {
 		w.Observe(Obs{Key: fmt.Sprint("k", n), Sid: "s", Ts: 1e12 - 1e6 + float64(n), Harness: "claude", Model: "m", Tokens: &event.Tokens{In: 1}})

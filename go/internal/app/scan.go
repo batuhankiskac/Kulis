@@ -201,8 +201,7 @@ func (a *App) syncPendingStarts(hints map[string]store.Hint) {
 		}
 		id := p.Harness + ":start:" + strconv.Itoa(p.Pid) + ":" + jsx.NumString(p.StartedAt)
 		seen[id] = true
-		t := true
-		hints[id] = store.Hint{PidAlive: &t, RegistryStatus: "busy"}
+		hints[id] = store.Hint{PidAlive: true, RegistryStatus: "busy"}
 		if _, ok := a.pendingLive[id]; !ok {
 			a.pendingLive[id] = p.Pid
 			events = append(events, event.Event{Key: id + ":session", Harness: p.Harness, SessionID: id, Ts: p.StartedAt, Type: "session", Title: pendingTitle, Cwd: p.Cwd})

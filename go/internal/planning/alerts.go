@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,8 +17,8 @@ import (
 // (or the reset notice) open, so that the next reading raises it again.
 type AlertFunc func(key, title, body string) bool
 
-// AlertsOptions configure NewLimitAlerts. State is a previously exported state: a State / *State value or the
-// generic JSON decoding of one (map[string]any); anything malformed is ignored entry by entry.
+// AlertsOptions configure NewLimitAlerts. State is the generic JSON decoding (map[string]any) of a
+// previously exported State; anything malformed is ignored entry by entry.
 type AlertsOptions struct {
 	Alert AlertFunc
 	Now   func() float64
@@ -67,20 +66,6 @@ func NewLimitAlerts(o AlertsOptions) *LimitAlerts {
 
 func (a *LimitAlerts) load(state any) {
 	defer func() { _ = recover() }() // a bad state is ignored
-	switch s := state.(type) {
-	case nil:
-		return
-	case State, *State:
-		b, err := json.Marshal(s)
-		if err != nil {
-			return
-		}
-		var g any
-		if json.Unmarshal(b, &g) != nil {
-			return
-		}
-		state = g
-	}
 	m, ok := state.(map[string]any)
 	if !ok {
 		return
@@ -118,7 +103,7 @@ func (a *LimitAlerts) load(state any) {
 			seen = v
 		}
 		// A window that reset long before this start (the app was off) is old news: no notice for it.
-		rn := truthy(x["resetNotified"]) || a.now()-resetsAt > staleResetMs
+		rn := x["resetNotified"] == true || a.now()-resetsAt > staleResetMs
 		a.inst.Renew(k, &instance{K: k, PW: pw, Label: label, ResetsAt: resetsAt, Max: maxV, Fired: fired, ResetNotified: rn, Seen: seen})
 	}
 	if cur, ok := m["current"].(map[string]any); ok {
@@ -190,9 +175,6 @@ func (a *LimitAlerts) observeWindow(p, w map[string]any, t float64) {
 		return
 	}
 	estimated := w["estimated"] == true || w["source"] == "estimated"
-	if estimated && !calibrated(w) {
-		return
-	}
 	pw := pid + "|" + wid
 	k := pw + "|" + jsx.NumString(secs(reset))
 	if cur, ok := a.inst.Get(a.current[pw]); ok && SameWindow(cur.ResetsAt, reset) {
@@ -257,21 +239,6 @@ func isoMinute(ms float64) string {
 	}
 	s := ys + tm.Format("-01-02T15:04")
 	return strings.Replace(jsx.Head(s, 16), "T", " ", 1)
-}
-
-func calibrated(w map[string]any) bool {
-	if v, ok := jsx.Finite(w["usedPct"]); ok && jsx.IsFinite(v) {
-		return true
-	}
-	if w["calibrated"] == true || truthy(w["projection"]) {
-		return true
-	}
-	if pl, ok := asMap(w["planning"]); ok {
-		if v, ok := jsx.Finite(pl["remainingUsd"]); ok && jsx.IsFinite(v) {
-			return true
-		}
-	}
-	return false
 }
 
 // ExportState is exportState(): pruned, JSON-safe.
@@ -354,29 +321,4 @@ func listOf(v any) []any {
 		return nil
 	}
 	return out
-}
-
-func truthy(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return x
-	case string:
-		return x != ""
-	case float64:
-		return x != 0 && !math.IsNaN(x)
-	case int:
-		return x != 0
-	case int64:
-		return x != 0
-	case *float64:
-		return x != nil && *x != 0 && !math.IsNaN(*x)
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Interface, reflect.Func:
-		return !rv.IsNil()
-	}
-	return true
 }

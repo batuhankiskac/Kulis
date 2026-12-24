@@ -175,13 +175,14 @@ type snapArgs struct {
 	lines    []L
 	projects []ProjectIn
 	at       float64
-	opts     Options
+	max      int // projects and commits per project; 0 = the default
 	read     func(string) (string, bool)
 }
 
 func snap(a snapArgs) map[string]any {
-	if a.opts.Now == nil {
-		a.opts.Now = func() float64 { return baseMs }
+	c := New(Options{Now: func() float64 { return baseMs }})
+	if a.max > 0 {
+		c.maxP, c.maxPer = a.max, a.max
 	}
 	if a.at == 0 {
 		a.at = baseMs + 3600*1000
@@ -193,7 +194,7 @@ func snap(a snapArgs) map[string]any {
 		text := reflogText(a.lines)
 		a.read = func(string) (string, bool) { return text, true }
 	}
-	return New(a.opts).Snapshot(SnapshotInput{At: a.at, Projects: a.projects, Sessions: a.sessions, ReadReflog: a.read})
+	return c.Snapshot(SnapshotInput{At: a.at, Projects: a.projects, Sessions: a.sessions, ReadReflog: a.read})
 }
 
 func projects(r map[string]any) []map[string]any {
@@ -339,7 +340,9 @@ func TestSnapshotPrefersNewerProjects(t *testing.T) {
 		}
 		ps = append(ps, ProjectIn{Key: fmt.Sprintf("p%d#x", i), Name: fmt.Sprintf("p%d", i), Root: fmt.Sprintf("/r/p%d", i), Branch: "main", LastTs: lt})
 	}
-	res := New(Options{Now: func() float64 { return baseMs }, MaxProjects: 1}).Snapshot(SnapshotInput{At: baseMs + 3600*1000, Projects: ps,
+	one := New(Options{Now: func() float64 { return baseMs }})
+	one.maxP = 1
+	res := one.Snapshot(SnapshotInput{At: baseMs + 3600*1000, Projects: ps,
 		ReadReflog: func(root string) (string, bool) {
 			sec := int64(baseS + 100)
 			if strings.HasSuffix(root, "p4") {
@@ -365,7 +368,7 @@ func TestSnapshotBoundsAndSort(t *testing.T) {
 	if p := projects(two); p[0]["key"] != "newer#2" || p[1]["key"] != "older#1" || two["total"] != 2 {
 		t.Fatal(js(two))
 	}
-	capped := snap(snapArgs{opts: Options{MaxProjects: 2, MaxPerProject: 2}, projects: []ProjectIn{
+	capped := snap(snapArgs{max: 2, projects: []ProjectIn{
 		{Key: "p1#1", Name: "p1", Root: "/r/1", Branch: "main", LastTs: NaN},
 		{Key: "p2#2", Name: "p2", Root: "/r/2", Branch: "main", LastTs: NaN},
 		{Key: "p3#3", Name: "p3", Root: "/r/3", Branch: "main", LastTs: NaN},
@@ -439,7 +442,8 @@ func TestSnapshotCache(t *testing.T) {
 func TestSnapshotCacheBounded(t *testing.T) {
 	tt := baseMs + 3600_000
 	counts := map[string]int{}
-	reader := New(Options{Now: func() float64 { return tt }, MaxProjects: 1})
+	reader := New(Options{Now: func() float64 { return tt }})
+	reader.cache.Max = 8
 	read := func(r string) (string, bool) {
 		counts[r]++
 		return reflogText([]L{{neu: sha("a"), sec: baseS + 100, msg: "commit: x"}}), true

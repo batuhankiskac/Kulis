@@ -138,9 +138,6 @@ func (h *Health) ensureProject(name string) *projectState {
 	if ps := h.projects[name]; ps != nil {
 		return ps
 	}
-	if h.capProjects <= 0 {
-		return nil
-	}
 	if len(h.projects) >= h.capProjects {
 		victim := -1
 		victimTs := math.Inf(1)
@@ -218,9 +215,6 @@ func recomputeRed(ps *projectState) {
 
 func (h *Health) recordRun(sid, project string, ts float64, kind, command string, ok *bool, durationMs float64, harness string) {
 	ps := h.ensureProject(project)
-	if ps == nil {
-		return
-	}
 	if math.IsNaN(ps.latestTs) || ts > ps.latestTs {
 		ps.latestTs = ts
 	}
@@ -313,7 +307,7 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 			return
 		}
 		ck := callKeyOf(ev)
-		if ck == "" || h.capPen <= 0 || !first() {
+		if ck == "" || !first() {
 			return
 		}
 		start := ts

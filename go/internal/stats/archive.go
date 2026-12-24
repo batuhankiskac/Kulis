@@ -13,8 +13,6 @@ import (
 	"kulis/internal/perf"
 )
 
-var recordKeys = []string{"longestSession", "biggestCall", "mostSubagents", "mostTokensDay", "peakParallel", "bestCacheHit"}
-
 const bucketFields = 11
 
 // LoadArchive replaces the archive (the `stats` section of history.json). archive is untrusted: a decoded JSON
@@ -95,7 +93,7 @@ func (s *Stats) LoadArchive(archive any) {
 			recs = nil
 		}
 		s.archiveRecords = map[string]any{}
-		for _, k := range recordKeys {
+		for k := range bestEver {
 			if v := get(recs, k); isObject(v) && !isArray(v) {
 				s.archiveRecords[k] = plain(v)
 			}
@@ -177,7 +175,7 @@ func (s *Stats) loadModelCells(models any, target *ordmap.Map[akey, *archCell]) 
 				in: fin(get(c, "i")), out: fin(get(c, "o")), cacheRead: fin(get(c, "cr")), cacheWrite: fin(get(c, "cw")),
 				api: fin(get(c, "a")), billed: fin(get(c, "b")), cacheSaved: fin(get(c, "cs")), pricedCalls: fin(get(c, "pc")),
 				apiPricedCalls: apiPriced, measuredCalls: fin(get(c, "mc")), estimatedCalls: fin(get(c, "ec")),
-				hM: histOf(get(c, "hm")), hE: histOf(get(c, "he")), hT: histOf(get(c, "ht")), hP: perf.Hist{},
+				hM: histOf(get(c, "hm")), hE: histOf(get(c, "he")), hT: histOf(get(c, "ht")),
 			})
 		}
 	}
@@ -539,7 +537,7 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 	r := s.compute(at)
 	recs := r["records"].(map[string]any)
 	records := map[string]any{}
-	for _, k := range recordKeys {
+	for k := range bestEver {
 		if v := recs[k]; v != nil {
 			records[k] = v
 		}

@@ -10,9 +10,7 @@ import (
 	"kulis/internal/jsx"
 )
 
-var cfgStore = Config{IdleMs: 90_000, FinishMs: 300_000, GraceMs: 20_000}
-
-func mkS() *Store { return mkAt(T0, cfgStore) }
+func mkS() *Store { return mkAt(T0) }
 
 func sessionEv(id string, o ...opt) E {
 	base := []opt{h("claude"), cwd("/fake/proj"), model("m1"), provider("anthropic"), title("t"), nokey()}
@@ -179,7 +177,7 @@ func TestOnChange(t *testing.T) {
 func TestAC7GraceWindow(t *testing.T) {
 	s := mkS()
 	ap(s, sessionEv("a"), actEv("a", T0, "hi"))
-	hints := hintMap("a", bp(false), "")
+	hints := hintMap("a", false, "")
 	t1 := T0 + 100_000
 	ok(t, len(finished(s.Tick(t1, hints))) == 0, "finished must wait for grace")
 	ok(t, len(finished(s.Tick(t1+10_000, hints))) == 0, "still within grace")
@@ -196,9 +194,9 @@ func TestAC7ActivityCancelsFinish(t *testing.T) {
 	s := mkS()
 	ap(s, sessionEv("a"), actEv("a", T0, "hi"))
 	t1 := T0 + 100_000
-	s.Tick(t1, hintMap("a", bp(false), ""))
+	s.Tick(t1, hintMap("a", false, ""))
 	ap(s, actEv("a", t1+5_000, "x"))
-	tr := s.Tick(t1+25_000, hintMap("a", bp(true), ""))
+	tr := s.Tick(t1+25_000, hintMap("a", true, ""))
 	eq(t, len(finished(tr)), 0)
 	eq(t, s.Get("a").Status, "running")
 }
@@ -273,7 +271,7 @@ func TestMissingTsKeepsStartedAt(t *testing.T) {
 }
 
 func TestToolErrorIgnored(t *testing.T) {
-	st := mkAt(1000, Config{})
+	st := mkAt(1000)
 	ap(st, ev("ghost", 500, "tool_error", func(e *E) { e.Sig = "deadbeef" }))
 	ok(t, st.Get("ghost") == nil)
 	ap(st, ev("a", 100, "session", cwd("/w/p")))
@@ -283,7 +281,7 @@ func TestToolErrorIgnored(t *testing.T) {
 }
 
 func TestPseudoSessionIgnored(t *testing.T) {
-	st := mkAt(T0, Config{})
+	st := mkAt(T0)
 	ch := ap(st, ev(event.PseudoSession, T0, "model", h("omp"), model("x")))
 	eq(t, len(st.List()), 0)
 	eq(t, len(ch), 0)

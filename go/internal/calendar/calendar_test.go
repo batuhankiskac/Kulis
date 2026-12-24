@@ -58,7 +58,7 @@ func TestWindows(t *testing.T) {
 	if _, ok := ParseWindow("all"); ok {
 		t.Error("all")
 	}
-	if !Week.Includes(94, 100) || Week.Includes(93, 100) || Week.Includes(101, 100) || Month.Key() != "d30" || Today.Key() != "today" {
+	if !Week.Includes(94, 100) || Week.Includes(93, 100) || Week.Includes(101, 100) || Month.Key() != "d30" || Today.Key() != "today" || Month.Query() != "30d" || Today.Query() != "today" {
 		t.Error("window bounds")
 	}
 }

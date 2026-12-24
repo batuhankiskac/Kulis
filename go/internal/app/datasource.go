@@ -61,7 +61,7 @@ func (s liveSource) hidden() hidden.LoadResult {
 }
 
 func (s liveSource) budget() budget.LoadResult {
-	return budget.LoadConfig(budget.LoadOptions{Home: s.a.o.Home, Hidden: s.a.hide.IsHiddenArchiveName})
+	return budget.LoadConfig(s.userFile("budget.json"), s.a.hide.IsHiddenArchiveName)
 }
 
 func (s liveSource) vault() (v *vault.Vault, root, reason string) {
@@ -284,8 +284,7 @@ type hintMap struct {
 
 func (h *hintMap) Set(id string, alive bool, status string) {
 	h.mu.Lock()
-	a := alive
-	h.m[id] = store.Hint{PidAlive: &a, RegistryStatus: status}
+	h.m[id] = store.Hint{PidAlive: alive, RegistryStatus: status}
 	h.mu.Unlock()
 }
 func (h *hintMap) Delete(id string) { h.mu.Lock(); delete(h.m, id); h.mu.Unlock() }

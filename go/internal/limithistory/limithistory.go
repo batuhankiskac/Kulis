@@ -85,27 +85,19 @@ type entry struct {
 }
 
 func validSamples(v any, maxSamples int) []sample {
-	arr, ok := v.([]any)
+	arr, _ := v.([]any)
 	var out []sample
-	if ok {
-		for _, item := range arr {
-			pair, ok := item.([]any)
-			if !ok || len(pair) < 2 {
-				continue
-			}
-			ts, ok1 := jsx.Finite(pair[0])
-			pct, ok2 := jsx.Finite(pair[1])
-			if !ok1 || !ok2 || pct < 0 {
-				continue
-			}
-			out = append(out, sample{ts, pct})
+	for _, item := range arr {
+		pair, ok := item.([]any)
+		if !ok || len(pair) < 2 {
+			continue
 		}
-	} else if pairs, ok := v.([][2]float64); ok {
-		for _, p := range pairs {
-			if jsx.IsFinite(p[0]) && jsx.IsFinite(p[1]) && p[1] >= 0 {
-				out = append(out, sample(p))
-			}
+		ts, ok1 := jsx.Finite(pair[0])
+		pct, ok2 := jsx.Finite(pair[1])
+		if !ok1 || !ok2 || pct < 0 {
+			continue
 		}
+		out = append(out, sample{ts, pct})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i][0] < out[j][0] })
 	// Drop non-increasing timestamps (keep the last value seen for a repeated ts).

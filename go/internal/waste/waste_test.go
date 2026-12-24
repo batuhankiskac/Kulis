@@ -57,10 +57,10 @@ func win(s map[string]any, k string) map[string]any {
 }
 
 func TestEmptyAndMalformed(t *testing.T) {
-	w := New(Options{Now: func() float64 { return NOW }})
+	w := New()
 	w.Observe(Obs{})
 	w.Observe(Obs{Ts: math.NaN()})
-	s := w.Snapshot(math.NaN())
+	s := w.Snapshot(NOW)
 	eqJSON(t, s["generatedAt"], NOW, "generatedAt")
 	empty := map[string]any{"failedCalls": 0, "failedTokens": 0, "failedApiUsd": nil, "failedBilledUsd": nil, "failedPartial": false,
 		"retryCalls": 0, "retryTokens": 0, "retryApiUsd": nil, "stuckCalls": 0, "stuckTokens": 0, "stuckApiUsd": nil, "categories": []any{}}
@@ -74,7 +74,7 @@ func TestEmptyAndMalformed(t *testing.T) {
 }
 
 func TestCategories(t *testing.T) {
-	w := New(Options{Now: func() float64 { return NOW }})
+	w := New()
 	w.Observe(obs(func(o *Obs) {
 		o.Ts, o.ErrorStatus, o.ErrorText, o.Tokens, o.ApiEquivalentUsd, o.BilledUsd = NOW-6000, i(429), "too many requests", in(100), f(1), f(0.4)
 	}))
@@ -110,22 +110,22 @@ func TestCategories(t *testing.T) {
 }
 
 func TestUnpriced(t *testing.T) {
-	u := New(Options{Now: func() float64 { return NOW }})
+	u := New()
 	u.Observe(obs(func(o *Obs) { o.Ts, o.ErrorStatus, o.ApiEquivalentUsd = NOW-1000, i(500), nil }))
 	w1 := win(u.Snapshot(NOW), "today")
 	eqJSON(t, []any{w1["failedCalls"], w1["failedTokens"], w1["failedApiUsd"], w1["failedBilledUsd"], w1["failedPartial"],
 		w1["categories"].([]any)[0].(map[string]any)["apiUsd"]}, []any{1, 126, nil, nil, true, nil}, "unpriced")
-	p := New(Options{Now: func() float64 { return NOW }})
+	p := New()
 	p.Observe(obs(func(o *Obs) { o.Ts, o.ErrorStatus, o.ApiEquivalentUsd, o.BilledUsd = NOW-1000, i(500), f(0), f(0) }))
 	w2 := win(p.Snapshot(NOW), "today")
 	eqJSON(t, []any{w2["failedApiUsd"], w2["failedBilledUsd"], w2["failedPartial"]}, []any{0, 0, false}, "priced zero")
-	b := New(Options{Now: func() float64 { return NOW }})
+	b := New()
 	b.Observe(obs(func(o *Obs) { o.Ts, o.ErrorStatus, o.Basis, o.ApiEquivalentUsd = NOW-1000, i(500), "unpriced", f(5) }))
 	eqJSON(t, win(b.Snapshot(NOW), "today")["failedApiUsd"], nil, "basis unpriced")
 }
 
 func TestRetryWindow(t *testing.T) {
-	w := New(Options{Now: func() float64 { return NOW }})
+	w := New()
 	w.retryMs = 60_000
 	t0 := NOW - 600_000
 	add := func(key, sid string, ts float64, status int, tok int64, api *float64) {
@@ -150,7 +150,7 @@ func TestRetryWindow(t *testing.T) {
 }
 
 func TestStuck(t *testing.T) {
-	w := New(Options{Now: func() float64 { return NOW }})
+	w := New()
 	add := func(key, sid string, ts float64, stuck bool, tok int64, api *float64) {
 		w.Observe(obs(func(o *Obs) {
 			o.Key, o.Sid, o.Ts, o.Tokens, o.ApiEquivalentUsd, o.Stuck = key, sid, ts, in(tok), api, stuck
@@ -169,14 +169,14 @@ func TestStuck(t *testing.T) {
 	add("k6", "s1", NOW-900, false, 1, f(1))
 	s = w.Snapshot(NOW)
 	eqJSON(t, []any{win(s, "today")["stuckCalls"], win(s, "today")["stuckTokens"]}, []any{5, 36}, "cleared")
-	u := New(Options{Now: func() float64 { return NOW }})
+	u := New()
 	u.Observe(obs(func(o *Obs) { o.Ts, o.Stuck, o.ApiEquivalentUsd = NOW-1000, true, nil }))
 	us := u.Snapshot(NOW)
 	eqJSON(t, []any{win(us, "today")["stuckCalls"], win(us, "today")["stuckApiUsd"]}, []any{1, nil}, "unpriced stuck")
 }
 
 func TestLocalDayWindows(t *testing.T) {
-	w := New(Options{Now: func() float64 { return NOW }})
+	w := New()
 	for _, off := range []int{0, -1, -6, -7, -29, -30, 1} {
 		w.Observe(obs(func(o *Obs) {
 			o.Ts, o.ErrorStatus, o.Tokens, o.Harness, o.Model, o.Project = dayAt(off, 12), i(500), in(10), "omp", "m", "p"
@@ -195,7 +195,7 @@ func TestLocalDayWindows(t *testing.T) {
 }
 
 func TestCaps(t *testing.T) {
-	w := New(Options{Now: func() float64 { return NOW }})
+	w := New()
 	w.rowsCap = 3
 	for n := 0; n < 5; n++ {
 		w.Observe(obs(func(o *Obs) {
@@ -203,7 +203,7 @@ func TestCaps(t *testing.T) {
 		}))
 	}
 	eqJSON(t, []any{win(w.Snapshot(NOW), "today")["failedCalls"], win(w.Snapshot(NOW), "today")["failedTokens"]}, []any{3, 30}, "rows cap")
-	ss := New(Options{Now: func() float64 { return NOW }})
+	ss := New()
 	ss.sessCap = 2
 	for _, sid := range []string{"s1", "s2", "s3"} {
 		ss.Observe(obs(func(o *Obs) { o.Key, o.Sid, o.Ts = "sess-"+sid, sid, NOW-1000 }))
@@ -211,7 +211,7 @@ func TestCaps(t *testing.T) {
 	if ss.sessions.Len() != 2 || ss.sessions.Has("s1") {
 		t.Fatal("sessions cap")
 	}
-	many := New(Options{Now: func() float64 { return NOW }})
+	many := New()
 	for n := 0; n < 60; n++ {
 		many.Observe(obs(func(o *Obs) {
 			o.Key, o.Ts, o.Model, o.ErrorStatus, o.Tokens = fmt.Sprintf("m%d", n), NOW-1000, fmt.Sprintf("model-%d", n), i(500), in(int64(n+1))
@@ -221,7 +221,7 @@ func TestCaps(t *testing.T) {
 	if len(bm) != 50 || bm[0].(map[string]any)["name"] != "model-59" || bm[0].(map[string]any)["failedCalls"] != 1 {
 		t.Fatal("entity cap")
 	}
-	cl := New(Options{Now: func() float64 { return NOW }})
+	cl := New()
 	cl.Observe(obs(func(o *Obs) {
 		o.Key, o.Ts, o.Harness, o.Model, o.Project, o.ErrorStatus = "clip", NOW-1000, strings.Repeat("h", 200), strings.Repeat("m", 200), strings.Repeat("p", 200), i(500)
 	}))
@@ -234,7 +234,7 @@ func TestCaps(t *testing.T) {
 }
 
 func TestDedupeAndEntityRows(t *testing.T) {
-	w := New(Options{Now: func() float64 { return NOW }})
+	w := New()
 	w.Observe(obs(func(o *Obs) {
 		o.Key, o.Sid, o.Ts, o.ErrorStatus, o.Model, o.Tokens, o.ApiEquivalentUsd = "dup", "s-dup", NOW-3000, i(500), "a", in(10), f(2)
 	}))
@@ -252,9 +252,9 @@ func TestDedupeAndEntityRows(t *testing.T) {
 	}))
 	s := w.Snapshot(NOW)
 	tw := win(s, "today")
-	eqJSON(t, []any{tw["failedCalls"], tw["failedTokens"], tw["failedApiUsd"], tw["failedPartial"]}, []any{3, 35, 2, true}, "window")
+	eqJSON(t, []any{tw["failedCalls"], tw["failedTokens"], tw["failedApiUsd"], tw["failedPartial"]}, []any{3, 1024, 100, true}, "the newest version of a call counts")
 	eqJSON(t, s["rows"].(map[string]any)["byModel"], []any{
-		map[string]any{"name": "a", "failedCalls": 2, "failedTokens": 15, "failedApiUsd": 2, "failedPartial": true, "retryCalls": 0,
+		map[string]any{"name": "a", "failedCalls": 2, "failedTokens": 1004, "failedApiUsd": 100, "failedPartial": true, "retryCalls": 0,
 			"retryApiUsd": nil, "stuckCalls": 0, "stuckApiUsd": nil, "totalCalls": 3},
 		map[string]any{"name": "b", "failedCalls": 1, "failedTokens": 20, "failedApiUsd": nil, "failedPartial": true, "retryCalls": 0,
 			"retryApiUsd": nil, "stuckCalls": 0, "stuckApiUsd": nil, "totalCalls": 1},

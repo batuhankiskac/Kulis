@@ -20,9 +20,7 @@ type Config struct {
 	ProviderIDs []string
 	Rates       []map[string]any
 	Warnings    []string
-	// Live is the merged network.live switch (nil = not set); Network the merged network switches (booleans only).
-	Live    *bool
-	Network map[string]bool
+	Network     map[string]bool // the merged network switches: only the ones that are set
 }
 
 const maxFileBytes = 4 * 1024 * 1024
@@ -206,9 +204,6 @@ func LoadConfig(o LoadOptions) *Config {
 			c.Network[k] = v
 		}
 	}
-	if v, ok := c.Network["live"]; ok {
-		c.Live = &v
-	}
 	c.Warnings = warnings
 	if c.Warnings == nil {
 		c.Warnings = []string{}
@@ -233,30 +228,22 @@ type Switches struct {
 
 // ResolveNetworkSwitches is resolveNetworkSwitches({config, env, demo}): which network features are on, all true by
 // default. demo and KULIS_NET=0 turn all three off; KULIS_LIVE_LIMITS=0 turns live limits off; config
-// network:{...} / live set each one. config may be nil. Pure.
+// network:{...} sets each one. config may be nil. Pure.
 func ResolveNetworkSwitches(config *Config, env map[string]string, demo bool) Switches {
 	if demo || knet.EnvOff(env["KULIS_NET"]) {
 		return Switches{}
 	}
-	var n map[string]bool
-	var live *bool
-	if config != nil {
-		n = config.Network
-		live = config.Live
-	}
-	pick := func(k string, shorthand *bool) bool {
-		if v, ok := n[k]; ok {
-			return v
+	on := func(k string) bool {
+		if config == nil {
+			return true
 		}
-		if shorthand != nil {
-			return *shorthand
-		}
-		return true
+		v, ok := config.Network[k]
+		return v || !ok
 	}
 	return Switches{
-		Live:   pick("live", live) && !knet.EnvOff(env["KULIS_LIVE_LIMITS"]),
-		Prices: pick("prices", nil),
-		Status: pick("status", nil),
+		Live:   on("live") && !knet.EnvOff(env["KULIS_LIVE_LIMITS"]),
+		Prices: on("prices"),
+		Status: on("status"),
 	}
 }
 

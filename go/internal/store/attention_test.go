@@ -5,9 +5,7 @@ import (
 	"testing"
 )
 
-var cfgA = Config{IdleMs: 90 * S, FinishMs: 300 * S, GraceMs: 20 * S, PermissionMs: 45 * S, StallMs: 600 * S, SpawnWindowMs: 120 * S}
-
-func mkA() *Store { return mkAt(T0, cfgA) }
+func mkA() *Store { return mkAt(T0) }
 
 func sess(id string, ts float64, o ...opt) E {
 	return ev(id, ts, "session", append([]opt{cwd("/fake/p")}, o...)...)
@@ -91,7 +89,7 @@ func TestExitMarker(t *testing.T) {
 	eq(t, s.Detail("A").Exited, true)
 	eq(t, len(s.Tick(T0+4*S, nil)), 0)
 	eq(t, s.Get("A").Status, "idle")
-	tr := s.Tick(T0+4*S+cfgA.GraceMs, nil)
+	tr := s.Tick(T0+4*S+DefaultCfg.GraceMs, nil)
 	eq(t, s.Get("A").Status, "finished")
 	eq(t, len(tr), 1)
 	eq(t, tr[0].To, "finished")
@@ -118,7 +116,7 @@ func TestMidTurnEvidence(t *testing.T) {
 	s.Tick(T0+2*S, nil)
 	s.Tick(T0+400*S, nil)
 	by := map[string]bool{}
-	for _, x := range finished(s.Tick(T0+400*S+cfgA.GraceMs, nil)) {
+	for _, x := range finished(s.Tick(T0+400*S+DefaultCfg.GraceMs, nil)) {
 		by[x.ID] = x.MidTurn
 	}
 	eq(t, fmt.Sprint(by), "map[MT:true NS:false OK:false]")
@@ -137,8 +135,8 @@ func TestOrchestratingParent(t *testing.T) {
 	end := T0 + 600*S
 	s.Tick(end+400*S, nil)
 	s.Tick(end+400*S+1, nil)
-	s.Tick(end+400*S+cfgA.GraceMs+2, nil)
-	s.Tick(end+400*S+cfgA.GraceMs+3, nil)
+	s.Tick(end+400*S+DefaultCfg.GraceMs+2, nil)
+	s.Tick(end+400*S+DefaultCfg.GraceMs+3, nil)
 	eq(t, s.Get("C").Status, "finished")
 	eq(t, s.Get("P").Status, "finished")
 }
@@ -151,7 +149,7 @@ func TestAttentionInput(t *testing.T) {
 	eq(t, len(attn(s.Tick(T0+4*S, nil))), 0, "held for graceMs")
 	eq(t, js(t, s.Get("A").Attention), fmt.Sprintf(`{"kind":"input","since":%d}`, int64(T0+3*S)))
 	ok(t, s.Get("SUB").Attention == nil)
-	tr := attn(s.Tick(T0+3*S+cfgA.GraceMs, nil))
+	tr := attn(s.Tick(T0+3*S+DefaultCfg.GraceMs, nil))
 	eq(t, len(tr), 1)
 	eq(t, tr[0].Kind, "input")
 	eq(t, tr[0].IsRoot, true)
@@ -178,12 +176,12 @@ func TestAttentionPermission(t *testing.T) {
 	hints := alive("P", "Q")
 	s.Tick(T0+5*S, hints)
 	ok(t, s.Get("P").Attention == nil)
-	tr := attn(s.Tick(T0+4*S+cfgA.PermissionMs, hints))
+	tr := attn(s.Tick(T0+4*S+DefaultCfg.PermissionMs, hints))
 	eq(t, *s.Get("P").Attention, Attention{Kind: "permission", Since: T0 + 4*S, Tool: "bash"})
 	eq(t, s.Get("Q").Attention.Kind, "tool-quiet")
 	eq(t, len(tr), 1)
 	eq(t, tr[0].ID+" "+tr[0].Kind+" "+tr[0].Tool, "P permission bash")
-	eq(t, len(attn(s.Tick(T0+4*S+cfgA.PermissionMs+S, hints))), 0)
+	eq(t, len(attn(s.Tick(T0+4*S+DefaultCfg.PermissionMs+S, hints))), 0)
 	ap(s, prog("P", T0+70*S, h("omp"), started()))
 	s.Tick(T0+71*S, hints)
 	ok(t, s.Get("P").Attention == nil)
@@ -197,7 +195,7 @@ func TestAttentionStalled(t *testing.T) {
 	s.Tick(T0+2*S, hints)
 	s.Tick(T0+300*S, hints)
 	ok(t, s.Get("A").Attention == nil)
-	tr := attn(s.Tick(T0+S+cfgA.StallMs, hints))
+	tr := attn(s.Tick(T0+S+DefaultCfg.StallMs, hints))
 	eq(t, *s.Get("A").Attention, Attention{Kind: "stalled", Since: T0 + S})
 	ok(t, s.Get("L").Attention == nil)
 	eq(t, len(tr), 1)
@@ -234,28 +232,28 @@ func TestDetail(t *testing.T) {
 func TestLiveQuietNoStuckInput(t *testing.T) {
 	s := mkA()
 	ap(s, sess("L", T0), msgEv("L", T0+S), usage("L", T0+2*S, stop("end_turn")))
-	wh := hintMap("L", bp(true), "waiting")
+	wh := hintMap("L", true, "waiting")
 	last := s.Get("L").LastActivityAt
 	s.Tick(last+30*S, wh)
 	eq(t, attKind(s.Get("L")), "input")
 	eq(t, s.Get("L").Status, "waiting")
-	tr := s.Tick(last+cfgA.FinishMs+S, wh)
+	tr := s.Tick(last+DefaultCfg.FinishMs+S, wh)
 	fin := finished(tr)
 	ok(t, len(fin) == 1 && fin[0].ID == "L")
 	ok(t, s.Get("L").Attention == nil)
 	eq(t, s.Get("L").Status, "idle")
-	ap(s, msgEv("L", last+cfgA.FinishMs+10*S), usage("L", last+cfgA.FinishMs+11*S, stop("end_turn")))
-	s.Tick(last+cfgA.FinishMs+12*S, wh)
+	ap(s, msgEv("L", last+DefaultCfg.FinishMs+10*S), usage("L", last+DefaultCfg.FinishMs+11*S, stop("end_turn")))
+	s.Tick(last+DefaultCfg.FinishMs+12*S, wh)
 	eq(t, attKind(s.Get("L")), "input")
 }
 
 func TestOpenCLINotStalled(t *testing.T) {
 	s := mkA()
 	ap(s, sess("W", T0), msgEv("W", T0+S), usage("W", T0+2*S, stop("end_turn")))
-	open := hintMap("W", bp(true), "waiting")
+	open := hintMap("W", true, "waiting")
 	s.Tick(T0+3*S, open)
 	eq(t, attKind(s.Get("W")), "input")
-	s.Tick(T0+2*S+cfgA.StallMs, open)
+	s.Tick(T0+2*S+DefaultCfg.StallMs, open)
 	ok(t, s.Get("W").Attention == nil)
 	s.Tick(T0+45*60*MIN, open)
 	ok(t, s.Get("W").Attention == nil)
@@ -263,14 +261,12 @@ func TestOpenCLINotStalled(t *testing.T) {
 }
 
 func TestPendingHoldStall(t *testing.T) {
-	c := cfgA
-	c.PendingHoldMs = 1800 * S
-	s := mkAt(T0, c)
+	s := mkAt(T0)
 	ap(s, sess("X", T0), toolEv("X", T0+S, "Bash"))
-	open := hintMap("X", bp(true), "")
+	open := hintMap("X", true, "")
 	s.Tick(T0+2*S, open)
-	s.Tick(T0+S+cfgA.StallMs, open)
+	s.Tick(T0+S+DefaultCfg.StallMs, open)
 	eq(t, attKind(s.Get("X")), "stalled")
-	s.Tick(T0+S+1800*S, open)
+	s.Tick(T0+S+DefaultCfg.PendingHoldMs, open)
 	ok(t, s.Get("X").Attention == nil)
 }

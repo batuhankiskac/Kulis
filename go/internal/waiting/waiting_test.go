@@ -63,7 +63,7 @@ func totals(s map[string]any) map[string]any { return s["totals"].(map[string]an
 func recent(s map[string]any) []any          { return s["recent"].([]any) }
 
 func TestQueueFiltersAndSorts(t *testing.T) {
-	tr := New(Options{Now: func() float64 { return AT }})
+	tr := New()
 	in := []*store.Session{
 		sess("b", &store.Attention{Kind: "input", Since: AT - 5*MIN, Tool: "bash"}, nil),
 		sess("a", att("permission", AT-5*MIN), nil),
@@ -100,7 +100,7 @@ func TestQueueFiltersAndSorts(t *testing.T) {
 }
 
 func TestMissingFields(t *testing.T) {
-	tr := New(Options{Now: func() float64 { return AT }})
+	tr := New()
 	eqJSON(t, tr.Observe(nil, AT), []any{}, "nil")
 	eqJSON(t, tr.Observe([]*store.Session{{ID: "x", Attention: att("input", math.NaN()), LastActivityAt: math.NaN()}}, AT), []any{}, "no since")
 	q := tr.Observe([]*store.Session{{ID: "x", Attention: att("input", AT-MIN)}}, AT)[0].(map[string]any)
@@ -114,7 +114,7 @@ func TestMissingFields(t *testing.T) {
 
 func TestEpisodesResolveOnce(t *testing.T) {
 	now := AT
-	tr := New(Options{Now: func() float64 { return now }})
+	tr := New()
 	since := AT - 10*MIN
 	tr.Observe([]*store.Session{sess("a", att("input", since), nil)}, AT)
 	now = AT + 5*MIN
@@ -137,7 +137,7 @@ func TestEpisodesResolveOnce(t *testing.T) {
 }
 
 func TestSinceChangeNewEpisode(t *testing.T) {
-	tr := New(Options{})
+	tr := New()
 	tr.Observe([]*store.Session{sess("a", att("stalled", AT-30*MIN), nil)}, AT)
 	tr.Observe([]*store.Session{sess("a", att("stalled", AT-5*MIN), nil)}, AT)
 	snap := tr.Snapshot([]*store.Session{sess("a", att("stalled", AT-5*MIN), nil)}, AT)
@@ -146,7 +146,7 @@ func TestSinceChangeNewEpisode(t *testing.T) {
 
 func TestAggregation(t *testing.T) {
 	now := AT
-	tr := New(Options{Now: func() float64 { return now }})
+	tr := New()
 	tr.capRecent = 2
 	tr.Observe([]*store.Session{
 		sess("a", att("input", AT-10*MIN), harness("claude")),
@@ -176,7 +176,7 @@ func TestAggregation(t *testing.T) {
 }
 
 func TestResolvedCapAndDays(t *testing.T) {
-	tr := New(Options{Now: func() float64 { return AT }})
+	tr := New()
 	tr.capResolved = 3
 	for _, x := range []struct {
 		id string
@@ -188,7 +188,7 @@ func TestResolvedCapAndDays(t *testing.T) {
 	eqJSON(t, []any{field(recent(snap), "id"), totals(snap)["resolvedToday"]}, []any{[]any{"b", "c", "d"}, 3}, "cap")
 
 	y := float64(time.Date(2026, 3, 9, 12, 0, 0, 0, time.Local).UnixMilli())
-	t2 := New(Options{Now: func() float64 { return AT }})
+	t2 := New()
 	t2.Observe([]*store.Session{sess("old", att("input", y-MIN), nil)}, y)
 	t2.Observe(nil, y)
 	t2.Observe([]*store.Session{sess("new", att("input", AT-2*MIN), nil)}, AT)
@@ -207,11 +207,11 @@ func TestResolvedCapAndDays(t *testing.T) {
 }
 
 func TestSnapshotDefaults(t *testing.T) {
-	tr := New(Options{Now: func() float64 { return AT }})
+	tr := New()
 	a := []*store.Session{sess("a", att("input", AT-2*MIN), nil)}
-	snap := tr.Snapshot(a, math.NaN())
-	eqJSON(t, []any{snap["now"], len(snap["queue"].([]any))}, []any{AT, 1}, "default now")
-	snap2 := tr.Snapshot(a, math.NaN())
+	snap := tr.Snapshot(a, AT)
+	eqJSON(t, []any{snap["now"], len(snap["queue"].([]any))}, []any{AT, 1}, "now")
+	snap2 := tr.Snapshot(a, AT)
 	eqJSON(t, []any{totals(snap2)["resolvedToday"], len(recent(snap2))}, []any{0, 0}, "nothing resolved")
 	if len(tr.Observe(a, AT)) != 1 || len(tr.Snapshot(nil, AT)["queue"].([]any)) != 0 {
 		t.Fatal("observe/snapshot")
@@ -219,7 +219,7 @@ func TestSnapshotDefaults(t *testing.T) {
 	if len(recent(tr.Snapshot(nil, AT))) != 1 || len(recent(tr.Snapshot(nil, AT))) != 1 {
 		t.Fatal("idempotent")
 	}
-	z := New(Options{})
+	z := New()
 	z.capResolved, z.capRecent = 0, 0
 	z.Observe([]*store.Session{sess("a", att("input", AT-MIN), nil)}, AT)
 	zs := z.Snapshot(nil, AT)

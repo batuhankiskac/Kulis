@@ -201,15 +201,6 @@ func hasFiles(dir string) bool {
 	return err == nil
 }
 
-// givenMs keeps a time of 0 the user asked for: a zero field of store.Config means the default. The value next to zero
-// compares with every age like 0 does.
-func givenMs(v float64) float64 {
-	if v == 0 {
-		return -math.SmallestNonzeroFloat64
-	}
-	return v
-}
-
 // packageVersion is the version of package.json in a source checkout, else Version (a release build carries its own).
 func packageVersion(repo string) string {
 	var p struct {
@@ -260,14 +251,7 @@ func Start(o Options) (*App, error) {
 		}
 	}
 	a.red = redact.New(o.Home, username, o.ShowPaths)
-	cfg := store.Config{}
-	if o.IdleMs != nil {
-		cfg.IdleMs = givenMs(*o.IdleMs)
-	}
-	if o.FinishMs != nil {
-		cfg.FinishMs = givenMs(*o.FinishMs)
-	}
-	a.store = store.New(store.Options{Cfg: cfg, Redact: a.red.Str})
+	a.store = store.New(store.Options{IdleMs: o.IdleMs, FinishMs: o.FinishMs, Redact: a.red.Str})
 	a.stats = stats.New(stats.Options{})
 	a.bus = server.NewBus()
 	a.table = pricing.Load(filepath.Join(a.repo, "pricing", "pricing.json"), a.src.userFile("pricing.json"))
@@ -275,7 +259,7 @@ func Start(o Options) (*App, error) {
 	a.pricer = pricing.NewPricer(a.table, a.src.fallbackPrice)
 	a.costs = costs.New(a.pricer.Forget) // the list of models without a price sums the tokens per usage key (R99-C5)
 	a.notifier = notifier.New(notifier.Options{Notify: o.Notify})
-	a.usage = sessusage.New(240)
+	a.usage = sessusage.New()
 	var saved history.State
 	if o.History {
 		a.history = history.New(o.Home, jsx.NowMs)
@@ -345,8 +329,8 @@ func (a *App) initTrackers(saved history.State) {
 	a.resolver = project.New(project.Options{Env: harness.Env{Home: a.o.Home, Platform: jsx.Platform(), Now: jsx.NowMs()}, Now: clock, NoFsAccess: a.o.Demo})
 	a.runs = workflowruns.New(workflowruns.Options{Now: clock})
 	a.tests = testhealth.New(testhealth.Options{Now: clock})
-	a.waste = waste.New(waste.Options{Now: clock})
-	a.wait = waiting.New(waiting.Options{Now: clock})
+	a.waste = waste.New()
+	a.wait = waiting.New()
 	a.feed = dayfeed.New(dayfeed.Options{Now: clock})
 	a.commits = repocommits.New(repocommits.Options{Now: clock})
 	a.archive = sessionarchive.New(sessionarchive.Options{Now: clock})

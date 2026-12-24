@@ -17,7 +17,6 @@
 package repocommits
 
 import (
-	"cmp"
 	"math"
 	"regexp"
 	"sort"
@@ -235,11 +234,14 @@ func matchSession(list []*sessIv, ts float64) any {
 	return map[string]any{"id": best.id, "harness": h, "distanceMs": bestD}
 }
 
+const (
+	maxProjects   = 20
+	maxPerProject = 50
+)
+
 // Options configures New.
 type Options struct {
-	Now           func() float64
-	MaxProjects   int // 0 = 20
-	MaxPerProject int // 0 = 50
+	Now func() float64
 }
 
 // ProjectIn is one candidate project. Root is used only to read the reflog and as a cache key.
@@ -278,9 +280,9 @@ type Commits struct {
 
 // New is createRepoCommits(o).
 func New(o Options) *Commits {
-	c := &Commits{now: o.Now, maxP: cmp.Or(o.MaxProjects, 20), maxPer: cmp.Or(o.MaxPerProject, 50)}
+	c := &Commits{now: o.Now, maxP: maxProjects, maxPer: maxPerProject}
 	c.cache.TtlMs = cacheMs
-	c.cache.Max = max(8, c.maxP*4)
+	c.cache.Max = maxProjects * 4
 	return c
 }
 

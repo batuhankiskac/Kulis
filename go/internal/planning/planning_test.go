@@ -279,12 +279,6 @@ func TestAlertsRestore(t *testing.T) {
 	if len(*ac) != 1 {
 		t.Fatal(*ac)
 	}
-	// the typed State restores the same way
-	typed, tc := setup(a.ExportState())
-	typed.Observe(payload(97.0, po{}))
-	if len(*tc) != 0 {
-		t.Fatal()
-	}
 }
 
 func TestAlertsPrune(t *testing.T) {

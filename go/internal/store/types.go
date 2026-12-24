@@ -1,10 +1,6 @@
 package store
 
-import (
-	"encoding/json"
-
-	"kulis/internal/jsx"
-)
+import "slices"
 
 // Tokens are a session's (or a usage record's) token counters.
 type Tokens struct {
@@ -31,9 +27,10 @@ type Attention struct {
 
 // NeedsHuman reports whether an attention kind waits for the user: input, permission or stalled. The other one,
 // tool-quiet, only says that a tool has been silent for a while.
-func NeedsHuman(kind string) bool {
-	return kind == "input" || kind == "permission" || kind == "stalled"
-}
+func NeedsHuman(kind string) bool { return slices.Contains(HumanKinds, kind) }
+
+// HumanKinds are the attention kinds NeedsHuman reports.
+var HumanKinds = []string{"input", "permission", "stalled"}
 
 // Subagents are the subagent counts of a progress summary.
 type Subagents struct {
@@ -79,41 +76,6 @@ type Session struct {
 	Children       []string
 	Attention      *Attention
 	Progress       *Progress
-}
-
-type sessionJSON struct {
-	ID             string          `json:"id"`
-	Harness        string          `json:"harness"`
-	ParentID       *string         `json:"parentId"`
-	InferredParent bool            `json:"inferredParent"`
-	Project        string          `json:"project"`
-	Cwd            *string         `json:"cwd"`
-	Model          *string         `json:"model"`
-	Provider       *string         `json:"provider"`
-	Title          *string         `json:"title"`
-	StartedAt      float64         `json:"startedAt"`
-	LastActivityAt float64         `json:"lastActivityAt"`
-	Status         string          `json:"status"`
-	Activity       []ActivityEntry `json:"activity"`
-	Tokens         Tokens          `json:"tokens"`
-	ReportedCost   float64         `json:"reportedCost"`
-	Children       []string        `json:"children"`
-	Attention      *Attention      `json:"attention"`
-	Progress       *Progress       `json:"progress,omitempty"`
-}
-
-// MarshalJSON writes the exact JS session shape.
-func (s *Session) MarshalJSON() ([]byte, error) {
-	act := s.Activity
-	if act == nil {
-		act = []ActivityEntry{}
-	}
-	ch := s.Children
-	if ch == nil {
-		ch = []string{}
-	}
-	return json.Marshal(sessionJSON{s.ID, s.Harness, jsx.NonEmpty(s.ParentID), s.InferredParent, s.Project, jsx.NonEmpty(s.Cwd), jsx.NonEmpty(s.Model),
-		jsx.NonEmpty(s.Provider), jsx.NonEmpty(s.Title), s.StartedAt, s.LastActivityAt, s.Status, act, s.Tokens, s.ReportedCost, ch, s.Attention, s.Progress})
 }
 
 // ProgressView returns the JS progress object as a map, nil when absent.
@@ -174,20 +136,6 @@ type Transition struct {
 	IsRoot         bool
 	LastActivityAt float64
 	MidTurn        bool
-}
-
-// MarshalJSON writes the JS transition shape.
-func (t Transition) MarshalJSON() ([]byte, error) {
-	m := map[string]any{"id": t.ID, "from": t.From, "to": t.To, "isRoot": t.IsRoot, "lastActivityAt": t.LastActivityAt}
-	if t.To == "attention" {
-		m["kind"] = t.Kind
-		if t.Tool != "" {
-			m["tool"] = t.Tool
-		}
-	} else {
-		m["midTurn"] = t.MidTurn
-	}
-	return json.Marshal(m)
 }
 
 // TimelineEntry is one /api/session timeline entry (Key = opaque public key).
@@ -258,18 +206,4 @@ type Perf struct {
 	LiveTps    *LiveTps     `json:"liveTps"`
 	Errors     PerfErrors   `json:"errors"`
 	LastPrompt *LastPrompt  `json:"lastPrompt"`
-}
-
-// Totals are the snapshot totals.
-type Totals struct {
-	Sessions     int     `json:"sessions"`
-	Running      int     `json:"running"`
-	Tokens       Tokens  `json:"tokens"`
-	ReportedCost float64 `json:"reportedCost"`
-}
-
-// Snapshot is snapshot(): the live session objects plus totals.
-type Snapshot struct {
-	Sessions []*Session `json:"sessions"`
-	Totals   Totals     `json:"totals"`
 }

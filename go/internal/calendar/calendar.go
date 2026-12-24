@@ -130,15 +130,20 @@ func (w Window) Key() string {
 	return "d" + strconv.FormatInt(int64(w), 10)
 }
 
+// Query is the window's name in queries: today, 7d or 30d.
+func (w Window) Query() string {
+	if w == Today {
+		return "today"
+	}
+	return strconv.FormatInt(int64(w), 10) + "d"
+}
+
 // ParseWindow reads a payload name (d7) or a query name (7d).
 func ParseWindow(s string) (Window, bool) {
-	switch s {
-	case "today":
-		return Today, true
-	case "d7", "7d":
-		return Week, true
-	case "d30", "30d":
-		return Month, true
+	for _, w := range Windows {
+		if s == w.Key() || s == w.Query() {
+			return w, true
+		}
 	}
 	return 0, false
 }

@@ -86,7 +86,6 @@ type Server struct {
 	pending      map[string]any
 	pendingOrder []string
 	pendingTimer *time.Timer
-	anon         int
 }
 
 func securityHeaders(h http.Header) {
