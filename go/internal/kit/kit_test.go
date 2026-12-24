@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"kulis/internal/adapters"
-	"kulis/internal/adapters/jv"
+	"kulis/internal/jv"
 	"kulis/internal/safe"
 )
 

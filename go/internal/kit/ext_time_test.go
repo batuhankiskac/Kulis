@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"kulis/internal/adapters/jv"
+	"kulis/internal/jv"
 )
 
 // R5-05 class: toMs reads SQLite naive datetime text as UTC whatever the local zone.

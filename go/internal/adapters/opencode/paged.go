@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"kulis/internal/adapters/jv"
 	"kulis/internal/jsx"
+	"kulis/internal/jv"
 	"kulis/internal/safe"
 )
 

@@ -7,9 +7,9 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"kulis/internal/adapters/jv"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/jv"
 	"kulis/internal/redact"
 )
 

@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"kulis/internal/adapters/jv"
+	"kulis/internal/jv"
 	"kulis/internal/safe"
 )
 

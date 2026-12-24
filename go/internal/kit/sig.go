@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"kulis/internal/adapters/jv"
 	"kulis/internal/jsx"
+	"kulis/internal/jv"
 )
 
 const (

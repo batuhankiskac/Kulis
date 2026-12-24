@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"strings"
 
-	"kulis/internal/adapters/jv"
 	"kulis/internal/jsx"
+	"kulis/internal/jv"
 )
 
 // winAbs: drive (C:\x, C:/x) or UNC (\\server\share; a POSIX //x stays POSIX).

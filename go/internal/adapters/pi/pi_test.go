@@ -10,9 +10,9 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/adapters/adaptertest"
-	"kulis/internal/adapters/jv"
 	"kulis/internal/adapters/vibe/vibetest"
 	"kulis/internal/event"
+	"kulis/internal/jv"
 	"kulis/internal/safe"
 )
 

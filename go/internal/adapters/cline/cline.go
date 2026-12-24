@@ -19,9 +19,9 @@ import (
 	"strconv"
 
 	"kulis/internal/adapters"
-	"kulis/internal/adapters/jv"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/jv"
 	"kulis/internal/kit"
 	"kulis/internal/safe"
 )

@@ -13,10 +13,10 @@ import (
 	"kulis/internal/adapters/adaptertest"
 	"kulis/internal/adapters/claude"
 	"kulis/internal/adapters/codex"
-	"kulis/internal/adapters/jv"
 	"kulis/internal/adapters/omp"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/jv"
 	"kulis/internal/kit"
 	"kulis/internal/safe"
 )

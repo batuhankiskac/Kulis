@@ -16,10 +16,10 @@ import (
 	"strings"
 
 	"kulis/internal/adapters"
-	"kulis/internal/adapters/jv"
 	"kulis/internal/adapters/omp"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/jv"
 	"kulis/internal/kit"
 	"kulis/internal/safe"
 )

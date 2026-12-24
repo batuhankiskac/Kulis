@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"kulis/internal/adapters/jv"
+	"kulis/internal/jv"
 	"kulis/internal/redact"
 )
 

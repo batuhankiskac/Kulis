@@ -4,8 +4,8 @@ import (
 	"regexp"
 	"strings"
 
-	"kulis/internal/adapters/jv"
 	"kulis/internal/jsx"
+	"kulis/internal/jv"
 )
 
 var agentCLIs = map[string]string{
