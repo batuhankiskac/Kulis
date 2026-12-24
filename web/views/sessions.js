@@ -165,7 +165,6 @@ export function createSessionsView(root, { select, getSessions, pins }) {
     tr._sig = sig; tr._lastAct = s.lastActivityAt;
     markPicked(tr, picked);
     const td = tr._cells;
-    // name cell
     const name = el('div', 'name');
     name.style.paddingLeft = depth * 22 + 'px';
     const caret = el('span', 'caret' + (kids ? ' has' : ''), kids ? (collapsed.has(s.id) ? '▸' : '▾') : '');
@@ -283,7 +282,6 @@ export function createSessionsView(root, { select, getSessions, pins }) {
   return { update: render };
 }
 
-// ---- drawer -----------------------------------------------------------------------------------
 /** Drawer blocks: speed / TTFT / prefill, cache efficiency, context fill, recent failures. Each block is skipped when its data is absent. */
 function appendPerf(root, s, detail, now) {
   const sp = s.speed;

@@ -244,7 +244,6 @@ export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, win
   return { rows, notes, arcs, bands, ticks, nowX: end >= now - 1000 ? xOf(end) : null, hidden, quiet, total, offset: rowOffset, x0, x1, tStart, tEnd: end, rowH };
 }
 
-/** The note nearest to (mx, my) within `r` pixels, or null. */
 export function hitNote(layout, mx, my, r = 9) {
   let best = null, bd = r * r;
   for (const n of layout?.notes ?? []) {
@@ -254,7 +253,6 @@ export function hitNote(layout, mx, my, r = 9) {
   return best;
 }
 
-/** The row under y, or null. */
 export function hitRow(layout, my) {
   const half = (layout?.rowH ?? 0) / 2;
   for (const r of layout?.rows ?? []) if (Math.abs(r.y - my) <= half) return r;

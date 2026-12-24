@@ -32,7 +32,6 @@ code { font-family: var(--mono); background: #ffffff10; padding: 1px 6px; border
 .num, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* header */
 .top { display: flex; align-items: stretch; gap: 28px; padding: 0 20px; border-bottom: 1px solid var(--line); background: linear-gradient(#120f1b, #0d0b14); position: relative; z-index: 5; }
 .top::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: linear-gradient(90deg, transparent, var(--curtain), transparent); opacity: .7; }
 .brand { display: flex; align-items: center; gap: 10px; }
@@ -109,7 +108,6 @@ main { flex: 1; min-height: 0; position: relative; }
 .tooltip .tip-act .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tooltip .tip-act .ago { color: var(--faint); font-size: 10.5px; }
 
-/* chips */
 .chip { display: inline-flex; align-items: center; gap: 6px; font: 600 11.5px var(--mono); padding: 1px 7px; border-radius: var(--r-ctl); white-space: nowrap; }
 .chip-billed { color: var(--ok); border: 1px solid #4fe3b0aa; }
 .chip-notional { color: var(--warn); border: 1px dashed #ffd166aa; }
@@ -120,7 +118,6 @@ main { flex: 1; min-height: 0; position: relative; }
 .chip-status { font-family: var(--sans); font-size: 12.5px; }
 .s-running { color: var(--ok); } .s-waiting { color: var(--warn); } .s-idle { color: var(--faint); } .s-finished { color: var(--dim); }
 
-/* panels */
 .grid { display: grid; gap: 14px; }
 .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); padding: 14px 16px; min-width: 0; }
@@ -144,7 +141,6 @@ main { flex: 1; min-height: 0; position: relative; }
 .bar-sub { grid-column: 2 / 4; font-size: 11px; color: var(--faint); margin-top: -4px; }
 .axis { fill: var(--faint); font: 10px var(--mono); }
 
-/* toolbar: search field and the segmented switch */
 .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
 input[type=search], select { background: var(--well); border: 1px solid var(--line2); color: var(--text); padding: 6px 10px; border-radius: var(--r-ctl); font: inherit; font-size: 13px; }
 input[type=search] { min-width: 280px; }
@@ -194,7 +190,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .more-btn { margin: 14px auto; display: flex; }
 .inferred { color: var(--faint); font-size: 11px; border: 1px dotted var(--faint); border-radius: var(--r-ctl); padding: 0 5px; }
 
-/* drawer */
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 94vw); background: linear-gradient(#17132299, #100d19f5); backdrop-filter: blur(14px); border-left: 1px solid var(--line2); transform: translateX(105%); transition: transform .28s cubic-bezier(.2,.8,.2,1); z-index: 20; overflow: auto; padding: 18px 20px 30px; box-shadow: -20px 0 60px #000a; }
 .drawer.open { transform: none; }
 .drawer h2 { margin: 0 0 8px; padding-right: 70px; font: 700 23px/1.2 var(--display); word-break: break-word; }
@@ -210,7 +205,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .actlist li b { color: var(--accent); font-weight: 600; margin-right: 6px; }
 .link { color: var(--accent); cursor: pointer; text-decoration: underline dotted; background: none; border: 0; font: inherit; padding: 0; text-align: left; }
 
-/* records */
 .trophies { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
 .trophy .ico { font-size: 22px; }
 .trophy .val { font: 700 38px/1.1 var(--display); margin: 6px 0 4px; color: var(--warn); }
@@ -252,7 +246,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .attn-banner.attn-input { border-left-color: var(--warn); } .attn-banner.attn-permission { border-left-color: var(--bad); } .attn-banner.attn-stalled { border-left-color: var(--dim); }
 .tooltip .tip-attn { margin-top: 4px; font-weight: 600; font-size: 12px; }
 
-/* ---- limits ------------------------------------------------------------------------------------- */
 .lim-card .lim-title { color: var(--text); font-size: 14px; justify-content: flex-start; }
 .lim-title::before { content: ""; width: 8px; height: 8px; border-radius: 1px; background: var(--hc, var(--faint)); flex: none; }
 .lim-title small { margin-left: auto; font-family: var(--mono); }
@@ -284,7 +277,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .val-track i { display: block; height: 100%; } .val-track i.api { background: var(--warn); opacity: .85; } .val-track i.plan { background: var(--faint); }
 .lim-foot { margin-top: 14px; }
 
-/* ---- drawer timeline and lanes ------------------------------------------------------------------- */
 svg.tl { width: 100%; height: auto; display: block; margin: 6px 0; overflow: visible; }
 .tl-grid { stroke: #ffffff10; } .tl-lane { stroke: #ffffff10; stroke-dasharray: 2 4; }
 .tl-gap { fill: #ffffff08; stroke: #ffffff18; stroke-dasharray: 3 3; }
@@ -300,7 +292,6 @@ svg.tl { width: 100%; height: auto; display: block; margin: 6px 0; overflow: vis
 .lane-bar { opacity: .85; } .lane-bar.live { animation: pend 2s ease-in-out infinite; }
 .lane-label { fill: var(--dim); }
 
-/* ---- weekly card ----------------------------------------------------------------------------------- */
 .weekly { margin-bottom: 14px; }
 .weekly-canvas { display: block; width: 100%; max-width: 900px; height: auto; border: 1px solid var(--line2); border-radius: var(--r-ctl); margin-bottom: 10px; }
 .weekly-actions a.icon-btn { text-decoration: none; }

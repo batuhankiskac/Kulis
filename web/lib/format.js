@@ -5,9 +5,7 @@ export const DASH = '—';
 
 // ---- value guards for server payloads ------------------------------------------------------
 export const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
-/** The finite number, else null. */
 export const num = (v) => (isNum(v) ? v : null);
-/** The string, else ''. */
 export const str = (v) => (typeof v === 'string' ? v : '');
 /** A whole, non-negative count as text; a dash when unknown. */
 export const count = (v) => (isNum(v) ? String(Math.max(0, Math.trunc(v))) : DASH);
@@ -126,7 +124,6 @@ export function shortModel(m) {
   return s;
 }
 
-/** Truncate with an ellipsis. */
 export const clip = (s, n) => (typeof s !== 'string' ? '' : s.length > n ? (n <= 0 ? '' : head(s, n - 1) + '…') : s);
 
 // ---- token speed, context fill (Models tab, session rows) ---------------------------------

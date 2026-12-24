@@ -8,7 +8,6 @@ import { elFor } from './dom.js';
 export const SEG_MAX = 24;
 const finiteInt = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
-/** True when the progress object has anything to draw. */
 export function hasProgress(p) {
   if (!p || typeof p !== 'object') return false;
   const sub = p.subagents || {};

@@ -40,7 +40,6 @@ const sound = createSound(uiStorage);
 const isCurtainActive = () => curtain.active();
 let pendingOpen = null;
 
-// ---- views ------------------------------------------------------------------------------------
 initToasts($('toasts'));
 const drawer = createDrawer($('drawer'), {
   getSession: (id) => state.sessions.get(id),
@@ -91,7 +90,6 @@ function burn() {
   return { api: (api / dt) * 60, billed: (billed / dt) * 60, tps: tok / dt };
 }
 
-// ---- KPI strip -------------------------------------------------------------------------
 const kpiEls = {};
 function kpi(id, label) {
   const link = id === 'limit' || id === 'wait';
@@ -157,7 +155,6 @@ function renderTopLimit() {
   a.title = `Closest limit: ${w.label ?? ''} at ${fmtPctUsed(ind.pct)}${w.estimated ? ' (estimated)' : ''} · ${fmtReset(w.resetsAt, Date.now())}`;
 }
 
-// ---- rendering ----------------------------------------------------------------------------------------
 let dirtyViews = true, lastRender = 0, timer = 0;
 function scheduleRender() {
   dirtyViews = true;
@@ -189,7 +186,6 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
-// ---- data --------------------------------------------------------------------------------------------
 // An SSE frame that lands while a fetch is in flight is newer than that fetch's answer: the answer must not win.
 let statsGen = 0, limitsGen = 0;
 async function refreshStats() { const g = statsGen; const s = await getJson('/api/stats'); if (s && g === statsGen) { state.stats = s; scheduleRender(); } }
@@ -252,7 +248,6 @@ function connect() {
   };
 }
 
-// ---- session search (top bar) -----------------------------------------------------------------------------
 // Server-side full-text search over the transcripts the adapters already read (GET /api/search?q=, redacted there).
 // Snippets reach the DOM only through highlight(), which escapes everything; a click opens the session drawer.
 const searchEl = $('search'), resultsEl = $('search-results');
@@ -293,13 +288,11 @@ resultsEl.addEventListener('keydown', (e) => {
 });
 document.addEventListener('click', (e) => { if (!$('search-box').contains(e.target)) closeResults(); });
 
-// ---- sound toggle ---------------------------------------------------------------------------------------
 const soundBtn = $('sound-btn');
 function paintSound() { const on = sound.enabled(); soundBtn.title = `Chime when an agent finishes (${on ? 'on' : 'off'})`; soundBtn.setAttribute('aria-pressed', String(on)); }
 soundBtn.addEventListener('click', () => { sound.set(!sound.enabled()); paintSound(); });
 paintSound();
 
-// ---- curtain (privacy) toggle --------------------------------------------------------------------------------
 // A live screen-share mode: names, paths and transcript text are masked at the fetch/SSE boundary. Toggling
 // persists the choice and reloads once, so no unmasked text from before the toggle can remain in the DOM.
 const curtainBtn = $('curtain-btn');
@@ -315,7 +308,6 @@ curtainBtn.addEventListener('click', () => {
 });
 paintCurtain();
 
-// ---- boot ---------------------------------------------------------------------------------------------------
 // Curtain: cover the Brain view (note text and titles are never masked in place) and disable transcript search.
 if (curtain.active()) {
   const brain = $('view-brain');

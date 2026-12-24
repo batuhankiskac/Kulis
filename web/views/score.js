@@ -41,7 +41,6 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
   let layout = null, hover = null, hoverRow = null, mouse = null, drag = null, moved = false;
   const reduced = () => prefersReducedMotion(reducedMotion);
 
-  // ---- toolbar: window length, back to live, legend
   const ui = { win: [], live: null, when: null, shot: null, rec: null };
   if (bar && doc) {
     const mk = elFor(doc);
@@ -104,7 +103,6 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
     }
   }
 
-  // ---- data
   function take(s) { if (s && typeof s.id === 'string') log.add(s.id, s.activity); }
   function setSessions(map, { reset = false } = {}) {
     sessions = map instanceof Map ? map : new Map();
@@ -150,7 +148,6 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
       .finally(() => { replayBusy = false; replayAt = clockNow() + (replayFails > 1 ? Math.min(30_000, 500 * 2 ** (replayFails - 2)) : 0); redraw(); });
   }
 
-  // ---- drawing
   function fit(text, maxW) {
     const s = String(text ?? '');
     if (!ctx || ctx.measureText(s).width <= maxW) return s;
@@ -183,7 +180,6 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = COL.bg; ctx.fillRect(0, 0, W, H);
     ctx.textBaseline = 'middle';
-    // time axis
     ctx.font = `11px ${MONO}`; ctx.textAlign = 'center';
     const axisY = H - 16;
     for (const t of L.ticks) {
@@ -195,7 +191,6 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
       ctx.fillText(panMs > 0 ? 'Nothing was played in this stretch.' : 'The score is empty. Start an agent in any terminal and its notes appear here.', W / 2, H / 2);
       return;
     }
-    // one line per agent, waiting bands, labels
     for (const r of L.rows) {
       const hot = hoverRow === r.id;
       if (hot) { ctx.fillStyle = '#ffffff08'; ctx.fillRect(0, r.y - L.rowH / 2, W, L.rowH); }
@@ -221,7 +216,6 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
       ctx.setLineDash([]);
       ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(a.x, a.y1, 2.5, 0, Math.PI * 2); ctx.fill();
     }
-    // notes
     for (const n of L.notes) {
       const c = n.cat === 'user' ? COL.user : (NOTE_CATS[n.cat]?.color ?? NOTE_CATS.other.color);
       const age = now - n.ev.ts;
@@ -278,7 +272,6 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
     if (tip.style) { tip.style.left = `${Math.min(W - 240, Math.max(8, mouse[0] + 12))}px`; tip.style.top = `${Math.max(8, mouse[1] + (canvas.offsetTop || 0) - 34)}px`; }
   }
 
-  // ---- loop
   function redraw() { if (running && (reduced() || !raf)) draw(); }
   function loop() {
     if (!running) return;

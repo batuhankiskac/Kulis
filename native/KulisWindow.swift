@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var deadPolls = 0              // consecutive unanswered polls of an adopted (external) server
     var pollTimer: Timer?
     var downloadTargets: [ObjectIdentifier: URL] = [:]
-    var hudPanel: NSPanel?        // optional floating Mini HUD
+    var hudPanel: NSPanel?
     var hudWeb: WKWebView?        // the HUD's own page; never shares the main web view
     var hudNeedsLoad = false      // HUD was opened before the server address was known
     var pendingSessionId: String? // open requested before the main page finished loading

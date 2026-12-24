@@ -54,7 +54,6 @@ export function attentionShort(s) {
   return t ? `Quiet on ${t}` : 'Quiet on a tool call';
 }
 
-/** Duration the session has been in this state, or ''. */
 export function attentionFor(s, now = Date.now()) {
   const a = s?.attention;
   if (!attentionKind(s) || !a || !Number.isFinite(a.since)) return '';
@@ -74,7 +73,6 @@ export function attentionSentence(s, now = Date.now()) {
   return `Quiet on a tool call${t ? ` (${t})` : ''}${age}. This is only a hint: long commands are normal.`;
 }
 
-/** Count of sessions that need the user right now. */
 export function countNeedingUser(sessions) {
   let n = 0;
   for (const s of sessions.values ? sessions.values() : sessions) if (needsUser(s)) n++;

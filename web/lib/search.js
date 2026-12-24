@@ -50,5 +50,4 @@ export function debounce(fn, ms = 200) {
   };
 }
 
-/** Short label for a hit kind. */
 export const KIND_LABEL = { user: 'you', assistant: 'agent', tool: 'tool', file: 'file' };

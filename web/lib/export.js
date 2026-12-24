@@ -171,7 +171,6 @@ export function dayCardModel(todayPayload) {
   };
 }
 
-// ---- canvas drawing ---------------------------------------------------------------------------
 const FONT_SANS = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 const FONT_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 
@@ -332,7 +331,6 @@ export function drawDayCard(canvas, model) {
   } catch { return false; }
 }
 
-// ---- Markdown / JSON exports ------------------------------------------------------------------
 function exportTokens(t) {
   const src = t && typeof t === 'object' ? t : {};
   const pick = (k) => (isNum(src[k]) && src[k] >= 0 ? src[k] : 0);
@@ -581,7 +579,6 @@ export function dayJson(todayPayload) {
   return JSON.stringify(dayExportData(todayPayload), null, 2);
 }
 
-// ---- local downloads --------------------------------------------------------------------------
 function safeFileName(name) {
   const raw = typeof name === 'string' ? name : '';
   const cleaned = raw.replace(/[\\/:*?"<>|\u0000-\u001F]+/g, '-').replace(/^[-.\s]+|[-.\s]+$/g, '').trim();

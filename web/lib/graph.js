@@ -610,7 +610,6 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   }
   function setFloat(v) { floatAmt = Number.isFinite(v) ? Math.min(3, Math.max(0, v)) : 1; invalidate(); }
 
-  // ---- interaction
   let moved = false, lastOpen = -Infinity, lastPointerUp = -Infinity; // not 0: a clock that starts near 0 would swallow the first tap
   function pick(sx_, sy_) {
     const [wx, wy] = toWorld(sx_, sy_);

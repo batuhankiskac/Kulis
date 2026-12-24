@@ -12,8 +12,6 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const ESCAPABLE = /[\\`*_{}[\]()#+\-.!|~<>]/;
 const isAlnum = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
-// ---------------------------------------------------------------- inline
-
 // Bound every look-ahead so a crafted note cannot make inline parsing quadratic.
 const MAX_SPAN = 2000;
 /**
@@ -175,8 +173,6 @@ function parseInline(s, depth = 0) {
   return out;
 }
 
-// ---------------------------------------------------------------- blocks
-
 const RE_FENCE_RAW = /^\s{0,3}(`{3,}|~{3,})\s*([^`\s]*)(.*)$/;
 // A backtick fence's info string may not contain backticks (CommonMark): "```x``` text" is an inline span.
 const fenceOf = (l) => { const m = RE_FENCE_RAW.exec(l); return m && !(m[1][0] === '`' && m[3].includes('`')) ? m : null; };
@@ -304,8 +300,6 @@ export function parse(text) {
   const src = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   try { return parseBlocks(src, 0); } catch { return [{ type: 'para', inline: [{ t: 'text', v: String(text ?? '') }] }]; }
 }
-
-// ---------------------------------------------------------------- render
 
 function normalizePath(p) {
   const out = [];

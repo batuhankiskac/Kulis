@@ -14,7 +14,6 @@ const finite = (n) => (Number.isFinite(n) ? n : 0);
 import { fmtUsd, hColor, hLabel } from './format.js';
 import { el } from './dom.js';
 
-/** Harness colour chip. */
 export function harnessChip(id) {
   const c = el('span', 'chip chip-h', hLabel(id));
   // The swatch is drawn by CSS (.chip-h::before) from --hc; the chip itself has no fill.

@@ -17,7 +17,6 @@ export const RESULT_LIMIT = 30;
 /** [view id, label], in palette order. */
 export const PALETTE_VIEWS = [...REGISTRY].sort((a, b) => a.palettePlace - b.palettePlace).map((v) => [v.id, v.paletteLabel ?? v.label]);
 
-/** Navigation commands in palette order. */
 export function viewCommands() {
   return PALETTE_VIEWS.map(([view, label]) => ({
     id: `view:${view}`,
@@ -153,7 +152,6 @@ export function noteResults(payload, query = '', { limit = 8 } = {}) {
   return out;
 }
 
-/** Filter the static command catalog by query terms. */
 export function filterCommands(commands, query) {
   const terms = termsOf(query);
   return (Array.isArray(commands) ? commands : []).filter((c) => c && typeof c === 'object'

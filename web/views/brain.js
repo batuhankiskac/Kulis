@@ -136,7 +136,7 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
   wrap.append(side, mainEl, splitEl, gpane);
   root.append(wrap, empty);
 
-  // ---- catalog (titles and images of the index; note links are resolved by the server, see linkTargets)
+  // Note links are resolved by the server, see linkTargets.
   function buildCatalog() {
     titles = new Map(); imgByBase = new Map(); imgPaths = new Set();
     for (const nd of index?.nodes ?? []) titles.set(nd.id, nd.t || nd.id);
@@ -178,7 +178,6 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     };
   }
 
-  // ---- tree
   const goto = (rel) => navigate(hashFor(rel));
   function link(rel, label, cls) {
     const a = el('a', cls, label);
@@ -281,7 +280,6 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     for (const seg of parts) { p = p ? `${p}/${seg}` : seg; open.add(p); }
   }
 
-  // ---- note pane
   function noteMessage(text) {
     mainEl.replaceChildren(el('div', 'brain-placeholder sub', text));
   }
@@ -358,7 +356,6 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     return sec;
   }
 
-  // ---- loading
   function showEmpty(reason) {
     wrap.hidden = true; empty.hidden = false;
     empty.replaceChildren();
@@ -452,7 +449,6 @@ export function createBrainView(root, { fetchJson, navigate = () => {}, onSessio
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { filter = filterIn.value; runTextSearch(); }, SEARCH_MS);
   });
-  // ---- graph controls: folder legend, force sliders, timeline, pane split
   function renderLegend() {
     legend.replaceChildren();
     const groups = index?.groups ?? [];

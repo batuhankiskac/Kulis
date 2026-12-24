@@ -60,7 +60,6 @@ export function mountViews(mainEl, subEl, doc = document) {
   }
 }
 
-/** Wires the section links (navEl) and the sub-tab strip (subEl). */
 export function initNav(navEl, subEl = null) {
   if (!navEl) return { setActive() {} };
   const sectionLinks = [...navEl.querySelectorAll('a[data-section]')];
