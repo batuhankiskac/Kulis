@@ -35,7 +35,7 @@ func TestHiddenPathBehindALink(t *testing.T) {
 	ev := func(id string, cwd ...string) event.Event {
 		return event.Event{Key: id, Harness: "claude", SessionID: id, Ts: now, Type: "message", Role: "user", Text: "zzmarker", Cwd: filepath.Join(append([]string{w}, cwd...)...)}
 	}
-	a.ingestLocked([]event.Event{
+	a.receive([]event.Event{
 		ev("hid-target", "disk", "alpha", "src"),
 		ev("hid-link", "dev", "alpha"),
 		ev("hid-away", "gone", "gamma", "src"),

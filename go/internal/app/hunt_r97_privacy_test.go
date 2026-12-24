@@ -22,7 +22,7 @@ func TestHiddenDuringFirstScanIsTakenBack(t *testing.T) {
 	a.mu.Lock()
 	a.ready = false // as during the first scan
 	a.mu.Unlock()
-	a.ingestLocked([]event.Event{{Key: "c:s", Harness: "claude", SessionID: "hid-c1", ParentSessionID: "hid-p", Ts: now - 60000, Type: "session"}})
+	a.receive([]event.Event{{Key: "c:s", Harness: "claude", SessionID: "hid-c1", ParentSessionID: "hid-p", Ts: now - 60000, Type: "session"}})
 
 	client := &http.Client{Timeout: 5 * time.Second}
 	res, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/events", a.Port()))
@@ -45,7 +45,7 @@ func TestHiddenDuringFirstScanIsTakenBack(t *testing.T) {
 	if !shown {
 		t.Fatal("no hello")
 	}
-	a.ingestLocked([]event.Event{{Key: "p:s", Harness: "claude", SessionID: "hid-p", Ts: now - 50000, Type: "session", Cwd: "/w/secretproj"}})
+	a.receive([]event.Event{{Key: "p:s", Harness: "claude", SessionID: "hid-p", Ts: now - 50000, Type: "session", Cwd: "/w/secretproj"}})
 	for sc.Scan() {
 		if l := sc.Text(); strings.Contains(l, `"type":"patch"`) && strings.Contains(l, `"hid-c1"`) && strings.Contains(l, `"removed":true`) {
 			return
@@ -61,7 +61,7 @@ func TestRepriceSkipsHiddenSessions(t *testing.T) {
 	now := jsx.NowMs()
 	list := map[string]any{"data": []any{map[string]any{"id": "acme/foo-model", "pricing": map[string]any{"prompt": "0.000001", "completion": "0.000002"}}}}
 	a.mu.Lock()
-	a.lw.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result {
+	a.net.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result {
 		return knet.Result{OK: true, Status: 200, JSON: list}
 	}, jsx.NowMs, nil)
 	a.mu.Unlock()
@@ -71,10 +71,10 @@ func TestRepriceSkipsHiddenSessions(t *testing.T) {
 			{Key: sid + ":u", Harness: "omp", SessionID: sid, Ts: now - 2000, Type: "usage", Model: "foo-model", Provider: "acme", Tokens: &event.Tokens{In: 1000, Out: 500}},
 		}
 	}
-	a.ingestLocked(usage("hid-c1"))
-	a.ingestLocked(usage("vis-c1"))
-	a.ingestLocked([]event.Event{{Key: "p:s", Harness: "omp", SessionID: "hid-c1-p", Ts: now - 1000, Type: "session", Cwd: "/w/secretproj"}})
-	a.lw.openrouter.Refresh()
+	a.receive(usage("hid-c1"))
+	a.receive(usage("vis-c1"))
+	a.receive([]event.Event{{Key: "p:s", Harness: "omp", SessionID: "hid-c1-p", Ts: now - 1000, Type: "session", Cwd: "/w/secretproj"}})
+	a.net.openrouter.Refresh()
 	a.repriceUnpriced()
 
 	a.mu.Lock()
@@ -94,19 +94,19 @@ func TestRepriceSkipsHiddenSessions(t *testing.T) {
 func TestHiddenSessionLeavesNoResolvedWait(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	now := jsx.NowMs()
-	a.ingestLocked([]event.Event{
+	a.receive([]event.Event{
 		{Key: "c:s", Harness: "claude", SessionID: "hid-c1", ParentSessionID: "hid-p", Ts: now - 60000, Type: "session"},
 		{Key: "c:m", Harness: "claude", SessionID: "hid-c1", Ts: now - 59000, Type: "message", Role: "user", Text: "hi"},
 		{Key: "c:a", Harness: "claude", SessionID: "hid-c1", Ts: now - 58000, Type: "message", Role: "assistant", Text: "hello", StopReason: "end_turn"},
 	})
 	a.mu.Lock()
 	a.tickOnce(false, 0)
-	q := jsonStr(a.x.wait.Snapshot(a.store.List(), jsx.NowMs()))
+	q := jsonStr(a.wait.Snapshot(a.store.List(), jsx.NowMs()))
 	a.mu.Unlock()
 	if !strings.Contains(q, "hid-c1") {
 		t.Fatalf("the session is not waiting: %s", q)
 	}
-	a.ingestLocked([]event.Event{{Key: "p:s", Harness: "claude", SessionID: "hid-p", Ts: now - 50000, Type: "session", Cwd: "/w/secretproj"}})
+	a.receive([]event.Event{{Key: "p:s", Harness: "claude", SessionID: "hid-p", Ts: now - 50000, Type: "session", Cwd: "/w/secretproj"}})
 	assertNoTrace(t, a, "hid-c1", "hid-p", "secretproj")
 }
 
@@ -126,19 +126,19 @@ func TestFirstScanHoldsSessionsNotYetMatched(t *testing.T) {
 	a.ready = false
 	a.hide.BeginScan(true)
 	a.mu.Unlock()
-	a.ingestLocked(child("hid-c1", "hid-p", "zzmarker"))
+	a.receive(child("hid-c1", "hid-p", "zzmarker"))
 	inHidden := child("hid-c2", "hid-p", "zzmarker") // its own folder looks harmless, its parent is not read yet
 	inHidden[0].Cwd = "/w/other"
-	a.ingestLocked(inHidden)
-	a.ingestLocked(child("vis-c1", "vis-p", "fine"))
+	a.receive(inHidden)
+	a.receive(child("vis-c1", "vis-p", "fine"))
 	assertNoTrace(t, a, "zzmarker", "hid-c1", "hid-c2")
-	a.ingestLocked([]event.Event{{Key: "vp:s", Harness: "claude", SessionID: "vis-p", Ts: now - 70000, Type: "session", Cwd: "/w/visible"}})
+	a.receive([]event.Event{{Key: "vp:s", Harness: "claude", SessionID: "vis-p", Ts: now - 70000, Type: "session", Cwd: "/w/visible"}})
 	a.mu.Lock()
 	if a.store.Get("vis-p") == nil {
 		t.Error("a session that can be matched waits too")
 	}
 	a.mu.Unlock()
-	a.ingestLocked([]event.Event{{Key: "hp:s", Harness: "claude", SessionID: "hid-p", Ts: now - 70000, Type: "session", Cwd: "/w/secretproj"}})
+	a.receive([]event.Event{{Key: "hp:s", Harness: "claude", SessionID: "hid-p", Ts: now - 70000, Type: "session", Cwd: "/w/secretproj"}})
 	assertNoTrace(t, a, "zzmarker", "secretproj", "hid-c1", "hid-c2", "hid-p")
 	a.mu.Lock()
 	a.ingest(a.hide.EndScan())

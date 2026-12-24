@@ -33,6 +33,8 @@ change it.
   no redirects, size caps).
 - A file the user edits in `~/.config/kulis` is read with `safe.ReadConfigFile`; a date with `safe.ParseDate`; when to
   fetch again is a `net.Schedule`.
+- `internal/app` has one mutex, `a.mu`. A method of `App` expects it held; one that takes it says "Takes a.mu" in its
+  comment. Nothing that can block runs under it.
 - Memory matters: stream files line by line, never hold whole transcripts, keep only the summaries the API needs,
   and bound every cache and map.
 - Every string that leaves the process goes through `internal/redact`, except the raw vault routes (see

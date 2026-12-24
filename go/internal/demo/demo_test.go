@@ -215,7 +215,7 @@ func TestLimitsAndExtras(t *testing.T) {
 		t.Fatal(p)
 	}
 	a := d.ProjectOf("/work/fictional-app")
-	if a.Root != "" || a.Key == "" || a.Name != "fictional-app" || *d.ProjectOf("/work/fictional-app") != *a || d.ProjectOf("/work/other-app").Key == a.Key {
+	if a.Key == "" || a.Name != "fictional-app" || *d.ProjectOf("/work/fictional-app") != *a || d.ProjectOf("/work/other-app").Key == a.Key {
 		t.Fatal(a)
 	}
 	if lines := strings.Split(d.Reflog("/home/demo/acme-api"), "\n"); len(lines) != 3 || !strings.Contains(lines[0], "Demo Builder <demo@example.test>") {

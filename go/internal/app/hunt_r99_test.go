@@ -29,7 +29,7 @@ func TestZeroQuietTimes(t *testing.T) {
 	}
 	defer a.Close()
 	ts := jsx.NowMs() - 100
-	a.ingestLocked([]event.Event{
+	a.receive([]event.Event{
 		{Key: "s:s", Harness: "claude", SessionID: "s", Ts: ts, Type: "session", Cwd: "/w/demo"},
 		{Key: "s:u", Harness: "claude", SessionID: "s", Ts: ts, Type: "usage", Model: "demo", Tokens: &event.Tokens{In: 1}}})
 	a.mu.Lock()

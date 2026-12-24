@@ -25,7 +25,7 @@ func TestAFailingPartDoesNotKeepASession(t *testing.T) {
 	})()
 	ids := []string{"zz-one", "zz-two"}
 	for _, id := range ids {
-		a.ingestLocked([]event.Event{{Key: id, Harness: "claude", SessionID: id, Ts: jsx.NowMs(), Type: "session"}})
+		a.receive([]event.Event{{Key: id, Harness: "claude", SessionID: id, Ts: jsx.NowMs(), Type: "session"}})
 	}
 	var failed []string
 	a.o.OnFailure = func(part string) { failed = append(failed, part) }

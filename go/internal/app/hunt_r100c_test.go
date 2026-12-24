@@ -32,7 +32,7 @@ func TestStatsEventHoldsTheChange(t *testing.T) {
 	}
 	for i := 1; i <= 3; i++ {
 		getJSON(t, a.Port(), "/api/summary") // what the menu bar asks for every few seconds
-		a.ingestLocked([]event.Event{{Key: fmt.Sprint("u", i), Harness: "claude", SessionID: "s", Ts: jsx.NowMs(), Type: "usage",
+		a.receive([]event.Event{{Key: fmt.Sprint("u", i), Harness: "claude", SessionID: "s", Ts: jsx.NowMs(), Type: "usage",
 			Model: "claude-opus-4-5", Tokens: &event.Tokens{In: 10, Out: 5}}})
 		a.slowTick()
 		mu.Lock()
@@ -71,9 +71,9 @@ func TestUsageKeepsItsBranchAndFolder(t *testing.T) {
 	}
 	want := fmt.Sprint(map[string]string{"one feature-a": "2000", "one main": "1000", "two main": "1000"})
 	whole, lines := startHidden(t, `{}`), startHidden(t, `{}`)
-	whole.ingestLocked(evs)
+	whole.receive(evs)
 	for i := range evs {
-		lines.ingestLocked(evs[i : i+1])
+		lines.receive(evs[i : i+1])
 	}
 	if got := fmt.Sprint(split(lines)); got != want {
 		t.Errorf("line by line: %s, want %s", got, want)
@@ -109,11 +109,11 @@ func TestLatePriceReachesAllUsage(t *testing.T) {
 				Type: "usage", Model: "zz-model", Provider: "acme", Tokens: &event.Tokens{In: 1000, Out: out}})
 		}
 	}
-	a.ingestLocked(evs)
+	a.receive(evs)
 	// A call whose last version names a model with a known price stays as it is.
 	known := evs[1]
 	known.Model, known.Provider, known.Tokens = "claude-opus-4-5", "anthropic", &event.Tokens{In: 1_000_000}
-	a.ingestLocked([]event.Event{known})
+	a.receive([]event.Event{known})
 	a.mu.Lock()
 	want := costOfCall(a, "s0", "u0")
 	a.mu.Unlock()
@@ -140,8 +140,8 @@ func costOfCall(a *App, sid, key string) float64 {
 }
 
 func (a *App) netTickForTest() {
-	a.lw.netBusy.Lock() // the poll of the start is over
-	a.lw.netBusy.Unlock()
+	a.net.busy.Lock() // the poll of the start is over
+	a.net.busy.Unlock()
 	a.networkTick()
 }
 
@@ -153,8 +153,8 @@ func TestWasteUsesTheFinalCall(t *testing.T) {
 		return event.Event{Key: "u1", Harness: "claude", SessionID: "s", Ts: jsx.NowMs() - 1000, Type: "usage", Model: model,
 			ErrorStatus: &code, Tokens: &event.Tokens{In: 1000, Out: out}}
 	}
-	a.ingestLocked([]event.Event{call("", 1)})
-	a.ingestLocked([]event.Event{call("claude-opus-4-5", 1000)})
+	a.receive([]event.Event{call("", 1)})
+	a.receive([]event.Event{call("claude-opus-4-5", 1000)})
 	w := getJSON(t, a.Port(), "/api/waste")
 	row := w["rows"].(map[string]any)["byModel"].([]any)[0].(map[string]any)
 	if row["name"] != "claude-opus-4-5" || fmt.Sprint(row["failedTokens"]) != "2000" || row["failedApiUsd"] == nil {
@@ -163,7 +163,7 @@ func TestWasteUsesTheFinalCall(t *testing.T) {
 	a.mu.Lock()
 	a.dropSession("s")
 	a.mu.Unlock()
-	a.ingestLocked([]event.Event{call("claude-opus-4-5", 1000)}) // read again: no panic, not counted from the old place
+	a.receive([]event.Event{call("claude-opus-4-5", 1000)}) // read again: no panic, not counted from the old place
 	getJSON(t, a.Port(), "/api/waste")
 }
 
@@ -196,9 +196,9 @@ func TestStuckCallsAfterAStart(t *testing.T) {
 		return fmt.Sprint(w["stuckCalls"])
 	}
 	whole, lines := startHidden(t, `{}`), startHidden(t, `{}`)
-	whole.ingestLocked(evs)
+	whole.receive(evs)
 	for i := range evs {
-		lines.ingestLocked(evs[i : i+1])
+		lines.receive(evs[i : i+1])
 	}
 	if w, l := stuckCalls(whole), stuckCalls(lines); w != l || l == "0" {
 		t.Errorf("%s stuck calls in one batch, %s line by line", w, l)
@@ -209,7 +209,7 @@ func TestStuckCallsAfterAStart(t *testing.T) {
 func TestChildIsSentWhenItsParentGetsAModel(t *testing.T) {
 	a := startHidden(t, `{}`)
 	now := jsx.NowMs()
-	a.ingestLocked([]event.Event{
+	a.receive([]event.Event{
 		{Key: "p:session", Harness: "vibe", SessionID: "p", Ts: now - 5000, Type: "session"},
 		{Key: "c:session", Harness: "vibe", SessionID: "c", ParentSessionID: "p", Ts: now - 4000, Type: "session"},
 	})
@@ -227,7 +227,7 @@ func TestChildIsSentWhenItsParentGetsAModel(t *testing.T) {
 			mu.Unlock()
 		}
 	})()
-	a.ingestLocked([]event.Event{{Key: "u", Harness: "vibe", SessionID: "p", Ts: now - 1000, Type: "usage", Model: "devstral", Tokens: &event.Tokens{In: 1}}})
+	a.receive([]event.Event{{Key: "u", Harness: "vibe", SessionID: "p", Ts: now - 1000, Type: "usage", Model: "devstral", Tokens: &event.Tokens{In: 1}}})
 	a.mu.Lock()
 	a.flushDirty()
 	a.mu.Unlock()

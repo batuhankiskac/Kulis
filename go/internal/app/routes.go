@@ -1,7 +1,11 @@
 package app
 
 import (
+	"math"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"kulis/internal/jsx"
@@ -9,13 +13,15 @@ import (
 	"kulis/internal/vault"
 )
 
+// viewFunc builds an answer from raw values; nil is a 404, server.BadQuery a 400.
+type viewFunc func(q url.Values) any
+
 // route is one GET endpoint. The wrapper (App.handler) takes the app lock, and redacts what view returns.
 type route struct {
 	path string
-	// view builds the answer from raw values; nil is a 404, server.BadQuery a 400.
-	view func(q url.Values) any
-	// before runs first, without the app lock: for reads that can block.
-	before func()
+	view viewFunc
+	// prepare, when there is one, runs first and without the app lock, for reads that can block. It returns the view.
+	prepare func(q url.Values) viewFunc
 	// raw sends the answer of view as it is, without the lock and the redactor. Only for the vault (see vault.Routes).
 	raw bool
 }
@@ -27,19 +33,22 @@ func (a *App) routes() []route {
 		{path: "/api/stats", view: func(url.Values) any { return a.statsPayload() }},
 		{path: "/api/limits", view: func(url.Values) any { return a.limitsView() }},
 		{path: "/api/summary", view: a.summaryView},
-		{path: "/api/session", view: a.sessionDetail},
+		{path: "/api/session", prepare: a.prepareSession},
 		{path: "/api/budget", view: a.budgetView},
-		{path: "/api/waiting", view: func(url.Values) any { return a.x.wait.Snapshot(a.store.List(), jsx.NowMs()) }},
+		{path: "/api/waiting", view: func(url.Values) any { return a.wait.Snapshot(a.store.List(), jsx.NowMs()) }},
 		{path: "/api/runs", view: a.runsView},
-		{path: "/api/tools", view: func(url.Values) any { return a.x.tools.Snapshot(jsx.NowMs()) }},
-		{path: "/api/tests", view: func(url.Values) any { return a.x.tests.Snapshot(jsx.NowMs()) }},
+		{path: "/api/tools", view: func(url.Values) any { return a.tools.Snapshot(jsx.NowMs()) }},
+		{path: "/api/tests", view: func(url.Values) any { return a.tests.Snapshot(jsx.NowMs()) }},
 		{path: "/api/waste", view: a.wasteView},
 		{path: "/api/trends", view: a.trendsView},
 		{path: "/api/today", view: a.todayView},
 		{path: "/api/commits", view: a.commitsView},
 		{path: "/api/archive", view: a.archiveView},
 		{path: "/api/hotspots", view: a.hotspotsView},
-		{path: "/api/health", view: func(url.Values) any { return a.healthView() }, before: func() { a.setupFresh(2*time.Second, setupWait) }},
+		{path: "/api/health", prepare: func(url.Values) viewFunc {
+			a.setup.fresh(2*time.Second, setupWait)
+			return func(url.Values) any { return a.healthView() }
+		}},
 		{path: "/api/models", view: a.modelsView},
 		{path: "/api/activity", view: a.activityOf},
 		{path: "/api/context", view: func(url.Values) any { return a.ctx.Describe() }},
@@ -48,7 +57,10 @@ func (a *App) routes() []route {
 		{path: "/api/search", view: a.searchView},
 		{path: "/api/replay", view: a.replayView},
 		{path: "/api/provider-status", view: func(url.Values) any { return a.src.providerStatus() }},
-		{path: "/api/setup", view: a.setupView, before: func() { a.setupFresh(0, setupWait) }},
+		{path: "/api/setup", prepare: func(url.Values) viewFunc {
+			a.setup.fresh(0, setupWait)
+			return a.setupView
+		}},
 	}
 	for path, answer := range vault.Routes(a.vault, vault.RouteOptions{Reason: a.vaultReason, Writers: a.vaultWriters}) {
 		list = append(list, route{path: path, raw: true, view: func(q url.Values) any {
@@ -62,16 +74,18 @@ func (a *App) routes() []route {
 	return list
 }
 
+// handler takes a.mu.
 func (a *App) handler(r route) server.Handler {
 	return func(q url.Values) (any, error) {
-		if r.before != nil {
-			r.before()
+		view := r.view
+		if r.prepare != nil {
+			view = r.prepare(q)
 		}
 		if !r.raw {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 		}
-		v := r.view(q)
+		v := view(q)
 		if err, ok := v.(error); ok {
 			return nil, err
 		}
@@ -92,4 +106,33 @@ func (a *App) api() *server.API {
 	}
 	api.Snapshot, api.Limits = first("/api/snapshot"), first("/api/limits")
 	return api
+}
+
+// ---- query parameters --------------------------------------------------------------------------------------------
+
+// oneOf is v when it is def or one of the others, else def.
+func oneOf(v, def string, others ...string) string {
+	if slices.Contains(others, v) {
+		return v
+	}
+	return def
+}
+
+func parseNum(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
+func numArg(v string, def float64) float64 {
+	if f, ok := parseNum(v); ok {
+		return f
+	}
+	return def
 }

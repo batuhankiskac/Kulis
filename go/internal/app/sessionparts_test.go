@@ -35,11 +35,11 @@ func feedEveryPart(t *testing.T, a *App, sid string) {
 		mk(event.Event{Type: "usage", Model: "zzmarker-model", Provider: "zzmarker-prov", Tokens: &event.Tokens{In: 10, Out: 5}, ErrorStatus: &st, ErrorText: "zzmarker overloaded", StopReason: "error"}, "u", 60000),
 		mk(event.Event{Type: "message", Role: "assistant", Text: "zzmarker?", StopReason: "end_turn"}, "a", 50000),
 	}
-	a.ingestLocked(evs)
+	a.receive(evs)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.tickOnce(false, 0)
-	a.x.feed.Observe(a.store.List(), jsx.NowMs())
+	a.feed.Observe(a.store.List(), jsx.NowMs())
 	a.refreshInsightFlags()
 }
 
@@ -47,7 +47,7 @@ func feedEveryPart(t *testing.T, a *App, sid string) {
 func TestDroppedSessionLeavesNoTrace(t *testing.T) {
 	a := startHidden(t, `{"projects":["unrelated"]}`) // some parts only remember their sessions while hidden.json is in use
 	a.mu.Lock()
-	a.lw.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result { return knet.Result{Kind: "network"} }, jsx.NowMs, nil)
+	a.net.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result { return knet.Result{Kind: "network"} }, jsx.NowMs, nil)
 	a.mu.Unlock()
 	feedEveryPart(t, a, "hid-c1")
 	for _, p := range []string{"/api/snapshot", "/api/waiting", "/api/tools", "/api/tests", "/api/waste", "/api/today", "/api/runs",
@@ -70,7 +70,7 @@ func TestEverySessionPartIsListed(t *testing.T) {
 		listed[reflect.TypeOf(p)] = true
 	}
 	want := reflect.TypeOf((*sessionForgetter)(nil)).Elem()
-	for _, holder := range []any{*a.x, a} {
+	for _, holder := range []any{a} {
 		v := reflect.Indirect(reflect.ValueOf(holder))
 		for i := range v.NumField() {
 			f := v.Type().Field(i)

@@ -47,11 +47,10 @@ type FallbackPrice struct {
 	CacheWrite *float64 `json:"cacheWrite,omitempty"`
 }
 
-// Project is the demo stand-in for the project resolver. Root is always "" (JS null).
+// Project is the demo stand-in for the project resolver.
 type Project struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
-	Root string `json:"-"`
 }
 
 type liveSess struct {
@@ -635,7 +634,7 @@ func (d *Demo) OpenrouterPrices() map[string]FallbackPrice {
 	return map[string]FallbackPrice{"cirrus-2-large": {In: 0.9, Out: 3.6}}
 }
 
-// ProjectOf is the project resolver stand-in (no fs): Root is always "" (JS null).
+// ProjectOf is the project resolver stand-in (no fs).
 func (d *Demo) ProjectOf(cwd string) *Project {
 	return &Project{Key: projectKeyOf(cwd), Name: lastSegment(cwd)}
 }

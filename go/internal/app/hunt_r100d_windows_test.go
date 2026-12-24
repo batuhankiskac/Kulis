@@ -62,7 +62,7 @@ func TestHiddenProjectWindowsForms(t *testing.T) {
 	for id, cwd := range hid {
 		evs = append(evs, ev(id, cwd))
 	}
-	a.ingestLocked(evs)
+	a.receive(evs)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for id, cwd := range hid {

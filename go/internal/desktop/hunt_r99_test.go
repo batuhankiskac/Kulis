@@ -16,7 +16,7 @@ import (
 func TestWaitProfileFree(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", "")
-	dir := WindowProfileDir(home)
+	dir := windowProfileDir(home)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

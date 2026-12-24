@@ -166,9 +166,6 @@ func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*Response, 
 					}
 				}()
 			}
-			if len(rows) > 20 {
-				rows = rows[:20]
-			}
 			return jsonResponse(200, map[string]any{"path": nfcJS(rel), "sessions": rows}), nil
 		}),
 		"/api/vault/file": guarded(func(q url.Values) (*Response, error) {

@@ -263,7 +263,7 @@ implementation and are frozen.
    label, colour, confidence, readable files (`Areas`), the environment variables those depend on (`EnvVars`), the
    agent's own folders that Kulis must never write to (`HomeDirs`), sqlite tables (`Tables`), command names for spawn
    detection (`Commands`) and whether its start markers can be trusted (`StartMarkers`).
-3. One line in `builtinAdapters` (`go/internal/app/sources.go`), in the order of the table.
+3. One line in `builtinAdapters` (`go/internal/app/scan.go`), in the order of the table.
 4. The rows in the table above and in the README. Tests compare both with `harness.All`.
 
 The UI takes label and colour from `/api/health`. `HARNESS` in `web/lib/format.js` only covers the moment before the

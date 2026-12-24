@@ -103,8 +103,8 @@ func TestMovedSessionTakesOnlyItsOwnTestRuns(t *testing.T) {
 			mk(event.Event{Type: "tool", CallID: "c", Tool: &event.Tool{Name: "Bash", Summary: "npm test " + sid}}, "t", back),
 			mk(event.Event{Type: "tool_result", CallID: "c", OK: &ok}, "r", back-500)}
 	}
-	a.ingestLocked(append(run("stays", 80_000, true), run("moves", 60_000, false)...))
-	a.ingestLocked([]event.Event{{Key: "m", Harness: "claude", SessionID: "moves", Ts: now, Type: "message", Role: "user", Text: "x", Cwd: "/w/secretproj"}})
+	a.receive(append(run("stays", 80_000, true), run("moves", 60_000, false)...))
+	a.receive([]event.Event{{Key: "m", Harness: "claude", SessionID: "moves", Ts: now, Type: "message", Role: "user", Text: "x", Cwd: "/w/secretproj"}})
 	m := askJSON(t, a.Port(), "/api/tests")
 	b, _ := json.Marshal(m)
 	if strings.Contains(string(b), "npm test moves") {

@@ -43,13 +43,13 @@ func testRows(t *testing.T, a *App) map[string]string {
 func TestHiddenSessionTakesOnlyItsOwnTestRuns(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
 	now := jsx.NowMs()
-	a.ingestLocked(testRun("vis", "c1", "/w/two", "npm test", now-9000, true))
-	a.ingestLocked(testRun("hid-c1", "c1", "/w/one", "npm test zzmarker-one", now-8000, false))
-	a.ingestLocked(testRun("hid-c1", "c2", "/w/two", "npm test zzmarker-two", now-7000, false))
+	a.receive(testRun("vis", "c1", "/w/two", "npm test", now-9000, true))
+	a.receive(testRun("hid-c1", "c1", "/w/one", "npm test zzmarker-one", now-8000, false))
+	a.receive(testRun("hid-c1", "c2", "/w/two", "npm test zzmarker-two", now-7000, false))
 	if got := testRows(t, a); len(got) != 2 {
 		t.Fatalf("the runs are not listed: %v", got)
 	}
-	a.ingestLocked([]event.Event{cwdEvent("hid-c1", "/w/secretproj")})
+	a.receive([]event.Event{cwdEvent("hid-c1", "/w/secretproj")})
 	if got, want := fmt.Sprint(testRows(t, a)), fmt.Sprint(map[string]string{"two": "1/0 npm test"}); got != want {
 		t.Errorf("test runs: %s, want %s", got, want)
 	}
@@ -62,9 +62,9 @@ func TestTestRunsAndSearchKeepTheirFolder(t *testing.T) {
 	now := jsx.NowMs()
 	evs := append(testRun("s", "c1", "/w/one", "npm test alpha", now-9000, true), testRun("s", "c2", "/w/two", "npm test beta", now-8000, false)...)
 	whole, lines := startHidden(t, `{}`), startHidden(t, `{}`)
-	whole.ingestLocked(evs)
+	whole.receive(evs)
 	for i := range evs {
-		lines.ingestLocked(evs[i : i+1])
+		lines.receive(evs[i : i+1])
 	}
 	want := fmt.Sprint(map[string]string{"one": "1/0 npm test alpha", "two": "0/1 npm test beta"})
 	for name, a := range map[string]*App{"whole": whole, "lines": lines} {
@@ -88,7 +88,7 @@ func TestWorktreeOfAHiddenSubmoduleIsHidden(t *testing.T) {
 	for dir, sub := range map[string]string{hid: "secretproj", vis: "open"} {
 		putFile(t, filepath.Join(dir, ".git"), "gitdir: "+filepath.ToSlash(filepath.Join(super, ".git", "modules", "libs", sub, "worktrees", filepath.Base(dir)))+"\n")
 	}
-	a.ingestLocked([]event.Event{cwdEvent("hid", hid), cwdEvent("vis", vis)})
+	a.receive([]event.Event{cwdEvent("hid", hid), cwdEvent("vis", vis)})
 	assertShown(t, a, map[string]bool{"hid": false, "vis": true})
 }
 
@@ -101,7 +101,7 @@ func TestHiddenPathInAWorktreeIsHidden(t *testing.T) {
 	putFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.ToSlash(filepath.Join(main, ".git", "worktrees", "fix-a"))+"\n")
 	sub := filepath.Join(wt, "clients", "zz", "lib") // a submodule in the worktree
 	putFile(t, filepath.Join(sub, ".git"), "gitdir: "+filepath.ToSlash(filepath.Join(main, ".git", "worktrees", "fix-a", "modules", "clients", "zz", "lib"))+"\n")
-	a.ingestLocked([]event.Event{cwdEvent("hid", filepath.Join(wt, "clients", "zz")), cwdEvent("hid-src", filepath.Join(wt, "clients", "zz", "src")),
+	a.receive([]event.Event{cwdEvent("hid", filepath.Join(wt, "clients", "zz")), cwdEvent("hid-src", filepath.Join(wt, "clients", "zz", "src")),
 		cwdEvent("hid-sub", sub), cwdEvent("vis", filepath.Join(wt, "clients", "other")), cwdEvent("vis-root", wt)})
 	assertShown(t, a, map[string]bool{"hid": false, "hid-src": false, "hid-sub": false, "vis": true, "vis-root": true})
 }
@@ -119,9 +119,9 @@ func TestManyHiddenSessionsNextToMuchUsage(t *testing.T) {
 		hidden = append(hidden, cwdEvent(fmt.Sprint("hid", i), "/w/secretproj"))
 	}
 	t0 := time.Now()
-	a.ingestLocked(calls)
+	a.receive(calls)
 	t1 := time.Now()
-	a.ingestLocked(hidden)
+	a.receive(hidden)
 	if counted, left := t1.Sub(t0), time.Since(t1); left > counted {
 		t.Errorf("leaving out 6000 sessions took %v, counting 10000 calls %v", left, counted)
 	} else {

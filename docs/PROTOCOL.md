@@ -124,7 +124,7 @@ reported as `running`.
 
 ### Session film (`usage` on SessionDetail)
 
-`usage` is an additive, optional array on `SessionDetail` and on the `drawerFacts` result, newest last, capped to the
+`usage` is an additive, optional array on `SessionDetail`, newest last, capped to the
 last 240 usage calls of one session:
 `[{ts, model, provider, tokens: {in, out, cacheRead, cacheWrite}, apiEquivalentUsd, billedUsd, basis, durationMs, ttftMs}]`.
 `apiEquivalentUsd` is `null` when that call was unpriced (never 0). It comes from the in-memory usage ring built while

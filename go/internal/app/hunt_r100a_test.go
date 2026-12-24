@@ -64,7 +64,7 @@ func TestHiddenProjectWhoseLookupIsGivenUp(t *testing.T) {
 	ses := func(id string, cwd ...string) event.Event {
 		return event.Event{Key: id, Harness: "claude", SessionID: id, Ts: now, Type: "session", Title: id, Cwd: filepath.Join(append([]string{a.o.Home}, cwd...)...)}
 	}
-	a.ingestLocked([]event.Event{ses("zzmarker-1", "secretproj", "api", "src"), ses("vis-1", "other", "src")})
+	a.receive([]event.Event{ses("zzmarker-1", "secretproj", "api", "src"), ses("vis-1", "other", "src")})
 	assertNoTrace(t, a, "zzmarker")
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -82,7 +82,7 @@ func TestBranchesOfManySessions(t *testing.T) {
 		id := fmt.Sprintf("s-%d", i)
 		evs = append(evs, event.Event{Key: id, Harness: "claude", SessionID: id, Ts: now - float64(i)*1000, Type: "session", Cwd: "/w/acme", Branch: "topic-" + id})
 	}
-	a.ingestLocked(evs)
+	a.receive(evs)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if b, _ := a.branchOf("s-0", &project.Project{Root: "/w/acme"}); b != "topic-s-0" {

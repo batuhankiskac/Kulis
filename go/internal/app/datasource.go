@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -21,7 +22,7 @@ import (
 )
 
 // source is where the data comes from: this machine, or the invented scene of the demo. Start chooses it once;
-// besides the payloads' `demo` field, only the project resolver and the network parts of limits_hooks.go still ask
+// besides the payloads' `demo` field, only the project resolver, the limits ledger and the network switches still ask
 // Options.Demo. The demo reads no file of the user and makes no network call.
 type source interface {
 	// userFile is the path of a file in ~/.config/kulis, "" when it must not be read.
@@ -32,6 +33,7 @@ type source interface {
 	setup() map[string]any
 
 	fallbackPrice(model, provider string) *pricing.FallbackPrice
+	fallbackStatus() any // of the price catalogue behind fallbackPrice; nil when it is off
 	project(cwd string) *project.Project
 	reflog(root string) (string, bool)
 	limits() any
@@ -39,6 +41,7 @@ type source interface {
 	hints() map[string]store.Hint
 	health() (adapters []any, progress float64)
 
+	// These four are called without a.mu and take it where they need it.
 	load() // before the server listens
 	scan() // when it does
 	run()  // when the app is ready
@@ -77,21 +80,50 @@ func (a *App) vaultConfig() config.VaultConfig {
 	return config.ReadVaultConfig(config.Options{Home: a.o.Home, Flag: flag})
 }
 
-func (s liveSource) setup() map[string]any { return s.a.readSetup() }
+func (s liveSource) setup() map[string]any {
+	pathEnv := os.Getenv("PATH")
+	if pathEnv == "" {
+		pathEnv = os.Getenv("Path")
+	}
+	return setupstatus.ReadSetup(setupstatus.Options{Home: s.a.o.Home, PathEnv: pathEnv, PathExt: os.Getenv("PATHEXT"), VaultConnected: s.a.vaultConfig().Connected})
+}
 
 func (s liveSource) fallbackPrice(model, provider string) *pricing.FallbackPrice {
-	return s.a.openrouterFallback(model, provider)
+	if s.a.net.openrouter == nil {
+		return nil
+	}
+	p := s.a.net.openrouter.Lookup(model, provider)
+	if p == nil {
+		return nil
+	}
+	return &pricing.FallbackPrice{In: p.In, Out: p.Out, CacheRead: p.CacheRead}
 }
 
-func (s liveSource) project(cwd string) *project.Project { return s.a.x.resolver.ResolveProject(cwd) }
+func (s liveSource) fallbackStatus() any {
+	if s.a.net.openrouter == nil {
+		return nil
+	}
+	m := map[string]any{"source": "openrouter"}
+	for k, v := range s.a.net.openrouter.Status() {
+		m[k] = v
+	}
+	return m
+}
 
-func (s liveSource) reflog(root string) (string, bool) { return s.a.x.resolver.ReadReflog(root) }
+func (s liveSource) project(cwd string) *project.Project { return s.a.resolver.ResolveProject(cwd) }
+
+func (s liveSource) reflog(root string) (string, bool) { return s.a.resolver.ReadReflog(root) }
 
 func (s liveSource) limits() any {
-	return s.a.lw.lim.Compute(jsx.NowMs(), limits.ComputeOptions{Present: s.a.present, MedianSessionUsd: s.a.medianSessions()})
+	return s.a.limits.ledger.Compute(jsx.NowMs(), limits.ComputeOptions{Present: s.a.present, MedianSessionUsd: s.a.medianSessions()})
 }
 
-func (s liveSource) providerStatus() any { return s.a.providerStatusView() }
+func (s liveSource) providerStatus() any {
+	if s.a.net.provStatus == nil {
+		return map[string]any{}
+	}
+	return s.a.net.provStatus.Get()
+}
 
 func (s liveSource) hints() map[string]store.Hint {
 	raw := s.a.registry.LiveHints()
@@ -128,16 +160,10 @@ func (s liveSource) run() {
 	a := s.a
 	a.mu.Lock()
 	a.checkPrices(jsx.NowMs())
-	a.try("limit alerts", func() { a.lw.al.Observe(a.limitsView()) })
-	a.try("budget", func() { a.x.budgetAl.Observe(a.budgetNow(), jsx.NowMs()) })
+	a.try("limit alerts", func() { a.limits.alerts.Observe(a.limitsView()) })
+	a.try("budget", func() { a.budgetAl.Observe(a.budgetNow(), jsx.NowMs()) })
 	a.mu.Unlock()
-	a.every(5*time.Minute, func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if !a.closed {
-			a.checkPrices(jsx.NowMs())
-		}
-	})
+	a.every(5*time.Minute, func() { a.ifOpen(func() { a.checkPrices(jsx.NowMs()) }) })
 	if a.vault != nil {
 		a.try("vault watcher", func() {
 			a.vaultWatch = vault.NewWatcher(vault.WatchOptions{Root: a.vaultRoot, Vault: a.vault, OnRev: func(p map[string]any) { a.emit("vault", p) }})
@@ -166,7 +192,7 @@ func newDemoSource(a *App) *demoSource {
 		seed = *a.o.Seed
 	}
 	s := &demoSource{a: a, live: &hintMap{m: map[string]store.Hint{}}}
-	s.scene = demo.New(demo.Options{Seed: seed, Emit: a.ingestLocked, LiveHints: s.live})
+	s.scene = demo.New(demo.Options{Seed: seed, Emit: a.receive, LiveHints: s.live})
 	s.prices = s.scene.OpenrouterPrices()
 	return s
 }
@@ -192,6 +218,10 @@ func (s *demoSource) fallbackPrice(model, _ string) *pricing.FallbackPrice {
 		return nil
 	}
 	return &pricing.FallbackPrice{In: p.In, Out: p.Out, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite}
+}
+
+func (s *demoSource) fallbackStatus() any {
+	return map[string]any{"source": "openrouter", "state": "demo", "fetchedAt": nil}
 }
 
 func (s *demoSource) project(cwd string) *project.Project {
@@ -229,8 +259,8 @@ func (s *demoSource) load() {
 	s.a.ingest(s.scene.History())
 	for _, d := range demo.Diagnostics(jsx.NowMs()) {
 		for _, ev := range d.Events {
-			s.a.x.tools.Observe(&ev)
-			s.a.x.tests.Observe(&ev, testhealth.Meta{Project: d.Project, Harness: ev.Harness})
+			s.a.tools.Observe(&ev)
+			s.a.tests.Observe(&ev, testhealth.Meta{Project: d.Project, Harness: ev.Harness})
 		}
 	}
 }

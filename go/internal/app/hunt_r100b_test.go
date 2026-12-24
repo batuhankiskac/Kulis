@@ -73,7 +73,7 @@ func TestWorktreeOfAHiddenProjectIsHidden(t *testing.T) {
 	link(bare, filepath.Join(w, "repos", "secretproj.git", "worktrees", "from-bare"))
 	link(layout, filepath.Join(main, ".bare", "worktrees", "from-layout"))
 	link(other, filepath.Join(w, "open", ".git", "worktrees", "other"))
-	a.ingestLocked([]event.Event{cwdEvent("hid-inner", inner), cwdEvent("hid-src", filepath.Join(inner, "src")), cwdEvent("hid-outer", outer),
+	a.receive([]event.Event{cwdEvent("hid-inner", inner), cwdEvent("hid-src", filepath.Join(inner, "src")), cwdEvent("hid-outer", outer),
 		cwdEvent("hid-sub", sub), cwdEvent("hid-bare", bare), cwdEvent("hid-layout", layout), cwdEvent("vis-other", other), cwdEvent("vis-own-repo", own)})
 	assertShown(t, a, map[string]bool{"hid-inner": false, "hid-src": false, "hid-outer": false, "hid-sub": false, "hid-bare": false, "hid-layout": false, "vis-other": true, "vis-own-repo": true})
 }
@@ -90,7 +90,7 @@ func TestHiddenFolderBehindALink(t *testing.T) {
 	}
 	p := func(parts ...string) string { return filepath.ToSlash(filepath.Join(append([]string{w}, parts...)...)) }
 	a := startHidden(t, `{"projects":["secretproj"],"paths":["`+p("code", "vaulted")+`"]}`)
-	a.ingestLocked([]event.Event{cwdEvent("hid-alias", filepath.Join(w, "alias")), cwdEvent("hid-real", filepath.Join(w, "disk", "vaulted", "one")),
+	a.receive([]event.Event{cwdEvent("hid-alias", filepath.Join(w, "alias")), cwdEvent("hid-real", filepath.Join(w, "disk", "vaulted", "one")),
 		cwdEvent("hid-linked", filepath.Join(w, "code", "vaulted", "one")), cwdEvent("vis", filepath.Join(w, "ok"))})
 	assertShown(t, a, map[string]bool{"hid-alias": false, "hid-real": false, "hid-linked": false, "vis": true})
 }
@@ -104,7 +104,7 @@ func TestSessionMovingIntoAHiddenProjectLeavesNoTrace(t *testing.T) {
 		ev.Key, ev.Harness, ev.SessionID, ev.Ts = "hid-c1:"+key, "claude", "hid-c1", now-back
 		return ev
 	}
-	a.ingestLocked([]event.Event{
+	a.receive([]event.Event{
 		mk(event.Event{Type: "session", Cwd: "/w/other", Branch: "zzmarker-branch", Title: "zzmarker"}, "s", 90000),
 		mk(event.Event{Type: "message", Role: "user", Text: "zzmarker please"}, "m", 89000),
 		mk(event.Event{Type: "tool", CallID: "c1", Tool: &event.Tool{Name: "mcp__zzmarker__query", Summary: "zzmarker", Files: []string{"/w/other/zzmarker.go"}}}, "t1", 80000),
@@ -115,10 +115,10 @@ func TestSessionMovingIntoAHiddenProjectLeavesNoTrace(t *testing.T) {
 		mk(event.Event{Type: "usage", Model: "zzmarker-model", Provider: "zzmarker-prov", Tokens: &event.Tokens{In: 10, Out: 5}, ErrorStatus: &st, ErrorText: "zzmarker overloaded", StopReason: "error"}, "u", 60000),
 	})
 	a.mu.Lock()
-	a.x.feed.Observe(a.store.List(), jsx.NowMs())
+	a.feed.Observe(a.store.List(), jsx.NowMs())
 	a.refreshInsightFlags()
 	a.mu.Unlock()
-	a.ingestLocked([]event.Event{mk(event.Event{Type: "message", Role: "user", Text: "zzmarker", Cwd: "/w/secretproj"}, "m2", 1000)})
+	a.receive([]event.Event{mk(event.Event{Type: "message", Role: "user", Text: "zzmarker", Cwd: "/w/secretproj"}, "m2", 1000)})
 	assertNoTrace(t, a, "zzmarker", "secretproj", "hid-c1")
 }
 
@@ -139,13 +139,13 @@ func TestHidingAProjectLaterScrubsTheSavedState(t *testing.T) {
 	a := start()
 	now := jsx.NowMs()
 	for _, p := range []string{"SecretProj", "open"} {
-		a.ingestLocked([]event.Event{
+		a.receive([]event.Event{
 			{Key: p + ":s", Harness: "claude", SessionID: "s-" + p, Ts: now - 5000, Type: "session", Cwd: "/w/" + p, Branch: "b"},
 			{Key: p + ":u", Harness: "claude", SessionID: "s-" + p, Ts: now - 4000, Type: "usage", Model: "claude-sonnet-4-5", Tokens: &event.Tokens{In: 1000, Out: 5000}},
 		})
 	}
 	a.mu.Lock()
-	a.x.budgetAl.Observe(a.budgetNow(), jsx.NowMs())
+	a.budgetAl.Observe(a.budgetNow(), jsx.NowMs())
 	a.mu.Unlock()
 	a.Close()
 	b, err := os.ReadFile(filepath.Join(dir, "history.json"))
@@ -166,23 +166,23 @@ func TestHiddenSessionLeavesNoFallbackPricedModel(t *testing.T) {
 	price := map[string]any{"prompt": "0.000001", "completion": "0.000002"}
 	list := map[string]any{"data": []any{map[string]any{"id": "acme/zzmarker", "pricing": price}, map[string]any{"id": "acme/shared-model", "pricing": price}}}
 	a.mu.Lock()
-	a.lw.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result {
+	a.net.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result {
 		return knet.Result{OK: true, Status: 200, JSON: list}
 	}, jsx.NowMs, nil)
 	a.mu.Unlock()
-	a.lw.openrouter.Refresh()
+	a.net.openrouter.Refresh()
 	now := jsx.NowMs()
 	use := func(sid, model string) event.Event {
 		return event.Event{Key: sid + model, Harness: "omp", SessionID: sid, Ts: now - 2000, Type: "usage", Model: model, Provider: "acme", Cwd: "/w/other", Tokens: &event.Tokens{In: 1000, Out: 500}}
 	}
-	a.ingestLocked([]event.Event{use("hid-c1", "zzmarker"), use("hid-c1", "shared-model"), use("vis", "shared-model")})
+	a.receive([]event.Event{use("hid-c1", "zzmarker"), use("hid-c1", "shared-model"), use("vis", "shared-model")})
 	a.mu.Lock()
 	before := jsonStr(a.fallbackPricedView())
 	a.mu.Unlock()
 	if !strings.Contains(before, "zzmarker") {
 		t.Fatalf("the model is not listed: %s", before)
 	}
-	a.ingestLocked([]event.Event{cwdEvent("hid-c1", "/w/secretproj")})
+	a.receive([]event.Event{cwdEvent("hid-c1", "/w/secretproj")})
 	assertNoTrace(t, a, "zzmarker", "hid-c1", "secretproj")
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -208,7 +208,7 @@ func TestCutHomePathIsNotShown(t *testing.T) {
 		title := strings.Repeat("a", max(1, 120-len(home)+i)-1) + " " + home + "/work" // cut at 120 by the day feed
 		evs = append(evs, event.Event{Key: id, Harness: "claude", SessionID: id, Ts: now - 1000, Type: "session", Title: title, Cwd: "/w/other"})
 	}
-	a.ingestLocked(evs)
+	a.receive(evs)
 	today := jsonStr(getJSON(t, a.Port(), "/api/today"))
 	if !strings.Contains(today, `"s7"`) || strings.Contains(today, "homed") || strings.Contains(today, string(filepath.Separator)+"ho") {
 		t.Errorf("a cut home path is shown: %s", today)

@@ -37,7 +37,7 @@ func startHidden(t *testing.T, cfg string) *App {
 
 // useResolver replaces the project resolver, for the gate of the hidden projects too.
 func useResolver(a *App, r *project.Resolver) {
-	a.x.resolver = r
+	a.resolver = r
 	a.hide = a.newGate(hidden.LoadConfig(hidden.LoadOptions{Home: a.o.Home}))
 	a.perSession = a.sessionParts()
 }
@@ -90,7 +90,7 @@ func TestLateHiddenSessionLeavesNoTrace(t *testing.T) {
 			event.Event{Key: sid + ":t", Harness: "claude", SessionID: sid, Ts: ts, Type: "tool", CallID: sid, Tool: &event.Tool{Name: "Edit", Summary: "zzmarker.go", Files: []string{file}}},
 			event.Event{Key: sid + ":u", Harness: "claude", SessionID: sid, Ts: ts, Type: "usage", Model: "claude-sonnet-4-5", Tokens: &event.Tokens{In: 10, Out: 5}})
 	}
-	a.ingestLocked(evs)
-	a.ingestLocked([]event.Event{{Key: "hid-p:s", Harness: "claude", SessionID: "hid-p", Ts: now - 50000, Type: "session", Cwd: "/w/secretproj"}})
+	a.receive(evs)
+	a.receive([]event.Event{{Key: "hid-p:s", Harness: "claude", SessionID: "hid-p", Ts: now - 50000, Type: "session", Cwd: "/w/secretproj"}})
 	assertNoTrace(t, a, "zzmarker", "secretproj", "hid-c1", "hid-c2", "hid-p")
 }

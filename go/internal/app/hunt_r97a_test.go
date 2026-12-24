@@ -29,11 +29,11 @@ func TestLateHiddenSpawnerTakesDeferredChildren(t *testing.T) {
 		evs = append(evs, event.Event{Key: fmt.Sprint("t", i), Harness: "claude", SessionID: "spawner", Ts: now - 86_400_000 + float64(i)*150_000,
 			Type: "spawn", Spawn: &event.Spawn{Harness: "codex"}})
 	}
-	a.ingestLocked(evs)
+	a.receive(evs)
 	for i := 0; i < n; i++ {
-		a.ingestLocked([]event.Event{{Key: fmt.Sprint("c", i), Harness: "codex", SessionID: fmt.Sprint("child-", i), Ts: evs[i].Ts + 1000, Type: "session"}})
+		a.receive([]event.Event{{Key: fmt.Sprint("c", i), Harness: "codex", SessionID: fmt.Sprint("child-", i), Ts: evs[i].Ts + 1000, Type: "session"}})
 	}
-	a.ingestLocked([]event.Event{{Key: "h", Harness: "claude", SessionID: "spawner", Ts: now, Type: "message", Role: "user", Cwd: "/w/secretproj"}})
+	a.receive([]event.Event{{Key: "h", Harness: "claude", SessionID: "spawner", Ts: now, Type: "message", Role: "user", Cwd: "/w/secretproj"}})
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.store.HoldSpawnCap(false)
@@ -51,14 +51,14 @@ func TestRepriceSkipsForgottenSession(t *testing.T) {
 		return event.Event{Key: sid + ":u", Harness: "claude", SessionID: sid, Ts: ts, Type: "usage", Model: "zz-new-model", Provider: "zz", Tokens: &event.Tokens{In: 1000, Out: 500}}
 	}
 	a.mu.Lock()
-	a.lw.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result { return knet.Result{Kind: "network"} }, jsx.NowMs, nil)
+	a.net.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result { return knet.Result{Kind: "network"} }, jsx.NowMs, nil)
 	a.mu.Unlock()
-	a.ingestLocked([]event.Event{usage("late", now-5000), usage("open", now-5000)})
-	a.ingestLocked([]event.Event{{Key: "h", Harness: "claude", SessionID: "late", Ts: now - 4000, Type: "message", Role: "user", Cwd: "/w/secretproj"}})
+	a.receive([]event.Event{usage("late", now-5000), usage("open", now-5000)})
+	a.receive([]event.Event{{Key: "h", Harness: "claude", SessionID: "late", Ts: now - 4000, Type: "message", Role: "user", Cwd: "/w/secretproj"}})
 	a.mu.Lock()
-	a.lw.openrouter = kextras.NewOpenRouterPrices(nil, jsx.NowMs, map[string]any{"fetchedAt": now, "prices": map[string]any{
+	a.net.openrouter = kextras.NewOpenRouterPrices(nil, jsx.NowMs, map[string]any{"fetchedAt": now, "prices": map[string]any{
 		"zz/zz-new-model": map[string]any{"inPerM": 1.0, "outPerM": 2.0}}})
-	if a.lw.openrouter.Lookup("zz-new-model", "zz") == nil {
+	if a.net.openrouter.Lookup("zz-new-model", "zz") == nil {
 		t.Fatal("test setup: no fallback price")
 	}
 	a.mu.Unlock()

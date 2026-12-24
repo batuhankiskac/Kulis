@@ -17,7 +17,7 @@ func TestNoSessionViewsBeforeReady(t *testing.T) {
 	for i := range 200 {
 		evs = append(evs, event.Event{Key: fmt.Sprint("s", i), Harness: "claude", SessionID: fmt.Sprint("id", i), Ts: now - 60000, Type: "session", Title: "a title", Cwd: "/w/demo"})
 	}
-	a.ingestLocked(evs)
+	a.receive(evs)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	cost := func(ready bool) float64 {

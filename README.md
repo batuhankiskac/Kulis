@@ -556,7 +556,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 }
 ```
 
-Last, add `myagent.New()` to `builtinAdapters` in `go/internal/app/sources.go` (same order as the table), a row to the
+Last, add `myagent.New()` to `builtinAdapters` in `go/internal/app/scan.go` (same order as the table), a row to the
 tables below and in docs/ADAPTERS.md (tests compare them with the table), and a test with a synthetic fixture.
 
 ## Supported harnesses

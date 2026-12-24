@@ -39,9 +39,9 @@ func TestWasteUsesTheOutcomeOfTheFinalCall(t *testing.T) {
 		return fmt.Sprint(w["failedCalls"], " failed ", w["retryCalls"], " retried ", w["stuckCalls"], " stuck")
 	}
 	whole, lines := startHidden(t, `{}`), startHidden(t, `{}`)
-	whole.ingestLocked(evs)
+	whole.receive(evs)
 	for i := range evs {
-		lines.ingestLocked(evs[i : i+1])
+		lines.receive(evs[i : i+1])
 	}
 	const want = "1 failed 1 retried 1 stuck"
 	if got := row(whole); got != want {
@@ -63,7 +63,7 @@ func TestUsageBeforeTheFirstBranch(t *testing.T) {
 		return event.Event{Key: fmt.Sprint("u", i), Harness: "claude", SessionID: "s", Ts: now - 8000 + float64(i), Type: "usage",
 			Model: "claude-opus-4-5", Tokens: &event.Tokens{In: 1000}}
 	}
-	a.ingestLocked([]event.Event{session(""), usage(1), session("main"), usage(2), session("feature-a"), usage(3)})
+	a.receive([]event.Event{session(""), usage(1), session("main"), usage(2), session("feature-a"), usage(3)})
 	got := map[string]string{}
 	for _, b := range getJSON(t, a.Port(), "/api/projects?range=7d")["projects"].([]any)[0].(map[string]any)["branches"].([]any) {
 		bm := b.(map[string]any)
@@ -102,7 +102,7 @@ func TestLatePriceKeepsTheNewestCallsOfASession(t *testing.T) {
 		}
 		evs = append(evs, ev)
 	}
-	a.ingestLocked(evs)
+	a.receive(evs)
 	close(up)
 	a.netTickForTest()
 	a.mu.Lock()

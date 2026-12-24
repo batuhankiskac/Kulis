@@ -199,9 +199,14 @@ func skillsRow(home string, f FS) (out map[string]any) {
 	return row("skills", label, "ok", "installed, version "+v, "")
 }
 
-func teamRow(home string, f FS) map[string]any {
+func teamRow(home string, f FS) (out map[string]any) {
 	const label = "Team workflow"
 	const hint = "Run install.sh in a terminal to link the team workflow (doctor.sh shows what is wrong)."
+	defer func() {
+		if recover() != nil {
+			out = row("team", label, "missing", "not linked", hint)
+		}
+	}()
 	link := filepath.Join(home, ".claude", "workflows", "team.js")
 	lst, err := f.Lstat(link)
 	if err != nil || lst == nil {
@@ -304,7 +309,7 @@ func ReadSetup(o Options) map[string]any {
 	if platform == "" {
 		platform = jsx.Platform()
 	}
-	rows := []any{skillsRow(o.Home, f), safeTeamRow(o.Home, f)}
+	rows := []any{skillsRow(o.Home, f), teamRow(o.Home, f)}
 	for _, h := range helpers {
 		id, label := h[0], h[1]
 		if onPath(id, o.PathEnv, f, platform, o.PathExt) {
@@ -319,15 +324,6 @@ func ReadSetup(o Options) map[string]any {
 		rows = append(rows, row("vault", "Notes vault", "optional-missing", "not connected", `Optional. Start Kulis with --vault <folder> (or set "path" in vault.json); run install.sh in a terminal to set up a notes system.`))
 	}
 	return map[string]any{"rows": rows}
-}
-
-func safeTeamRow(home string, f FS) (out map[string]any) {
-	defer func() {
-		if recover() != nil {
-			out = row("team", "Team workflow", "missing", "not linked", "Run install.sh in a terminal to link the team workflow (doctor.sh shows what is wrong).")
-		}
-	}()
-	return teamRow(home, f)
 }
 
 // DemoSetup is demoSetup(): fixed synthetic rows for demo mode; reads nothing.

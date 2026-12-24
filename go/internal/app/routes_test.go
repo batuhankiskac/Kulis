@@ -52,7 +52,7 @@ func TestRouteParameters(t *testing.T) {
 	for i := range 60 {
 		evs = append(evs, event.Event{Key: fmt.Sprint("m", i), Harness: "claude", SessionID: "s", Ts: now - 1000 - float64(i), Type: "message", Role: "user", Text: fmt.Sprint("findme ", i)})
 	}
-	a.ingestLocked(evs)
+	a.receive(evs)
 	for q, want := range map[string]int{"": 400, "?q=a": 400, "?q=+a+": 400, "?q=" + strings.Repeat("x", 201): 400, "?q=ab": 200, "?q=" + strings.Repeat("x", 200): 200} {
 		res, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/search%s", a.Port(), q))
 		if err != nil {
@@ -102,7 +102,7 @@ func TestRemovedSessionKeepsItsSentID(t *testing.T) {
 			removed = append(removed, p.Removed...)
 		}
 	})()
-	a.ingestLocked([]event.Event{{Key: "k", Harness: "claude", SessionID: "x:/home/zzuser/s", Ts: jsx.NowMs(), Type: "session"}})
+	a.receive([]event.Event{{Key: "k", Harness: "claude", SessionID: "x:/home/zzuser/s", Ts: jsx.NowMs(), Type: "session"}})
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.dropSession("x:/home/zzuser/s")

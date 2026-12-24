@@ -135,8 +135,8 @@ func TestHiddenSessionLeavesNoUnpricedModel(t *testing.T) {
 	use := func(id, model string) event.Event {
 		return event.Event{Key: id + ":u", Harness: "claude", SessionID: id, Ts: now - 1000, Type: "usage", Model: model, Tokens: &event.Tokens{In: 100, Out: 5}}
 	}
-	a.ingestLocked([]event.Event{use("hid-c1", "zzmarker-model"), use("vis-c1", "other-model")})
-	a.ingestLocked([]event.Event{{Key: "s", Harness: "claude", SessionID: "hid-c1", Ts: now, Type: "session", Cwd: "/w/secretproj"}})
+	a.receive([]event.Event{use("hid-c1", "zzmarker-model"), use("vis-c1", "other-model")})
+	a.receive([]event.Event{{Key: "s", Harness: "claude", SessionID: "hid-c1", Ts: now, Type: "session", Cwd: "/w/secretproj"}})
 	assertNoTrace(t, a, "zzmarker")
 	rows := getJSON(t, a.Port(), "/api/pricing")["unpriced"].([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["model"] != "other-model" {

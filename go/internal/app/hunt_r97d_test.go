@@ -79,14 +79,14 @@ func TestRepriceLeavesPurgedSessionsOut(t *testing.T) {
 		return event.Event{Key: sid + ":u", Harness: "claude", SessionID: sid, Ts: now - 1000, Type: "usage", Model: "zz-model", Provider: "acme",
 			Tokens: &event.Tokens{In: 1000, Out: 0}}
 	}
-	a.ingestLocked([]event.Event{
+	a.receive([]event.Event{
 		{Key: "open:s", Harness: "claude", SessionID: "open", Ts: now - 2000, Type: "session", Cwd: "/w/fine"},
 		{Key: "hid:s", Harness: "claude", SessionID: "hid", ParentSessionID: "hid-p", Ts: now - 2000, Type: "session"},
 		usage("open"), usage("hid")})
-	a.ingestLocked([]event.Event{{Key: "hid-p:s", Harness: "claude", SessionID: "hid-p", Ts: now - 1500, Type: "session", Cwd: "/w/secretproj"}})
-	a.lw.netBusy.Lock() // the first tick has ended
-	a.extrasTick()
-	a.lw.netBusy.Unlock()
+	a.receive([]event.Event{{Key: "hid-p:s", Harness: "claude", SessionID: "hid-p", Ts: now - 1500, Type: "session", Cwd: "/w/secretproj"}})
+	a.net.busy.Lock() // the first tick has ended
+	a.pollPublic()
+	a.net.busy.Unlock()
 	if fake.count("openrouter.ai") != 1 {
 		t.Fatalf("catalogue fetched %d times", fake.count("openrouter.ai"))
 	}
@@ -117,13 +117,13 @@ func TestStuckSetupReadDoesNotStallRequests(t *testing.T) {
 	}
 	setFS := func(f setupstatus.FS) { // only while no read runs
 		for {
-			a.setupMu.Lock()
-			if a.setupRun == nil {
+			a.setup.mu.Lock()
+			if a.setup.run == nil {
 				setupstatus.OSFS = f
-				a.setupMu.Unlock()
+				a.setup.mu.Unlock()
 				return
 			}
-			a.setupMu.Unlock()
+			a.setup.mu.Unlock()
 			time.Sleep(time.Millisecond)
 		}
 	}

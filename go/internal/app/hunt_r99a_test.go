@@ -23,11 +23,11 @@ func TestDayFeedWithManySessions(t *testing.T) {
 	}
 	a.ingest(evs)
 	for i := 0; i < 2; i++ {
-		a.x.feed.Observe(a.store.List(), now)
+		a.feed.Observe(a.store.List(), now)
 	}
 	a.ingest([]event.Event{{Key: "new", Harness: "claude", SessionID: "new", Ts: now, Type: "message", Role: "user"}})
-	a.x.feed.Observe(a.store.List(), now)
-	got := a.x.feed.Snapshot(now)["events"].([]any)
+	a.feed.Observe(a.store.List(), now)
+	got := a.feed.Snapshot(now)["events"].([]any)
 	if len(got) != 1 || got[0].(map[string]any)["sessionId"] != "new" {
 		t.Fatalf("%d events, want only the start of the new session: %.300v", len(got), got)
 	}

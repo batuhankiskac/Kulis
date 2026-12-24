@@ -12,48 +12,58 @@
 //
 // Concurrency: one mutex (a.mu) guards all app state. The scan goroutine, the demo ticker, the timers and the HTTP
 // handlers each take it around their work. Bus emits never block (SSE clients have bounded queues).
+//
+// So a method of App that touches this state runs with a.mu held by its caller (or in Start before the server listens,
+// when nothing else runs yet). The exceptions say "Takes a.mu" in their comment and must be called without it: they are
+// where a goroutine enters (receive, the timers, the network parts, the routes). Work that can block (the network, the
+// vault, the setup files, a scan) is done without a.mu.
 package app
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"os"
 	"os/user"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"kulis/internal/adapters"
+	"kulis/internal/budget"
 	"kulis/internal/costs"
 	"kulis/internal/ctxwin"
-	"kulis/internal/event"
+	"kulis/internal/dayfeed"
 	"kulis/internal/harness"
+	"kulis/internal/hidden"
 	"kulis/internal/hiding"
 	"kulis/internal/history"
 	"kulis/internal/insights"
 	"kulis/internal/jsx"
 	knet "kulis/internal/net"
 	"kulis/internal/notifier"
-	"kulis/internal/perf"
+	"kulis/internal/ordmap"
+	"kulis/internal/pricewatch"
 	"kulis/internal/pricing"
+	"kulis/internal/project"
 	"kulis/internal/redact"
 	"kulis/internal/registry"
-	"kulis/internal/safe"
+	"kulis/internal/repocommits"
+	"kulis/internal/search"
 	"kulis/internal/server"
+	"kulis/internal/sessionarchive"
 	"kulis/internal/sessusage"
 	"kulis/internal/stats"
 	"kulis/internal/store"
-	"kulis/internal/tailer"
+	"kulis/internal/testhealth"
+	"kulis/internal/toolhealth"
 	"kulis/internal/vault"
+	"kulis/internal/waiting"
 	"kulis/internal/waste"
+	"kulis/internal/workflowruns"
 )
 
 // Version is the version of a build without a package.json next to it (see packageVersion). Release builds set it with -ldflags "-X kulis/internal/app.Version=<v>".
@@ -88,59 +98,70 @@ type Options struct {
 type App struct {
 	o         Options
 	src       source
-	mu        sync.Mutex
+	mu        sync.Mutex // see "Concurrency" above
 	closed    bool
 	closeDone chan struct{} // closed when Close has finished
 	ready     bool
 	started   float64
 	repo      string
 	version   string
+	failed    sync.Map // the parts that guard has reported
 
-	red         *redact.Redactor
+	red      *redact.Redactor
+	bus      *server.Bus
+	srv      *server.Server
+	notifier *notifier.Notifier
+	history  *history.History
+	registry *registry.Registry
+	scans    scanQueue
+	hide     *hiding.Gate
+
 	store       *store.Store
+	dirty       map[string]struct{} // sessions to send with the next patch
+	pendingLive map[string]int      // started agents without a transcript yet
+	perSession  []sessionForgetter
+
 	stats       *stats.Stats
-	bus         *server.Bus
+	statsMemoAt float64
+	statsMemo   map[string]any
+	usage       *sessusage.Usage
+	costs       *costs.Ledger
 	pricer      *pricing.Pricer
 	table       *pricing.Table
+	prices      *priceState
+	priceWatch  *pricewatch.Watch
 	ctx         *ctxwin.Table
-	notifier    *notifier.Notifier
-	history     *history.History
-	usage       *sessusage.Usage
-	registry    *registry.Registry
-	srv         *server.Server
-	x           *extras
+	limits      *limitState
+	net         *network
+	budgetCfg   budget.LoadResult
+	budgetAl    *budget.Alerts
+
+	insights *insights.Insights
+	flagMemo map[string]string // the insight fields of a session as they were last sent
+	search   *search.Search
+	runs     *workflowruns.Runs
+	tools    *toolhealth.Health
+	tests    *testhealth.Health
+	waste    *waste.Tracker
+	wait     *waiting.Tracker
+	feed     *dayfeed.Feed
+	commits  *repocommits.Commits
+	archive  *sessionarchive.Archive
+
+	resolver     *project.Resolver
+	projectBySid map[string]projCache
+	branchHints  ordmap.Map[string, string]
+
 	vault       *vault.Vault
 	vaultRoot   string
 	vaultReason string
 	vaultWatch  *vault.Watcher
-	setupMu     sync.Mutex
-	setupCache  map[string]any
-	setupAt     time.Time
-	setupRun    chan struct{} // open while a setup read runs; nil = none
-	setupStart  time.Time
+	setup       setupCell
 
-	costs       *costs.Ledger
-	hide        *hiding.Gate
-	dirty       map[string]struct{}
-	pendingLive map[string]int
-	perSession  []sessionForgetter
-	failed      sync.Map // the parts that guard has reported
-
-	statsMemoAt float64
-	statsMemo   map[string]any
-
-	scanMu       sync.Mutex
-	scanRunning  bool
-	scanPending  bool
-	scanWaiters  []chan struct{}
-	lastFullScan time.Time // only touched by pump (one at a time)
-	scanDone     chan struct{}
-	stopTimers   chan struct{}
-	timersDone   sync.WaitGroup
-	lastStats    string
-	lastHealth   string
-	lastLimits   string
-	lw           *limitsWire
+	stopTimers chan struct{}
+	timersDone sync.WaitGroup
+	lastStats  string // as slowTick sent them last
+	lastHealth string
 }
 
 // findRepo locates the directory holding web/ and pricing/ (the release layout puts the binary next to them, a
@@ -220,11 +241,16 @@ func Start(o Options) (*App, error) {
 	}
 	a := &App{o: o, started: jsx.NowMs(), repo: findRepo(o.RepoRoot),
 		dirty: map[string]struct{}{}, pendingLive: map[string]int{}, statsMemoAt: math.Inf(-1),
+		projectBySid: map[string]projCache{}, flagMemo: map[string]string{},
 		stopTimers: make(chan struct{}), closeDone: make(chan struct{})}
 	a.version = packageVersion(a.repo)
 	a.src = liveSource{a}
 	if o.Demo {
 		a.src = newDemoSource(a)
+	}
+	a.setup.read = func() (rows map[string]any) {
+		a.try("setup status", func() { rows = a.src.setup() })
+		return rows
 	}
 	username := ""
 	if u, err := user.Current(); err == nil {
@@ -255,8 +281,10 @@ func Start(o Options) (*App, error) {
 		a.history = history.New(o.Home, jsx.NowMs)
 		saved = a.history.Load()
 	}
-	a.initExtras(saved)
+	a.initTrackers(saved)
 	a.initLimits(saved)
+	a.prices = &priceState{fallbackSet: map[seenModel]bool{}}
+	a.initNetwork(saved)
 	a.vault, a.vaultRoot, a.vaultReason = a.src.vault()
 	a.perSession = a.sessionParts()
 	if saved.StatsRaw != nil && !a.hide.Active() {
@@ -288,11 +316,11 @@ func Start(o Options) (*App, error) {
 	a.tickOnce(true, store.DefaultCfg.GraceMs+1)
 	a.ready = true
 	a.notifier.MarkReady()
-	if a.lw.lim != nil {
-		a.lw.lim.MarkReady() // calibration needs the full initial scan in the ledger
+	if a.limits.ledger != nil {
+		a.limits.ledger.MarkReady() // calibration needs the full initial scan in the ledger
 	}
 	a.saveHistory()
-	a.buildNetwork()
+	a.buildLive()
 	a.mu.Unlock()
 	a.src.run()
 	a.mu.Lock()
@@ -308,684 +336,35 @@ func Start(o Options) (*App, error) {
 	return a, nil
 }
 
-func (a *App) setupRegistry() {
-	vars := map[string]string{}
-	for _, k := range harness.EnvVarNames() {
-		if v := os.Getenv(k); v != "" {
-			vars[k] = v
-		}
+// initTrackers builds what observeEvent and the timers feed, with the state saved for it. The gate comes before the
+// rest of the saved state is used: nothing hidden may come back from it.
+func (a *App) initTrackers(saved history.State) {
+	clock := jsx.NowMs
+	a.insights = insights.New(insights.Options{Now: clock, Alert: a.alertNote, Shorten: a.red.Path, Label: a.label})
+	a.search = search.New(search.Options{Now: clock, Redact: func(t string) string { return a.red.StrN(t, searchTextMax) }})
+	a.resolver = project.New(project.Options{Env: harness.Env{Home: a.o.Home, Platform: jsx.Platform(), Now: jsx.NowMs()}, Now: clock, NoFsAccess: a.o.Demo})
+	a.runs = workflowruns.New(workflowruns.Options{Now: clock})
+	a.tests = testhealth.New(testhealth.Options{Now: clock})
+	a.waste = waste.New(waste.Options{Now: clock})
+	a.wait = waiting.New(waiting.Options{Now: clock})
+	a.feed = dayfeed.New(dayfeed.Options{Now: clock})
+	a.commits = repocommits.New(repocommits.Options{Now: clock})
+	a.archive = sessionarchive.New(sessionarchive.Options{Now: clock})
+	a.hide = a.newGate(a.src.hidden())
+	for k, v := range saved.Sections {
+		saved.Sections[k] = a.hide.Scrub(k, v)
 	}
-	env := harness.Env{Home: a.o.Home, Platform: jsx.Platform(), Vars: vars, Now: jsx.NowMs()}
-	list := a.o.Adapters
-	if list == nil {
-		list = builtinAdapters()
+	a.budgetCfg = a.src.budget()
+	a.tools = toolhealth.New(toolhealth.Options{Now: clock, TrackSessions: a.hide.Active()})
+	if st := saved.Sections["sessions"]; st != nil {
+		a.archive.LoadState(st)
 	}
-	guard := func(adapterID, p string) error { return safe.AssertReadable(adapterID, p, env) }
-	a.registry = registry.New(list, registry.Options{
-		Env: env, Tailer: tailer.New(tailer.Options{Guard: guard}), Guard: guard, OpenSQLite: defaultOpenSQLite,
-	})
+	a.priceWatch = pricewatch.New(pricewatch.Options{State: saved.Sections["prices"]})
+	a.budgetAl = budget.NewAlerts(budget.AlertsOptions{Alert: a.alertNote, Now: clock, State: saved.Sections["budget"], Hidden: a.hide.IsHiddenArchiveName})
 }
 
-// firstScan reads everything there is, then starts the periodic rescan.
-func (a *App) firstScan() {
-	stop := make(chan struct{})
-	go func() {
-		t := time.NewTicker(500 * time.Millisecond)
-		defer t.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-t.C:
-				a.sendHealth()
-			}
-		}
-	}()
-	a.mu.Lock()
-	a.store.HoldSpawnCap(true)
-	a.hide.BeginScan(true)
-	a.mu.Unlock()
-	a.runScan(true)
-	a.mu.Lock()
-	a.ingest(a.hide.EndScan())
-	linked := a.store.HoldSpawnCap(false)
-	a.noteSessions(slices.Sorted(maps.Keys(linked)))
-	a.flushDirty()
-	a.mu.Unlock()
-	close(stop)
-	debug.FreeOSMemory() // hand the scan's transient buffers back to the OS
-	a.every(scanEvery, func() { a.runScan(false) })
-}
-
-// scanEvery is the pace of the periodic rescan. There is no file watching: discovery only stats and the tailer reads only
-// appended bytes, so a short interval is as live without OS-specific watch APIs or another dependency. A tick that comes
-// while a scan runs merges into one follow-up scan.
-const scanEvery = 1500 * time.Millisecond
-
-// runScan runs one registry scan at a time; requests that arrive meanwhile merge into one follow-up scan.
-// wait=true blocks until a scan that started after the call has finished.
-func (a *App) runScan(wait bool) {
-	a.scanMu.Lock()
-	var ch chan struct{}
-	if wait {
-		ch = make(chan struct{})
-		a.scanWaiters = append(a.scanWaiters, ch)
-	}
-	a.scanPending = true
-	if a.scanRunning {
-		a.scanMu.Unlock()
-		if ch != nil {
-			<-ch
-		}
-		return
-	}
-	a.scanRunning = true
-	a.scanMu.Unlock()
-	go a.pump()
-	if ch != nil {
-		<-ch
-	}
-}
-
-// fullScanEvery bounds how late a change is seen that the quick tick cannot notice (databases, resumed old sessions).
-const fullScanEvery = 6 * time.Second
-
-func (a *App) pump() {
-	for {
-		a.scanMu.Lock()
-		if !a.scanPending {
-			a.scanRunning = false
-			a.scanMu.Unlock()
-			return
-		}
-		a.scanPending = false
-		ws := a.scanWaiters
-		a.scanWaiters = nil
-		a.scanMu.Unlock()
-		a.mu.Lock()
-		closed := a.closed
-		later := a.ready && !closed
-		if later { // the first scan is held as a whole, see Start
-			a.hide.BeginScan(false)
-		}
-		a.mu.Unlock()
-		if !closed {
-			// A quick tick covers the files agents are writing now; the full walk runs when a folder changed, when a
-			// caller waits for it, and every fullScanEvery (walking every session folder each tick cost 15% CPU idle).
-			if len(ws) > 0 || time.Since(a.lastFullScan) >= fullScanEvery || a.registry.ScanRecent(a.ingestLocked) {
-				a.lastFullScan = time.Now()
-				a.registry.Scan(nil, a.ingestLocked)
-			}
-		}
-		if later {
-			a.mu.Lock()
-			if rest := a.hide.EndScan(); !a.closed {
-				a.ingest(rest)
-			}
-			a.mu.Unlock()
-		}
-		for _, w := range ws {
-			close(w)
-		}
-	}
-}
-
-func (a *App) ingestLocked(evs []event.Event) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.closed {
-		return
-	}
-	a.ingest(evs)
-}
-
-// out is the redactor. Views are built from raw values; every way out of the process applies it once: the route wrapper
-// (App.handler), emit and emitPatch.
-func (a *App) out(v any) any { return a.red.Deep(v) }
-
-// emit sends one event to the connected clients.
-func (a *App) emit(typ string, payload any) { a.bus.Emit(typ, a.out(payload)) }
-
-// emitPatch sends changed sessions, and the ids of removed ones (redacted like the id in a session, or a client would
-// not find the row).
-func (a *App) emitPatch(sessions []map[string]any, removed ...string) {
-	p := server.Patch{}
-	for _, s := range sessions {
-		p.Sessions = append(p.Sessions, a.out(s).(map[string]any))
-	}
-	for _, id := range removed {
-		p.Removed = append(p.Removed, a.out(id).(string))
-	}
-	a.bus.Emit("patch", p)
-}
-
-// ---- ingest ------------------------------------------------------------------------------------------------
-
-func (a *App) ingest(events []event.Event) {
-	if len(events) == 0 {
-		return
-	}
-	events, newly := a.hide.Pass(events)
-	for _, id := range newly {
-		a.dropSession(id)
-	}
-	kept := events[:0:0]
-	for _, ev := range events {
-		if ev.SessionID != event.PseudoSession {
-			kept = append(kept, ev)
-		}
-	}
-	if len(kept) == 0 {
-		return
-	}
-	places := a.placesBefore(kept)
-	changed := a.store.Apply(kept)
-	for id := range changed {
-		a.dirty[id] = struct{}{}
-	}
-	for sid, p := range places {
-		if s := a.store.Get(sid); s != nil && s.Model != p.model {
-			for _, c := range s.Children { // one without a model of its own shows this one
-				if cs := a.store.Get(c); cs != nil && cs.Model == "" {
-					a.dirty[c] = struct{}{}
-				}
-			}
-		}
-	}
-	touched := map[string]bool{}
-	at := make([]place, len(kept))          // where the session was at each event
-	stuck := map[int]*insights.StuckState{} // as it was when the call was made, not at the end of the batch
-	for i := range kept {
-		if kept[i].Type != "limits" {
-			at[i] = places.follow(&kept[i])
-			a.observeEvent(&kept[i], at[i].cwd, touched)
-		}
-		if kept[i].Type == "usage" {
-			if x := a.x.insights.Stuck(kept[i].SessionID, kept[i].Ts); x != nil {
-				stuck[i] = x
-			}
-		}
-	}
-	for id := range touched {
-		a.dirty[id] = struct{}{}
-	}
-	for i := range kept {
-		ev := &kept[i]
-		if ev.Type == "limits" {
-			a.observeLimitsEvent(*ev)
-			continue
-		}
-		if ev.Type != "usage" || ev.Tokens == nil {
-			continue
-		}
-		u := *ev
-		u.Cwd, u.Branch = at[i].cwd, at[i].branch
-		a.applyUsageEvent(u, stuck[i])
-	}
-	a.retryNoModel()
-	// JS iterates the changed Set in insertion order (roughly event order); stats tie-breaks depend on the order
-	// sessions were first upserted, so follow the batch's event order, then any remaining ids sorted.
-	order := make([]string, 0, len(changed))
-	seen := make(map[string]bool, len(changed))
-	addID := func(id string) {
-		if _, ok := changed[id]; ok && !seen[id] {
-			seen[id] = true
-			order = append(order, id)
-		}
-	}
-	for i := range kept {
-		addID(kept[i].ParentSessionID)
-		addID(kept[i].SessionID)
-	}
-	var rest []string
-	for id := range changed {
-		if !seen[id] {
-			rest = append(rest, id)
-		}
-	}
-	sort.Strings(rest)
-	a.noteSessions(append(order, rest...))
-	a.flushDirty()
-}
-
-// noteSessions passes changed sessions on to the parts that keep their own copy of the parent link and the times.
-func (a *App) noteSessions(ids []string) {
-	for _, id := range ids {
-		s := a.store.Get(id)
-		if s == nil {
-			continue
-		}
-		a.x.insights.NoteParent(id, s.ParentID)
-		proj := s.Project
-		a.stats.UpsertSession(stats.SessionInfo{ID: s.ID, Harness: s.Harness, ParentID: s.ParentID, StartedAt: s.StartedAt, LastActivityAt: s.LastActivityAt, Project: &proj})
-	}
-}
-
-// place is the folder and branch a session worked in at some point of its transcript ("" = not known), and its model
-// before the batch.
-type place struct{ cwd, branch, model string }
-
-type places map[string]place
-
-// placesBefore returns where the sessions of a batch were before it. Usage belongs to the folder and branch at its own
-// point of the transcript: with the session's latest ones, a start (which reads a transcript in one batch) would move
-// all earlier usage of a session to the branch it ended on. A session without a known place gets the first one that the
-// batch names, for the usage before it (R101-B2).
-func (a *App) placesBefore(events []event.Event) places {
-	ps := places{}
-	for i := range events {
-		ev := &events[i]
-		p, ok := ps[ev.SessionID]
-		if !ok {
-			p.branch, _ = a.x.branchHints.Get(ev.SessionID)
-			if s := a.store.Get(ev.SessionID); s != nil {
-				p.cwd, p.model = s.Cwd, s.Model
-			}
-		}
-		if p.cwd == "" {
-			p.cwd = ev.Cwd
-		}
-		if p.branch == "" {
-			p.branch = ev.Branch
-		}
-		ps[ev.SessionID] = p
-	}
-	return ps
-}
-
-// follow moves on to ev and returns the place of its session there.
-func (ps places) follow(ev *event.Event) place {
-	p := ps[ev.SessionID]
-	if ev.Cwd != "" {
-		p.cwd = ev.Cwd
-	}
-	if ev.Branch != "" {
-		p.branch = ev.Branch
-	}
-	ps[ev.SessionID] = p
-	return p
-}
-
-// modelOf is the model of a call: its own, else its session's, else that of the session that started it.
-func (a *App) modelOf(ev *event.Event, s *store.Session) string {
-	switch {
-	case ev.Model != "":
-		return ev.Model
-	case s != nil && s.Model != "":
-		return s.Model
-	}
-	return a.parentModel(s, ev.Harness)
-}
-
-// retryNoModel counts the calls again whose model has become known.
-func (a *App) retryNoModel() {
-	for _, ev := range a.costs.List(costs.NoModel) {
-		if s := a.store.Get(ev.SessionID); s != nil && a.modelOf(&ev, s) != "" {
-			a.applyUsageEvent(ev, nil)
-		}
-	}
-}
-
-// applyUsageEvent counts one call. stuck is the stuck state of its session at that time; a call that is applied again
-// (late model or price) keeps the state it was first counted with.
-func (a *App) applyUsageEvent(ev event.Event, stuck *insights.StuckState) {
-	if ev.Key != "" {
-		if owner := a.store.UsageOwner(ev.Key); owner != "" && owner != ev.SessionID {
-			return
-		}
-		if kept, ok := a.store.UsageTs(ev.Key); ok && !math.IsNaN(kept) && ev.ValidTs() {
-			if a.store.ClampTs(ev.Ts, ev.SessionID) < kept {
-				return
-			}
-		}
-	}
-	s := a.store.Get(ev.SessionID)
-	model := a.modelOf(&ev, s)
-	provider := ev.Provider
-	if provider == "" && s != nil {
-		provider = s.Provider
-	}
-	pr := a.pricer.Price(pricing.Usage{Key: ev.Key, Model: model, Provider: provider, Tokens: ev.Tokens, ReportedCost: ev.ReportedCost})
-	saved := perf.CacheSavingsUsd(float64(ev.Tokens.CacheRead), a.pricer.Rates(model, provider))
-	a.costs.Apply(ev.Key, ev.SessionID, costs.Price{Api: pr.ApiEquivalentUsd, Billed: pr.BilledUsd, Basis: pr.Basis, CacheSaved: saved})
-	switch {
-	case model == "" && s != nil && s.ParentID != "":
-		a.costs.Wait(costs.NoModel, ev)
-	case model != "" && pr.Basis == "unpriced" && a.lw.openrouter != nil:
-		a.costs.Wait(costs.NoPrice, ev)
-	default:
-		a.costs.Done(ev.Key)
-	}
-	a.notePriced(ev.SessionID, model, provider, pr)
-	a.usage.Record(sessusage.Rec{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Model: model, Provider: provider, Tokens: ev.Tokens,
-		ApiEquivalentUsd: pr.ApiEquivalentUsd, BilledUsd: pr.BilledUsd, Basis: pr.Basis, DurationMs: ev.DurationMs, TtftMs: ev.TtftMs})
-	project := ""
-	if s != nil {
-		project = s.Project
-	}
-	proj := a.projectOfUsage(&ev, s)
-	u := stats.Usage{Key: ev.Key, Ts: ev.Ts, Harness: ev.Harness, Provider: provider, Model: model, Project: project,
-		SessionID: ev.SessionID, Tokens: *ev.Tokens, ApiEquivalentUsd: pr.ApiEquivalentUsd, BilledUsd: pr.BilledUsd, DurationMs: ev.DurationMs,
-		TtftMs: ev.TtftMs, SpeedBasis: ev.SpeedBasis, StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus,
-		ErrorText: ev.ErrorText, CacheSavedUsd: saved}
-	if proj != nil {
-		u.Project = proj.Name
-		u.ProjectKey, u.ProjectName = proj.Key, proj.Name
-		if b, ok := a.branchOfUsage(&ev, proj); ok {
-			u.Branch = b
-		}
-	}
-	a.stats.AddUsage(u)
-	a.noteUsageLimits(ev, provider, pr.ApiEquivalentUsd)
-	a.try("waste", func() {
-		o := waste.Obs{Key: ev.Key, Sid: ev.SessionID, Ts: ev.Ts, Harness: ev.Harness, Model: model, Provider: provider,
-			Project: u.Project, Tokens: ev.Tokens, ApiEquivalentUsd: pr.ApiEquivalentUsd, BilledUsd: pr.BilledUsd, Basis: pr.Basis,
-			StopReason: ev.StopReason, ErrorStatus: ev.ErrorStatus, ErrorText: ev.ErrorText, Stuck: stuck != nil}
-		if !a.x.waste.Amend(o) {
-			a.x.waste.Observe(o)
-		}
-	})
-	a.dirty[ev.SessionID] = struct{}{}
-}
-
-func (a *App) flushDirty() {
-	if len(a.dirty) == 0 {
-		return
-	}
-	var sessions []map[string]any
-	ids := make([]string, 0, len(a.dirty))
-	for id := range a.dirty {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		if s := a.store.Get(id); s != nil {
-			if a.ready { // nothing is sent before that: the first scan would build every view many times
-				sessions = append(sessions, a.sessionView(s))
-			}
-			a.noteArchive(s)
-		}
-	}
-	a.dirty = map[string]struct{}{}
-	if len(sessions) > 0 && a.ready {
-		a.emitPatch(sessions)
-	}
-}
-
-// ---- liveness tick -------------------------------------------------------------------------------------------
-
-const pendingTitle = "Started, no transcript yet (waiting for the first model answer)"
-
-func (a *App) syncPendingStarts(hints map[string]store.Hint) {
-	list := a.registry.PendingStarts()
-	seen := map[string]bool{}
-	var events []event.Event
-	for _, p := range list {
-		if p.Pid <= 0 || !store.PidAlive(p.Pid) {
-			continue
-		}
-		id := p.Harness + ":start:" + strconv.Itoa(p.Pid) + ":" + jsx.NumString(p.StartedAt)
-		seen[id] = true
-		t := true
-		hints[id] = store.Hint{PidAlive: &t, RegistryStatus: "busy"}
-		if _, ok := a.pendingLive[id]; !ok {
-			a.pendingLive[id] = p.Pid
-			events = append(events, event.Event{Key: id + ":session", Harness: p.Harness, SessionID: id, Ts: p.StartedAt, Type: "session", Title: pendingTitle, Cwd: p.Cwd})
-		}
-	}
-	for id := range a.pendingLive {
-		if seen[id] {
-			continue
-		}
-		delete(a.pendingLive, id)
-		a.dropSession(id)
-	}
-	if len(events) > 0 {
-		a.ingest(events)
-	}
-}
-
-// sessionForgetter is a part that keeps something about single sessions.
-type sessionForgetter interface{ ForgetSession(id string) }
-
-// sessionParts lists every part with a memory of single sessions; one that is not here would go on naming a hidden
-// session (TestDroppedSessionLeavesNoTrace). Each tells itself, cheaply, whether it knows the session: most sessions of a
-// hidden project were never listed or counted (R101-A4).
-func (a *App) sessionParts() []sessionForgetter {
-	x := a.x
-	return []sessionForgetter{a.stats, a.store, a.usage, a.costs, a.lw, a.hide, x.insights, x.search, x.runs, x.tools, x.tests,
-		x.waste, x.wait, x.feed, x.archive}
-}
-
-// dropSession takes a session out of every part and view: one that is hidden after all, or a start that is over.
-func (a *App) dropSession(id string) {
-	known := a.store.Get(id) != nil
-	for _, p := range a.perSession {
-		a.forget(p, id)
-	}
-	delete(a.dirty, id)
-	delete(a.x.flagMemo, id)
-	delete(a.x.projectBySid, id)
-	a.x.branchHints.Delete(id)
-	a.statsMemo = nil
-	// During the first scan too when it was listed: a client that connected meanwhile shows it already, and the full
-	// list sent at the end only adds sessions.
-	if a.ready || known {
-		a.emitPatch(nil, id)
-	}
-}
-
-// forget: a part that fails must not keep the others from forgetting the session, nor the clients from being told.
-func (a *App) forget(p sessionForgetter, id string) {
-	defer a.guard(p)
-	p.ForgetSession(id)
-}
-
-func (a *App) tickOnce(silent bool, offsetMs float64) {
-	trs := a.store.Tick(jsx.NowMs()+offsetMs, a.src.hints())
-	var finished, seed []notifier.Transition
-	for _, t := range trs {
-		a.dirty[t.ID] = struct{}{}
-		nt := notifier.Transition{ID: t.ID, From: t.From, To: t.To, Kind: t.Kind, Tool: t.Tool, IsRoot: t.IsRoot,
-			LastActivityAt: t.LastActivityAt, MidTurn: t.MidTurn, Ts: math.NaN()}
-		if t.To == "finished" || t.To == "attention" {
-			nt.Label = a.label(t.ID)
-			seed = append(seed, nt)
-			if t.To == "attention" || t.From != "idle" {
-				finished = append(finished, nt)
-			}
-		}
-	}
-	in := finished
-	if silent {
-		in = seed
-	}
-	for _, n := range a.notifier.Observe(in) {
-		a.emit("notify", n)
-	}
-	if a.ready {
-		a.try("waiting", func() { a.x.wait.Observe(a.store.List(), jsx.NowMs()) })
-	}
-	a.flushDirty()
-}
-
-// ---- views -------------------------------------------------------------------------------------------------
-
-func (a *App) statsNow() map[string]any {
-	t := jsx.NowMs()
-	if a.statsMemo == nil || t-a.statsMemoAt > 2000 {
-		a.statsMemo, a.statsMemoAt = a.stats.Compute(t), t
-	}
-	return a.statsMemo
-}
-
-func (a *App) healthView() map[string]any {
-	ads, progress := a.src.health()
-	hist := map[string]any{"state": "off"}
-	if a.history != nil {
-		hist = a.history.Status()
-	}
-	t := jsx.NowMs()
-	view := map[string]any{
-		"adapters": ads, "progress": progress, "ready": a.ready, "demo": a.o.Demo, "version": a.version,
-		"history":        hist,
-		"live":           a.liveHealth(),
-		"network":        a.networkHealth(),
-		"update":         a.updateHealth(),
-		"claudeAuth":     a.claudeAuthHealth(),
-		"providerHealth": a.stats.ProviderHealth("d7", t),
-		"uptimeMs":       t - a.started, "showPaths": a.o.ShowPaths, "serverTime": t,
-		"hidden": a.hide.Health(),
-	}
-	if s := a.setupForHealth(); s != nil {
-		view["setup"] = s
-	}
-	return view
-}
-
-func (a *App) sendHealth() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.emit("health", a.healthView())
-}
-
-func (a *App) saveHistory() {
-	if a.history == nil || !a.ready {
-		return
-	}
-	defer a.guard("history")
-	sections := []history.Section{ // in the order of the file; each is read where its part is built
-		{Key: "stats", Value: a.stats.ExportArchive(jsx.NowMs())},
-		{Key: "limits", Value: a.lw.lim.ExportState()},
-		{Key: "net", Value: a.netState()},
-		{Key: "alerts", Value: a.lw.al.ExportState()},
-		{Key: "budget", Value: a.x.budgetAl.ExportState()},
-		{Key: "prices", Value: a.x.priceWatch.ExportState()},
-		{Key: "limitSamples", Value: a.lw.hist.ExportState()},
-		{Key: "sessions", Value: a.x.archive.ExportState()},
-	}
-	for i, s := range sections {
-		sections[i].Value = a.hide.Scrub(s.Key, s.Value)
-	}
-	a.history.Save(sections...)
-}
-
-// ---- failures ---------------------------------------------------------------------------------------------------
-
-// guard, deferred, ends a panic in one part of the work, so that the rest goes on. The first one of each part is
-// reported by name: never with the panic itself, which can quote a transcript or a path. part is a name, or the part.
-func (a *App) guard(part any) {
-	if recover() == nil {
-		return
-	}
-	name, ok := part.(string)
-	if !ok {
-		name = fmt.Sprintf("%T", part)
-	}
-	if _, again := a.failed.LoadOrStore(name, true); !again && a.o.OnFailure != nil {
-		a.o.OnFailure(name)
-	}
-}
-
-// try runs fn under guard.
-func (a *App) try(part string, fn func()) {
-	defer a.guard(part)
-	fn()
-}
-
-// ---- timers ------------------------------------------------------------------------------------------------
-
-// every runs fn each d until Close, which waits for a running one. A panic in fn does not end the timer.
-func (a *App) every(d time.Duration, fn func()) {
-	a.timersDone.Add(1)
-	go func() {
-		defer a.timersDone.Done()
-		t := time.NewTicker(d)
-		defer t.Stop()
-		for {
-			select {
-			case <-a.stopTimers:
-				return
-			case <-t.C:
-				func() {
-					defer a.guard("a timer")
-					fn()
-				}()
-			}
-		}
-	}()
-}
-
-func (a *App) startTimers() {
-	a.every(time.Second, func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if !a.closed {
-			a.tickOnce(false, 0)
-		}
-	})
-	a.every(5*time.Second, a.slowTick)
-	if a.history != nil {
-		a.every(10*time.Minute, func() {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			if !a.closed {
-				a.saveHistory()
-			}
-		})
-	}
-}
-
-// slowTick sends statistics, health and limits when they have changed, and feeds what watches them. Every 5 s.
-func (a *App) slowTick() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.closed {
-		return
-	}
-	// The 2 s memo starts again here: a request may have filled it before the latest usage, and sending that one would
-	// leave the clients behind until the next change (R100-C1).
-	a.statsMemoAt = jsx.NowMs()
-	a.statsMemo = a.stats.Compute(a.statsMemoAt)
-	sv := a.statsMemo
-	if s := jsonStr(sv); s != a.lastStats {
-		a.lastStats = s
-		a.emit("stats", a.statsPayload())
-	}
-	h := a.healthView()
-	probe := make(map[string]any, len(h))
-	for k, v := range h {
-		probe[k] = v
-	}
-	probe["uptimeMs"], probe["serverTime"] = 0, 0
-	if s := jsonStr(probe); s != a.lastHealth {
-		a.lastHealth = s
-		a.emit("health", h)
-	}
-	at := jsx.NowMs()
-	a.x.feed.Observe(a.store.List(), at)
-	if r, ok := sv["records"].(map[string]any); ok {
-		a.x.feed.ObserveRecords(r, at)
-	}
-	if l := a.limitsView(); l != nil {
-		if a.limitsChanged(l) {
-			a.emit("limits", l)
-		}
-		a.lw.al.Observe(l)
-	}
-	a.try("budget", func() { a.x.budgetAl.Observe(a.budgetNow(), jsx.NowMs()) })
-	a.refreshInsightFlags()
-}
-
-func (a *App) statsPayload() map[string]any {
-	sv := a.statsNow()
-	m := make(map[string]any, len(sv)+2)
-	for k, v := range sv {
-		m[k] = v
-	}
-	m["fallbackPriced"] = a.fallbackPricedView()
-	m["generatedAt"] = jsx.NowMs()
-	return m
+func (a *App) newGate(cfg hidden.LoadResult) *hiding.Gate {
+	return hiding.New(hiding.Options{Config: cfg, Home: a.o.Home, Resolver: a.resolver, Store: a.store, Settled: a.noteSessions})
 }
 
 // Close stops the timers and rescans, the demo and the server, and saves the history once more.
@@ -1011,8 +390,8 @@ func (a *App) Close() {
 	if a.srv != nil {
 		a.srv.Close()
 	}
-	if a.lw != nil && a.lw.auth != nil {
-		a.lw.auth.Close(tokenExchangeWait)
+	if a.net.auth != nil {
+		a.net.auth.Close(tokenExchangeWait)
 	}
 }
 
@@ -1021,6 +400,47 @@ const tokenExchangeWait = 5 * time.Second
 
 // Port the server listens on.
 func (a *App) Port() int { return a.srv.Port }
+
+// out is the redactor. Views are built from raw values; every way out of the process applies it once: the route wrapper
+// (App.handler), emit and emitPatch.
+func (a *App) out(v any) any { return a.red.Deep(v) }
+
+// emit sends one event to the connected clients.
+func (a *App) emit(typ string, payload any) { a.bus.Emit(typ, a.out(payload)) }
+
+// emitPatch sends changed sessions, and the ids of removed ones (redacted like the id in a session, or a client would
+// not find the row).
+func (a *App) emitPatch(sessions []map[string]any, removed ...string) {
+	p := server.Patch{}
+	for _, s := range sessions {
+		p.Sessions = append(p.Sessions, a.out(s).(map[string]any))
+	}
+	for _, id := range removed {
+		p.Removed = append(p.Removed, a.out(id).(string))
+	}
+	a.bus.Emit("patch", p)
+}
+
+// guard, deferred, ends a panic in one part of the work, so that the rest goes on. The first one of each part is
+// reported by name: never with the panic itself, which can quote a transcript or a path. part is a name, or the part.
+func (a *App) guard(part any) {
+	if recover() == nil {
+		return
+	}
+	name, ok := part.(string)
+	if !ok {
+		name = fmt.Sprintf("%T", part)
+	}
+	if _, again := a.failed.LoadOrStore(name, true); !again && a.o.OnFailure != nil {
+		a.o.OnFailure(name)
+	}
+}
+
+// try runs fn under guard.
+func (a *App) try(part string, fn func()) {
+	defer a.guard(part)
+	fn()
+}
 
 func jsonStr(v any) string {
 	b, _ := jsx.Stringify(v)

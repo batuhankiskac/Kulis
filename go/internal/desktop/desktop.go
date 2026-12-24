@@ -23,8 +23,8 @@ var chromium = map[string][]string{
 	"win32":  {`C:\Program Files\Google\Chrome\Application\chrome.exe`, `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`, `C:\Program Files\Microsoft\Edge\Application\msedge.exe`},
 }
 
-// FindChromium returns a browser that can open a chromeless --app window, or "".
-func FindChromium() string {
+// findChromium returns a browser that can open a chromeless --app window, or "".
+func findChromium() string {
 	for _, p := range chromium[jsx.Platform()] {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			return p
@@ -35,7 +35,7 @@ func FindChromium() string {
 
 // OpenBrowserWindow opens url in a chromeless window; true once the browser started (or handed off cleanly).
 func OpenBrowserWindow(url string) bool {
-	bin := FindChromium()
+	bin := findChromium()
 	if bin == "" {
 		return false
 	}
@@ -53,8 +53,8 @@ func OpenBrowserWindow(url string) bool {
 	}
 }
 
-// WindowProfileDir is where the standalone window keeps its own browser profile.
-func WindowProfileDir(home string) string {
+// windowProfileDir is where the standalone window keeps its own browser profile.
+func windowProfileDir(home string) string {
 	switch jsx.Platform() {
 	case "win32":
 		base := os.Getenv("LOCALAPPDATA")
@@ -75,7 +75,7 @@ func WindowProfileDir(home string) string {
 // WaitProfileFree waits until no browser uses the window profile. A browser that finds the profile open hands its window
 // to the running one and exits at once, so the server behind that window must live until the running one is gone.
 func WaitProfileFree(home string) {
-	for profileInUse(WindowProfileDir(home)) {
+	for profileInUse(windowProfileDir(home)) {
 		time.Sleep(500 * time.Millisecond)
 	}
 }
@@ -103,19 +103,19 @@ func profileInUse(dir string) bool {
 	return err == nil && p.Signal(syscall.Signal(0)) == nil
 }
 
-// AppWindowArgs are the browser flags for the standalone window.
-func AppWindowArgs(url, profileDir string) []string {
+// appWindowArgs are the browser flags for the standalone window.
+func appWindowArgs(url, profileDir string) []string {
 	return []string{"--app=" + url, "--user-data-dir=" + profileDir, "--no-first-run", "--no-default-browser-check", "--new-window"}
 }
 
 // RunAppWindow starts the standalone window and waits for the browser process to exit. opened is false when no
 // browser could be started.
 func RunAppWindow(url, home string) (opened bool) {
-	bin := FindChromium()
+	bin := findChromium()
 	if bin == "" {
 		return false
 	}
-	cmd := exec.Command(bin, AppWindowArgs(url, WindowProfileDir(home))...)
+	cmd := exec.Command(bin, appWindowArgs(url, windowProfileDir(home))...)
 	if err := cmd.Start(); err != nil {
 		return false
 	}

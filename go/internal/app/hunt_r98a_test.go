@@ -29,7 +29,7 @@ func TestHiddenProjectWhoseFolderIsGone(t *testing.T) {
 	ev := func(id, cwd string) event.Event {
 		return event.Event{Key: id, Harness: "claude", SessionID: id, Ts: now, Type: "message", Role: "user", Text: "zzmarker", Cwd: cwd}
 	}
-	a.ingestLocked([]event.Event{
+	a.receive([]event.Event{
 		ev("hid-1", filepath.Join(w, "secretproj", "packages", "api")),
 		ev("hid-2", `/w/SecretProj/packages/api`),
 		ev("vis-gone", filepath.Join(w, "other", "packages")),
@@ -63,7 +63,7 @@ func TestDeadSessionFolderDoesNotStallRequests(t *testing.T) {
 	}))
 	a.mu.Unlock()
 	now := jsx.NowMs()
-	go a.ingestLocked([]event.Event{
+	go a.receive([]event.Event{
 		{Key: "a", Harness: "claude", SessionID: "vis-1", Ts: now, Type: "message", Role: "user", Cwd: "/net/open/sub"},
 		{Key: "b", Harness: "claude", SessionID: "hid-1", Ts: now, Type: "message", Role: "user", Cwd: "/net/secretproj/sub"},
 	})
@@ -91,7 +91,7 @@ func TestForgottenSessionsLeaveNoBranchOrder(t *testing.T) {
 		a.ingest([]event.Event{{Key: fmt.Sprint("k", i), Harness: "claude", SessionID: id, Ts: jsx.NowMs(), Type: "message", Role: "user", Branch: "main"}})
 		a.dropSession(id)
 	}
-	if n := a.x.branchHints.Len(); n != 0 {
+	if n := a.branchHints.Len(); n != 0 {
 		t.Errorf("%d hints of sessions that are gone", n)
 	}
 }
