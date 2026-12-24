@@ -7,7 +7,7 @@
 //  - Feature-detected: without toBlob / captureStream / MediaRecorder the functions resolve to false.
 //  - Side effects: one temporary object URL (revoked), one temporary link element (removed), one recorder that
 //    always stops after `ms`.
-const pad2 = (n) => String(n).padStart(2, '0');
+import { pad2 } from './format.js';
 
 /** kulis-<what>-YYYYMMDD-HHMM.<ext> */
 export function shareName(what, ext, now = new Date()) {

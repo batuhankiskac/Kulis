@@ -2,9 +2,10 @@
 // Invariant: the StatsPayload shape comes from go/internal/stats; this view normalises it
 // defensively (numbers or {in,out,..} token objects, arrays or keyed maps) so a small shape
 // change degrades to empty cards instead of a blank page. Read-only; text via textContent.
-import { el, barList, donut, costChip } from '../lib/charts.js';
+import { barList, donut, costChip } from '../lib/charts.js';
 import { fmtTokens, fmtUsd, fmtPct, hColor, hLabel, fmtLocalDate } from '../lib/format.js';
 import { drawCard, cardBlob } from './weekly.js';
+import { el, table } from '../lib/dom.js';
 
 const first = (o, ...ks) => { for (const k of ks) if (o && o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
 const n = (v) => (Number.isFinite(v) ? v : 0);
@@ -213,12 +214,7 @@ export function createStatsView(root, { fetchJson } = {}) {
     }
     const list = Array.isArray(data.sessions) ? data.sessions.filter((r) => r && typeof r === 'object') : [];
     if (!list.length) { card.append(el('div', 'empty', 'No archived sessions yet.')); return card; }
-    const t = el('table', 'tbl archive-tbl');
-    const hr = el('tr');
-    for (const h of ['Day', 'Harness', 'Model', 'Project', 'Tokens', 'Cost']) hr.append(el('th', '', h));
-    const thead = el('thead'); thead.append(hr); t.append(thead);
-    const tb = el('tbody');
-    for (const s of list.slice(0, 50)) {
+    const trs = list.slice(0, 50).map((s) => {
       const hu = first(s, 'harness', 'h');
       const project = s.project === undefined || s.project === null || s.project === '' ? '—' : String(s.project);
       const tr = el('tr');
@@ -230,9 +226,10 @@ export function createStatsView(root, { fetchJson } = {}) {
         el('td', 'num', fmtTokens(tokensOf({ tokens: s.tokens }))),
         archiveCost(s),
       );
-      tb.append(tr);
-    }
-    t.append(tb); card.append(t);
+      return tr;
+    });
+    const t = table('tbl archive-tbl', ['Day', 'Harness', 'Model', 'Project', 'Tokens', 'Cost'], trs);
+    card.append(t);
     return card;
   }
   function show() { visible = true; refreshArchive(); }

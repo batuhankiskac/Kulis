@@ -9,6 +9,7 @@
 //  - A filter names a project/model label from the payload; an unknown name matches nothing (empty grid), it never falls back to "all".
 //  - Colour level 0 means "no activity" and is the only level that may be drawn as an empty cell; any activity gets level >= 1.
 //  - Cost is API-equivalent USD as sent by the server (not money billed); labels here say so.
+import { isNum } from './format.js';
 
 export const METRICS = [['tokens', 'Tokens'], ['usd', 'Cost (API-equiv.)']];
 export const RANGES = [[7, '7 days'], [14, '14 days'], [28, '28 days'], [56, '8 weeks'], [90, '90 days']];
@@ -16,7 +17,7 @@ export const DEFAULT_DAYS = 28;
 export const LEVELS = 5; // colour levels 1..LEVELS for activity, 0 for none
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-const fin = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+const fin = (v) => (isNum(v) && v > 0 ? v : 0);
 const names = (a) => (Array.isArray(a) ? a.map((x) => String(x ?? '?')) : []);
 
 /** Weekday (0 = Sunday) of an ISO local day label 'YYYY-MM-DD'; null when the label is malformed. */

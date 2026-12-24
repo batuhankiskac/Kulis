@@ -16,7 +16,7 @@
   --text: #ece8f5; --dim: #9a93b0; --faint: #6a6382;
   --curtain: #c8344a; --accent: #f08a5d;
   --ok: #4fe3b0; --warn: #ffd166; --bad: #ff6b7d;
-  --h-claude: #f08a5d; --h-omp: #7aa2ff; --h-codex: #4fe3b0; --h-vibe: #ffd166; --h-agy: #c58bff; --h-other: #9aa3b2;
+  --h-other: #9aa3b2;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   --display: "Bodoni 72", "Didot", "Bodoni MT", "Playfair Display", "Libre Bodoni", Georgia, serif;
@@ -143,7 +143,6 @@ main { flex: 1; min-height: 0; position: relative; }
 .bar-val { font: 12px var(--mono); color: var(--dim); min-width: 56px; text-align: right; }
 .bar-sub { grid-column: 2 / 4; font-size: 11px; color: var(--faint); margin-top: -4px; }
 .axis { fill: var(--faint); font: 10px var(--mono); }
-svg.heatmap, svg.columns { width: 100%; height: auto; }
 
 /* toolbar: search field and the segmented switch */
 .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }

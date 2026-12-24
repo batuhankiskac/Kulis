@@ -42,17 +42,12 @@ test('highlight escapes everything and wraps ranges in <mark>', () => {
   assert.deepEqual(cleanRanges([[1, 3], [2, 6]], 4), [[1, 4]]);
 });
 
-test('debounce keeps only the last call, cancel and flush work', async () => {
+test('debounce keeps only the last call', async () => {
   const calls = [];
   const d = debounce((x) => calls.push(x), 20);
   d(1); d(2); d(3);
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(calls, [3]);
-  d(4); d.cancel();
-  await new Promise((r) => setTimeout(r, 40));
-  assert.deepEqual(calls, [3]);
-  d(5); d.flush();
-  assert.deepEqual(calls, [3, 5]);
 });
 
 test('statusChip / incidentList: level colours, clipping, null when nothing known', async () => {

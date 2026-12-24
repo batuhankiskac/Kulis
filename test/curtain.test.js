@@ -35,9 +35,11 @@ test('curtain: storage persistence, defaults and failure tolerance', () => {
 
   const c2 = createCurtain({ storage: store });
   assert.equal(c2.active(), true);
-  assert.equal(c2.toggle(), false);
+  c2.setActive(false);
+  assert.equal(c2.active(), false);
   assert.equal(store.data.get('kulis.curtain'), '0');
-  assert.equal(c2.toggle(), true);
+  c2.setActive(true);
+  assert.equal(c2.active(), true);
   assert.equal(store.data.get('kulis.curtain'), '1');
   c2.setActive(false);
   assert.equal(c2.active(), false);
@@ -48,7 +50,7 @@ test('curtain: storage persistence, defaults and failure tolerance', () => {
 
   const bare = createCurtain();
   assert.equal(bare.active(), false);
-  assert.equal(bare.toggle(), true);
+  bare.setActive(true);
   assert.equal(bare.active(), true);
   bare.setActive(false);
   assert.equal(bare.active(), false);
@@ -58,7 +60,8 @@ test('curtain: storage persistence, defaults and failure tolerance', () => {
   assert.equal(b.active(), false);
   assert.doesNotThrow(() => b.setActive(true));
   assert.equal(b.active(), true);
-  assert.equal(b.toggle(), false);
+  b.setActive(false);
+  assert.equal(b.active(), false);
 });
 
 test('curtain: aliases are stable, numbered from 1 per kind and shared across views', () => {
@@ -513,35 +516,6 @@ test('curtain: maskToast replaces title and body per kind and keeps id/level/kin
     assert.notStrictEqual(m.meta, input.meta);
     assertNoSecrets(m, ['Secret toast title', 'secret toast body']);
   }
-});
-
-test('curtain: maskSessions handles Map, array and other values without mutating inputs', () => {
-  const c = createCurtain();
-  const s1 = deepFreeze({ id: 's1', title: 'Alpha', project: 'proj-x' });
-  const s2 = deepFreeze({ id: 's2', title: null, project: 'proj-y' });
-  const map = new Map([['s1', s1], ['s2', s2]]);
-  const maskedMap = c.maskSessions(map);
-  assert.ok(maskedMap instanceof Map);
-  assert.notStrictEqual(maskedMap, map);
-  assert.deepEqual([...maskedMap.keys()], ['s1', 's2']);
-  assert.equal(maskedMap.get('s1').title, 'Agent 1');
-  assert.equal(maskedMap.get('s1').project, 'Project 1');
-  assert.equal(maskedMap.get('s2').title, null);
-  assert.equal(maskedMap.get('s2').project, 'Project 2');
-  assert.equal(s1.title, 'Alpha');
-  assert.equal(map.get('s1').title, 'Alpha');
-
-  const arr = c.maskSessions([s1, null, 5]);
-  assert.equal(arr.length, 3);
-  assert.equal(arr[0].title, 'Agent 1');
-  assert.equal(arr[1], null);
-  assert.equal(arr[2], 5);
-  assert.notStrictEqual(arr[0], s1);
-
-  const plain = { s1: { title: 'Alpha' } };
-  assert.strictEqual(c.maskSessions(plain), plain);
-  assert.strictEqual(c.maskSessions('raw'), 'raw');
-  assert.strictEqual(c.maskSessions(null), null);
 });
 
 test('curtain: malformed and missing fields are tolerated and fail closed', () => {

@@ -1,15 +1,13 @@
 // hud.js - pure model for the mini HUD page (no DOM, tested from Node).
 // Invariant: every input field may be missing or malformed; functions return plain data and never throw.
 import { fmtReset, roundPct } from './limits.js';
-import { hLabel } from './format.js';
+import { hLabel, isNum, str } from './format.js';
 
-const ok = (n) => typeof n === 'number' && Number.isFinite(n);
-const str = (v) => (typeof v === 'string' ? v : '');
-const count = (v) => (ok(v) ? Math.max(0, Math.floor(v)) : 0);
+const count = (v) => (isNum(v) ? Math.max(0, Math.floor(v)) : 0);
 
 /** Level thresholds shared by worst and limits rows: >=95 crit, >=80 warn, else ok. */
 export function limitLevel(usedPct) {
-  if (!ok(usedPct)) return 'ok';
+  if (!isNum(usedPct)) return 'ok';
   if (usedPct >= 95) return 'crit';
   if (usedPct >= 80) return 'warn';
   return 'ok';
@@ -25,18 +23,18 @@ const todayTextOf = (today) => {
   if (!today || typeof today !== 'object') return { todayUsd: null, todayText: '—' };
   const api = today.apiEquivalentUsd;
   if (api === null) return { todayUsd: null, todayText: 'unpriced' };
-  if (!ok(api)) return { todayUsd: null, todayText: '—' };
+  if (!isNum(api)) return { todayUsd: null, todayText: '—' };
   const usd = Math.max(0, api);
   return { todayUsd: usd, todayText: `$${usd.toFixed(2)}` };
 };
 
 const limitRow = (l, now) => {
   const usedPct = l.usedPct;
-  if (!ok(usedPct)) return null;
+  if (!isNum(usedPct)) return null;
   const pct = Math.max(0, Math.min(100, usedPct));
   const rounded = Math.round(pct);
   const estimated = !!l.estimated;
-  const resetsAt = ok(l.resetsAt) ? l.resetsAt : null;
+  const resetsAt = isNum(l.resetsAt) ? l.resetsAt : null;
   const label = (typeof l.label === 'string' && l.label) || (typeof l.id === 'string' && l.id) || 'limit';
   const resetText = resetsAt === null ? '' : ` · ${fmtReset(resetsAt, now)}`;
   return {
@@ -63,7 +61,7 @@ export function hudModel(summary, now = Date.now()) {
   const rows = [];
   for (const l of rawLimits) {
     if (!l || typeof l !== 'object') continue;
-    const row = limitRow(l, ok(now) ? now : Date.now());
+    const row = limitRow(l, isNum(now) ? now : Date.now());
     if (row) rows.push(row);
   }
 

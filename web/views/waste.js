@@ -11,26 +11,18 @@
 //  - Polls only while visible (10 s) with a generation guard; hide() clears the timer, stale responses drop.
 //  - The window segmented control is local state: switching rerenders from the last payload, no fetch.
 //  - Unknown costs are em dashes, never $0; categories may overlap (the copy says so).
-import { el } from '../lib/charts.js';
-import { fmtUsd, fmtTokens, fmtAgo, clip } from '../lib/format.js';
+import { fmtUsd, fmtTokens, fmtAgo, clip, DASH, num, str, count } from '../lib/format.js';
+import { el, statCard, table, emptyCard } from '../lib/dom.js';
+import { pollView } from '../lib/view.js';
 
 const POLL_MS = 10000;
-const DASH = '\u2014';
 const WINDOWS = [['today', 'Today'], ['d7', '7d'], ['d30', '30d']];
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const str = (v) => (typeof v === 'string' ? v : '');
-const count = (v) => { const n = num(v); return n === null ? DASH : String(Math.max(0, Math.trunc(n))); };
 const usd = (v, partial) => {
   const n = num(v);
   return n === null ? DASH : `${fmtUsd(n)}${partial === true ? '+' : ''}`;
 };
 
-function kpiCard(label, value, sub) {
-  const card = el('div', 'card an-stat waste-kpi');
-  card.append(el('small', 'an-stat-label', label), el('b', 'an-stat-val mono', value));
-  if (sub) card.append(el('span', 'sub', sub));
-  return card;
-}
+const kpiCard = (label, value, sub) => statCard('card an-stat waste-kpi', 'an-stat', label, value, sub);
 
 function categoriesCard(categories) {
   const card = el('div', 'card waste-categories');
@@ -41,12 +33,7 @@ function categoriesCard(categories) {
     card.append(el('div', 'empty', 'No categories recorded.'));
     return card;
   }
-  const t = el('table', 'tbl waste-cat-tbl');
-  const hr = el('tr');
-  for (const h of ['Category', 'Calls', 'Tokens', 'API-equiv. USD']) hr.append(el('th', '', h));
-  const thead = el('thead'); thead.append(hr); t.append(thead);
-  const tb = el('tbody');
-  for (const row of rows.slice(0, 50)) {
+  const trs = rows.slice(0, 50).map((row) => {
     const tr = el('tr');
     const kind = str(row.kind);
     const kSpan = el('span', 'mono waste-kind', kind ? clip(kind, 40) : DASH);
@@ -58,9 +45,9 @@ function categoriesCard(categories) {
       el('td', 'num', fmtTokens(row.tokens)),
       el('td', 'num', usd(row.apiUsd, false)),
     );
-    tb.append(tr);
-  }
-  t.append(tb);
+    return tr;
+  });
+  const t = table('tbl waste-cat-tbl', ['Category', 'Calls', 'Tokens', 'API-equiv. USD'], trs);
   card.append(t);
   return card;
 }
@@ -73,12 +60,7 @@ function entityTable(title, rows) {
     card.append(el('div', 'empty', 'No data for this window yet.'));
     return card;
   }
-  const t = el('table', 'tbl waste-tbl');
-  const hr = el('tr');
-  for (const h of ['Name', 'Failed', 'Failed tokens', 'Failed USD', 'Retries', 'Retry USD', 'Stuck', 'Stuck USD', 'Total']) hr.append(el('th', '', h));
-  const thead = el('thead'); thead.append(hr); t.append(thead);
-  const tb = el('tbody');
-  for (const row of items.slice(0, 50)) {
+  const trs = items.slice(0, 50).map((row) => {
     const tr = el('tr');
     const name = str(row.name);
     const nSpan = el('span', 'mono waste-name', name ? clip(name, 60) : DASH);
@@ -95,9 +77,9 @@ function entityTable(title, rows) {
       el('td', 'num', usd(row.stuckApiUsd, false)),
       el('td', 'num', count(row.totalCalls)),
     );
-    tb.append(tr);
-  }
-  t.append(tb);
+    return tr;
+  });
+  const t = table('tbl waste-tbl', ['Name', 'Failed', 'Failed tokens', 'Failed USD', 'Retries', 'Retry USD', 'Stuck', 'Stuck USD', 'Total'], trs);
   card.append(t);
   return card;
 }
@@ -139,14 +121,40 @@ function stuckCard(stuck, now) {
   return card;
 }
 
+function render(body, data, win) {
+  const now = num(data.generatedAt) ?? Date.now();
+  const windows = data.windows && typeof data.windows === 'object' ? data.windows : {};
+  const w = windows[win] && typeof windows[win] === 'object' ? windows[win] : null;
+
+  if (!w) {
+    body.append(emptyCard('No waste recorded for this window yet.'));
+  } else {
+    const kpis = el('div', 'grid g4 an-stats waste-kpis');
+    kpis.append(
+      kpiCard('Failed calls', count(w.failedCalls), `${fmtTokens(w.failedTokens)} tokens`),
+      kpiCard('Failed API-equiv. USD', usd(w.failedApiUsd, w.failedPartial), w.failedPartial === true ? 'partial pricing' : ''),
+      kpiCard('Retry calls', count(w.retryCalls), `${fmtTokens(w.retryTokens)} tokens \u00b7 ${usd(w.retryApiUsd, false)}`),
+      kpiCard('Stuck calls', count(w.stuckCalls), `${fmtTokens(w.stuckTokens)} tokens \u00b7 ${usd(w.stuckApiUsd, false)}`),
+    );
+    body.append(kpis);
+    const cats = (Array.isArray(w.categories) ? w.categories : []);
+    body.append(categoriesCard(cats));
+  }
+
+  const rows = data.rows && typeof data.rows === 'object' ? data.rows : {};
+  const byModel = Array.isArray(rows.byModel) ? rows.byModel : [];
+  const byHarness = Array.isArray(rows.byHarness) ? rows.byHarness : [];
+  const byProject = Array.isArray(rows.byProject) ? rows.byProject : [];
+  body.append(entityTable('By model (last 30 days)', byModel));
+  body.append(entityTable('By harness (last 30 days)', byHarness));
+  body.append(entityTable('By project (last 30 days)', byProject));
+  body.append(stuckCard(data.stuck, now));
+}
+
 export function createWasteView(root, { fetchJson } = {}) {
-  let data = null, visible = false, loading = false, failed = false, gen = 0, timer = 0;
   let win = 'today';
   const segButtons = [];
 
-  const head = el('div', 'toolbar');
-  head.append(el('h2', 'view-title', 'Waste'));
-  head.append(el('span', 'sub', 'Failed, retried and stuck calls. Categories may overlap. Read-only.'));
   const seg = el('div', 'seg waste-seg');
   seg.setAttribute('role', 'group');
   seg.setAttribute('aria-label', 'Waste window');
@@ -157,14 +165,11 @@ export function createWasteView(root, { fetchJson } = {}) {
       if (win === id) return;
       win = id;
       syncSeg();
-      draw();
+      view.redraw();
     });
     segButtons.push([id, btn]);
     seg.append(btn);
   }
-  head.append(seg);
-  const body = el('div', 'an-body waste-body');
-  root.append(head, body);
 
   function syncSeg() {
     for (const [id, btn] of segButtons) {
@@ -174,81 +179,15 @@ export function createWasteView(root, { fetchJson } = {}) {
   }
   syncSeg();
 
-  function schedule() {
-    clearTimeout(timer); timer = 0;
-    if (!visible) return;
-    timer = setTimeout(() => { timer = 0; refetch(); }, POLL_MS);
-    if (timer && typeof timer.unref === 'function') timer.unref();
-  }
-
-  async function refetch() {
-    if (!visible) return;
-    const my = ++gen;
-    let d = null;
-    try { d = await fetchJson('/api/waste'); } catch { d = null; }
-    if (my !== gen || !visible) return;
-    const ok = d && typeof d === 'object' && !Array.isArray(d)
-      && ((d.windows && typeof d.windows === 'object') || (d.rows && typeof d.rows === 'object'));
-    if (ok) { data = d; failed = false; }
-    else if (!data) failed = true;
-    loading = false;
-    draw();
-    schedule();
-  }
-
-  function draw() {
-    body.replaceChildren();
-    if (!data) {
-      const card = el('div', 'card');
-      card.append(el('div', 'empty', failed ? 'Could not load waste report.' : loading ? 'Loading\u2026' : ''));
-      body.append(card);
-      return;
-    }
-    const now = num(data.generatedAt) ?? Date.now();
-    const windows = data.windows && typeof data.windows === 'object' ? data.windows : {};
-    const w = windows[win] && typeof windows[win] === 'object' ? windows[win] : null;
-
-    if (!w) {
-      const card = el('div', 'card');
-      card.append(el('div', 'empty', 'No waste recorded for this window yet.'));
-      body.append(card);
-    } else {
-      const kpis = el('div', 'grid g4 an-stats waste-kpis');
-      kpis.append(
-        kpiCard('Failed calls', count(w.failedCalls), `${fmtTokens(w.failedTokens)} tokens`),
-        kpiCard('Failed API-equiv. USD', usd(w.failedApiUsd, w.failedPartial), w.failedPartial === true ? 'partial pricing' : ''),
-        kpiCard('Retry calls', count(w.retryCalls), `${fmtTokens(w.retryTokens)} tokens \u00b7 ${usd(w.retryApiUsd, false)}`),
-        kpiCard('Stuck calls', count(w.stuckCalls), `${fmtTokens(w.stuckTokens)} tokens \u00b7 ${usd(w.stuckApiUsd, false)}`),
-      );
-      body.append(kpis);
-      const cats = (Array.isArray(w.categories) ? w.categories : []);
-      body.append(categoriesCard(cats));
-    }
-
-    const rows = data.rows && typeof data.rows === 'object' ? data.rows : {};
-    const byModel = Array.isArray(rows.byModel) ? rows.byModel : [];
-    const byHarness = Array.isArray(rows.byHarness) ? rows.byHarness : [];
-    const byProject = Array.isArray(rows.byProject) ? rows.byProject : [];
-    body.append(entityTable('By model (last 30 days)', byModel));
-    body.append(entityTable('By harness (last 30 days)', byHarness));
-    body.append(entityTable('By project (last 30 days)', byProject));
-    body.append(stuckCard(data.stuck, now));
-  }
-
-  return {
-    show() {
-      visible = true;
-      root.hidden = false;
-      if (!data) { loading = true; failed = false; }
-      draw();
-      refetch();
-    },
-    hide() {
-      visible = false;
-      root.hidden = true;
-      gen++;
-      clearTimeout(timer); timer = 0;
-    },
-    update() { /* polled while visible; no extra refetch needed */ },
-  };
+  const view = pollView(root, {
+    path: '/api/waste', ms: POLL_MS, fetchJson,
+    title: 'Waste',
+    sub: 'Failed, retried and stuck calls. Categories may overlap. Read-only.',
+    bodyClass: 'an-body waste-body', errorText: 'Could not load waste report.',
+    accept: (d) => (d && typeof d === 'object' && !Array.isArray(d)
+      && ((d.windows && typeof d.windows === 'object') || (d.rows && typeof d.rows === 'object')) ? d : null),
+    render: (body, data) => render(body, data, win),
+  });
+  view.head.append(seg);
+  return view;
 }

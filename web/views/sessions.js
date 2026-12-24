@@ -2,8 +2,8 @@
 // Drawer cards (summary, subagent cost tree, vault notes) are rendered by views/drawer-cards.js from lib/drawer.js models.
 // Invariants: keyed reconciliation (one <tr> per session id, reused across updates so scroll
 // position, hover and expanded state survive SSE patches); all text via textContent; read-only.
-import { el, harnessChip, costChip, sparkline } from '../lib/charts.js';
-import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTps, fmtMs, fmtPct, ctxLevelClass } from '../lib/format.js';
+import { harnessChip, costChip, sparkline } from '../lib/charts.js';
+import { fmtTokens, fmtDuration, fmtAgo, fmtUsd, clip, shortModel, hLabel, fmtTps, fmtMs, fmtPct, ctxLevelClass, isNum } from '../lib/format.js';
 import { attentionKind, needsUser, attentionShort, attentionFor, attentionSentence, badgesOf } from '../lib/attention.js';
 import { renderProgress } from '../lib/progress.js';
 import { roundPct } from '../lib/limits.js';
@@ -11,22 +11,29 @@ import { timelineChart, timelineList, pendingNote, laneChart } from './timeline.
 import { summaryCard, costTreeCard, vaultCard } from './drawer-cards.js';
 import { filmCard } from './film.js';
 import { compareModel } from '../lib/compare.js';
-import { createPinStore } from '../lib/pins.js';
 import { sessionCardModel, drawSessionCard, sessionMarkdown, sessionJson, downloadText } from '../lib/export.js';
 import { savePng, shareName } from '../lib/share.js';
+import { el, table } from '../lib/dom.js';
+import { curtainOn } from '../lib/curtain.js';
 
 const ROOT_LIMIT = 150;
 const totalTok = (t) => (t?.in ?? 0) + (t?.out ?? 0) + (t?.cacheRead ?? 0) + (t?.cacheWrite ?? 0);
 const lastAct = (s) => (s.activity ?? []).reduce((m, a) => (!m || a.ts > m.ts ? a : m), null);
 const actText = (s) => { const a = lastAct(s); return a ? `${a.type === 'tool' ? '⚙ ' : ''}${clip(a.text ?? '', 90)}` : ''; };
 
-const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
-/** Default local pin store backed by window.localStorage when available; memory-only in tests. */
-function defaultPinStore() {
-  let storage = null;
-  try { if (typeof window !== 'undefined' && window.localStorage) storage = window.localStorage; } catch { storage = null; }
-  return createPinStore(storage);
+/**
+ * One widget's access to the shared pin store: reads never throw, and its own writes do not come back to it through
+ * onChange (the widget repaints itself).
+ */
+function pinClient(pins, onChange) {
+  let writing = false;
+  pins.subscribe((change) => { if (!writing) onChange(change); });
+  return {
+    isPinned(id) { try { return !!pins.isPinned(id); } catch { return false; } },
+    noteOf(id) { try { const it = pins.get(id); return typeof it?.note === 'string' ? it.note : ''; } catch { return ''; } },
+    write(fn) { writing = true; try { fn(pins); } catch { /* storage full or blocked */ } finally { writing = false; } },
+  };
 }
 
 /**
@@ -34,9 +41,9 @@ function defaultPinStore() {
  * the window is never guessed. Returns null when the server sent no ctx at all.
  */
 export function ctxMeter(ctx) {
-  if (!ctx || !finite(ctx.tokens)) return null;
+  if (!ctx || !isNum(ctx.tokens)) return null;
   const w = el('span', `ctxm ${ctxLevelClass(ctx.level)}`);
-  if (!finite(ctx.pct) || !finite(ctx.window)) {
+  if (!isNum(ctx.pct) || !isNum(ctx.window)) {
     w.append(el('span', 'ctx-txt', `ctx ${fmtTokens(ctx.tokens)}`));
     w.title = 'Context window of this model is not in the context table, so no percentage is shown. Add it to ~/.config/kulis/context.json.';
     return w;
@@ -51,33 +58,29 @@ export function ctxMeter(ctx) {
 function perfCell(s) {
   const box = el('div', 'perf');
   const sp = s.speed;
-  if (sp && finite(sp.tps)) {
+  if (sp && isNum(sp.tps)) {
     const t = el('span', 'tps num', fmtTps(sp.tps, sp.basis));
     if (sp.basis === 'estimated') t.title = 'Estimated from timestamps (lower bound); this harness does not record call durations.';
-    else if (finite(sp.ttftMs)) t.title = `Measured by the harness. Time to first token ${fmtMs(sp.ttftMs)}.`;
+    else if (isNum(sp.ttftMs)) t.title = `Measured by the harness. Time to first token ${fmtMs(sp.ttftMs)}.`;
     box.append(t);
     if (Array.isArray(sp.spark) && sp.spark.length > 1) box.append(sparkline(sp.spark, { w: 54, h: 16, color: sp.basis === 'estimated' ? '#ffd166' : '#7aa2ff' }));
   }
-  if (s.cache && finite(s.cache.ratio)) { const c = el('span', 'cache num', `cache ${fmtPct(s.cache.ratio)}`); c.title = 'Share of prompt tokens served from cache'; box.append(c); }
+  if (s.cache && isNum(s.cache.ratio)) { const c = el('span', 'cache num', `cache ${fmtPct(s.cache.ratio)}`); c.title = 'Share of prompt tokens served from cache'; box.append(c); }
   const m = ctxMeter(s.ctx); if (m) box.append(m);
   return box;
 }
 
 /** Cache savings are always computed from list prices (notional), whatever the session's cost basis is. */
-export function cacheSavedLabel(_ca) {
+export function cacheSavedLabel() {
   return 'Saved (API-equiv.)';
 }
 
-export function createSessionsView(root, { select, getSessions, pins, isCurtainActive } = {}) {
+export function createSessionsView(root, { select, getSessions, pins }) {
   const state = { filter: 'active', q: '', limit: ROOT_LIMIT, compare: false, picked: [] };
   const collapsed = new Set();
   const rows = new Map();
   let lastSig = '';
-  const pinStore = pins ?? defaultPinStore();
-  let pinMutation = false;
-  const isPinned = (id) => { try { return typeof pinStore?.isPinned === 'function' && !!pinStore.isPinned(id); } catch { return false; } };
-  const callPin = (fn) => { pinMutation = true; try { return fn(); } finally { pinMutation = false; } };
-  void isCurtainActive;
+  const myPins = pinClient(pins, () => render());
 
   const bar = el('div', 'toolbar');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Filter by project, title, model, harness...';
@@ -91,17 +94,17 @@ export function createSessionsView(root, { select, getSessions, pins, isCurtainA
   const count = el('span', 'sub');
   const compareBtn = el('button', 'icon-btn compare-btn', 'Compare'); compareBtn.type = 'button'; compareBtn.setAttribute('aria-pressed', 'false');
   bar.append(search, seg, compareBtn, count);
-  const table = el('table', 'tbl sess-tbl');
+  const sessTable = el('table', 'tbl sess-tbl');
   const thead = el('thead'); const hr = el('tr');
   for (const h of ['Session', 'Harness', 'Model', 'Now', 'Speed / cache / ctx', 'Run time', 'Tokens', 'Cost', 'Last seen']) hr.append(el('th', '', h));
   thead.append(hr);
   const tbody = el('tbody');
-  table.append(thead, tbody);
+  sessTable.append(thead, tbody);
   const more = el('button', 'icon-btn more-btn', 'Show more'); more.hidden = true;
   more.addEventListener('click', () => { state.limit += ROOT_LIMIT; render(); });
   const panel = el('div', 'card compare-panel'); panel.hidden = true;
-  const layout = () => root.replaceChildren(bar, ...(state.compare ? [panel] : []), table, more);
-  root.append(bar, table, more);
+  const layout = () => root.replaceChildren(bar, ...(state.compare ? [panel] : []), sessTable, more);
+  root.append(bar, sessTable, more);
   compareBtn.addEventListener('click', () => {
     state.compare = !state.compare;
     if (!state.compare) state.picked = [];
@@ -124,7 +127,7 @@ export function createSessionsView(root, { select, getSessions, pins, isCurtainA
       else roots.push(s);
     }
     // A tree is shown when ANY member matches the filter (so a finished parent with a live child stays visible).
-    const filterOk = (s) => (state.filter === 'all' ? true : state.filter === 'active' ? isActive(s) : state.filter === 'pinned' ? isPinned(s.id) : !isActive(s));
+    const filterOk = (s) => (state.filter === 'all' ? true : state.filter === 'active' ? isActive(s) : state.filter === 'pinned' ? myPins.isPinned(s.id) : !isActive(s));
     const subtreeOk = (s) => filterOk(s) && match(s);
     const treeOk = (s) => subtreeOk(s) || (byParent.get(s.id) ?? []).some(treeOk);
     const rank = { running: 0, waiting: 1, idle: 2, finished: 3 };
@@ -155,7 +158,7 @@ export function createSessionsView(root, { select, getSessions, pins, isCurtainA
   function paint(tr, { s, depth, kids, needsBelow }, now) {
     const ak = attentionKind(s);
     const picked = state.compare && state.picked.includes(s.id);
-    const pinned = isPinned(s.id);
+    const pinned = myPins.isPinned(s.id);
     const sig = [s.status, ak, s.attention?.since, s.attention?.tool, s.lastActivityAt, s.model, totalTok(s.tokens), s.cost?.apiEquivalentUsd, s.cost?.billedUsd, s.cost?.basis, s.title, Math.round(s.speed?.tps ?? -1), s.speed?.basis, s.speed?.spark?.length, s.cache?.ratio, s.ctx?.tokens, s.ctx?.pct, s.ctx?.level, depth, kids, needsBelow, collapsed.has(s.id), s.stuck?.reason, s.conflicts?.length, s.conflicts?.[0]?.path, s.progress ? JSON.stringify([s.progress.done, s.progress.total, s.progress.current, s.progress.source, s.progress.subagents]) : '', Math.floor(now / 1000), picked, pinned].join('|');
     if (tr._sig === sig) return;
     const fresh = tr._sig !== undefined && tr._lastAct !== s.lastActivityAt;
@@ -175,7 +178,7 @@ export function createSessionsView(root, { select, getSessions, pins, isCurtainA
     pinBtn.title = pinned ? 'Unpin session (local only)' : 'Pin session (local only)';
     pinBtn.addEventListener('click', (ev) => {
       ev?.stopPropagation?.();
-      callPin(() => { try { pinStore?.toggle?.(s.id); } catch { /* storage failure keeps rows alive */ } });
+      myPins.write((store) => store.toggle(s.id));
       render();
     });
     const t = el('span', 't', s.title || s.project || s.id.slice(0, 8)); t.title = s.title || s.project || s.id;
@@ -237,17 +240,12 @@ export function createSessionsView(root, { select, getSessions, pins, isCurtainA
     const model = compareModel(a, b, now);
     if (!model) { panel.replaceChildren(el('div', 'compare-hint', 'Pick two sessions to compare')); return; }
     const titleOf = (s) => s?.title || s?.project || (typeof s?.model === 'string' && s.model ? shortModel(s.model) : '') || String(s?.id ?? '').slice(0, 8);
-    const tbl = el('table', 'compare-tbl');
-    const thead = el('thead'); const hr = el('tr');
-    hr.append(el('th', '', 'Field'), el('th', '', titleOf(a)), el('th', '', titleOf(b)));
-    thead.append(hr);
-    const tbody = el('tbody');
-    for (const r of model.rows) {
+    const trs = model.rows.map((r) => {
       const row = el('tr');
       row.append(el('th', '', r.label), el('td', '', r.a), el('td', '', r.b));
-      tbody.append(row);
-    }
-    tbl.append(thead, tbody);
+      return row;
+    });
+    const tbl = table('compare-tbl', ['Field', titleOf(a), titleOf(b)], trs);
     const actions = el('div', 'compare-actions');
     const act = (label, fn) => { const btn = el('button', 'icon-btn', label); btn.type = 'button'; btn.addEventListener('click', fn); actions.append(btn); };
     act('Open A', () => select(idA));
@@ -283,7 +281,6 @@ export function createSessionsView(root, { select, getSessions, pins, isCurtainA
     renderCompare(sessions, now);
   }
 
-  try { pinStore?.subscribe?.((change) => { if (pinMutation) return; render(); }); } catch { /* optional store */ }
   return { update: render };
 }
 
@@ -291,11 +288,11 @@ export function createSessionsView(root, { select, getSessions, pins, isCurtainA
 /** Drawer blocks: speed / TTFT / prefill, cache efficiency, context fill, recent failures. Each block is skipped when its data is absent. */
 function appendPerf(root, s, detail, now) {
   const sp = s.speed;
-  if (sp && finite(sp.tps)) {
+  if (sp && isNum(sp.tps)) {
     const card = el('div', 'card');
     card.append(el('h3', '', 'Speed'));
     const grid = el('div', 'tokgrid');
-    for (const [v, l] of [[fmtTps(sp.tps, sp.basis), 'decode'], [fmtMs(sp.ttftMs), 'first token'], [finite(sp.prefillTps) ? `${fmtTokens(sp.prefillTps)} tok/s` : '\u2014', 'prefill (approx.)']]) { const d = el('div'); d.append(el('b', '', v), el('span', '', l)); grid.append(d); }
+    for (const [v, l] of [[fmtTps(sp.tps, sp.basis), 'decode'], [fmtMs(sp.ttftMs), 'first token'], [isNum(sp.prefillTps) ? `${fmtTokens(sp.prefillTps)} tok/s` : '\u2014', 'prefill (approx.)']]) { const d = el('div'); d.append(el('b', '', v), el('span', '', l)); grid.append(d); }
     grid.style.gridTemplateColumns = 'repeat(3, 1fr)';
     card.append(grid);
     if (Array.isArray(sp.spark) && sp.spark.length > 1) card.append(sparkline(sp.spark, { w: 380, h: 36, color: sp.basis === 'estimated' ? '#ffd166' : '#7aa2ff' }));
@@ -303,13 +300,13 @@ function appendPerf(root, s, detail, now) {
     root.append(card);
   }
   const ca = s.cache;
-  if (ca && finite(ca.ratio)) {
+  if (ca && isNum(ca.ratio)) {
     const card = el('div', 'card');
     card.append(el('h3', '', 'Cache'));
     const r1 = el('div', 'row'); r1.append(el('span', 'sub', 'Cache hit rate'), el('b', 'num', fmtPct(ca.ratio)));
-    const r2 = el('div', 'row'); r2.append(el('span', 'sub', cacheSavedLabel(ca)), el('b', 'num', finite(ca.savedUsd) ? fmtUsd(ca.savedUsd) : '\u2014'));
+    const r2 = el('div', 'row'); r2.append(el('span', 'sub', cacheSavedLabel()), el('b', 'num', isNum(ca.savedUsd) ? fmtUsd(ca.savedUsd) : '\u2014'));
     card.append(r1, r2);
-    if (!finite(ca.savedUsd)) card.append(el('div', 'note', 'No cache-read price for this model in pricing.json, so no saving is estimated (not zero).'));
+    if (!isNum(ca.savedUsd)) card.append(el('div', 'note', 'No cache-read price for this model in pricing.json, so no saving is estimated (not zero).'));
     root.append(card);
   }
   const m = ctxMeter(s.ctx);
@@ -317,23 +314,23 @@ function appendPerf(root, s, detail, now) {
     const card = el('div', 'card');
     card.append(el('h3', '', 'Context window'));
     card.append(m);
-    card.append(el('div', 'note', finite(s.ctx.window) ? `Last prompt: ${fmtTokens(s.ctx.tokens)} of ${fmtTokens(s.ctx.window)} tokens.${s.ctx.level === 'warn' || s.ctx.level === 'crit' ? ' The agent may compact or fail soon.' : ''}` : `Last prompt: ${fmtTokens(s.ctx.tokens)} tokens. The window for this model is unknown (see the context table).`));
+    card.append(el('div', 'note', isNum(s.ctx.window) ? `Last prompt: ${fmtTokens(s.ctx.tokens)} of ${fmtTokens(s.ctx.window)} tokens.${s.ctx.level === 'warn' || s.ctx.level === 'crit' ? ' The agent may compact or fail soon.' : ''}` : `Last prompt: ${fmtTokens(s.ctx.tokens)} tokens. The window for this model is unknown (see the context table).`));
     root.append(card);
   }
   const errs = detail?.errors?.recent ?? s.errors?.recent;
-  const count = finite(s.errors?.count) ? s.errors.count : Array.isArray(errs) ? errs.length : 0;
+  const count = isNum(s.errors?.count) ? s.errors.count : Array.isArray(errs) ? errs.length : 0;
   if (count > 0 || (Array.isArray(errs) && errs.length)) {
     root.append(el('div', 'section-title', `Recent failures (${count})`));
     const ul = el('ul', 'actlist');
     for (const e of (errs ?? []).slice(0, 5)) {
-      const li = el('li'); li.append(el('b', 'lv-hot', `${e.status ?? ''} ${e.kind ?? 'error'}`.trim()), document.createTextNode(`${finite(e.ts) ? fmtAgo(e.ts, now) : ''}  ${e.text ?? ''}`));
+      const li = el('li'); li.append(el('b', 'lv-hot', `${e.status ?? ''} ${e.kind ?? 'error'}`.trim()), document.createTextNode(`${isNum(e.ts) ? fmtAgo(e.ts, now) : ''}  ${e.text ?? ''}`));
       ul.append(li);
     }
     root.append(ul);
   }
 }
 
-export function createDrawer(root, { getSession, select, maskDetail = (x) => x, pins, isCurtainActive } = {}) {
+export function createDrawer(root, { getSession, select, maskDetail = (x) => x, pins, isCurtainActive }) {
   let openId = null;
   let renderedId = null;
   // Timeline detail from GET /api/session. null = not loaded or endpoint missing (falls back to s.activity).
@@ -341,36 +338,25 @@ export function createDrawer(root, { getSession, select, maskDetail = (x) => x, 
   // Per-open token: every open()/close() bumps it, so a fetch still in flight from an earlier open (even of the
   // same session) ends its polling chain instead of running next to the new one.
   let gen = 0;
-  const pinStore = pins ?? defaultPinStore();
   let noteDraft = '';
   let noteDraftId = null;
   let pinButton = null;
-  let pinMutation = false;
-  const curtainOn = () => {
-    try { return typeof isCurtainActive === 'function' ? !!isCurtainActive() : false; }
-    catch { return true; } // fail closed: local notes stay hidden when the curtain state is unreadable
-  };
-  const pinnedOf = (id) => { try { return typeof pinStore?.isPinned === 'function' && !!pinStore.isPinned(id); } catch { return false; } };
-  const noteOf = (id) => { try { const it = pinStore?.get?.(id); return typeof it?.note === 'string' ? it.note : ''; } catch { return ''; } };
-  const callPin = (fn) => { pinMutation = true; try { return fn(); } finally { pinMutation = false; } };
   const close = () => {
     gen++; openId = null; renderedId = null; detail = null; detailId = null;
     noteDraft = ''; noteDraftId = null; pinButton = null;
     clearTimeout(pollTimer);
     root.classList.remove('open'); root.setAttribute('aria-hidden', 'true');
   };
-  try {
-    pinStore?.subscribe?.((change) => {
-      if (pinMutation || !openId) return;
-      if (change && change.id && change.id !== openId) return;
-      if (change?.id === openId) {
-        if (change.type === 'remove' || change.type === 'unpin') noteDraft = '';
-        else if (change.type === 'note' || change.type === 'pin') noteDraft = noteOf(openId);
-        noteDraftId = openId;
-      }
-      render();
-    });
-  } catch { /* store without subscribe */ }
+  const myPins = pinClient(pins, (change) => {
+    if (!openId) return;
+    if (change && change.id && change.id !== openId) return;
+    if (change?.id === openId) {
+      if (change.type === 'remove' || change.type === 'unpin') noteDraft = '';
+      else if (change.type === 'note' || change.type === 'pin') noteDraft = myPins.noteOf(openId);
+      noteDraftId = openId;
+    }
+    render();
+  });
 
   async function loadDetail(id, tok) {
     clearTimeout(pollTimer);
@@ -447,7 +433,7 @@ export function createDrawer(root, { getSession, select, maskDetail = (x) => x, 
   }
   function syncPinButton() {
     if (!pinButton || !openId) return;
-    const on = pinnedOf(openId);
+    const on = myPins.isPinned(openId);
     pinButton.textContent = on ? 'Unpin' : 'Pin';
     pinButton.className = `icon-btn pin-toggle${on ? ' on' : ''}`;
     pinButton.setAttribute('aria-pressed', String(on));
@@ -456,21 +442,21 @@ export function createDrawer(root, { getSession, select, maskDetail = (x) => x, 
   function noteCard(s) {
     const card = el('div', 'card pin-card');
     card.append(el('h3', '', 'Local note'));
-    if (curtainOn()) {
+    if (curtainOn(isCurtainActive)) {
       card.append(el('div', 'note pin-hidden', 'Local notes are hidden while Curtain is on.'));
       return card;
     }
     const ta = el('textarea', 'pin-note');
     ta.rows = 3;
     ta.maxLength = 500;
-    ta.value = noteDraftId === s.id ? noteDraft : noteOf(s.id);
+    ta.value = noteDraftId === s.id ? noteDraft : myPins.noteOf(s.id);
     ta.setAttribute('aria-label', 'Local note');
     ta.setAttribute('placeholder', 'Private note, saved only in this browser');
     ta.addEventListener('input', () => {
       if (openId !== s.id) return;
       noteDraft = typeof ta.value === 'string' ? ta.value : '';
       noteDraftId = s.id;
-      callPin(() => { try { pinStore?.setNote?.(s.id, noteDraft); } catch { /* storage full or blocked */ } });
+      myPins.write((store) => store.setNote(s.id, noteDraft));
       syncPinButton();
     });
     card.append(ta, el('div', 'sub pin-hint', 'Local only: saved in this browser and never sent to the server. Hidden while Curtain is on.'));
@@ -496,7 +482,7 @@ export function createDrawer(root, { getSession, select, maskDetail = (x) => x, 
     const head = el('div', 'row'); head.append(harnessChip(s.harness), el('span', `chip-status s-${s.status}`, `● ${s.status}`), costChip(s.cost));
     root.append(head);
     const dd = detail && detailId === s.id ? maskDetail(detail) : null;
-    const pinned = pinnedOf(s.id);
+    const pinned = myPins.isPinned(s.id);
     const actions = el('div', 'drawer-actions');
     pinButton = el('button', `icon-btn pin-toggle${pinned ? ' on' : ''}`, pinned ? 'Unpin' : 'Pin');
     pinButton.type = 'button';
@@ -505,9 +491,9 @@ export function createDrawer(root, { getSession, select, maskDetail = (x) => x, 
     pinButton.title = 'Local only: pin this session and keep a private note in this browser.';
     pinButton.addEventListener('click', () => {
       if (!openId || openId !== s.id) return;
-      const was = pinnedOf(s.id);
-      callPin(() => { try { if (was) pinStore?.remove?.(s.id); else pinStore?.toggle?.(s.id); } catch { /* storage full or blocked */ } });
-      noteDraft = was ? '' : noteOf(s.id);
+      const was = myPins.isPinned(s.id);
+      myPins.write((store) => { if (was) store.remove(s.id); else store.toggle(s.id); });
+      noteDraft = was ? '' : myPins.noteOf(s.id);
       noteDraftId = s.id;
       render();
     });
@@ -613,8 +599,8 @@ export function createDrawer(root, { getSession, select, maskDetail = (x) => x, 
           const f = captureField();
           if (f && f.tag === 'textarea') noteDraft = f.value;
         }
-        detail = null; detailId = null; noteDraft = noteOf(id); noteDraftId = id;
-      } else if (noteDraftId !== id) { noteDraft = noteOf(id); noteDraftId = id; }
+        detail = null; detailId = null; noteDraft = myPins.noteOf(id); noteDraftId = id;
+      } else if (noteDraftId !== id) { noteDraft = myPins.noteOf(id); noteDraftId = id; }
       openId = id; const tok = ++gen; root.classList.add('open'); root.setAttribute('aria-hidden', 'false'); render(); loadDetail(id, tok);
     },
     close,

@@ -1,9 +1,10 @@
 // views/timeline.js - drawer widgets: session timeline (tool/message/user ticks on a time axis, gaps visible,
 // pending tool marked) and subagent lanes (start..end bars on the same axis).
 // Invariants: read-only; all text via textContent / SVG <title>; inputs may be partial, never throws.
-import { el, svg } from '../lib/charts.js';
+import { svg } from '../lib/charts.js';
 import { clip, fmtDuration, hColor, shortModel } from '../lib/format.js';
 import { cleanEvents, timeScale, findGaps, axisTicks, laneLayout } from '../lib/timeline.js';
+import { el } from '../lib/dom.js';
 
 const W = 420, PADL = 62, PADR = 10;
 const hhmm = (ts) => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });

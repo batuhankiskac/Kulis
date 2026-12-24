@@ -1,23 +1,16 @@
 // lib/drawer.js - pure models for the session drawer: summary card, subagent cost tree, vault note links.
 // Invariants (for the AI maintainer): no DOM, no clock (now is passed in), importable from Node (tested); never throws
 // on missing or odd fields, and returns plain strings/numbers only. File names come from the server already shortened;
-// shortName() keeps only the last segment so nothing path-like is shown. Vault links use the Brain view's own
+// lastSegment() keeps only the last segment so nothing path-like is shown. Vault links use the Brain view's own
 // '#brain/<encodeURIComponent(rel)>' hash (see lib/nav.js parseHash), never a raw path in the text. Tree walks are
 // bounded (TREE_MAX nodes, visited set) so a cycle or a huge fan-out cannot hang the drawer.
-import { fmtDuration, fmtUsd, fmtAgo, shortModel } from './format.js';
+import { fmtDuration, fmtUsd, fmtAgo, shortModel, isNum, lastSegment } from './format.js';
 import { stuckText, needsUser, attentionSentence } from './attention.js';
 
 export const TREE_MAX = 200;
-const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 /** A session's API-equivalent cost, or null when it is unpriced (unknown, never $0). */
 // basis first: the server sends apiEquivalentUsd 0 (a number) for an unpriced-only session.
-const costOf = (s) => (s?.cost?.basis === 'unpriced' ? null : fin(s?.cost?.apiEquivalentUsd) ? Math.max(0, s.cost.apiEquivalentUsd) : 0);
-
-/** Last path segment ('' for nothing). */
-export function shortName(p) {
-  const parts = String(p ?? '').split(/[\\/]+/).filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : '';
-}
+const costOf = (s) => (s?.cost?.basis === 'unpriced' ? null : isNum(s?.cost?.apiEquivalentUsd) ? Math.max(0, s.cost.apiEquivalentUsd) : 0);
 
 /** Display label of a session: title, then short model, then the id prefix. */
 export function sessionLabel(s, id = '') {
@@ -117,14 +110,14 @@ export function stuckLine(s, detail, now) {
   if (ep && typeof ep === 'object' && ep.reason) {
     const what = stuckText({ stuck: { reason: ep.reason } });
     const tool = ep.tool && STUCK_TOOL[ep.reason] ? STUCK_TOOL[ep.reason](String(ep.tool)) : '';
-    if (ep.active && s?.status !== 'finished') return `Stuck now: ${what}${tool}${fin(ep.since) ? `, for ${fmtDuration(Math.max(0, now - ep.since))}` : ''}.`;
-    const span = fin(ep.since) && fin(ep.until) && ep.until > ep.since ? ` for ${fmtDuration(ep.until - ep.since)}` : '';
-    const more = fin(ep.episodes) && ep.episodes > 1 ? ` (${ep.episodes} episodes in total)` : '';
-    const when = fin(ep.since) ? ` ${fmtAgo(ep.since, now)}` : '';
+    if (ep.active && s?.status !== 'finished') return `Stuck now: ${what}${tool}${isNum(ep.since) ? `, for ${fmtDuration(Math.max(0, now - ep.since))}` : ''}.`;
+    const span = isNum(ep.since) && isNum(ep.until) && ep.until > ep.since ? ` for ${fmtDuration(ep.until - ep.since)}` : '';
+    const more = isNum(ep.episodes) && ep.episodes > 1 ? ` (${ep.episodes} episodes in total)` : '';
+    const when = isNum(ep.since) ? ` ${fmtAgo(ep.since, now)}` : '';
     return `Got stuck${when}${span}: ${what}${tool}${more}.`;
   }
   const live = stuckText(s);
-  if (live && s?.status !== 'finished') return `Stuck now: ${live}${fin(s.stuck.since) ? `, for ${fmtDuration(Math.max(0, now - s.stuck.since))}` : ''}.`;
+  if (live && s?.status !== 'finished') return `Stuck now: ${live}${isNum(s.stuck.since) ? `, for ${fmtDuration(Math.max(0, now - s.stuck.since))}` : ''}.`;
   return '';
 }
 
@@ -136,7 +129,7 @@ export function summaryModel(s, detail, getSession, now) {
   if (!s) return null;
   const live = s.status !== 'finished';
   const end = live ? now : s.lastActivityAt;
-  const dur = fin(s.startedAt) && fin(end) ? fmtDuration(Math.max(0, end - s.startedAt)) : fmtDuration(null);
+  const dur = isNum(s.startedAt) && isNum(end) ? fmtDuration(Math.max(0, end - s.startedAt)) : fmtDuration(null);
   const tree = costTree(s.id, getSession);
   const ownCost = costOf(s);
   const allCost = tree ? tree.total : ownCost;
@@ -144,8 +137,8 @@ export function summaryModel(s, detail, getSession, now) {
   const partialCost = tree ? tree.partial || tree.hidden > 0 : s.cost?.partial === true && ownCost !== null;
   const subs = descendantCount(s.id, getSession);
   const subsMore = subs >= TREE_MAX || (tree ? tree.hidden > 0 : false);
-  const files = Array.isArray(detail?.files) ? detail.files.filter((f) => f && typeof f.path === 'string').map((f) => ({ name: shortName(f.path), edits: fin(f.edits) ? f.edits : 0, sub: fin(f.sub) ? f.sub : 0 })) : null;
-  const filesMore = fin(detail?.filesMore) ? detail.filesMore : 0;
+  const files = Array.isArray(detail?.files) ? detail.files.filter((f) => f && typeof f.path === 'string').map((f) => ({ name: lastSegment(f.path), edits: isNum(f.edits) ? f.edits : 0, sub: isNum(f.sub) ? f.sub : 0 })) : null;
+  const filesMore = isNum(detail?.filesMore) ? detail.filesMore : 0;
   const nFiles = files ? files.length + filesMore : null;
   const stats = [
     { value: dur, label: live ? 'running so far' : 'run time' },
@@ -171,7 +164,7 @@ export function vaultLinks(detail) {
     if (!n || typeof n.path !== 'string' || !n.path) continue;
     const parts = n.path.split('/');
     const name = parts.pop().replace(/\.(md|markdown)$/i, '');
-    out.push({ href: '#brain/' + encodeURIComponent(n.path), name, folder: parts.join('/'), edits: fin(n.edits) ? n.edits : 0 });
+    out.push({ href: '#brain/' + encodeURIComponent(n.path), name, folder: parts.join('/'), edits: isNum(n.edits) ? n.edits : 0 });
   }
   return out;
 }

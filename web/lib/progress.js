@@ -2,6 +2,7 @@
 // Invariants: built from DOM nodes only (createElement/textContent, no HTML strings); every value shown is COUNTED
 // (steps done / total, subagents finished / running) - there is no percentage text anywhere; returns null when the
 // session has nothing counted, so callers simply skip it. Read-only, no timers, no network.
+import { elFor } from './dom.js';
 
 /** Above this many steps the square segments become one continuous bar. */
 export const SEG_MAX = 24;
@@ -32,12 +33,7 @@ const STATUS_MARK = { completed: '[x]', in_progress: '[>]', pending: '[ ]' };
  */
 export function renderProgress(progress, doc = document, { compact = false } = {}) {
   if (!hasProgress(progress)) return null;
-  const mk = (tag, cls, text) => {
-    const e = doc.createElement(tag);
-    if (cls) e.className = cls;
-    if (text !== undefined && text !== null) e.textContent = text;
-    return e;
-  };
+  const mk = elFor(doc);
   const root = mk('div', `pg pg-${progress.source === 'workflow' ? 'workflow' : progress.source === 'tasks' ? 'tasks' : 'agents'}${compact ? ' pg-compact' : ''}`);
   const counted = finiteInt(progress.total) && progress.total > 0 && finiteInt(progress.done);
   if (counted) {

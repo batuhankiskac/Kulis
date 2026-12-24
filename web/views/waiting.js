@@ -9,13 +9,13 @@
 //  - Polls with a setTimeout chain only while visible (2 s); stale responses are dropped by a generation counter.
 //  - Missing/garbage payload keeps the previous data; with no data it degrades to a message, never a throw.
 //  - 'Open' calls select(id); this view never controls an agent (no control plane).
-import { el, harnessChip } from '../lib/charts.js';
-import { fmtDuration, fmtAgo, clip } from '../lib/format.js';
+import { harnessChip } from '../lib/charts.js';
+import { fmtDuration, fmtAgo, clip, DASH, num } from '../lib/format.js';
+import { el, statCard, table } from '../lib/dom.js';
+import { pollView } from '../lib/view.js';
 
 const POLL_MS = 2000;
-const DASH = '—';
 const RECENT_LIMIT = 10;
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 export const KIND_LABEL = { input: 'Your turn', permission: 'Approval', stalled: 'Quiet' };
 
 /** Human label for a waiting kind; tolerant of unknown/missing kinds. */
@@ -37,11 +37,7 @@ function waitedOf(item, now) {
   return since !== null ? Math.max(0, now - since) : null;
 }
 
-function statCard(label, value, cls = '') {
-  const card = el('div', `card wt-stat${cls ? ` ${cls}` : ''}`);
-  card.append(el('small', 'wt-stat-label', label), el('b', 'wt-stat-val mono', value));
-  return card;
-}
+const stat = (label, value, cls = '') => statCard(`card wt-stat${cls ? ` ${cls}` : ''}`, 'wt-stat', label, value);
 
 function queueCard(queue, now, select) {
   const card = el('div', 'card wt-queue-card');
@@ -49,12 +45,7 @@ function queueCard(queue, now, select) {
     card.append(el('div', 'empty', 'Nothing is waiting on you.'));
     return card;
   }
-  const t = el('table', 'tbl wt-queue');
-  const hr = el('tr');
-  for (const h of ['Waiting on', 'Session', 'Harness', 'Project', 'Waited', 'Tool', '']) hr.append(el('th', '', h));
-  const thead = el('thead'); thead.append(hr); t.append(thead);
-  const tb = el('tbody');
-  for (const item of queue) {
+  const trs = queue.map((item) => {
     const tr = el('tr');
     const kind = typeof item.kind === 'string' ? item.kind : '';
     const kindTd = el('td');
@@ -78,9 +69,9 @@ function queueCard(queue, now, select) {
     btn.addEventListener('click', () => { if (typeof select === 'function' && item.id !== undefined && item.id !== null) select(item.id); });
     act.append(btn);
     tr.append(act);
-    tb.append(tr);
-  }
-  t.append(tb);
+    return tr;
+  });
+  const t = table('tbl wt-queue', ['Waiting on', 'Session', 'Harness', 'Project', 'Waited', 'Tool', ''], trs);
   card.append(t);
   return card;
 }
@@ -90,12 +81,7 @@ function byHarnessCard(byHarness) {
   if (!rows.length) return null;
   const card = el('div', 'card wt-harness-card');
   card.append(el('h3', '', 'By harness'));
-  const t = el('table', 'tbl wt-harness');
-  const hr = el('tr');
-  for (const h of ['Harness', 'Waiting', 'Longest now', 'Resolved today', 'Waited today']) hr.append(el('th', '', h));
-  const thead = el('thead'); thead.append(hr); t.append(thead);
-  const tb = el('tbody');
-  for (const row of rows) {
+  const trs = rows.map((row) => {
     const tr = el('tr');
     const hc = el('td'); hc.append(harnessChip(row.harness));
     tr.append(
@@ -105,9 +91,9 @@ function byHarnessCard(byHarness) {
       el('td', 'num', String(num(row.resolvedToday) ?? 0)),
       el('td', 'num', fmtDuration(row.totalWaitedTodayMs)),
     );
-    tb.append(tr);
-  }
-  t.append(tb);
+    return tr;
+  });
+  const t = table('tbl wt-harness', ['Harness', 'Waiting', 'Longest now', 'Resolved today', 'Waited today'], trs);
   card.append(t);
   return card;
 }
@@ -132,82 +118,38 @@ function recentCard(recent, now) {
   return card;
 }
 
+function render(body, data, select) {
+  const now = num(data.now) ?? Date.now();
+  const queue = (Array.isArray(data.queue) ? data.queue : []).filter((q) => q && typeof q === 'object');
+  const totals = data.totals && typeof data.totals === 'object' ? data.totals : {};
+  const byHarness = (Array.isArray(data.byHarness) ? data.byHarness : []).filter((h) => h && typeof h === 'object');
+  const recent = (Array.isArray(data.recent) ? data.recent : []).filter((r) => r && typeof r === 'object');
+  const waiting = num(totals.waiting) ?? queue.length;
+
+  const stats = el('div', 'grid g4 wt-stats');
+  stats.append(
+    stat('Waiting now', String(waiting), waiting > 0 ? 'wt-live' : ''),
+    stat('Longest wait now', fmtDuration(totals.longestMs)),
+    stat('Median wait resolved today', fmtDuration(totals.medianWaitTodayMs)),
+    stat('Total waited today', fmtDuration(totals.totalWaitedTodayMs)),
+  );
+  body.append(stats);
+
+  body.append(queueCard(queue, now, select));
+
+  const hc = byHarnessCard(byHarness);
+  if (hc) body.append(hc);
+
+  const rc = recentCard(recent, now);
+  if (rc) body.append(rc);
+}
+
 export function createWaitingView(root, { fetchJson, select } = {}) {
-  let data = null, visible = false, loading = false, failed = false, gen = 0, timer = 0;
-
-  const head = el('div', 'toolbar');
-  head.append(el('h2', 'view-title', 'Waiting room'));
-  head.append(el('span', 'sub', 'Sessions waiting on you (a reply or an approval), measured since Kulis started observing them. Read-only: this is not a control plane.'));
-  const body = el('div', 'waiting-body');
-  root.append(head, body);
-
-  function schedule() {
-    clearTimeout(timer); timer = 0;
-    if (!visible) return;
-    timer = setTimeout(() => { timer = 0; refetch(); }, POLL_MS);
-    if (timer && typeof timer.unref === 'function') timer.unref();
-  }
-
-  async function refetch() {
-    if (!visible) return;
-    const my = ++gen;
-    let d = null;
-    try { d = await fetchJson('/api/waiting'); } catch { d = null; }
-    if (my !== gen || !visible) return;
-    if (d && typeof d === 'object' && !Array.isArray(d)) { data = d; failed = false; }
-    else if (!data) failed = true;
-    loading = false;
-    draw();
-    schedule();
-  }
-
-  function draw() {
-    body.replaceChildren();
-    if (!data) {
-      const card = el('div', 'card');
-      card.append(el('div', 'empty', failed ? 'Could not load waiting sessions.' : loading ? 'Loading…' : ''));
-      body.append(card);
-      return;
-    }
-    const now = num(data.now) ?? Date.now();
-    const queue = (Array.isArray(data.queue) ? data.queue : []).filter((q) => q && typeof q === 'object');
-    const totals = data.totals && typeof data.totals === 'object' ? data.totals : {};
-    const byHarness = (Array.isArray(data.byHarness) ? data.byHarness : []).filter((h) => h && typeof h === 'object');
-    const recent = (Array.isArray(data.recent) ? data.recent : []).filter((r) => r && typeof r === 'object');
-    const waiting = num(totals.waiting) ?? queue.length;
-
-    const stats = el('div', 'grid g4 wt-stats');
-    stats.append(
-      statCard('Waiting now', String(waiting), waiting > 0 ? 'wt-live' : ''),
-      statCard('Longest wait now', fmtDuration(totals.longestMs)),
-      statCard('Median wait resolved today', fmtDuration(totals.medianWaitTodayMs)),
-      statCard('Total waited today', fmtDuration(totals.totalWaitedTodayMs)),
-    );
-    body.append(stats);
-
-    body.append(queueCard(queue, now, select));
-
-    const hc = byHarnessCard(byHarness);
-    if (hc) body.append(hc);
-
-    const rc = recentCard(recent, now);
-    if (rc) body.append(rc);
-  }
-
-  return {
-    show() {
-      visible = true;
-      root.hidden = false;
-      if (!data) { loading = true; failed = false; }
-      draw();
-      refetch();
-    },
-    hide() {
-      visible = false;
-      root.hidden = true;
-      gen++;
-      clearTimeout(timer); timer = 0;
-    },
-    update() { /* polled while visible; no extra refetch needed */ },
-  };
+  return pollView(root, {
+    path: '/api/waiting', ms: POLL_MS, fetchJson,
+    title: 'Waiting room',
+    sub: 'Sessions waiting on you (a reply or an approval), measured since Kulis started observing them. Read-only: this is not a control plane.',
+    bodyClass: 'waiting-body', errorText: 'Could not load waiting sessions.',
+    render: (body, data) => render(body, data, select),
+  });
 }

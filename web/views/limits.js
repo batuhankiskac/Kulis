@@ -3,9 +3,10 @@
 // (and the whole endpoint may be absent) and the view degrades to a plain note instead of throwing.
 // Estimates are drawn differently from official readings (dashed frame + hatched fill) on purpose,
 // the same way dashed cost chips mean "notional": the border style is information.
-import { el, sparkline } from '../lib/charts.js';
+import { sparkline } from '../lib/charts.js';
 import { hColor, fmtUsd, fmtDuration } from '../lib/format.js';
 import { clampPct, roundPct, windowLevel, paceText, fmtReset, elapsedFrac, sourceText, hasLimitData, planText, valueMultiple, windowSourceText, planningRows, claudeAuthText, fmtMultiple } from '../lib/limits.js';
+import { el } from '../lib/dom.js';
 
 function gauge(pct, { level, estimated, elapsed }) {
   const g = el('div', `gauge lv-${level}${estimated ? ' est' : ''}`);

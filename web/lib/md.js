@@ -4,6 +4,7 @@
 // raw tags stay literal text. Only http(s) and mailto links are external; any other scheme becomes
 // inert text. Images load only from the local vault file endpoint (via imageSrc); remote images do not load.
 // Side effects: none.
+import { elFor } from './dom.js';
 
 const MAX_DEPTH = 8;
 const IMG_EXT = /\.(png|jpe?g|gif|webp)$/i;
@@ -342,7 +343,7 @@ export function render(tree, doc = document, opts = {}) {
   const linkFor = opts.linkFor ?? defaultLink;
   const imageSrc = opts.imageSrc ?? defaultImage;
   const base = opts.base ?? '';
-  const mk = (tag, cls) => { const e = doc.createElement(tag); if (cls) e.setAttribute('class', cls); return e; };
+  const mk = elFor(doc);
   const text = (s) => doc.createTextNode(String(s));
 
   function inline(nodes, parent) {

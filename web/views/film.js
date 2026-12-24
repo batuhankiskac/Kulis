@@ -1,8 +1,9 @@
 // views/film.js - session film card: merged calls/events charted as context fill and cumulative API-equivalent cost.
 // Invariants: read-only; text reaches the DOM only through el()/textContent; SVG through charts.svg().
-import { el, svg } from '../lib/charts.js';
+import { svg } from '../lib/charts.js';
 import { fmtTokens, fmtUsd, shortModel } from '../lib/format.js';
 import { buildFilm } from '../lib/film.js';
+import { el } from '../lib/dom.js';
 
 const W = 400, H = 90, PADL = 8, PADR = 8, PADT = 6, PADB = 6;
 const xAt = (i, n) => (n <= 1 ? W / 2 : PADL + (i / (n - 1)) * (W - PADL - PADR));

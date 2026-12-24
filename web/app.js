@@ -34,10 +34,10 @@ import { countNeedingUser } from './lib/attention.js';
 import { mostUrgent, fmtReset, fullestWindow, topIndicator, roundPct } from './lib/limits.js';
 import { highlight, debounce, KIND_LABEL } from './lib/search.js';
 import { initToasts, toast } from './lib/toast.js';
-import { soundEnabled, setSound, chime } from './lib/sound.js';
+import { createSound } from './lib/sound.js';
 import { fmtUsd, fmtTokens, fmtAgo, hLabel, learnHarnesses, liveDecodeTps } from './lib/format.js';
-import { el } from './lib/charts.js';
 import { updateNotice } from './lib/update.js';
+import { el } from './lib/dom.js';
 
 const RENDER_MS = 700;
 const $ = (id) => document.getElementById(id);
@@ -47,6 +47,7 @@ let view = 'live';
 const uiStorage = (() => { try { return window.localStorage; } catch { return null; } })();
 const curtain = createCurtain({ storage: uiStorage });
 const pins = createPinStore(uiStorage);
+const sound = createSound(uiStorage);
 const isCurtainActive = () => curtain.active();
 let pendingOpen = null;
 
@@ -68,7 +69,7 @@ function applyLive() {
 
 const views = {
   today: createTodayView($('view-today'), { fetchJson: getJson, select }),
-  sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions, pins, isCurtainActive }),
+  sessions: createSessionsView($('view-sessions'), { select, getSessions: () => state.sessions, pins }),
   waiting: createWaitingView($('view-waiting'), { fetchJson: getJson, select }),
   projects: createProjectsView($('view-projects'), { fetchJson: getJson }),
   limits: createLimitsView($('view-limits')),
@@ -84,7 +85,7 @@ const views = {
   models: createModelsView($('view-models'), { fetchJson: getJson, fetchStatus: () => getJson('/api/provider-status') }),
   records: createRecordsView($('records-part')),
   health: createHealthView($('view-health')),
-  brain: createBrainView($('view-brain'), { fetchJson: getJson, navigate: (h) => { location.hash = h; }, onSession: select }),
+  brain: createBrainView($('view-brain'), { fetchJson: getJson, navigate: (h) => { location.hash = h; }, onSession: select, storage: uiStorage }),
 };
 const nav = initNav($('tabs'), $('subtabs'));
 
@@ -337,7 +338,7 @@ function connect() {
         const masked = curtain.active() ? curtain.maskToast(d) : d;
         const onOpen = d && state.sessions.has(d.id) ? () => select(d.id) : null;
         toast(masked, onOpen ? { onClick: onOpen } : undefined);
-        if (d?.kind !== 'stalled') chime();
+        if (d?.kind !== 'stalled') sound.chime();
         break;
       }
       default: return;
@@ -389,8 +390,8 @@ document.addEventListener('click', (e) => { if (!$('search-box').contains(e.targ
 
 // ---- sound toggle ---------------------------------------------------------------------------------------
 const soundBtn = $('sound-btn');
-function paintSound() { const on = soundEnabled(); soundBtn.title = `Chime when an agent finishes (${on ? 'on' : 'off'})`; soundBtn.setAttribute('aria-pressed', String(on)); }
-soundBtn.addEventListener('click', () => { setSound(!soundEnabled()); paintSound(); });
+function paintSound() { const on = sound.enabled(); soundBtn.title = `Chime when an agent finishes (${on ? 'on' : 'off'})`; soundBtn.setAttribute('aria-pressed', String(on)); }
+soundBtn.addEventListener('click', () => { sound.set(!sound.enabled()); paintSound(); });
 paintSound();
 
 // ---- curtain (privacy) toggle --------------------------------------------------------------------------------
@@ -434,7 +435,7 @@ const palette = createPalette({
   navigate: (hash) => { if (typeof hash === 'string' && hash) location.hash = hash; },
   openSession: openSessionId,
   toggleCurtain: () => curtainBtn.click(),
-  toggleSound: () => { setSound(!soundEnabled()); paintSound(); },
+  toggleSound: () => { sound.set(!sound.enabled()); paintSound(); },
   isCurtainActive,
   isMac: /Mac|iPhone|iPad/.test((typeof navigator !== 'undefined' && (navigator.platform || navigator.userAgent)) || ''),
 });

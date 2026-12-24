@@ -10,13 +10,11 @@
 //  - Fetches on show() and on range change only (no polling), like the Models view; stale responses are dropped.
 //  - Hot files are fetched on demand per project (GET /api/hotspots?key=...), cached per project for the current range,
 //    and the cache is cleared on range change. Responses from a previous selection/range are dropped.
-import { el } from '../lib/charts.js';
-import { fmtTokens, fmtUsd, fmtAgo } from '../lib/format.js';
+import { fmtTokens, fmtUsd, fmtAgo, DASH, num } from '../lib/format.js';
+import { el, table } from '../lib/dom.js';
 
 const RANGES = [['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['all', 'All history']];
 const REFETCH_MS = 10_000;
-const DASH = '—';
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** Active time as a compact string: '<1m', '42m', '3h 5m', '12h'. A dash when unknown. */
 export function fmtActive(ms) {
@@ -182,21 +180,15 @@ export function createProjectsView(root, { fetchJson }) {
     const card = el('div', 'card');
     if (!rows.length) card.append(el('div', 'empty', 'No usage attributed to a project in this range yet.'));
     else {
-      const t = el('table', 'tbl proj-tbl');
-      const hr = el('tr');
-      for (const [h, tip] of [['Repo / branch', ''], ['Cost (API-equiv.)', 'Unpriced = no model price known for any call'], ['Tokens', ''], ['Sessions', ''], ['Active time', 'Sum of gaps of 5 min or less between a session\'s calls'], ['Last activity', '']]) {
-        const th = el('th', '', h); if (tip) th.title = tip; hr.append(th);
-      }
-      const th = el('thead'); th.append(hr); t.append(th);
-      const tb = el('tbody');
+      const trs = [];
       for (const r of rows) {
         const open = !collapsed.has(r.key), hasKids = r.branches.length > 0;
         const tr = rowEl(r, { branch: false, hasKids, open });
         if (hasKids) { tr.classList.add('s'); tr.addEventListener('click', () => { collapsed.has(r.key) ? collapsed.delete(r.key) : collapsed.add(r.key); draw(); }); }
-        tb.append(tr);
-        if (open) for (const b of r.branches) tb.append(rowEl(b, { branch: true }));
+        trs.push(tr);
+        if (open) for (const b of r.branches) trs.push(rowEl(b, { branch: true }));
       }
-      t.append(tb); card.append(t);
+      card.append(table('tbl proj-tbl', [['Repo / branch', ''], ['Cost (API-equiv.)', 'Unpriced = no model price known for any call'], ['Tokens', ''], ['Sessions', ''], ['Active time', 'Sum of gaps of 5 min or less between a session\'s calls'], ['Last activity', '']], trs));
     }
     body.append(card);
     if (hotKey) body.append(hotspotPanel());
@@ -224,18 +216,13 @@ export function createProjectsView(root, { fetchJson }) {
     if (!rows.length) {
       card.append(el('div', 'empty', 'No file edits found in this range yet.'));
     } else {
-      const t = el('table', 'tbl hot-tbl');
-      const hr = el('tr');
-      for (const h of ['File', 'Edits', 'Sessions', 'Conflicts', 'Last edited']) hr.append(el('th', '', h));
-      const th = el('thead'); th.append(hr); t.append(th);
-      const tb = el('tbody');
-      for (const f of rows) {
+      const trs = rows.map((f) => {
         const tr = el('tr');
         const file = el('td'); const path = el('span', 'mono', f.path); path.title = f.path; file.append(path);
         tr.append(file, el('td', 'num', f.edits), el('td', 'num', f.sessions), el('td', 'num', f.conflicts), el('td', '', f.last));
-        tb.append(tr);
-      }
-      t.append(tb); card.append(t);
+        return tr;
+      });
+      card.append(table('tbl hot-tbl', ['File', 'Edits', 'Sessions', 'Conflicts', 'Last edited'], trs));
     }
     if (hotPayload?.truncated) {
       const total = num(hotPayload.totalFiles);

@@ -1,13 +1,11 @@
 // lib/film.js - pure model for the session film (merged replay of usage calls and timeline events).
 // Invariants: no DOM, no clock; never throws on missing or malformed fields; returns plain objects/numbers/strings.
 // Cumulative API-equivalent cost and context fill are carried forward in time; unknown cost is null, never 0.
-import { clip } from './format.js';
+import { clip, isNum, str } from './format.js';
 
 const MAX_FRAMES = 1200;
 const TEXT_MAX = 200;
-const fin = (v) => typeof v === 'number' && Number.isFinite(v);
-const nonNeg = (v) => (fin(v) && v >= 0 ? v : 0);
-const str = (v) => (typeof v === 'string' ? v : '');
+const nonNeg = (v) => (isNum(v) && v >= 0 ? v : 0);
 
 /** Prompt size of a call: input + cache read + cache write, or null when no usable token count is present. */
 function contextOf(tokens) {
@@ -15,7 +13,7 @@ function contextOf(tokens) {
   let sum = 0, seen = false;
   for (const k of ['in', 'cacheRead', 'cacheWrite']) {
     const v = tokens[k];
-    if (fin(v) && v >= 0) { sum += v; seen = true; }
+    if (isNum(v) && v >= 0) { sum += v; seen = true; }
   }
   return seen ? sum : null;
 }
@@ -29,11 +27,11 @@ export function buildFilm(detail) {
   const usage = Array.isArray(detail?.usage) ? detail.usage : [];
   const items = [];
   events.forEach((e, i) => {
-    if (!e || typeof e !== 'object' || !fin(e.ts)) return;
+    if (!e || typeof e !== 'object' || !isNum(e.ts)) return;
     items.push({ ts: e.ts, tie: 1, i, kind: 'event', raw: e });
   });
   usage.forEach((u, i) => {
-    if (!u || typeof u !== 'object' || !fin(u.ts)) return;
+    if (!u || typeof u !== 'object' || !isNum(u.ts)) return;
     items.push({ ts: u.ts, tie: 0, i, kind: 'call', raw: u });
   });
   if (!items.length) return null;
@@ -49,7 +47,7 @@ export function buildFilm(detail) {
       const ctx = contextOf(u.tokens);
       if (ctx !== null) { lastCtx = ctx; peakContext = peakContext === null ? ctx : Math.max(peakContext, ctx); }
       const rawUsd = u.apiEquivalentUsd;
-      const priced = fin(rawUsd) && rawUsd >= 0;
+      const priced = isNum(rawUsd) && rawUsd >= 0;
       if (priced) { cum += rawUsd; pricedCalls++; } else unpricedCalls++;
       callCount++;
       frames.push({

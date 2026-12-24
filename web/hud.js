@@ -1,6 +1,7 @@
 // hud.js - browser controller for the mini HUD page.
 // Invariants: same-origin GET only; DOM built with createElement/textContent; tolerant of missing elements.
 import { hudModel } from './lib/hud.js';
+import { el } from './lib/dom.js';
 
 const POLL_MS = 3000;
 const $ = (id) => document.getElementById(id);
@@ -15,14 +16,9 @@ function setRows(listId, rows) {
   if (!list) return;
   list.textContent = '';
   for (const r of rows) {
-    const li = document.createElement('li');
-    li.className = 'hud-row';
-    const label = document.createElement('span');
-    label.className = 'hud-row-label';
-    label.textContent = r.label;
-    const meta = document.createElement('span');
-    meta.className = r.metaClass ? `hud-row-meta ${r.metaClass}` : 'hud-row-meta';
-    meta.textContent = r.meta;
+    const li = el('li', 'hud-row');
+    const label = el('span', 'hud-row-label', r.label);
+    const meta = el('span', r.metaClass ? `hud-row-meta ${r.metaClass}` : 'hud-row-meta', r.meta);
     li.append(label, meta);
     list.append(li);
   }

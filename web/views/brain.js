@@ -12,8 +12,9 @@
 import { parse, render } from '../lib/md.js';
 import { createGraph, groupColor, FORCES } from '../lib/graph.js';
 import { cleanRanges } from '../lib/search.js';
-import { hColor, hLabel, fmtAgo, fmtLocalDate } from '../lib/format.js';
+import { hColor, hLabel, fmtAgo, fmtLocalDate, nfc } from '../lib/format.js';
 import { savePng, shareName } from '../lib/share.js';
+import { elFor } from '../lib/dom.js';
 
 const PAGE = 200;
 const PREFS_KEY = 'kulis.brain.graph';
@@ -26,7 +27,6 @@ const SLIDERS = [
 const PLAY_MS = 14000, TICK_MS = 50;
 const SEARCH_MS = 250, SEARCH_LIMIT = 50, QUERY_MAX = 200;
 const WRITER_MAX = 3, WRITER_FRESH_MS = 10 * 60000;
-function defaultStorage() { try { return globalThis.localStorage ?? null; } catch { return null; } }
 function readPrefs(storage) {
   try {
     const p = JSON.parse(storage?.getItem?.(PREFS_KEY) ?? 'null');
@@ -34,7 +34,6 @@ function readPrefs(storage) {
   } catch { return {}; }
 }
 const enc = encodeURIComponent;
-const nfc = (s) => String(s ?? '').normalize('NFC').toLowerCase();
 /** Long enough for full-text search: two characters, or one Han/kana/Hangul character (a whole word) (R46-01). */
 export const searchable = (q) => q.length >= 2 || (q.length === 1 && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(q));
 
@@ -64,14 +63,9 @@ export function snippetNodes(doc, snippet, ranges) {
   return out;
 }
 
-export function createBrainView(root, { fetchJson, navigate = () => {}, onSession = () => {}, storage = defaultStorage() } = {}) {
+export function createBrainView(root, { fetchJson, navigate = () => {}, onSession = () => {}, storage } = {}) {
   const doc = root.ownerDocument ?? document;
-  const el = (tag, cls, text) => {
-    const e = doc.createElement(tag);
-    if (cls) e.setAttribute('class', cls);
-    if (text !== undefined && text !== null) e.textContent = text;
-    return e;
-  };
+  const el = elFor(doc);
 
   let status = null, index = null, seenRev = -1, token = 0, loadToken = 0, current = null, visible = false;
   let graph = null, loading = null, localOn = false, filter = '', filterTimer = null;

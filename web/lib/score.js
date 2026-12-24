@@ -12,6 +12,7 @@
 //    (a category per time step, up to 24 h back). Coarse dots are only drawn before a row's first exact event.
 import { parseActivity } from './story.js';
 import { needsUser } from './attention.js';
+import { isNum } from './format.js';
 
 export const WINDOWS = [
   { ms: 60_000, label: '1 min' },
@@ -27,7 +28,6 @@ export const MAX_PAN_MS = 24 * 60 * 60_000;
 /** Dots of one category closer than this many pixels on one row are drawn once. */
 const MIN_DX = 2;
 const COARSE_CATS = new Set(['read', 'edit', 'shell', 'web', 'spawn', 'other']);
-const ok = (n) => typeof n === 'number' && Number.isFinite(n);
 const TYPES = new Set(['tool', 'message', 'user']);
 
 /** Per-session event log: merges snapshot activity and fetched timelines without duplicates, oldest first. */
@@ -40,7 +40,7 @@ export function createEventLog({ cap = EVENT_CAP } = {}) {
       let slot = by.get(id);
       let added = 0, sorted = true;
       for (const e of items) {
-        if (!e || !ok(e.ts) || !TYPES.has(e.type)) continue;
+        if (!e || !isNum(e.ts) || !TYPES.has(e.type)) continue;
         if (!slot) { slot = { list: [], seen: new Map() }; by.set(id, slot); }
         const k = keyOf(e);
         // Timeline items carry the server's unique key, snapshot activity does not. A keyed item is a new event unless
@@ -82,7 +82,7 @@ export function createEventLog({ cap = EVENT_CAP } = {}) {
  */
 export function coarseEvents(frames, { cap = 2000 } = {}) {
   const out = new Map();
-  const list = (Array.isArray(frames) ? frames : []).filter((f) => f && ok(f.t) && Array.isArray(f.agents)).sort((a, b) => a.t - b.t);
+  const list = (Array.isArray(frames) ? frames : []).filter((f) => f && isNum(f.t) && Array.isArray(f.agents)).sort((a, b) => a.t - b.t);
   for (const f of list) {
     for (const a of f.agents) {
       if (!a || typeof a.sid !== 'string' || !a.active) continue;
@@ -94,7 +94,7 @@ export function coarseEvents(frames, { cap = 2000 } = {}) {
   return out;
 }
 
-const endOf = (s, now) => (s.status === 'finished' ? (ok(s.lastActivityAt) ? s.lastActivityAt : s.startedAt) : now);
+const endOf = (s, now) => (s.status === 'finished' ? (isNum(s.lastActivityAt) ? s.lastActivityAt : s.startedAt) : now);
 
 /**
  * Which sessions get a line, in a stable order: roots by start time, each followed by its children.
@@ -107,8 +107,8 @@ export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = 
   const all = sessions instanceof Map ? sessions : new Map();
   const want = new Set();
   for (const s of all.values()) {
-    if (!s || typeof s.id !== 'string' || !ok(s.startedAt)) continue;
-    const played = ok(s.lastActivityAt) && s.lastActivityAt >= tStart && s.startedAt <= tEnd;
+    if (!s || typeof s.id !== 'string' || !isNum(s.startedAt)) continue;
+    const played = isNum(s.lastActivityAt) && s.lastActivityAt >= tStart && s.startedAt <= tEnd;
     const live = tEnd >= now - 1000 && (s.status === 'running' || needsUser(s));
     if (played || live) want.add(s.id);
   }
@@ -149,7 +149,7 @@ export function scoreRows(sessions, { now, tStart, tEnd, maxRows = 12, played = 
     if (keep.size < cap) for (const r of rows.filter((x) => !keep.has(x.s.id)).sort((a, b) => (b.s.lastActivityAt ?? 0) - (a.s.lastActivityAt ?? 0)).slice(0, cap - keep.size)) keep.add(r.s.id);
     list = rows.filter((r) => keep.has(r.s.id));
   }
-  const off = Math.min(Math.max(0, list.length - cap), Math.max(0, ok(offset) ? Math.floor(offset) : 0));
+  const off = Math.min(Math.max(0, list.length - cap), Math.max(0, isNum(offset) ? Math.floor(offset) : 0));
   const kept = list.slice(off, off + cap);
   return { rows: kept, hidden: list.length - kept.length, quiet: rows.length - list.length, total: list.length, offset: off };
 }
@@ -163,7 +163,7 @@ export function scoreTicks(tStart, tEnd, offsetMs = 0) {
   if (!(span > 0)) return [];
   // offsetMs may be a function of time (the view passes the local offset per instant) so a window that crosses a DST
   // change still lands every tick on a round local hour.
-  const offAt = typeof offsetMs === 'function' ? (t) => { const o = offsetMs(t); return ok(o) ? o : 0; } : () => (ok(offsetMs) ? offsetMs : 0);
+  const offAt = typeof offsetMs === 'function' ? (t) => { const o = offsetMs(t); return isNum(o) ? o : 0; } : () => (isNum(offsetMs) ? offsetMs : 0);
   const steps = [5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000, 3_600_000, 7_200_000, 14_400_000, 21_600_000];
   const step = steps.find((s) => span / s <= 6) ?? steps[steps.length - 1];
   // Every local round time L in the window, converted with each offset in force inside it (at most two: one
@@ -188,8 +188,8 @@ export function scoreTicks(tStart, tEnd, offsetMs = 0) {
  *   nowX: number|null, hidden: number, x0: number, x1: number, tStart: number, tEnd: number, rowH: number}}
  */
 export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, windowMs = WINDOWS[1].ms, W = 800, H = 400, labelW = 220, top = 46, bottom = 34, tzOffsetMs = 0, offset = 0 } = {}) {
-  const win = ok(windowMs) && windowMs > 0 ? windowMs : WINDOWS[1].ms;
-  const end = ok(tEnd) ? Math.min(tEnd, now) : now;
+  const win = isNum(windowMs) && windowMs > 0 ? windowMs : WINDOWS[1].ms;
+  const end = isNum(tEnd) ? Math.min(tEnd, now) : now;
   const tStart = end - win;
   const x0 = Math.min(labelW, Math.max(120, W * 0.3)), x1 = Math.max(x0 + 40, W - 22);
   const xOf = (ts) => x0 + ((ts - tStart) / win) * (x1 - x0);
@@ -235,7 +235,7 @@ export function layoutScore({ sessions, log, coarse = null, now, tEnd = now, win
   const bands = [];
   for (const r of rows) {
     if (!needsUser(r.s) || end < now - 1000) continue;
-    const since = ok(r.s.attention?.since) ? r.s.attention.since : (ok(r.s.lastActivityAt) ? r.s.lastActivityAt : now);
+    const since = isNum(r.s.attention?.since) ? r.s.attention.since : (isNum(r.s.lastActivityAt) ? r.s.lastActivityAt : now);
     bands.push({ x0: clampX(xOf(since)), x1: clampX(xOf(end)), y: r.y, id: r.id, since, s: r.s });
   }
   const ticks = scoreTicks(tStart, end, tzOffsetMs).map((t) => ({ x: xOf(t), t }));

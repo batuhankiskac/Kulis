@@ -5,7 +5,7 @@
 //  - Inputs are sanitized: the map is capped at MAX_PINS (oldest evicted), notes are clipped to MAX_NOTE
 //    without splitting a surrogate pair, and invalid ids are ignored rather than throwing.
 //  - Listeners are notified only after state (and best-effort persistence) changed.
-import { head } from './format.js';
+import { head, isNum } from './format.js';
 
 export const PINS_KEY = 'kulis.pins';
 export const PINS_VERSION = 1;
@@ -13,7 +13,6 @@ export const MAX_PINS = 200;
 export const MAX_NOTE = 500;
 const MAX_ID = 200;
 
-const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 const cleanId = (id) => {
   if (typeof id !== 'string') return '';
   const s = id.trim();
@@ -58,23 +57,23 @@ function load(storage) {
   for (const [k, v] of Object.entries(items)) {
     const id = cleanId(k);
     if (!id || !v || typeof v !== 'object' || Array.isArray(v)) continue;
-    map.set(id, { note: sanitizeNote(v.note), at: fin(v.at) && v.at >= 0 ? v.at : 0, seq: ++loadSeq });
+    map.set(id, { note: sanitizeNote(v.note), at: isNum(v.at) && v.at >= 0 ? v.at : 0, seq: ++loadSeq });
   }
   trim(map);
   return map;
 }
 
 /**
- * @param {{getItem?: Function, setItem?: Function}|null} [storage]
+ * @param {{getItem?: Function, setItem?: Function}|null} storage null keeps pins in memory only
  * @param {{now?: () => number}} [opts]
  */
-export function createPinStore(storage = defaultStorage(), { now = Date.now } = {}) {
-  const clock = () => { try { const t = now(); return fin(t) ? t : Date.now(); } catch { return Date.now(); } };
+export function createPinStore(storage, { now = Date.now } = {}) {
+  const clock = () => { try { const t = now(); return isNum(t) ? t : Date.now(); } catch { return Date.now(); } };
   const items = load(storage);
   const listeners = new Set();
   let last = 0;
   let seq = 0;
-  for (const it of items.values()) { if (fin(it.seq)) seq = Math.max(seq, it.seq); }
+  for (const it of items.values()) { if (isNum(it.seq)) seq = Math.max(seq, it.seq); }
 
   function stamp() {
     const t = clock();
@@ -171,12 +170,4 @@ export function createPinStore(storage = defaultStorage(), { now = Date.now } = 
       return () => { listeners.delete(fn); };
     },
   };
-}
-
-/** Best-effort browser storage; null outside a browser or when storage is blocked. */
-function defaultStorage() {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
-  } catch { /* storage disabled */ }
-  return null;
 }

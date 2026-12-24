@@ -239,9 +239,9 @@ test('sessions view: pin button toggles without selecting the row, updates paint
     pins.toggle('s1');
     rows = root.querySelectorAll('tr').filter((r) => r.classList.contains('s'));
     assert.equal(rows.length, 2);
-    // fallback when no pins dep is passed
+    // a second view over a memory-only store
     const fallback = dom.mk('div');
-    createSessionsView(fallback, { select() {}, getSessions: () => sessions }).update();
+    createSessionsView(fallback, { select() {}, getSessions: () => sessions, pins: createPinStore(null) }).update();
     assert.equal(fallback.querySelectorAll('.pin-btn').length, 2);
   } finally { dom.restore(); }
 });

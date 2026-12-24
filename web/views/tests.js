@@ -6,21 +6,14 @@
 //  - Read-only; same-origin fetch via injected fetchJson; all text via textContent/el().
 //  - Polls only while visible (10 s) with a generation guard; hide() clears the timer, stale responses drop.
 //  - Malformed payloads keep prior data; with none render loading/error/empty. Missing values are em dashes.
-import { el } from '../lib/charts.js';
-import { fmtDuration, fmtAgo, clip } from '../lib/format.js';
+import { fmtDuration, fmtAgo, clip, DASH, num, str, count } from '../lib/format.js';
+import { el, statCard, emptyCard } from '../lib/dom.js';
+import { pollView } from '../lib/view.js';
 
 const POLL_MS = 10000;
-const DASH = '\u2014';
 const TIMELINE_LIMIT = 40;
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const str = (v) => (typeof v === 'string' ? v : '');
-const count = (v) => { const n = num(v); return n === null ? DASH : String(Math.max(0, Math.trunc(n))); };
 
-function statCard(label, value) {
-  const card = el('div', 'card an-stat tests-stat');
-  card.append(el('small', 'an-stat-label', label), el('b', 'an-stat-val mono', value));
-  return card;
-}
+const stat = (label, value) => statCard('card an-stat tests-stat', 'an-stat', label, value);
 
 function statusChip(run) {
   if (!run || typeof run !== 'object') return el('span', 'chip test-status unknown', 'unknown');
@@ -118,78 +111,32 @@ function projectCard(project, now) {
   return card;
 }
 
+function render(body, data) {
+  const now = num(data.generatedAt) ?? Date.now();
+  const projects = (Array.isArray(data.projects) ? data.projects : []).filter((p) => p && typeof p === 'object');
+  const totals = data.totals && typeof data.totals === 'object' ? data.totals : {};
+  const stats = el('div', 'grid g4 an-stats tests-stats');
+  stats.append(
+    stat('Projects', count(num(totals.projects) ?? projects.length)),
+    stat('Runs', count(totals.runs)),
+    stat('Passed', count(totals.pass)),
+    stat('Failed', count(totals.fail)),
+  );
+  body.append(stats);
+  if (!projects.length) {
+    body.append(emptyCard('No test or build runs observed yet.'));
+    return;
+  }
+  for (const project of projects) body.append(projectCard(project, now));
+}
+
 export function createTestsView(root, { fetchJson } = {}) {
-  let data = null, visible = false, loading = false, failed = false, gen = 0, timer = 0;
-
-  const head = el('div', 'toolbar');
-  head.append(el('h2', 'view-title', 'Tests & builds'));
-  head.append(el('span', 'sub', 'Observed test and build runs; red means the latest run failed. Read-only.'));
-  const body = el('div', 'an-body tests-body');
-  root.append(head, body);
-
-  function schedule() {
-    clearTimeout(timer); timer = 0;
-    if (!visible) return;
-    timer = setTimeout(() => { timer = 0; refetch(); }, POLL_MS);
-    if (timer && typeof timer.unref === 'function') timer.unref();
-  }
-
-  async function refetch() {
-    if (!visible) return;
-    const my = ++gen;
-    let d = null;
-    try { d = await fetchJson('/api/tests'); } catch { d = null; }
-    if (my !== gen || !visible) return;
-    const ok = d && typeof d === 'object' && !Array.isArray(d) && Array.isArray(d.projects);
-    if (ok) { data = d; failed = false; }
-    else if (!data) failed = true;
-    loading = false;
-    draw();
-    schedule();
-  }
-
-  function draw() {
-    body.replaceChildren();
-    if (!data) {
-      const card = el('div', 'card');
-      card.append(el('div', 'empty', failed ? 'Could not load test health.' : loading ? 'Loading\u2026' : ''));
-      body.append(card);
-      return;
-    }
-    const now = num(data.generatedAt) ?? Date.now();
-    const projects = (Array.isArray(data.projects) ? data.projects : []).filter((p) => p && typeof p === 'object');
-    const totals = data.totals && typeof data.totals === 'object' ? data.totals : {};
-    const stats = el('div', 'grid g4 an-stats tests-stats');
-    stats.append(
-      statCard('Projects', count(num(totals.projects) ?? projects.length)),
-      statCard('Runs', count(totals.runs)),
-      statCard('Passed', count(totals.pass)),
-      statCard('Failed', count(totals.fail)),
-    );
-    body.append(stats);
-    if (!projects.length) {
-      const card = el('div', 'card');
-      card.append(el('div', 'empty', 'No test or build runs observed yet.'));
-      body.append(card);
-      return;
-    }
-    for (const project of projects) body.append(projectCard(project, now));
-  }
-
-  return {
-    show() {
-      visible = true;
-      root.hidden = false;
-      if (!data) { loading = true; failed = false; }
-      draw();
-      refetch();
-    },
-    hide() {
-      visible = false;
-      root.hidden = true;
-      gen++;
-      clearTimeout(timer); timer = 0;
-    },
-    update() { /* polled while visible; no extra refetch needed */ },
-  };
+  return pollView(root, {
+    path: '/api/tests', ms: POLL_MS, fetchJson,
+    title: 'Tests & builds',
+    sub: 'Observed test and build runs; red means the latest run failed. Read-only.',
+    bodyClass: 'an-body tests-body', errorText: 'Could not load test health.',
+    accept: (d) => (Array.isArray(d?.projects) && !Array.isArray(d) ? d : null),
+    render,
+  });
 }

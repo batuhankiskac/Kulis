@@ -1,5 +1,5 @@
 // story.js - pure helpers that turn session snapshots into the Score's "story": what each agent is doing
-// (tool category, short action for its music stand), who handed what to whom, and plain-word ticker lines.
+// (tool category, short action for its music stand, a past-tense phrase for its notes).
 //
 // Invariants (for the AI maintainer):
 //  - Pure: no DOM, no clock reads (pass `now`), no network. Tested from Node (test/story.test.js).
@@ -126,99 +126,7 @@ export function shortTitle(t, n = 32) {
 /** Who an agent is in plain words: its short model name, else the harness label. */
 export const who = (s) => (s?.model ? shortModel(s.model) : '') || hLabel(s?.harness);
 
-/**
- * Short title of the task a parent handed to child `s`: the parent's own delegation call (Task <description>)
- * closest to the child's start, else the child's title cut short.
- */
-export function delegationTitle(parent, s) {
-  const t0 = Number(s?.startedAt) || 0;
-  let best = null;
-  for (const a of parent?.activity ?? []) {
-    const p = parseActivity(a);
-    if (p?.cat !== 'spawn' || !p.arg || a.ts > t0 + 5000 || a.ts < t0 - 120000) continue;
-    if (!best || Math.abs(a.ts - t0) < Math.abs(best.ts - t0)) best = { ts: a.ts, arg: p.arg };
-  }
-  return shortTitle(best?.arg || s?.title || '', 32) || 'a task';
-}
-
-const SPAWN_FRESH_MS = 120000;
 const newestAct = (s) => (s?.activity ?? []).reduce((m, a) => (!m || a.ts > m.ts ? a : m), null);
-
-/**
- * Story events from one session update. prev is the record returned last time for this id (undefined when the
- * session is new to the viewer); `parentOf(id)` returns the parent session or null.
- * Returns { events, next }; feed `next` back as prev. Events: spawn | start | finish | attn | tool.
- * A finish is reported once (subagent: its turn ended, i.e. it handed its result back; root: status finished)
- * and re-armed only if the session runs again.
- */
-export function storyEvents(prev, s, { now, parentOf = () => null } = {}) {
-  const events = [];
-  const last = newestAct(s);
-  const parent = s.parentId ? parentOf(s.parentId) : null;
-  // A subagent whose turn ended is handing back to its parent, not waiting on the human.
-  const need = needsUser(s) && !(s.parentId && s.status === 'waiting');
-  const next = { status: s.status, actTs: last?.ts ?? 0, done: prev?.done ?? false, need };
-  const title = shortTitle(s.title || s.project || '', 32);
-  if (!prev) {
-    const fresh = s.status !== 'finished' && now - (Number(s.startedAt) || 0) < SPAWN_FRESH_MS;
-    if (fresh && parent) events.push({ kind: 'spawn', id: s.id, parent: parent.id, who: who(s), parentWho: who(parent), title: delegationTitle(parent, s), model: shortModel(s.model) });
-    else if (fresh) events.push({ kind: 'start', id: s.id, who: who(s), title });
-    if (s.status === 'finished' || (s.parentId && s.status === 'waiting')) next.done = true;
-    return { events, next };
-  }
-  if (s.status === 'running') next.done = false;
-  const ended = s.status === 'finished' || (!!s.parentId && s.status === 'waiting');
-  if (ended && !next.done && (prev.status === 'running' || prev.status === 'waiting' || prev.status === 'idle')) {
-    next.done = true;
-    events.push({ kind: 'finish', id: s.id, parent: parent?.id ?? null, who: who(s), parentWho: parent ? who(parent) : '', title: parent ? delegationTitle(parent, s) : title });
-  }
-  if (need && !prev.need) {
-    const k = attentionKind(s);
-    events.push({ kind: 'attn', id: s.id, who: who(s), attn: k, tool: typeof s.attention?.tool === 'string' ? clip(s.attention.tool, 24) : '', text: attentionShort(s) });
-  }
-  if (last && last.ts > (prev.actTs ?? 0) && last.type === 'tool') {
-    const phrase = pastTense(last);
-    if (phrase) events.push({ kind: 'tool', id: s.id, who: who(s), cat: parseActivity(last).cat, phrase });
-  }
-  return { events, next };
-}
-
-/** One plain-words ticker line for a story event. */
-export function tickerText(ev) {
-  switch (ev?.kind) {
-    case 'spawn': return `${ev.parentWho} → handed '${ev.title}' to ${ev.who}`;
-    case 'start': return ev.title ? `${ev.who} walked on: '${ev.title}'` : `${ev.who} walked on`;
-    case 'finish': return ev.parentWho ? `${ev.who} finished '${ev.title}' → back to ${ev.parentWho}` : ev.title ? `${ev.who} finished '${ev.title}'` : `${ev.who} finished`;
-    case 'attn':
-      if (ev.attn === 'permission') return `${ev.who} needs your approval${ev.tool ? ` for ${ev.tool}` : ''}`;
-      if (ev.attn === 'input') return `${ev.who} is waiting for your reply`;
-      if (ev.attn === 'stalled') return `${ev.who} has gone quiet`;
-      return `${ev.who}: ${ev.text}`;
-    case 'tool': return `${ev.who} ${ev.phrase}`;
-    default: return '';
-  }
-}
-
-/**
- * Ticker buffer: keeps the last `max` lines. Hand-offs, finishes and attention always enter; tool lines are
- * sampled (at most one per toolGapMs) so a busy score does not turn the strip into a blur.
- */
-export function createTicker({ max = 3, toolGapMs = 1800 } = {}) {
-  const lines = [];
-  let lastTool = -Infinity;
-  return {
-    push(ev, now) {
-      const text = tickerText(ev);
-      if (!text) return false;
-      // A clock stepped back must not keep lastTool in the future (that would mute tool lines until it caught up).
-      if (ev.kind === 'tool') { if (now >= lastTool && now - lastTool < toolGapMs) return false; lastTool = now; }
-      lines.push({ text, kind: ev.kind, cat: ev.cat ?? null, attn: ev.attn ?? null, ts: now });
-      while (lines.length > max) lines.shift();
-      return true;
-    },
-    lines: () => lines.slice(),
-  };
-}
 
 /**
  * Music-stand content for an agent, or null when it has no card (idle, finished).

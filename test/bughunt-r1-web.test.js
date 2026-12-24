@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../web/lib/md.js';
-import { storyEvents, shortTitle } from '../web/lib/story.js';
+import { shortTitle } from '../web/lib/story.js';
 import { buildHeat, cellLines } from '../web/lib/heatmap.js';
 import { fmtTokens, fmtMs, fmtUsd, clip, shortModel } from '../web/lib/format.js';
 import { createBrainView } from '../web/views/brain.js';
@@ -211,13 +211,6 @@ test('W5 one-space-indented bullet is a sibling, two-space is a child', () => {
   const n = parse('- a\n  - b')[0];
   assert.equal(n.items.length, 1);
   assert.equal(n.items[0].children[0].type, 'list');
-});
-test('W6 subagent first seen as waiting does not later emit a finish', () => {
-  const parent = { id: 'p', status: 'running', harness: 'claude', activity: [] };
-  const child = { id: 'c', parentId: 'p', status: 'waiting', harness: 'claude', startedAt: 1, lastActivityAt: 5, activity: [] };
-  const a = storyEvents(undefined, child, { now: 1e9, parentOf: () => parent });
-  const b = storyEvents(a.next, { ...child, title: 'renamed' }, { now: 1e9 + 1000, parentOf: () => parent });
-  assert.deepEqual(b.events.map((e) => e.kind), []);
 });
 test('W7 fmtTokens / fmtMs rollover', () => {
   assert.equal(fmtTokens(999_999), '1M');

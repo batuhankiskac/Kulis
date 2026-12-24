@@ -1,51 +1,49 @@
 // lib/compare.js - pure side-by-side comparison model for two sessions.
 // Invariants: no DOM, no clock (now is passed in); every cell is a display string (never NaN/undefined);
 // missing or odd fields become '—'; no raw filesystem paths are shown.
-import { fmtDuration, fmtTokens, fmtUsd, fmtTps, fmtPct, shortModel, hLabel } from './format.js';
+import { fmtDuration, fmtTokens, fmtUsd, fmtTps, fmtPct, shortModel, hLabel, isNum, DASH } from './format.js';
 import { roundPct } from './limits.js';
 import { badgesOf } from './attention.js';
 
-const DASH = '—';
-const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 const totalTokens = (t) => {
   if (!t || typeof t !== 'object') return 0;
   let sum = 0;
   for (const k of ['in', 'out', 'cacheRead', 'cacheWrite']) {
     const v = t[k];
-    if (fin(v) && v > 0) sum += v;
+    if (isNum(v) && v > 0) sum += v;
   }
   return sum;
 };
 
 function durationOf(s, now) {
   const end = s.status === 'finished' ? s.lastActivityAt : now;
-  if (!fin(s.startedAt) || !fin(end)) return DASH;
+  if (!isNum(s.startedAt) || !isNum(end)) return DASH;
   return fmtDuration(Math.max(0, end - s.startedAt));
 }
 
 function costOf(s) {
   const c = s?.cost && typeof s.cost === 'object' ? s.cost : {};
   if (c.basis !== 'billed' && c.basis !== 'notional') return 'unpriced';
-  if (!fin(c.apiEquivalentUsd)) return 'unpriced';
+  if (!isNum(c.apiEquivalentUsd)) return 'unpriced';
   return fmtUsd(c.apiEquivalentUsd) + (c.partial ? '+' : '');
 }
 
 function speedOf(s) {
   const sp = s?.speed;
-  if (!sp || !fin(sp.tps)) return DASH;
+  if (!sp || !isNum(sp.tps)) return DASH;
   return fmtTps(sp.tps, sp.basis);
 }
 
 function cacheOf(s) {
   const r = s?.cache?.ratio;
-  return fin(r) ? fmtPct(r) : DASH;
+  return isNum(r) ? fmtPct(r) : DASH;
 }
 
 function contextOf(s) {
   const ctx = s?.ctx;
   if (!ctx || typeof ctx !== 'object') return DASH;
-  if (fin(ctx.pct)) return `${roundPct(ctx.pct)}%`;
-  if (fin(ctx.tokens)) return fmtTokens(ctx.tokens);
+  if (isNum(ctx.pct)) return `${roundPct(ctx.pct)}%`;
+  if (isNum(ctx.tokens)) return fmtTokens(ctx.tokens);
   return DASH;
 }
 

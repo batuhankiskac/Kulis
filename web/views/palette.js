@@ -6,9 +6,10 @@
 //  - Keyboard handlers stop propagation so the drawer's document Escape handler cannot close behind the palette.
 //  - Under Curtain: local pin notes and vault note results are never requested/rendered; a notice explains why.
 //  - Pure catalog/filter helpers are exported for Node tests; the DOM layer only wires state and events.
-import { el } from '../lib/charts.js';
 import { clip, shortModel, hLabel } from '../lib/format.js';
 import { attentionKind, needsUser } from '../lib/attention.js';
+import { el } from '../lib/dom.js';
+import { curtainOn } from '../lib/curtain.js';
 
 export const RESULT_LIMIT = 30;
 export const PALETTE_VIEWS = [
@@ -297,11 +298,6 @@ export function createPalette({
     else if (typeof root.append === 'function') root.append(overlay);
   }
 
-  const curtainOn = () => {
-    try { return typeof isCurtainActive === 'function' ? !!isCurtainActive() : false; }
-    catch { return true; } // fail closed for local notes / vault results
-  };
-
   function focusInput() {
     try { input.focus({ preventScroll: true }); } catch { try { input.focus?.(); } catch { /* focus is a courtesy */ } }
   }
@@ -323,7 +319,7 @@ export function createPalette({
   }
 
   function render() {
-    const curtain = curtainOn();
+    const curtain = curtainOn(isCurtainActive);
     if (curtain) { noteHits = []; if (noteTimer) { clearTimeout(noteTimer); noteTimer = 0; } noteGen++; }
     const res = buildResults({ query, sessions: currentSessions(), pins, curtain, isMac, noteHits });
     items = res.items;
@@ -362,7 +358,7 @@ export function createPalette({
   function scheduleNoteSearch() {
     if (noteTimer) { clearTimeout(noteTimer); noteTimer = 0; }
     const q = String(query ?? '').trim().slice(0, 200);
-    if (curtainOn() || q.length < 2 || typeof fetchJson !== 'function') {
+    if (curtainOn(isCurtainActive) || q.length < 2 || typeof fetchJson !== 'function') {
       noteGen++;
       if (noteHits.length) { noteHits = []; render(); }
       return;
@@ -373,10 +369,10 @@ export function createPalette({
 
   async function runNoteSearch(q) {
     const my = ++noteGen;
-    if (!opened || curtainOn()) return;
+    if (!opened || curtainOn(isCurtainActive)) return;
     let payload = null;
     try { payload = await fetchJson(`/api/vault/search?q=${encodeURIComponent(q)}&limit=5`); } catch { payload = null; }
-    if (my !== noteGen || !opened || curtainOn()) return;
+    if (my !== noteGen || !opened || curtainOn(isCurtainActive)) return;
     if (String(query ?? '').trim().slice(0, 200) !== q) return;
     noteHits = payload && Array.isArray(payload.results) ? payload.results.slice(0, 8) : [];
     render();
@@ -502,7 +498,7 @@ export function createPalette({
     toggle() { if (opened) close(); else open(); },
     isOpen() { return opened; },
     /** Exposed for tests/debugging: current pure result set (no DOM rebuild). */
-    _results() { return buildResults({ query, sessions: currentSessions(), pins, curtain: curtainOn(), isMac, noteHits }); },
+    _results() { return buildResults({ query, sessions: currentSessions(), pins, curtain: curtainOn(isCurtainActive), isMac, noteHits }); },
     _el: { overlay, dialog, input, list, notice },
   };
 }

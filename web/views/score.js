@@ -13,9 +13,10 @@
 import { createEventLog, coarseEvents, layoutScore, hitNote, hitRow, WINDOWS, MAX_PAN_MS } from '../lib/score.js';
 import { NOTE_CATS, NOTE_ORDER, shortAction, pastTense, shortTitle, who, cardFor } from '../lib/story.js';
 import { needsUser, attentionShort } from '../lib/attention.js';
-import { hColor, fmtDuration, clip } from '../lib/format.js';
+import { hColor, fmtDuration, clip, pad2 } from '../lib/format.js';
 import { hasProgress } from '../lib/progress.js';
 import { savePng, recordCanvas, shareName, anonLabel } from '../lib/share.js';
+import { elFor, prefersReducedMotion, canvasPoint } from '../lib/dom.js';
 
 const SANS = 'ui-sans-serif, system-ui, -apple-system, sans-serif';
 const MONO = 'ui-monospace, "SF Mono", Menlo, monospace';
@@ -23,7 +24,6 @@ const COL = { bg: '#0b0a12', line: '#ffffff1c', lineDim: '#ffffff0d', text: '#ec
 const NOTE_R = { edit: 5.5, shell: 4.5, read: 4, web: 4.5, spawn: 5, other: 3.5, message: 2.5, user: 4 };
 const CLIP_MS = 8000;
 const POP_MS = 700, FETCH_MAX = 3, REPLAY_GAP_MS = 400, REPLAY_STEPS = 240;
-const pad2 = (n) => String(n).padStart(2, '0');
 const clock = (ts, secs) => { const d = new Date(ts); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${secs ? ':' + pad2(d.getSeconds()) : ''}`; };
 
 export function createScore({ canvas, tip = null, bar = null, fetchJson = null, onSelect = () => {}, reducedMotion, raf = globalThis.requestAnimationFrame?.bind(globalThis), caf = globalThis.cancelAnimationFrame?.bind(globalThis), clockNow = () => Date.now() } = {}) {
@@ -39,12 +39,12 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
   let W = 300, H = 200, dpr = 1;
   let anon = false, busyShare = false;
   let layout = null, hover = null, hoverRow = null, mouse = null, drag = null, moved = false;
-  const reduced = () => (typeof reducedMotion === 'boolean' ? reducedMotion : !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  const reduced = () => prefersReducedMotion(reducedMotion);
 
   // ---- toolbar: window length, back to live, legend
   const ui = { win: [], live: null, when: null, shot: null, rec: null };
   if (bar && doc) {
-    const mk = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const mk = elFor(doc);
     bar.replaceChildren();
     const seg = mk('div', 'score-seg');
     seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Time shown');
@@ -300,10 +300,9 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
   }
 
   // ---- input: hover a note, click a line to open the session, drag to look back
-  const pos = (e) => { const r = canvas.getBoundingClientRect?.() ?? { left: 0, top: 0 }; return [(e.clientX ?? 0) - r.left, (e.clientY ?? 0) - r.top]; };
-  const onDown = (e) => { const [x] = pos(e); drag = { x, pan: panMs }; moved = false; };
+  const onDown = (e) => { const [x] = canvasPoint(canvas, e); drag = { x, pan: panMs }; moved = false; };
   const onMove = (e) => {
-    const p = pos(e); mouse = p;
+    const p = canvasPoint(canvas, e); mouse = p;
     if (drag && layout) {
       const dx = p[0] - drag.x;
       if (moved || Math.abs(dx) > 4) {
@@ -326,7 +325,7 @@ export function createScore({ canvas, tip = null, bar = null, fetchJson = null, 
   const onUp = (e) => {
     const was = drag; drag = null;
     if (!was || moved) return;
-    const row = hitRow(layout, pos(e)[1]);
+    const row = hitRow(layout, canvasPoint(canvas, e)[1]);
     if (row) onSelect(row.id);
   };
   const onLeave = () => { drag = null; mouse = null; if (hover || hoverRow) { hover = null; hoverRow = null; redraw(); } showTip(); };

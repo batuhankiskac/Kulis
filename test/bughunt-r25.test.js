@@ -87,15 +87,6 @@ test('R56-01: an exited session shows no growing "Waiting on" note', async () =>
   assert.equal(pendingNote({ exited: true, pendingTool: { name: 'Bash', since: now - 3 * 86400e3 } }, now), null);
 });
 
-test('R56-02: a clock stepped back does not mute ticker tool lines', async () => {
-  const { createTicker } = await import('../web/lib/story.js');
-  const t = createTicker({ toolGapMs: 1800 });
-  const ev = { kind: 'tool', who: 'a', phrase: 'ran ls' };
-  assert.equal(t.push(ev, 1e12), true);
-  assert.equal(t.push(ev, 1e12 - 3600e3), true);
-  assert.equal(t.push(ev, 1e12 - 3600e3 + 100), false, 'throttle still applies after the step');
-});
-
 test('R56-05: rejected [[ openers stay linear and an alias may contain ]', async () => {
   const { parse } = await import('../web/lib/md.js');
   for (const src of ['[[]'.repeat(40000) + ']]', '![[]'.repeat(40000) + ']]', '[[a|b]'.repeat(30000) + ']]']) {

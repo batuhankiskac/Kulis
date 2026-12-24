@@ -6,6 +6,8 @@
 // synchronously, is drawn once and never floats. Only titles/ids already fetched from the vault index
 // (plus the short writer label a caller passes to pulse(), e.g. an agent harness name) are drawn; nothing leaves the page.
 // Side effects: canvas drawing and listeners on the given canvas only.
+import { nfc } from './format.js';
+import { prefersReducedMotion, canvasPoint } from './dom.js';
 
 const PALETTE = ['#f08a5d', '#7aa2ff', '#4fe3b0', '#ffd166', '#c58bff', '#ff6b7d', '#5fd1e0', '#b5e86a', '#ff9fd0', '#e0b27a', '#8fa0ff', '#9aa3b2'];
 export const groupColor = (g) => PALETTE[((g | 0) % PALETTE.length + PALETTE.length) % PALETTE.length];
@@ -226,7 +228,6 @@ export function createGrid(layout, cell = 24) {
   };
 }
 
-const nfc = (s) => String(s ?? '').normalize('NFC').toLowerCase();
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const PULSE_FRAMES = 150, PULSE_MAX = 60;
 
@@ -258,7 +259,7 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
   let ph = new Float32Array(0);         // per-node float phase and speed (ambient motion)
   const FLOAT = 2.4, FLOAT_MAX = 4000;  // world units; above FLOAT_MAX nodes the graph stays still when settled
   const ctx = canvas.getContext?.('2d') ?? null;
-  const reduced = () => (typeof reducedMotion === 'boolean' ? reducedMotion : !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  const reduced = () => prefersReducedMotion(reducedMotion);
   const shown = (i) => (!visible || visible[i] === 1) && (!off || off[i] !== 1);
   const rad0 = (i) => 2 + Math.min(7, Math.sqrt(layout.degree[i]) * 1.1);
 
@@ -611,17 +612,13 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
 
   // ---- interaction
   let moved = false, lastOpen = -Infinity, lastPointerUp = -Infinity; // not 0: a clock that starts near 0 would swallow the first tap
-  const pos = (e) => {
-    const r = canvas.getBoundingClientRect?.() ?? { left: 0, top: 0 };
-    return [(e.clientX ?? 0) - r.left, (e.clientY ?? 0) - r.top];
-  };
   function pick(sx_, sy_) {
     const [wx, wy] = toWorld(sx_, sy_);
     return grid.hit(wx, wy, 10 / view.k, shown);
   }
-  const onDown = (e) => { const [px, py] = pos(e); drag = { px, py, tx: view.tx, ty: view.ty, node: pick(px, py) }; moved = false; };
+  const onDown = (e) => { const [px, py] = canvasPoint(canvas, e); drag = { px, py, tx: view.tx, ty: view.ty, node: pick(px, py) }; moved = false; };
   const onMove = (e) => {
-    const [px, py] = pos(e);
+    const [px, py] = canvasPoint(canvas, e);
     if (drag) {
       const dx = px - drag.px, dy = py - drag.py;
       if (moved || Math.abs(dx) + Math.abs(dy) > 4) {
@@ -650,14 +647,14 @@ export function createGraph(canvas, { nodes = [], edges = [], groups = [], onOpe
     // another node still opens it (R45-04).
     if (e?.type === 'pointerup') lastPointerUp = now();
     else if (e?.type === 'mouseup' && now() - lastPointerUp < 400) return;
-    if (!moved) { const [px, py] = pos(e); open(px, py); }
+    if (!moved) { const [px, py] = canvasPoint(canvas, e); open(px, py); }
     else if (was.node >= 0) { lastOpen = now(); invalidate(); } // a drag is not a click
   };
-  const onClick = (e) => { if (now() - lastOpen < 400) return; const [px, py] = pos(e); open(px, py); };
+  const onClick = (e) => { if (now() - lastOpen < 400) return; const [px, py] = canvasPoint(canvas, e); open(px, py); };
   const onLeave = () => { drag = null; layout.unpin(); if (hover !== -1) { hover = -1; invalidate(); } };
   const onWheel = (e) => {
     e.preventDefault?.();
-    const [px, py] = pos(e);
+    const [px, py] = canvasPoint(canvas, e);
     const f = Math.exp(-(e.deltaY ?? 0) * 0.0015);
     const k = Math.min(8, Math.max(0.05, view.k * f));
     const r = k / view.k;

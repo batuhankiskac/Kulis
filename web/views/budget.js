@@ -11,15 +11,14 @@
 //  - Budgets are a notification guardrail only: this page never implies Kulis pauses or blocks agents.
 //  - Polls with a setTimeout chain only while visible (10 s); stale responses are dropped by a generation counter.
 //  - Missing/garbage payload keeps the previous data; with no data it degrades to a message, never a throw.
-import { el } from '../lib/charts.js';
-import { fmtUsd } from '../lib/format.js';
+import { fmtUsd, fmtLocalDate, DASH, num } from '../lib/format.js';
+import { el, table } from '../lib/dom.js';
+import { pollView } from '../lib/view.js';
 
 const POLL_MS = 10_000;
-const DASH = '—';
 const DEFAULT_CONFIG_PATH = '~/.config/kulis/budget.json';
 const WINDOWS = [['today', 'Today'], ['d7', 'Last 7 days'], ['d30', 'Last 30 days']];
 const LEVELS = new Set(['none', 'ok', 'warn', 'over']);
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** Percent 0..100 as compact text: '42%', '42.5%', or an em dash for unknown. */
 export function fmtUsedPct(p) {
@@ -111,12 +110,7 @@ function projectTable(projects) {
   if (!rows.length) return null;
   const card = el('div', 'card bud-projects');
   card.append(el('h3', '', 'Project budgets'));
-  const t = el('table', 'tbl');
-  const hr = el('tr');
-  for (const h of ['Project', 'Spent', 'Budget', 'Remaining', 'Used']) hr.append(el('th', '', h));
-  const thead = el('thead'); thead.append(hr); t.append(thead);
-  const tb = el('tbody');
-  for (const p of rows) {
+  const trs = rows.map((p) => {
     const tr = el('tr');
     const name = p.name !== undefined && p.name !== null ? String(p.name) : DASH;
     const used = num(p.usedPct);
@@ -133,20 +127,12 @@ function projectTable(projects) {
       remCell,
       el('td', `num bud-used bud-lv-${level}`, fmtUsedPct(used)),
     );
-    tb.append(tr);
-  }
-  t.append(tb);
+    return tr;
+  });
+  const t = table('tbl', ['Project', 'Spent', 'Budget', 'Remaining', 'Used'], trs);
   card.append(t);
   return card;
 }
-
-const localDate = (t) => {
-  const n = num(t);
-  if (n === null) return DASH;
-  const d = new Date(n);
-  if (!Number.isFinite(d.getTime())) return DASH;
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
 
 function projectionCard(projection) {
   const p = projection && typeof projection === 'object' ? projection : {};
@@ -167,7 +153,7 @@ function projectionCard(projection) {
     const r = Math.round(n * 10) / 10;
     const base = `~${Number.isInteger(r) ? r : r.toFixed(1)} ${r === 1 ? 'day' : 'days'}`;
     const at = num(next30.hitsBudgetAt);
-    return at === null ? base : `${base} (${localDate(at)})`;
+    return at === null ? base : `${base} (${fmtLocalDate(at) || DASH})`;
   };
 
   const grid = el('div', 'bud-proj-grid');
@@ -211,93 +197,49 @@ function setupCard(configPath) {
   return card;
 }
 
-export function createBudgetView(root, { fetchJson } = {}) {
-  let data = null, visible = false, loading = false, failed = false, gen = 0, timer = 0;
-
-  const head = el('div', 'toolbar');
-  head.append(el('h2', 'view-title', 'Budget'));
-  head.append(el('span', 'sub', 'API-equivalent spend guardrail: notifications only, no control over agents.'));
-  const body = el('div', 'budget-body');
-  root.append(head, body);
-
-  function schedule() {
-    clearTimeout(timer); timer = 0;
-    if (!visible) return;
-    timer = setTimeout(() => { timer = 0; refetch(); }, POLL_MS);
-    if (timer && typeof timer.unref === 'function') timer.unref();
+function warningsCard(warnings) {
+  const card = el('div', 'card bud-warnings');
+  card.append(el('h3', '', 'Config warnings'));
+  const ul = el('ul', 'bud-warn-list');
+  for (const w of warnings) {
+    if (w === undefined || w === null) continue;
+    ul.append(el('li', '', String(w)));
   }
+  card.append(ul);
+  return card;
+}
 
-  async function refetch() {
-    if (!visible) return;
-    const my = ++gen;
-    let d = null;
-    try { d = await fetchJson('/api/budget'); } catch { d = null; }
-    if (my !== gen || !visible) return;
-    if (d && typeof d === 'object' && !Array.isArray(d)) { data = d; failed = false; }
-    else if (!data) failed = true;
-    loading = false;
-    draw();
-    schedule();
-  }
-
-  function draw() {
-    body.replaceChildren();
-    if (!data) {
-      const card = el('div', 'card');
-      card.append(el('div', 'empty', failed ? 'Could not load budget data.' : loading ? 'Loading…' : ''));
-      body.append(card);
-      return;
-    }
-    if (data.configured !== true) {
-      body.append(setupCard(data.configPath));
-      const warnings = Array.isArray(data.warnings) ? data.warnings : [];
-      if (warnings.length) body.append(warningsCard(warnings));
-      return;
-    }
-
-    const wins = data.windows && typeof data.windows === 'object' ? data.windows : {};
-    const grid = el('div', 'grid g3 bud-grid');
-    for (const [key, label] of WINDOWS) grid.append(gaugeCard(label, wins[key]));
-    body.append(grid);
-
-    body.append(projectionCard(data.projection));
-
-    const anomaly = anomalyCard(data.anomaly);
-    if (anomaly) body.append(anomaly);
-
-    const projects = projectTable(data.projects);
-    if (projects) body.append(projects);
-
+function render(body, data) {
+  if (data.configured !== true) {
+    body.append(setupCard(data.configPath));
     const warnings = Array.isArray(data.warnings) ? data.warnings : [];
     if (warnings.length) body.append(warningsCard(warnings));
+    return;
   }
 
-  function warningsCard(warnings) {
-    const card = el('div', 'card bud-warnings');
-    card.append(el('h3', '', 'Config warnings'));
-    const ul = el('ul', 'bud-warn-list');
-    for (const w of warnings) {
-      if (w === undefined || w === null) continue;
-      ul.append(el('li', '', String(w)));
-    }
-    card.append(ul);
-    return card;
-  }
+  const wins = data.windows && typeof data.windows === 'object' ? data.windows : {};
+  const grid = el('div', 'grid g3 bud-grid');
+  for (const [key, label] of WINDOWS) grid.append(gaugeCard(label, wins[key]));
+  body.append(grid);
 
-  return {
-    show() {
-      visible = true;
-      root.hidden = false;
-      if (!data) { loading = true; failed = false; }
-      draw();
-      refetch();
-    },
-    hide() {
-      visible = false;
-      root.hidden = true;
-      gen++;
-      clearTimeout(timer); timer = 0;
-    },
-    update() { /* polled while visible; no extra refetch needed */ },
-  };
+  body.append(projectionCard(data.projection));
+
+  const anomaly = anomalyCard(data.anomaly);
+  if (anomaly) body.append(anomaly);
+
+  const projects = projectTable(data.projects);
+  if (projects) body.append(projects);
+
+  const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+  if (warnings.length) body.append(warningsCard(warnings));
+}
+
+export function createBudgetView(root, { fetchJson } = {}) {
+  return pollView(root, {
+    path: '/api/budget', ms: POLL_MS, fetchJson,
+    title: 'Budget',
+    sub: 'API-equivalent spend guardrail: notifications only, no control over agents.',
+    bodyClass: 'budget-body', errorText: 'Could not load budget data.',
+    render,
+  });
 }

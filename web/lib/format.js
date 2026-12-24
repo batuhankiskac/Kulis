@@ -1,12 +1,29 @@
 // format.js - pure display formatters. No DOM access, importable from Node (tested).
 // Invariant: every function returns a string for ANY input (never throws, never 'NaN').
 
-const DASH = '—';
-const ok = (n) => typeof n === 'number' && Number.isFinite(n);
+export const DASH = '—';
+
+// ---- value guards for server payloads ------------------------------------------------------
+export const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+/** The finite number, else null. */
+export const num = (v) => (isNum(v) ? v : null);
+/** The string, else ''. */
+export const str = (v) => (typeof v === 'string' ? v : '');
+/** A whole, non-negative count as text; a dash when unknown. */
+export const count = (v) => (isNum(v) ? String(Math.max(0, Math.trunc(v))) : DASH);
+
+export const pad2 = (n) => String(n).padStart(2, '0');
+/** Case- and normalisation-insensitive form of a name, for matching. */
+export const nfc = (s) => String(s ?? '').normalize('NFC').toLowerCase();
+/** Last path segment ('' for nothing). */
+export function lastSegment(p) {
+  const parts = String(p ?? '').split(/[\\/]+/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
+}
 
 /** USD with precision that adapts to magnitude: tiny amounts keep 4 decimals. */
 export function fmtUsd(n) {
-  if (!ok(n)) return DASH;
+  if (!isNum(n)) return DASH;
   const a = Math.abs(n);
   if (a === 0) return '$0.00';
   if (a < 0.00005) return `${n < 0 ? '-' : ''}<$0.0001`; // a real cost never reads as $0 (that means unpriced)
@@ -17,7 +34,7 @@ export function fmtUsd(n) {
 
 /** Token counts: 999, 1.5k, 2M, 3.2B. */
 export function fmtTokens(n) {
-  if (!ok(n)) return DASH;
+  if (!isNum(n)) return DASH;
   const a = Math.abs(n);
   const r = (v) => (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
   const scale = (v, u) => `${n < 0 ? '-' : ''}${r(v)}${u}`;
@@ -30,7 +47,7 @@ export function fmtTokens(n) {
 
 /** Milliseconds -> '5s', '1m 5s', '2h 30m', '1d 3h'. */
 export function fmtDuration(ms) {
-  if (!ok(ms)) return DASH;
+  if (!isNum(ms)) return DASH;
   const t = Math.max(0, Math.floor(ms / 1000));
   if (t < 60) return `${t}s`;
   const m = Math.floor(t / 60);
@@ -43,7 +60,7 @@ export function fmtDuration(ms) {
 
 /** Relative time: 'just now', '2m ago', '3h ago', '2d ago'. */
 export function fmtAgo(ts, now = Date.now()) {
-  if (!ok(ts) || !ok(now)) return DASH;
+  if (!isNum(ts) || !isNum(now)) return DASH;
   const s = Math.max(0, Math.floor((now - ts) / 1000));
   if (s < 5) return 'just now';
   if (s < 60) return `${s}s ago`;
@@ -54,7 +71,7 @@ export function fmtAgo(ts, now = Date.now()) {
 
 /** Compact percentage 0..1 -> '42%'. */
 export function fmtPct(x) {
-  if (!ok(x)) return DASH;
+  if (!isNum(x)) return DASH;
   const p = x * 100;
   // Never round a nonzero rate to 0% or a short-of-full one to 100%: both contradict the data next to them.
   if (p > 0 && p < 0.5) return '<1%';
@@ -81,7 +98,6 @@ export function learnHarnesses(adapters) {
     HARNESS[a.id] = { label: String(a.label ?? a.id), color: color ?? hColor(a.id) };
   }
 }
-export const HARNESS_ORDER = ['claude', 'omp', 'codex', 'vibe', 'agy'];
 // Hex only: score converts these with a hex parser.
 const FALLBACK_COLORS = ['#6fc7e8', '#f283c3', '#b5d96a', '#a99bff', '#ff9f7a', '#5fd9c2', '#e8c46a', '#d59bf0'];
 /** Colour for a harness id. Unknown ids hash to a stable colour so two unlisted harnesses stay distinguishable. */
@@ -115,13 +131,13 @@ export const clip = (s, n) => (typeof s !== 'string' ? '' : s.length > n ? (n <=
 // ---- token speed, context fill (Models tab, session rows) ---------------------------------
 /** Decode speed: '84 tok/s' (harness-measured) or '84 tok/s est.' (derived from timestamps, a lower bound). Missing -> dash. */
 export function fmtTps(tps, basis) {
-  if (!ok(tps) || tps <= 0) return DASH;
+  if (!isNum(tps) || tps <= 0) return DASH;
   const v = tps >= 100 ? Math.round(tps) : Math.round(tps * 10) / 10;
   return `${v} tok/s${basis === 'estimated' || basis === 'mixed' ? ' est.' : ''}`;
 }
 /** Milliseconds as a short latency: '420 ms', '1.3 s'. */
 export function fmtMs(ms) {
-  if (!ok(ms) || ms < 0) return DASH;
+  if (!isNum(ms) || ms < 0) return DASH;
   if (Math.round(ms) < 1000) return `${Math.round(ms)} ms`;
   const sec = ms / 1000;
   return Math.round(sec * 10) / 10 < 10 ? `${sec.toFixed(1)} s` : `${Math.round(sec)} s`;
@@ -134,7 +150,7 @@ export function ctxLevelClass(level) {
 export function isLiveMeasured(s, now = Date.now()) {
   const sp = s?.speed;
   if (s?.status !== 'running' || sp?.basis !== 'measured' || sp.live === false) return false;
-  return !(ok(sp.ts) && now - sp.ts > 60_000);
+  return !(isNum(sp.ts) && now - sp.ts > 60_000);
 }
 /**
  * Highest live MEASURED decode speed over running sessions, or null.
@@ -145,7 +161,7 @@ export function liveDecodeTps(sessions, now = Date.now()) {
   for (const s of sessions?.values?.() ?? sessions ?? []) {
     if (s?.status !== 'running') continue;
     const sp = s.speed;
-    if (isLiveMeasured(s, now) && ok(sp.tps) && sp.tps > 0 && (best === null || sp.tps > best)) best = sp.tps;
+    if (isLiveMeasured(s, now) && isNum(sp.tps) && sp.tps > 0 && (best === null || sp.tps > best)) best = sp.tps;
   }
   return best;
 }
@@ -154,6 +170,5 @@ export function liveDecodeTps(sessions, now = Date.now()) {
 export function fmtLocalDate(t) {
   const d = new Date(t);
   if (!Number.isFinite(d.getTime())) return '';
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }

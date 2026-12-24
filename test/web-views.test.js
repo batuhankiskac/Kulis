@@ -1,6 +1,7 @@
 // Pure-logic tests for the web UI helpers: attention, limits pace, timeline geometry, weekly card model.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createPinStore } from '../web/lib/pins.js';
 
 const att = await import('../web/lib/attention.js');
 const lim = await import('../web/lib/limits.js');
@@ -126,7 +127,7 @@ test('drawer: reopening the same session while a detail fetch is in flight keeps
   try {
     const { createDrawer } = await import('../web/views/sessions.js');
     const s = { id: 's1', harness: 'claude', status: 'running', startedAt: NOW - 60_000, lastActivityAt: NOW, tokens: {}, cost: {}, activity: [] };
-    const drawer = createDrawer(mkNode('aside'), { getSession: (id) => (id === 's1' ? s : null), select() {} });
+    const drawer = createDrawer(mkNode('aside'), { getSession: (id) => (id === 's1' ? s : null), select() {}, pins: createPinStore(null) });
     drawer.open('s1');
     drawer.open('s1'); // user clicks the same row again while the first request is still in flight
     assert.equal(fetches.length, 2);
@@ -175,7 +176,7 @@ test('R68-01: a drawer refresh keeps keyboard focus, and a missing detail endpoi
   try {
     const { createDrawer } = await import('../web/views/sessions.js');
     const root = mk('aside');
-    const drawer = createDrawer(root, { getSession: (id) => (id === 's1' ? s0 : null), select() {} });
+    const drawer = createDrawer(root, { getSession: (id) => (id === 's1' ? s0 : null), select() {}, pins: createPinStore(null) });
     drawer.open('s1');
     const close = root.querySelectorAll('button').find((b) => b.textContent === 'Close');
     close.focus();
@@ -216,7 +217,7 @@ test('R69-03: the "N sub" count matches the children shown under the filter, and
       ['c3', { ...base, id: 'c3', parentId: 'p', title: 'done kid 2', status: 'finished' }],
     ]);
     const root = mk('div');
-    const view = createSessionsView(root, { select() {}, getSessions: () => sessions });
+    const view = createSessionsView(root, { select() {}, getSessions: () => sessions, pins: createPinStore(null) });
     view.update();
     const subs = () => { const out = []; const walk = (x) => { for (const c of x.childNodes || []) { if (/(^| )sub( |$)/.test(c.className ?? '') && /sub$/.test(c.textContent)) out.push(c.textContent); walk(c); } }; walk(root); return out; };
     assert.deepEqual(subs(), ['1 sub'], 'Active filter shows one child, so the parent says 1 sub');

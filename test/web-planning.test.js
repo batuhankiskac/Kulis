@@ -1,7 +1,7 @@
 // Limit provenance labels, planning text and the top-bar indicator thresholds (web/lib/limits.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { windowSourceText, planningText, planningRows, topIndicator, fullestWindow } from '../web/lib/limits.js';
+import { windowSourceText, planningRows, topIndicator, fullestWindow } from '../web/lib/limits.js';
 
 const NOW = 1_800_000_000_000;
 
@@ -14,6 +14,9 @@ test('windowSourceText: live / cached / estimated with age, empty when unknown',
   assert.equal(windowSourceText(null, NOW), '');
   assert.equal(windowSourceText({ source: 'cached', ageMs: NaN }, NOW), 'Cached');
 });
+
+/** The plan fragments on one line, for the wording assertions. */
+const planningText = (planning, now = Date.now()) => planningRows(planning, now).map((r) => r.text).join(' · ');
 
 test('planningText: remaining, pace against the reset, budget in USD and in sessions', () => {
   const t = planningText({ remainingPct: 42, projectedFullAt: NOW + 80 * 60_000, resetsAt: NOW + 150 * 60_000, exhaustsBeforeReset: true, remainingUsd: 12.4, typicalSessions: 3 }, NOW);

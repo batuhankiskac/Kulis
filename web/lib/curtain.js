@@ -64,6 +64,12 @@ function toastBody(kind) {
 /**
  * @param {{storage?: {getItem?: Function, setItem?: Function} | null}} [opts]
  */
+/** Is Curtain on, asked through an injected probe. No probe: off. A probe that throws: on, so local text stays hidden. */
+export function curtainOn(isCurtainActive) {
+  try { return typeof isCurtainActive === 'function' ? !!isCurtainActive() : false; }
+  catch { return true; }
+}
+
 export function createCurtain({ storage = null } = {}) {
   let active = false;
   try {
@@ -125,16 +131,6 @@ export function createCurtain({ storage = null } = {}) {
     }
     if (Object.hasOwn(out, 'errors')) out.errors = maskErrors(out.errors);
     return out;
-  }
-
-  function maskSessions(x) {
-    if (x instanceof Map) {
-      const out = new Map();
-      for (const [k, v] of x) out.set(k, maskSession(v));
-      return out;
-    }
-    if (Array.isArray(x)) return x.map(maskSession);
-    return x;
   }
 
   function maskDetail(d) {
@@ -441,9 +437,7 @@ export function createCurtain({ storage = null } = {}) {
   return {
     active: () => active,
     setActive(on) { active = !!on; persist(); },
-    toggle() { active = !active; persist(); return active; },
     maskSession,
-    maskSessions,
     maskDetail,
     maskStats,
     maskProjects,

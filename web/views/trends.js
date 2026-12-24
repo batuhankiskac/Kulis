@@ -9,14 +9,12 @@
 //  - Polls only while visible (10 s) with a generation guard; hide() clears the timer and stale responses drop.
 //  - The metric toggle is local state: it redraws the inline SVG from the last payload, no refetch.
 //  - Null metrics are em dashes; never NaN, never $0 for unknown cost.
-import { el, svg } from '../lib/charts.js';
-import { fmtUsd, fmtTokens, fmtPct, fmtTps, clip } from '../lib/format.js';
+import { svg } from '../lib/charts.js';
+import { fmtUsd, fmtTokens, fmtPct, fmtTps, clip, DASH, num, str, count } from '../lib/format.js';
+import { el, table, emptyCard } from '../lib/dom.js';
+import { pollView } from '../lib/view.js';
 
 const POLL_MS = 10000;
-const DASH = '\u2014';
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const str = (v) => (typeof v === 'string' ? v : '');
-const count = (v) => { const n = num(v); return n === null ? DASH : String(Math.max(0, Math.trunc(n))); };
 
 const METRICS = [
   { id: 'tokens', label: 'Tokens', pick: (p) => num(p.tokens), fmt: (v) => fmtTokens(v) },
@@ -132,12 +130,7 @@ function modelsTable(models) {
     card.append(el('div', 'empty', 'No model movement data yet.'));
     return card;
   }
-  const t = el('table', 'tbl trend-model-tbl');
-  const hr = el('tr');
-  for (const h of ['Model', 'Tokens', 'Prev tokens', 'Share', 'Share delta', 'API-equiv. USD']) hr.append(el('th', '', h));
-  const thead = el('thead'); thead.append(hr); t.append(thead);
-  const tb = el('tbody');
-  for (const row of models.slice(0, 10)) {
+  const trs = models.slice(0, 10).map((row) => {
     const tr = el('tr');
     const model = str(row.model);
     const mSpan = el('span', 'mono trend-model', model ? clip(model, 80) : DASH);
@@ -151,21 +144,41 @@ function modelsTable(models) {
       el('td', 'num', signedPts(row.shareDeltaPts)),
       el('td', 'num', fmtUsd(row.apiEquivalentUsd)),
     );
-    tb.append(tr);
-  }
-  t.append(tb);
+    return tr;
+  });
+  const t = table('tbl trend-model-tbl', ['Model', 'Tokens', 'Prev tokens', 'Share', 'Share delta', 'API-equiv. USD'], trs);
   card.append(t);
   return card;
 }
 
+function render(body, data, metric) {
+  const series = (Array.isArray(data.series) ? data.series : []).filter((p) => p && typeof p === 'object');
+  const comps = data.comparisons && typeof data.comparisons === 'object' ? data.comparisons : {};
+  const models = (Array.isArray(data.models) ? data.models : []).filter((m) => m && typeof m === 'object');
+  const config = METRICS.find((m) => m.id === metric) ?? METRICS[0];
+
+  const hasComp = (comps.d7 && typeof comps.d7 === 'object') || (comps.d30 && typeof comps.d30 === 'object');
+  if (!series.length && !hasComp && !models.length) {
+    body.append(emptyCard('No trend data yet.'));
+    return;
+  }
+
+  const compGrid = el('div', 'grid g2 trends-comps');
+  compGrid.append(comparisonCard('Last 7 days', comps.d7), comparisonCard('Last 30 days', comps.d30));
+  body.append(compGrid);
+
+  const chartCard = el('div', 'card trend-chart-card');
+  chartCard.append(el('h3', '', `Daily ${config.label.toLowerCase()}`));
+  chartCard.append(chartSvg(series, config));
+  body.append(chartCard);
+
+  body.append(modelsTable(models));
+}
+
 export function createTrendsView(root, { fetchJson } = {}) {
-  let data = null, visible = false, loading = false, failed = false, gen = 0, timer = 0;
   let metric = 'tokens';
   const metricButtons = [];
 
-  const head = el('div', 'toolbar');
-  head.append(el('h2', 'view-title', 'Trends'));
-  head.append(el('span', 'sub', 'Daily usage trend, 7d/30d comparisons and model movers. Read-only.'));
   const seg = el('div', 'seg trend-seg');
   seg.setAttribute('role', 'group');
   seg.setAttribute('aria-label', 'Chart metric');
@@ -176,14 +189,11 @@ export function createTrendsView(root, { fetchJson } = {}) {
       if (metric === m.id) return;
       metric = m.id;
       syncSeg();
-      draw();
+      view.redraw();
     });
     metricButtons.push([m.id, btn]);
     seg.append(btn);
   }
-  head.append(seg);
-  const body = el('div', 'an-body trends-body');
-  root.append(head, body);
 
   function syncSeg() {
     for (const [id, btn] of metricButtons) {
@@ -193,75 +203,15 @@ export function createTrendsView(root, { fetchJson } = {}) {
   }
   syncSeg();
 
-  function schedule() {
-    clearTimeout(timer); timer = 0;
-    if (!visible) return;
-    timer = setTimeout(() => { timer = 0; refetch(); }, POLL_MS);
-    if (timer && typeof timer.unref === 'function') timer.unref();
-  }
-
-  async function refetch() {
-    if (!visible) return;
-    const my = ++gen;
-    let d = null;
-    try { d = await fetchJson('/api/trends'); } catch { d = null; }
-    if (my !== gen || !visible) return;
-    const ok = d && typeof d === 'object' && !Array.isArray(d)
-      && (Array.isArray(d.series) || (d.comparisons && typeof d.comparisons === 'object'));
-    if (ok) { data = d; failed = false; }
-    else if (!data) failed = true;
-    loading = false;
-    draw();
-    schedule();
-  }
-
-  function draw() {
-    body.replaceChildren();
-    if (!data) {
-      const card = el('div', 'card');
-      card.append(el('div', 'empty', failed ? 'Could not load trends.' : loading ? 'Loading\u2026' : ''));
-      body.append(card);
-      return;
-    }
-    const series = (Array.isArray(data.series) ? data.series : []).filter((p) => p && typeof p === 'object');
-    const comps = data.comparisons && typeof data.comparisons === 'object' ? data.comparisons : {};
-    const models = (Array.isArray(data.models) ? data.models : []).filter((m) => m && typeof m === 'object');
-    const config = METRICS.find((m) => m.id === metric) ?? METRICS[0];
-
-    const hasComp = (comps.d7 && typeof comps.d7 === 'object') || (comps.d30 && typeof comps.d30 === 'object');
-    if (!series.length && !hasComp && !models.length) {
-      const card = el('div', 'card');
-      card.append(el('div', 'empty', 'No trend data yet.'));
-      body.append(card);
-      return;
-    }
-
-    const compGrid = el('div', 'grid g2 trends-comps');
-    compGrid.append(comparisonCard('Last 7 days', comps.d7), comparisonCard('Last 30 days', comps.d30));
-    body.append(compGrid);
-
-    const chartCard = el('div', 'card trend-chart-card');
-    chartCard.append(el('h3', '', `Daily ${config.label.toLowerCase()}`));
-    chartCard.append(chartSvg(series, config));
-    body.append(chartCard);
-
-    body.append(modelsTable(models));
-  }
-
-  return {
-    show() {
-      visible = true;
-      root.hidden = false;
-      if (!data) { loading = true; failed = false; }
-      draw();
-      refetch();
-    },
-    hide() {
-      visible = false;
-      root.hidden = true;
-      gen++;
-      clearTimeout(timer); timer = 0;
-    },
-    update() { /* polled while visible; no extra refetch needed */ },
-  };
+  const view = pollView(root, {
+    path: '/api/trends', ms: POLL_MS, fetchJson,
+    title: 'Trends',
+    sub: 'Daily usage trend, 7d/30d comparisons and model movers. Read-only.',
+    bodyClass: 'an-body trends-body', errorText: 'Could not load trends.',
+    accept: (d) => (d && typeof d === 'object' && !Array.isArray(d)
+      && (Array.isArray(d.series) || (d.comparisons && typeof d.comparisons === 'object')) ? d : null),
+    render: (body, data) => render(body, data, metric),
+  });
+  view.head.append(seg);
+  return view;
 }

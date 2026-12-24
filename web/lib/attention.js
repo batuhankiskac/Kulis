@@ -3,7 +3,7 @@
 // (undefined) a session in status 'waiting' still counts as needing the user; when the field is
 // present (even null) it is the single source of truth. 'tool-quiet' is only a soft hint and
 // never counts as "waiting on you".
-import { fmtDuration } from './format.js';
+import { fmtDuration, lastSegment } from './format.js';
 
 export const ATTENTION_KINDS = ['input', 'permission', 'stalled', 'tool-quiet'];
 
@@ -66,8 +66,6 @@ export function countNeedingUser(sessions) {
 // ---- insight badges: same-file conflicts and stuck loops -----------------------------------------------
 // These are server-computed hints on the session ({conflicts:[{peer,path,lastTs}], stuck:{reason,since}}), both optional.
 // They never change needsUser()/countNeedingUser(): a stuck or conflicting agent may be running fine from the
-// dashboard's point of view; the badge says "have a look", not "it is blocked on you".
-export const INSIGHT_KINDS = ['conflict', 'stuck'];
 
 const STUCK_TEXT = {
   repeat: 'repeating the same tool call',
@@ -75,7 +73,6 @@ const STUCK_TEXT = {
   burn: 'burning tokens with no edits and nothing new',
 };
 const STUCK_SHORT = { repeat: 'looping', error: 'same error', burn: 'no progress' };
-const lastSeg = (p) => { const parts = String(p ?? '').split(/[\\/]+/).filter(Boolean); return parts.length ? parts[parts.length - 1] : ''; };
 
 /** Why a session looks stuck, in words ('' when it does not). */
 export function stuckText(s) {
@@ -98,7 +95,7 @@ export function badgesOf(s, now = Date.now()) {
   }
   const cs = Array.isArray(s.conflicts) ? s.conflicts.filter((c) => c && typeof c === 'object') : [];
   if (cs.length) {
-    const first = lastSeg(cs[0].path);
+    const first = lastSegment(cs[0].path);
     out.push({
       kind: 'conflict',
       short: cs.length === 1 ? `Conflict${first ? ` · ${first}` : ''}` : `${cs.length} conflicts`,

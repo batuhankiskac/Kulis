@@ -2,9 +2,9 @@
 // Invariants (for the AI maintainer): render only, all logic lives in lib/drawer.js (tested in Node); text reaches the
 // DOM only through el()/textContent; file names are the server-shortened ones cut to their last segment; vault links are
 // plain <a href="#brain/..."> anchors so the router (lib/nav.js parseHash) opens the Brain view; read-only.
-import { el } from '../lib/charts.js';
 import { fmtUsd, fmtPct } from '../lib/format.js';
 import { summaryModel, costTree, vaultLinks } from '../lib/drawer.js';
+import { el } from '../lib/dom.js';
 
 const FILES_SHOWN = 12;
 const TREE_ROWS = 30;

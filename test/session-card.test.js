@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { costTree, summaryModel, stuckLine, vaultLinks, shortName, descendantCount } from '../web/lib/drawer.js';
+import { costTree, summaryModel, stuckLine, vaultLinks, descendantCount } from '../web/lib/drawer.js';
+import { lastSegment } from '../web/lib/format.js';
 
 const NOW = 1_800_000_000_000;
 
@@ -47,7 +48,7 @@ test('drawer summary: running reads "so far", finished reads as totals; files sh
   assert.equal(fin.stats[2].value, '…', 'files not loaded yet');
   assert.equal(fin.files, null);
   assert.equal(summaryModel(null, null, get, NOW), null);
-  assert.equal(shortName('~/a/b/c.md'), 'c.md');
+  assert.equal(lastSegment('~/a/b/c.md'), 'c.md');
 });
 
 test('drawer stuckLine: live, past episode and never stuck', () => {

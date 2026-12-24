@@ -7,7 +7,7 @@
 //  - Every builder tolerates null/garbage input, clips strings/lists, never returns NaN/undefined, and treats
 //    unknown cost as unpriced (null), never $0.
 //  - Canvas drawing uses system fonts only, fixed 1200x630, guards every ctx call; downloadText is local only.
-import { fmtUsd, fmtTokens, fmtDuration, fmtPct, fmtTps, fmtLocalDate, hLabel, shortModel, clip, head } from './format.js';
+import { fmtUsd, fmtTokens, fmtDuration, fmtPct, fmtTps, fmtLocalDate, hLabel, shortModel, clip, head, isNum, DASH, lastSegment } from './format.js';
 
 export const CARD_W = 1200;
 export const CARD_H = 630;
@@ -20,14 +20,12 @@ export const EVENT_LABEL = {
   record: 'Record',
 };
 
-const DASH = '—';
-const fin = (v) => typeof v === 'number' && Number.isFinite(v);
-const numOrNull = (v) => (fin(v) ? v : null);
-const nonNeg = (v) => (fin(v) && v >= 0 ? v : null);
+const numOrNull = (v) => (isNum(v) ? v : null);
+const nonNeg = (v) => (isNum(v) && v >= 0 ? v : null);
 const str = (v, max = 120) => (typeof v === 'string' && v ? head(v, max) : null);
 const inline = (v, max = 120) => (typeof v === 'string' && v ? clip(v.replace(/\s+/g, ' ').trim(), max) : '');
 const textOr = (v, max, fallback = DASH) => inline(v, max) || fallback;
-const iso = (ts) => (fin(ts) ? (() => { try { return new Date(ts).toISOString(); } catch { return DASH; } })() : DASH);
+const iso = (ts) => (isNum(ts) ? (() => { try { return new Date(ts).toISOString(); } catch { return DASH; } })() : DASH);
 
 /** Human label for a day-feed event type. */
 export function eventLabel(type) {
@@ -40,16 +38,16 @@ function sumTokens(t) {
   let sum = 0, any = false;
   for (const k of ['in', 'out', 'cacheRead', 'cacheWrite']) {
     const v = t[k];
-    if (fin(v) && v > 0) { sum += v; any = true; }
+    if (isNum(v) && v > 0) { sum += v; any = true; }
   }
-  if (fin(t.total)) return Math.max(0, t.total);
+  if (isNum(t.total)) return Math.max(0, t.total);
   return any ? sum : (Object.keys(t).length ? 0 : null);
 }
 
 function tokenTotalOf(t) {
-  if (fin(t)) return Math.max(0, t);
+  if (isNum(t)) return Math.max(0, t);
   if (t && typeof t === 'object') {
-    if (fin(t.total)) return Math.max(0, t.total);
+    if (isNum(t.total)) return Math.max(0, t.total);
     const summed = sumTokens(t);
     return summed === null ? 0 : summed;
   }
@@ -61,8 +59,8 @@ function costModel(c) {
   const basis = src.basis === 'billed' || src.basis === 'notional' ? src.basis : src.basis === 'unpriced' ? 'unpriced' : null;
   // basis === 'unpriced' is authoritative even if the server sent numeric zeroes (R9-04); other finite
   // amounts are kept as given (a missing basis does not hide known numbers).
-  const apiEquivalentUsd = basis !== 'unpriced' && fin(src.apiEquivalentUsd) ? Math.max(0, src.apiEquivalentUsd) : null;
-  const billedUsd = basis !== 'unpriced' && fin(src.billedUsd) ? Math.max(0, src.billedUsd) : null;
+  const apiEquivalentUsd = basis !== 'unpriced' && isNum(src.apiEquivalentUsd) ? Math.max(0, src.apiEquivalentUsd) : null;
+  const billedUsd = basis !== 'unpriced' && isNum(src.billedUsd) ? Math.max(0, src.billedUsd) : null;
   return { basis, apiEquivalentUsd, billedUsd, partial: src.partial === true };
 }
 
@@ -98,12 +96,12 @@ export function sessionCardModel(session, detail) {
     durationMs,
     tokensTotal,
     cost: costModel(s.cost),
-    speedTps: sp && fin(sp.tps) && sp.tps > 0 ? sp.tps : null,
+    speedTps: sp && isNum(sp.tps) && sp.tps > 0 ? sp.tps : null,
     speedBasis: sp ? str(sp.basis, 16) : null,
-    cacheRatio: fin(s.cache?.ratio) ? Math.min(1, Math.max(0, s.cache.ratio)) : null,
+    cacheRatio: isNum(s.cache?.ratio) ? Math.min(1, Math.max(0, s.cache.ratio)) : null,
     subagents: children,
     filesEdited: filesCount(d),
-    contextPct: ctx && fin(ctx.pct) ? Math.min(100, Math.max(0, ctx.pct)) : null,
+    contextPct: ctx && isNum(ctx.pct) ? Math.min(100, Math.max(0, ctx.pct)) : null,
     stuck: stuckReason,
     attention: attentionKind,
   };
@@ -114,7 +112,7 @@ function topFromList(list) {
   if (!rows.length) return null;
   let best = null, bestVal = -1;
   for (const r of rows) {
-    const val = fin(r.tokens?.total) ? r.tokens.total : fin(r.tokens) ? r.tokens : fin(r.tokens?.in) ? r.tokens.in : 0;
+    const val = isNum(r.tokens?.total) ? r.tokens.total : isNum(r.tokens) ? r.tokens : isNum(r.tokens?.in) ? r.tokens.in : 0;
     if (val > bestVal) { bestVal = val; best = r.name; }
   }
   return str(best, 80);
@@ -145,8 +143,8 @@ function totalsFromPayload(p) {
   const tokensRaw = cand.tokens;
   const tokensTotal = tokenTotalOf(tokensRaw);
   const basis = cand.basis === 'unpriced' ? 'unpriced' : null;
-  const api = basis === 'unpriced' ? null : (fin(cand.apiEquivalentUsd) ? Math.max(0, cand.apiEquivalentUsd) : null);
-  const billed = fin(cand.billedUsd) ? Math.max(0, cand.billedUsd) : null;
+  const api = basis === 'unpriced' ? null : (isNum(cand.apiEquivalentUsd) ? Math.max(0, cand.apiEquivalentUsd) : null);
+  const billed = isNum(cand.billedUsd) ? Math.max(0, cand.billedUsd) : null;
   return {
     sessions: nonNeg(cand.sessions) !== null ? Math.floor(cand.sessions) : nonNeg(cand.sessionCount) !== null ? Math.floor(cand.sessionCount) : null,
     tokensTotal,
@@ -162,7 +160,7 @@ export function dayCardModel(todayPayload) {
   const events = Array.isArray(p.events) ? p.events.filter((e) => e && typeof e === 'object') : [];
   const sum = p.summary && typeof p.summary === 'object' ? p.summary : {};
   const count = (k) => (nonNeg(sum[k]) !== null ? Math.floor(sum[k]) : null);
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(p.day ?? '')) ? p.day : fin(p.generatedAt) ? fmtLocalDate(p.generatedAt) || null : null;
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(p.day ?? '')) ? p.day : isNum(p.generatedAt) ? fmtLocalDate(p.generatedAt) || null : null;
   const totals = totalsFromPayload(p);
   const topRaw = p.top && typeof p.top === 'object' ? p.top : {};
   const statsTop = p.stats?.byWindow?.today && typeof p.stats.byWindow.today === 'object' ? p.stats.byWindow.today : null;
@@ -204,7 +202,7 @@ function fit(ctx, text, maxW) {
     if (typeof ctx?.measureText === 'function') {
       for (let i = 0; i < 12 && s.length > 4; i++) {
         const m = ctx.measureText(s);
-        if (!m || !fin(m.width) || m.width <= maxW) break;
+        if (!m || !isNum(m.width) || m.width <= maxW) break;
         s = head(s, Math.max(4, Math.floor(s.length * 0.85))) + '…';
       }
     }
@@ -350,16 +348,11 @@ export function drawDayCard(canvas, model) {
 }
 
 // ---- Markdown / JSON exports ------------------------------------------------------------------
-function baseName(p) {
-  const parts = String(p ?? '').split(/[\\/]+/).filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : '';
-}
-
 function exportTokens(t) {
   const src = t && typeof t === 'object' ? t : {};
-  const pick = (k) => (fin(src[k]) && src[k] >= 0 ? src[k] : 0);
+  const pick = (k) => (isNum(src[k]) && src[k] >= 0 ? src[k] : 0);
   const out = { in: pick('in'), out: pick('out'), cacheRead: pick('cacheRead'), cacheWrite: pick('cacheWrite') };
-  out.total = fin(src.total) && src.total >= 0 ? src.total : out.in + out.out + out.cacheRead + out.cacheWrite;
+  out.total = isNum(src.total) && src.total >= 0 ? src.total : out.in + out.out + out.cacheRead + out.cacheWrite;
   return out;
 }
 
@@ -368,14 +361,14 @@ function sessionExportData(session, detail) {
   const d = detail && typeof detail === 'object' ? detail : {};
   const files = Array.isArray(d.files)
     ? d.files.filter((f) => f && typeof f === 'object' && typeof f.path === 'string' && f.path).slice(0, 20).map((f) => ({
-      name: clip(baseName(f.path) || 'file', 120),
-      edits: fin(f.edits) && f.edits >= 0 ? Math.floor(f.edits) : 0,
+      name: clip(lastSegment(f.path) || 'file', 120),
+      edits: isNum(f.edits) && f.edits >= 0 ? Math.floor(f.edits) : 0,
     }))
     : [];
   const notes = Array.isArray(d.vaultNotes)
     ? d.vaultNotes.filter((n) => n && typeof n === 'object' && typeof n.path === 'string' && n.path).slice(0, 20).map((n) => ({
       path: clip(n.path, 200),
-      edits: fin(n.edits) && n.edits >= 0 ? Math.floor(n.edits) : 0,
+      edits: isNum(n.edits) && n.edits >= 0 ? Math.floor(n.edits) : 0,
     }))
     : [];
   const startedAt = numOrNull(s.startedAt), lastActivityAt = numOrNull(s.lastActivityAt);
@@ -400,11 +393,11 @@ function sessionExportData(session, detail) {
     durationMs: startedAt !== null && lastActivityAt !== null ? Math.max(0, lastActivityAt - startedAt) : null,
     tokens: exportTokens(s.tokens),
     cost,
-    speed: sp && (fin(sp.tps) || fin(sp.ttftMs))
-      ? { tps: fin(sp.tps) ? sp.tps : null, basis: str(sp.basis, 16), ttftMs: fin(sp.ttftMs) ? sp.ttftMs : null }
+    speed: sp && (isNum(sp.tps) || isNum(sp.ttftMs))
+      ? { tps: isNum(sp.tps) ? sp.tps : null, basis: str(sp.basis, 16), ttftMs: isNum(sp.ttftMs) ? sp.ttftMs : null }
       : null,
     cache: s.cache && typeof s.cache === 'object'
-      ? { ratio: fin(s.cache.ratio) ? s.cache.ratio : null, savedUsd: fin(s.cache.savedUsd) ? s.cache.savedUsd : null }
+      ? { ratio: isNum(s.cache.ratio) ? s.cache.ratio : null, savedUsd: isNum(s.cache.savedUsd) ? s.cache.savedUsd : null }
       : null,
     context: ctx
       ? { tokens: numOrNull(ctx.tokens), pct: numOrNull(ctx.pct), window: numOrNull(ctx.window), level: str(ctx.level, 16) }
@@ -419,7 +412,7 @@ function sessionExportData(session, detail) {
     progress: s.progress && typeof s.progress === 'object'
       ? { done: nonNeg(s.progress.done), total: nonNeg(s.progress.total), source: str(s.progress.source, 24), agents: nonNeg(s.progress.subagents) }
       : null,
-    errors: fin(s.errors?.count) ? { count: Math.max(0, Math.floor(s.errors.count)) } : null,
+    errors: isNum(s.errors?.count) ? { count: Math.max(0, Math.floor(s.errors.count)) } : null,
   };
   return data;
 }
@@ -507,7 +500,7 @@ function dayEvents(todayPayload) {
       }
       if (e.waitMs !== undefined) out.waitMs = nonNeg(e.waitMs);
       if (e.value !== undefined && e.value !== null) {
-        const v = fin(e.value) ? e.value : typeof e.value === 'string' ? head(e.value, 60) : null;
+        const v = isNum(e.value) ? e.value : typeof e.value === 'string' ? head(e.value, 60) : null;
         if (v !== null) out.value = v;
       }
       return out;
@@ -541,11 +534,11 @@ function totalsTokens(p) {
   const cand = p.totals && typeof p.totals === 'object' ? p.totals : p.today && typeof p.today === 'object' ? p.today : null;
   const t = cand?.tokens;
   if (t && typeof t === 'object') return t;
-  return fin(t) ? { total: t } : {};
+  return isNum(t) ? { total: t } : {};
 }
 
 function eventLine(e) {
-  const time = fin(e.ts) ? (() => { try { const d = new Date(e.ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; } catch { return DASH; } })() : DASH;
+  const time = isNum(e.ts) ? (() => { try { const d = new Date(e.ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; } catch { return DASH; } })() : DASH;
   const bits = [eventLabel(e.type)];
   if (e.type === 'session_started' || e.type === 'session_finished') {
     if (e.title) bits.push(clip(e.title, 120));
@@ -553,7 +546,7 @@ function eventLine(e) {
     if (meta.length) bits.push(`(${meta.join(' · ')})`);
   } else if (e.type === 'waiting_started' || e.type === 'waiting_resolved') {
     if (e.waitKind) bits.push(clip(e.waitKind, 40));
-    if (fin(e.waitMs)) bits.push(`waited ${fmtDuration(e.waitMs)}`);
+    if (isNum(e.waitMs)) bits.push(`waited ${fmtDuration(e.waitMs)}`);
   } else if (e.type === 'alert') {
     if (e.level) bits.push(`[${clip(e.level, 20)}]`);
     if (e.alertKind) bits.push(clip(e.alertKind, 40));

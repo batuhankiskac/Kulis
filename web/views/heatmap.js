@@ -8,10 +8,10 @@
 //  - Cells are plain divs with an aria-label; the hover tooltip is one shared element filled with textContent. Cell colour comes from
 //    CSS classes (.hm-l0..hm-l5), never inline strings built from data. No animation here; heatmap.css honours prefers-reduced-motion.
 //  - Cost is API-equivalent (list price of the same tokens), not money billed; the note says so.
-import { el } from '../lib/charts.js';
 import { fmtTokens, fmtUsd } from '../lib/format.js';
 import { METRICS, RANGES, DEFAULT_DAYS, WEEKDAYS, buildHeat, level, cellLevel, hourTicks, formatValue, cellLines } from '../lib/heatmap.js';
 import { roundPct } from '../lib/limits.js';
+import { el } from '../lib/dom.js';
 
 const fmt = { fmtTokens, fmtUsd };
 

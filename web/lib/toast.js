@@ -1,10 +1,12 @@
 // toast.js - in-dashboard toasts for finish notifications. DOM only; no persistence.
 // Invariant: text is always set via textContent (payloads originate from agent transcripts).
 
+import { el } from './dom.js';
+
 let host = null;
 const MAX = 5;
 
-export function initToasts(el) { host = el; }
+export function initToasts(node) { host = node; }
 
 // Kinds from SSE 'notify': finished | input | permission | stalled | batch. Permission asks stay up longest.
 const KIND_TTL = { permission: 14000, input: 10000, stalled: 10000 };
@@ -14,14 +16,9 @@ export function toast({ title, body, level = 'info', kind, ttl }, { onClick = nu
   if (!host) return;
   const k = KINDS.has(kind) ? kind : null;
   ttl ??= KIND_TTL[k] ?? 7000;
-  const t = document.createElement('div');
-  t.className = `toast toast-${level}${k ? ` toast-k-${k}` : ''}`;
+  const t = el('div', `toast toast-${level}${k ? ` toast-k-${k}` : ''}`);
   t.setAttribute('role', 'status');
-  const h = document.createElement('strong');
-  h.textContent = title ?? '';
-  const p = document.createElement('span');
-  p.textContent = body ?? '';
-  t.append(h, p);
+  t.append(el('strong', '', title ?? ''), el('span', '', body ?? ''));
   host.prepend(t);
   // Over the cap, drop the oldest toast that is not an unread permission request (R40-01): a burst of
   // finishes must not hide an approval the user still has to give (R41-02).

@@ -1,4 +1,4 @@
-// charts.js - hand-rolled SVG charts (sparkline, bars, heatmap, donut). No dependencies.
+// charts.js - hand-rolled SVG charts (sparkline, bars, donut). No dependencies.
 // Invariants: all text via textContent / attributes (never innerHTML with data); every function
 // tolerates empty input and returns an SVG or HTML element ready to append.
 
@@ -12,14 +12,7 @@ export const svg = (tag, attrs = {}, children = []) => {
 const finite = (n) => (Number.isFinite(n) ? n : 0);
 
 import { fmtUsd, hColor, hLabel } from './format.js';
-
-/** Tiny DOM helper: el('div', 'cls', 'text'). Text is always set via textContent. */
-export function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null) e.textContent = text;
-  return e;
-}
+import { el } from './dom.js';
 
 /** Harness colour chip. */
 export function harnessChip(id) {
@@ -97,46 +90,6 @@ export function barList(rows, { fmt = String, max } = {}) {
     box.append(row);
   }
   return box;
-}
-
-/** Vertical columns chart; rows: [{label, value}] */
-export function columns(rows, { w = 520, h = 120, color = '#7aa2ff', fmt = String } = {}) {
-  const root = svg('svg', { viewBox: `0 0 ${w} ${h + 18}`, class: 'columns', role: 'img' });
-  const max = Math.max(...rows.map((r) => finite(r.value)), 1e-9);
-  const bw = w / Math.max(rows.length, 1);
-  rows.forEach((r, i) => {
-    const bh = (finite(r.value) / max) * (h - 8);
-    const x = i * bw + bw * 0.14;
-    const rect = svg('rect', { x, y: h - bh, width: bw * 0.72, height: Math.max(bh, 1), rx: 2, fill: color, 'fill-opacity': 0.35 + 0.65 * (finite(r.value) / max) });
-    const t = svg('title'); t.textContent = `${r.label}: ${fmt(r.value)}`; rect.append(t);
-    root.append(rect);
-    if (rows.length <= 12 || i % Math.ceil(rows.length / 12) === 0) {
-      const lab = svg('text', { x: x + bw * 0.36, y: h + 13, 'text-anchor': 'middle', class: 'axis' }); lab.textContent = r.label; root.append(lab);
-    }
-  });
-  return root;
-}
-
-/** 7x24 heatmap. grid: number[7][24], rows Sunday..Saturday (Date#getDay order). */
-export function heatmap(grid, { color = '#f08a5d' } = {}) {
-  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const cell = 22, gap = 3, lx = 34, ty = 16;
-  const w = lx + 24 * (cell + gap), h = ty + 7 * (cell + gap);
-  const root = svg('svg', { viewBox: `0 0 ${w} ${h}`, class: 'heatmap', role: 'img' });
-  const flat = (grid ?? []).flat().map(finite);
-  const max = Math.max(...flat, 1e-9);
-  for (let hr = 0; hr < 24; hr += 3) { const t = svg('text', { x: lx + hr * (cell + gap) + cell / 2, y: 11, 'text-anchor': 'middle', class: 'axis' }); t.textContent = String(hr).padStart(2, '0'); root.append(t); }
-  days.forEach((d, r) => {
-    const t = svg('text', { x: 0, y: ty + r * (cell + gap) + cell * 0.7, class: 'axis' }); t.textContent = d; root.append(t);
-    for (let hr = 0; hr < 24; hr++) {
-      const v = finite(grid?.[r]?.[hr]);
-      const a = v === 0 ? 0.06 : 0.18 + 0.82 * Math.sqrt(v / max);
-      const rect = svg('rect', { x: lx + hr * (cell + gap), y: ty + r * (cell + gap), width: cell, height: cell, rx: 4, fill: v === 0 ? '#ffffff' : color, 'fill-opacity': a });
-      const ti = svg('title'); ti.textContent = `${d} ${String(hr).padStart(2, '0')}:00 — ${Math.round(v).toLocaleString('en-US')}`; rect.append(ti);
-      root.append(rect);
-    }
-  });
-  return root;
 }
 
 /** Donut chart. slices: [{label, value, color}] */

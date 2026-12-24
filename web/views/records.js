@@ -1,8 +1,8 @@
 // views/records.js - trophy cabinet of fun records.
 // Invariant: record value shapes are normalised defensively (number or object with value-like
 // fields). Unknown extra fields are shown as plain "key: value" text, never as HTML.
-import { el } from '../lib/charts.js';
 import { fmtTokens, fmtDuration, fmtUsd, hLabel, clip } from '../lib/format.js';
+import { el } from '../lib/dom.js';
 
 const first = (o, ...ks) => { for (const k of ks) if (o && o[k] !== undefined && o[k] !== null) return o[k]; return undefined; };
 const pad = (h) => `${String(Math.round(h)).padStart(2, '0')}:00`;

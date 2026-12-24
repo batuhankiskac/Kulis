@@ -7,13 +7,12 @@
 //  - Speeds with basis 'estimated' or 'mixed' carry an 'est.' tag: they are lower bounds derived from timestamps.
 //  - cacheSavedUsd null means the model has no cache-read price: shown as a dash, never $0.
 //  - The view fetches on show() and on window change only (no polling).
-import { el, harnessChip, costChip } from '../lib/charts.js';
-import { fmtTokens, fmtUsd, fmtPct, fmtTps, fmtMs, fmtAgo, shortModel } from '../lib/format.js';
+import { harnessChip, costChip } from '../lib/charts.js';
+import { fmtTokens, fmtUsd, fmtPct, fmtTps, fmtMs, fmtAgo, shortModel, DASH, num } from '../lib/format.js';
+import { el, table } from '../lib/dom.js';
 
 const REFETCH_MS = 10_000;
 const WINDOWS = [['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days']];
-const DASH = '—';
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const tokTotal = (t) => (t && typeof t === 'object' ? ['in', 'out', 'cacheRead', 'cacheWrite'].reduce((a, k) => a + (num(t[k]) ?? 0), 0) : num(t));
 
 /** Cost chip kind from a comparison row: billed money wins, then notional API-equivalent, else unpriced (never $0). */
@@ -76,11 +75,7 @@ export function incidentList(statuses, now = Date.now()) {
 export function providerTable(providers, now = Date.now(), statuses = null) {
   const list = Array.isArray(providers) ? providers : [];
   if (!list.length) return el('div', 'empty', 'No provider calls in this window.');
-  const t = el('table', 'tbl');
-  const hr = el('tr'); for (const h of ['Provider', 'Calls', 'Error rate', 'Last error', 'Status codes', 'Last error text']) hr.append(el('th', '', h));
-  const th = el('thead'); th.append(hr); t.append(th);
-  const tb = el('tbody');
-  for (const p of list) {
+  const trs = list.map((p) => {
     const tr = el('tr');
     const rate = num(p.errorRate);
     const rateTd = el('td', `num${rate > 0.1 ? ' lv-hot' : rate > 0 ? ' lv-warn' : ''}`, `${fmtPct(rate)}${num(p.errors) !== null ? ` (${p.errors})` : ''}`);
@@ -92,9 +87,9 @@ export function providerTable(providers, now = Date.now(), statuses = null) {
     if (chip) provTd.append(' ', chip);
     tr.append(provTd, el('td', 'num', String(num(p.calls) ?? DASH)), rateTd,
       el('td', '', num(p.lastErrorAt) ? fmtAgo(p.lastErrorAt, now) : DASH), codeTd, el('td', 'err-text', p.lastErrorText ? String(p.lastErrorText) : DASH));
-    tb.append(tr);
-  }
-  t.append(tb);
+    return tr;
+  });
+  const t = table('tbl', ['Provider', 'Calls', 'Error rate', 'Last error', 'Status codes', 'Last error text'], trs);
   return t;
 }
 
@@ -140,14 +135,7 @@ export function createModelsView(root, { fetchJson, fetchStatus = null }) {
     const card = el('div', 'card');
     if (!rows.length) card.append(el('div', 'empty', 'No model calls in this window.'));
     else {
-      const t = el('table', 'tbl');
-      const hr = el('tr');
-      for (const [h, tip] of [['Model', ''], ['Calls', ''], ['tok/s p50 / p90', 'Decode tokens per second per call'], ['TTFT p50', 'Median time to first token'], ['Errors', 'Failed calls / calls'], ['Cache hit', 'cacheRead / (input + cacheRead + cacheWrite)'], ['Tokens', ''], ['Cost', ''], ['Cache savings', 'Notional: cache reads priced as fresh input minus the cache-read price']]) {
-        const th = el('th', '', h); if (tip) th.title = tip; hr.append(th);
-      }
-      const th = el('thead'); th.append(hr); t.append(th);
-      const tb = el('tbody');
-      for (const r of rows) {
+      const trs = rows.map((r) => {
         const tr = el('tr');
         const name = el('td'); const w = el('div', 'name');
         const hs = Array.isArray(r.harnesses) ? r.harnesses : r.harness ? [r.harness] : [];
@@ -163,9 +151,10 @@ export function createModelsView(root, { fetchJson, fetchStatus = null }) {
         const sav = el('td', 'num', num(r.cacheSavedUsd) === null ? DASH : fmtUsd(r.cacheSavedUsd));
         if (num(r.cacheSavedUsd) !== null) sav.title = 'API-equiv.: notional saving, not necessarily real money.';
         tr.append(cost, sav);
-        tb.append(tr);
-      }
-      t.append(tb); card.append(t);
+        return tr;
+      });
+      const t = table('tbl', [['Model', ''], ['Calls', ''], ['tok/s p50 / p90', 'Decode tokens per second per call'], ['TTFT p50', 'Median time to first token'], ['Errors', 'Failed calls / calls'], ['Cache hit', 'cacheRead / (input + cacheRead + cacheWrite)'], ['Tokens', ''], ['Cost', ''], ['Cache savings', 'Notional: cache reads priced as fresh input minus the cache-read price']], trs);
+      card.append(t);
     }
     body.append(card);
     body.append(el('div', 'section-title', 'Provider health'));

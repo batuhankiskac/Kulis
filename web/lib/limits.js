@@ -1,24 +1,23 @@
 // limits.js - pure helpers for the Limits view and the "closest limit" KPI (no DOM, tested from Node).
 // Invariant: every input field may be null or missing; functions return strings/objects, never throw.
-import { fmtDuration, fmtAgo, fmtUsd } from './format.js';
+import { fmtDuration, fmtAgo, fmtUsd, isNum } from './format.js';
 
-const ok = (n) => typeof n === 'number' && Number.isFinite(n);
 /** Whole percent for display that never shows 0 for a nonzero value or 100 short of full ('<1', '>99'). */
 export const roundPct = (p) => (p > 0 && p < 0.5 ? '<1' : p >= 99.5 && p < 100 ? '>99' : String(Math.round(p)));
 /** A value multiple for display: never '0.0' for real usage nor '10.0' for 9.96 (R90-01). */
-export const fmtMultiple = (m) => (!ok(m) ? '—' : m > 0 && m < 0.05 ? '<0.1' : m >= 9.95 ? String(Math.round(m)) : m.toFixed(1));
-export const clampPct = (p) => (ok(p) ? Math.max(0, Math.min(100, p)) : null);
+export const fmtMultiple = (m) => (!isNum(m) ? '—' : m > 0 && m < 0.05 ? '<0.1' : m >= 9.95 ? String(Math.round(m)) : m.toFixed(1));
+export const clampPct = (p) => (isNum(p) ? Math.max(0, Math.min(100, p)) : null);
 
 /** 'resets in 2h 10m' / 'reset time unknown' / 'resetting now'. */
 export function fmtReset(resetsAt, now = Date.now()) {
-  if (!ok(resetsAt)) return 'reset time unknown';
+  if (!isNum(resetsAt)) return 'reset time unknown';
   const d = resetsAt - now;
   return d < 1000 ? 'resetting now' : `resets in ${fmtDuration(d)}`;
 }
 
 /** Fraction (0..1) of the window already elapsed, or null when unknown. */
 export function elapsedFrac(w, now = Date.now()) {
-  if (!ok(w?.resetsAt) || !ok(w?.windowMs) || w.windowMs <= 0) return null;
+  if (!isNum(w?.resetsAt) || !isNum(w?.windowMs) || w.windowMs <= 0) return null;
   return Math.max(0, Math.min(1, 1 - (w.resetsAt - now) / w.windowMs));
 }
 
@@ -27,7 +26,7 @@ export function windowLevel(w, now = Date.now()) {
   const p = clampPct(w?.usedPct);
   if (p === null) return 'unknown';
   const proj = w.projection;
-  const beforeReset = ok(proj?.fullAt) && (!ok(w.resetsAt) || proj.fullAt < w.resetsAt);
+  const beforeReset = isNum(proj?.fullAt) && (!isNum(w.resetsAt) || proj.fullAt < w.resetsAt);
   if (p >= 90 || (beforeReset && p >= 50)) return 'hot';
   if (p >= 70 || beforeReset) return 'warn';
   return 'ok';
@@ -39,11 +38,11 @@ export function paceText(w, now = Date.now()) {
   if (p === null) return 'No usage reading for this window.';
   if (p >= 100) return 'Full. Waiting for the reset.';
   const proj = w.projection;
-  if (!proj || !ok(proj.pctPerHour)) return 'Not enough recent activity to project a pace.';
+  if (!proj || !isNum(proj.pctPerHour)) return 'Not enough recent activity to project a pace.';
   if (proj.pctPerHour <= 0) return 'Idle: no change at the current pace.';
-  if (!ok(proj.fullAt)) return 'At this pace it will not fill before it resets.';
+  if (!isNum(proj.fullAt)) return 'At this pace it will not fill before it resets.';
   const toFull = Math.max(0, proj.fullAt - now);
-  if (ok(w.resetsAt)) {
+  if (isNum(w.resetsAt)) {
     const gap = w.resetsAt - proj.fullAt;
     if (gap > 0) return `At this pace full in ${fmtDuration(toFull)}, ${fmtDuration(gap)} before it resets.`;
     return `At this pace full in ${fmtDuration(toFull)}, after the reset. Safe.`;
@@ -53,7 +52,7 @@ export function paceText(w, now = Date.now()) {
 
 /** Where the numbers came from, in words that never overstate. */
 export function sourceText(p, now = Date.now()) {
-  const age = ok(p?.asOf) ? fmtAgo(p.asOf, now) : null;
+  const age = isNum(p?.asOf) ? fmtAgo(p.asOf, now) : null;
   switch (p?.source) {
     case 'official': return age ? `Official reading, ${age}` : 'Official reading';
     case 'estimate': return age ? `Estimate. Last official reading ${age}` : 'Estimate. No official reading yet';
@@ -69,12 +68,12 @@ export const hasLimitData = (p) => !!p && p.source !== 'none' && ((p.windows?.le
 export function planText(p) {
   const pl = p?.plan;
   if (!pl?.name) return '';
-  return ok(pl.monthlyUsd) ? `${pl.name} · $${pl.monthlyUsd}/month` : pl.name;
+  return isNum(pl.monthlyUsd) ? `${pl.name} · $${pl.monthlyUsd}/month` : pl.name;
 }
 
 /** Value multiple: API-equivalent over plan price, or null. */
 export function valueMultiple(v) {
-  return ok(v?.apiEquivalentUsd30d) && ok(v?.planUsd) && v.planUsd > 0 ? v.apiEquivalentUsd30d / v.planUsd : null;
+  return isNum(v?.apiEquivalentUsd30d) && isNum(v?.planUsd) && v.planUsd > 0 ? v.apiEquivalentUsd30d / v.planUsd : null;
 }
 
 const LEVEL_RANK = { unknown: 0, ok: 1, warn: 2, hot: 3 };
@@ -104,9 +103,9 @@ const SOURCE_WORD = { live: 'Live', cached: 'Cached', estimated: 'Estimated' };
 export function windowSourceText(w, now = Date.now(), generatedAt = null) {
   const word = SOURCE_WORD[w?.source];
   if (!word) return '';
-  if (!ok(w?.ageMs) || w.ageMs < 0) return word;
+  if (!isNum(w?.ageMs) || w.ageMs < 0) return word;
   // ageMs is relative to when the server built the payload: anchor it there, so an old payload keeps ageing.
-  const readAt = (ok(generatedAt) ? generatedAt : now) - w.ageMs;
+  const readAt = (isNum(generatedAt) ? generatedAt : now) - w.ageMs;
   return `${word} · ${fmtAgo(Math.min(readAt, now), now)}`;
 }
 
@@ -114,26 +113,23 @@ export function windowSourceText(w, now = Date.now(), generatedAt = null) {
 export function planningRows(planning, now = Date.now()) {
   if (!planning || typeof planning !== 'object') return [];
   const rows = [];
-  if (ok(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${roundPct(clampPct(planning.remainingPct))}% left` });
-  if (ok(planning.remainingPct) && planning.remainingPct <= 0) {
+  if (isNum(planning.remainingPct)) rows.push({ key: 'remaining', label: 'Remaining', text: `${roundPct(clampPct(planning.remainingPct))}% left` });
+  if (isNum(planning.remainingPct) && planning.remainingPct <= 0) {
     rows.push({ key: 'pace', label: 'Pace', text: 'Full. Waiting for the reset' }); // not "Full in 0s at this pace"
-  } else if (ok(planning.projectedFullAt)) {
+  } else if (isNum(planning.projectedFullAt)) {
     const toFull = fmtDuration(Math.max(0, planning.projectedFullAt - now));
     const text = planning.exhaustsBeforeReset === true ? `Full in ${toFull} at this pace, before the reset`
       : planning.exhaustsBeforeReset === false ? `Full in ${toFull} at this pace, after the reset (safe)` : `Full in ${toFull} at this pace`;
     rows.push({ key: 'pace', label: 'Pace', text });
-  } else if (ok(planning.remainingPct)) {
+  } else if (isNum(planning.remainingPct)) {
     rows.push({ key: 'pace', label: 'Pace', text: planning.exhaustsBeforeReset === false ? 'Will not fill before it resets'
       : planning.exhaustsBeforeReset === true ? 'Slow pace, but it fills before the reset' : 'No pace yet' });
   }
-  if (ok(planning.resetsAt)) rows.push({ key: 'reset', label: 'Reset', text: fmtReset(planning.resetsAt, now).replace(/^resets/, 'Resets').replace(/^reset time/, 'Reset time') });
-  if (ok(planning.remainingUsd)) rows.push({ key: 'usd', label: 'Budget left', text: `about ${fmtUsd(planning.remainingUsd)} API-equiv.` });
-  if (ok(planning.typicalSessions)) rows.push({ key: 'sessions', label: 'Typical sessions', text: `about ${Math.max(0, Math.floor(planning.typicalSessions))} typical session${Math.floor(planning.typicalSessions) === 1 ? '' : 's'}` });
+  if (isNum(planning.resetsAt)) rows.push({ key: 'reset', label: 'Reset', text: fmtReset(planning.resetsAt, now).replace(/^resets/, 'Resets').replace(/^reset time/, 'Reset time') });
+  if (isNum(planning.remainingUsd)) rows.push({ key: 'usd', label: 'Budget left', text: `about ${fmtUsd(planning.remainingUsd)} API-equiv.` });
+  if (isNum(planning.typicalSessions)) rows.push({ key: 'sessions', label: 'Typical sessions', text: `about ${Math.max(0, Math.floor(planning.typicalSessions))} typical session${Math.floor(planning.typicalSessions) === 1 ? '' : 's'}` });
   return rows;
 }
-
-/** One-line form of planningRows (for tooltips and tests). '' when planning is missing. */
-export const planningText = (planning, now = Date.now()) => planningRows(planning, now).map((r) => r.text).join(' · ');
 
 function indicatorItems(summary) {
   let items = Array.isArray(summary) ? summary : Array.isArray(summary?.limits) ? summary.limits : null;
@@ -169,7 +165,7 @@ export function topIndicator(summary) {
 export function claudeAuthText(a, now = Date.now()) {
   if (!a || typeof a !== 'object') return null;
   const where = a.source === 'keychain' ? 'the macOS Keychain' : a.source === 'file' ? '~/.claude/.credentials.json' : 'the Claude Code login';
-  const when = ok(a.lastRefreshAt) ? ` ${fmtAgo(a.lastRefreshAt, now)}` : '';
+  const when = isNum(a.lastRefreshAt) ? ` ${fmtAgo(a.lastRefreshAt, now)}` : '';
   switch (a.tokenState) {
     case 'refreshed':
       return `Kulis renewed the expired Claude Code login${when} and saved it back to ${where}, the way the claude CLI does.`;

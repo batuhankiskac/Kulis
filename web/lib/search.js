@@ -5,7 +5,7 @@
 //    first, so a transcript snippet (already redacted server-side) can never inject markup. Ranges come from the
 //    server as [start, end) indexes into the snippet; bad ranges (non-integers, out of bounds, reversed) are
 //    clamped or dropped and overlapping ones merged, so a buggy server cannot break the markup either.
-//  - debounce() returns a function with .cancel(); it keeps only the last call's arguments.
+//  - debounce() keeps only the last call's arguments.
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
@@ -41,18 +41,13 @@ export function highlight(snippet, ranges) {
   return html + escapeHtml(text.slice(at));
 }
 
-/** Trailing-edge debounce. The returned function has .cancel() and .flush(). */
+/** Trailing-edge debounce. */
 export function debounce(fn, ms = 200) {
-  let timer = null, pending = null;
-  const run = () => { timer = null; const a = pending; pending = null; if (a) fn(...a); };
-  const d = (...args) => {
-    pending = args;
+  let timer = null;
+  return (...args) => {
     if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(run, ms);
+    timer = setTimeout(() => { timer = null; fn(...args); }, ms);
   };
-  d.cancel = () => { if (timer !== null) clearTimeout(timer); timer = null; pending = null; };
-  d.flush = () => { if (timer !== null) { clearTimeout(timer); run(); } };
-  return d;
 }
 
 /** Short label for a hit kind. */

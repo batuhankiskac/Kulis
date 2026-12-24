@@ -12,13 +12,16 @@
 //    counter so a response still in flight is dropped. Stale responses are ignored.
 //  - Missing/garbage payload keeps the previous data; with no data it degrades to a message, never a throw.
 //  - Missing numbers render as an em dash, never 'NaN'/'undefined'. A run with no sessionId gets no button.
-import { el, harnessChip, costChip } from '../lib/charts.js';
-import { fmtDuration, fmtAgo, shortModel, clip, fmtTokens } from '../lib/format.js';
+import { harnessChip, costChip } from '../lib/charts.js';
+import { fmtDuration, fmtAgo, shortModel, clip, fmtTokens, num } from '../lib/format.js';
+import { el, emptyCard } from '../lib/dom.js';
+import { pollView } from '../lib/view.js';
 
 const POLL_MS = 5000;
 const PHASE_LIMIT = 50;
 const AGENT_LIMIT = 8;
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const NO_RUNS = 'No workflow runs observed yet.';
+const EMPTY_CARD = 'card run-empty-card';
 
 /** Normalised phase strip: at most 50 segments, done/total counted over all phases, current phase flagged. */
 export function runProgress(run) {
@@ -206,68 +209,28 @@ function runCard(run, now, select) {
   return card;
 }
 
+function render(body, data, select) {
+  const now = num(data.generatedAt) ?? Date.now();
+  if (!data.runs.length) {
+    body.append(emptyCard(NO_RUNS, EMPTY_CARD));
+    return;
+  }
+  for (const run of data.runs) body.append(runCard(run, now, select));
+}
+
+/** Keep only well-formed runs; a payload without a runs list is rejected. */
+function acceptRuns(d) {
+  return Array.isArray(d?.runs) ? { ...d, runs: d.runs.filter((r) => r && typeof r === 'object') } : null;
+}
+
 export function createRunsView(root, { fetchJson, select } = {}) {
-  let data = null, visible = false, loading = false, failed = false, gen = 0, timer = 0;
-
-  const head = el('div', 'toolbar');
-  head.append(el('h2', 'view-title', 'Workflows'));
-  head.append(el('span', 'sub', 'Workflow and team runs observed by Kulis: a run is a saved workflow phase progression.'));
-  const body = el('div', 'runs-body');
-  root.append(head, body);
-
-  function schedule() {
-    clearTimeout(timer); timer = 0;
-    if (!visible) return;
-    timer = setTimeout(() => { timer = 0; refetch(); }, POLL_MS);
-    if (timer && typeof timer.unref === 'function') timer.unref();
-  }
-
-  async function refetch() {
-    if (!visible) return;
-    const my = ++gen;
-    let d = null;
-    try { d = await fetchJson('/api/runs'); } catch { d = null; }
-    if (my !== gen || !visible) return;
-    const runs = Array.isArray(d?.runs) ? d.runs.filter((r) => r && typeof r === 'object') : null;
-    if (runs) { data = { ...d, runs }; failed = false; }
-    else if (!data) failed = true;
-    loading = false;
-    draw();
-    schedule();
-  }
-
-  function draw() {
-    body.replaceChildren();
-    if (!data) {
-      const card = el('div', 'card run-empty-card');
-      card.append(el('div', 'empty', failed ? 'Could not load workflow runs.' : loading ? 'Loading…' : 'No workflow runs observed yet.'));
-      body.append(card);
-      return;
-    }
-    const now = num(data.generatedAt) ?? Date.now();
-    if (!data.runs.length) {
-      const card = el('div', 'card run-empty-card');
-      card.append(el('div', 'empty', 'No workflow runs observed yet.'));
-      body.append(card);
-      return;
-    }
-    for (const run of data.runs) body.append(runCard(run, now, select));
-  }
-
-  return {
-    show() {
-      visible = true;
-      root.hidden = false;
-      if (!data) { loading = true; failed = false; }
-      draw();
-      refetch();
-    },
-    hide() {
-      visible = false;
-      root.hidden = true;
-      gen++;
-      clearTimeout(timer); timer = 0;
-    },
-    update() { /* polled while visible; no extra refetch needed */ },
-  };
+  return pollView(root, {
+    path: '/api/runs', ms: POLL_MS, fetchJson,
+    title: 'Workflows',
+    sub: 'Workflow and team runs observed by Kulis: a run is a saved workflow phase progression.',
+    bodyClass: 'runs-body', errorText: 'Could not load workflow runs.',
+    emptyText: NO_RUNS, cardClass: EMPTY_CARD,
+    accept: acceptRuns,
+    render: (body, data) => render(body, data, select),
+  });
 }
