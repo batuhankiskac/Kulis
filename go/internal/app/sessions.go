@@ -116,10 +116,10 @@ func (a *App) drawerFiles(id string) (f map[string]any) {
 	if !ok {
 		return f
 	}
-	notes, private := a.vaultNotes(merged.Files)
+	notes, unnamed := a.vaultNotes(merged.Files)
 	files := []any{}
 	for i, x := range merged.Files {
-		if private[i] {
+		if unnamed[i] {
 			continue
 		}
 		if len(files) < drawerFilesMax {
@@ -248,24 +248,36 @@ func (a *App) insightFields(id string, f map[string]any) {
 	}
 }
 
+// sentView is sessionView for a view that is sent to the clients: refreshInsightFlags compares with it.
+func (a *App) sentView(s *store.Session) map[string]any {
+	v := a.sessionView(s)
+	if sig := flagSig(v); sig != "" {
+		a.flagMemo[s.ID] = sig
+	} else {
+		delete(a.flagMemo, s.ID)
+	}
+	return v
+}
+
+// flagSig is the insight fields of a session view, "" when it has none.
+func flagSig(v map[string]any) string {
+	c, st := v["conflicts"], v["stuck"]
+	if c == nil && st == nil {
+		return ""
+	}
+	return jsonStr([]any{c, st})
+}
+
+// refreshInsightFlags sends the sessions again whose insight fields are not what was sent last: they also change with the
+// clock and with the index of the vault.
 func (a *App) refreshInsightFlags() {
 	defer a.guard("insights")
 	for _, s := range a.store.List() {
 		f := map[string]any{}
 		a.insightFields(s.ID, f)
-		sig := ""
-		if len(f) > 0 {
-			sig = jsonStr(f)
+		if flagSig(f) != a.flagMemo[s.ID] {
+			a.dirty[s.ID] = struct{}{}
 		}
-		if a.flagMemo[s.ID] == sig {
-			continue
-		}
-		if sig != "" {
-			a.flagMemo[s.ID] = sig
-		} else {
-			delete(a.flagMemo, s.ID)
-		}
-		a.dirty[s.ID] = struct{}{}
 	}
 	a.flushDirty()
 }

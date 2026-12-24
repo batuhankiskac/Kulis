@@ -13,7 +13,6 @@ import (
 	_ "time/tzdata" // the fixtures use America/New_York; CI machines may lack a zoneinfo database
 
 	"kulis/internal/event"
-	"kulis/internal/perf"
 )
 
 // The fixtures in testdata were recorded from the original JS implementation; frozen.
@@ -34,15 +33,8 @@ func readFixture(t *testing.T, name string, v any) {
 	}
 }
 
-// sanitizeReal reports whether perf.SanitizeError replaces an HTML error page; if not, errorText cannot match the
-// recorded fixtures and is left out of the comparison.
-func sanitizeReal() bool {
-	st := 530
-	return perf.SanitizeError("<html>x</html>", &st) == "HTML error page (status 530)"
-}
-
 // jsShape converts a Go event to the JSON object shape of the recorded fixtures (absent fields left out).
-func jsShape(e event.Event, withErrText bool) map[string]any {
+func jsShape(e event.Event) map[string]any {
 	m := map[string]any{"key": e.Key, "harness": e.Harness, "sessionId": e.SessionID, "ts": e.Ts, "type": e.Type}
 	str := func(k, v string) {
 		if v != "" {
@@ -59,9 +51,7 @@ func jsShape(e event.Event, withErrText bool) map[string]any {
 	str("speedBasis", e.SpeedBasis)
 	str("text", e.Text)
 	str("role", e.Role)
-	if withErrText {
-		str("errorText", e.ErrorText)
-	}
+	str("errorText", e.ErrorText)
 	if e.ToolStarted {
 		m["toolStarted"] = true
 	}
@@ -101,19 +91,12 @@ func roundTrip(v any) any {
 
 func compareEvents(t *testing.T, what string, got []event.Event, want []map[string]any) {
 	t.Helper()
-	withErr := sanitizeReal()
-	if !withErr {
-		t.Log("perf.SanitizeError is still the stub: errorText is not compared")
-	}
 	if len(got) != len(want) {
 		t.Errorf("%s: %d events, JS has %d", what, len(got), len(want))
 	}
 	for i := 0; i < len(got) && i < len(want); i++ {
 		w := want[i]
-		if !withErr {
-			delete(w, "errorText")
-		}
-		g := jsShape(got[i], withErr)
+		g := jsShape(got[i])
 		if !reflect.DeepEqual(g, w) {
 			gb, _ := json.Marshal(g)
 			wb, _ := json.Marshal(w)

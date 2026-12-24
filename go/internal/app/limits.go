@@ -25,14 +25,14 @@ type limitState struct {
 	history *limithistory.History
 	alerts  *planning.LimitAlerts
 
-	recentErrors map[string][]float64 // times per provider
+	recentErrors map[string]map[string]float64 // provider -> key of the failed call -> its time
 	medianAt     float64
 	median       map[string]float64
 	sent         string // the change key of the limits sent last
 }
 
 func (a *App) initLimits(saved history.State) {
-	l := &limitState{recentErrors: map[string][]float64{}, medianAt: math.Inf(-1)}
+	l := &limitState{recentErrors: map[string]map[string]float64{}, medianAt: math.Inf(-1)}
 	a.limits = l
 	l.cfg = limits.LoadConfig(limits.LoadOptions{BundledPath: filepath.Join(a.repo, "pricing", "limits.json"), OverridePath: a.src.userFile("limits.json")})
 	l.history = limithistory.New(limithistory.Options{State: saved.Sections["limitSamples"]})
@@ -60,8 +60,11 @@ func (a *App) noteUsageLimits(ev event.Event, provider string, api *float64) {
 		}
 		l.AddUsage(limits.Usage{Key: ev.Key, Ts: ev.Ts, Harness: ev.Harness, Provider: provider, APIEquivalentUsd: usd})
 	}
+	for _, xs := range a.limits.recentErrors {
+		delete(xs, ev.Key) // a call is applied again when its model, price or provider becomes known
+	}
 	if ev.ErrorStatus != nil || ev.StopReason == "error" {
-		a.noteError(provider, ev.Ts)
+		a.noteError(ev.Key, provider, ev.Ts)
 	}
 }
 
@@ -71,7 +74,10 @@ func (a *App) observeLimitsEvent(ev event.Event) {
 	}
 }
 
-func (a *App) noteError(provider string, ts float64) {
+// maxRecentErrors bounds the failed calls that are kept per provider.
+const maxRecentErrors = 200
+
+func (a *App) noteError(key, provider string, ts float64) {
 	if provider == "" || math.IsNaN(ts) || math.IsInf(ts, 0) {
 		return
 	}
@@ -80,14 +86,23 @@ func (a *App) noteError(provider string, ts float64) {
 	if ts < cut {
 		return // the first scan reads old sessions after the recent ones
 	}
-	xs := append(l.recentErrors[provider], ts)
-	for len(xs) > 0 && xs[0] < cut {
-		xs = xs[1:]
+	xs := l.recentErrors[provider]
+	if xs == nil {
+		xs = map[string]float64{}
+		l.recentErrors[provider] = xs
 	}
-	if len(xs) > 200 {
-		xs = xs[len(xs)-200:]
+	xs[key] = ts
+	oldest := key
+	for k, t := range xs {
+		if t < cut {
+			delete(xs, k)
+		} else if t < xs[oldest] {
+			oldest = k
+		}
 	}
-	l.recentErrors[provider] = xs
+	if len(xs) > maxRecentErrors {
+		delete(xs, oldest)
+	}
 }
 
 func (a *App) errorCount(provider string) float64 {

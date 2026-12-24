@@ -44,7 +44,7 @@ func (a *App) routes() []route {
 		{path: "/api/today", view: a.todayView},
 		{path: "/api/commits", view: a.commitsView},
 		{path: "/api/archive", view: a.archiveView},
-		{path: "/api/hotspots", view: a.hotspotsView},
+		{path: "/api/hotspots", prepare: a.prepareHotspots},
 		{path: "/api/health", prepare: func(url.Values) viewFunc {
 			a.setup.fresh(2*time.Second, setupWait)
 			return func(url.Values) any { return a.healthView() }

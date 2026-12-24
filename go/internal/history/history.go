@@ -54,15 +54,30 @@ type Section struct {
 
 // History is one history file.
 type History struct {
-	home, file   string
-	now          func() float64
-	mu           sync.Mutex
-	lastWritten  []byte
+	home, file string
+	now        func() float64
+
+	io          sync.Mutex // one Load or Save at a time; guards what follows, up to mu
+	lastWritten []byte
+	trimFrom    string
+	health
+
+	mu    sync.Mutex // guards shown, so that Status does not wait for the disk
+	shown health     // as the last Load or Save left it
+}
+
+// health is what Status reports.
+type health struct {
 	issue        string
 	movedTo      *string
 	saveDisabled bool
-	trimFrom     string
 	saveFailed   string // "", "failed", "too large"
+}
+
+func (h *History) publish() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.shown = h.health
 }
 
 func Path(home string) string { return filepath.Join(safe.KulisStateDir(home), fileName) }
@@ -179,8 +194,9 @@ const (
 // Load reads the file. Never fails: problems leave an empty state and are reported by Status. One that may pass (another
 // program holds the file, on Windows) is tried again for a moment.
 func (h *History) Load() State {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.io.Lock()
+	defer h.io.Unlock()
+	defer h.publish()
 	for try := 1; ; try++ {
 		s := h.load()
 		if h.issue != "unreadable" || try == loadTries {
@@ -300,8 +316,9 @@ func rename(from, to string) error {
 
 // Save writes the sections, stats first and the others in the given order; false when nothing was written (unchanged, disabled or failed).
 func (h *History) Save(sections ...Section) (ok bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.io.Lock()
+	defer h.io.Unlock()
+	defer h.publish()
 	if h.saveDisabled {
 		return false
 	}
@@ -420,21 +437,22 @@ func (h *History) Save(sections ...Section) (ok bool) {
 // Status is the health view: {state:'ok'|'unusable', reason?, movedTo?, savingDisabled?, savingFailed?}.
 func (h *History) Status() map[string]any {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.saveFailed == "too large" {
+	s := h.shown
+	h.mu.Unlock()
+	if s.saveFailed == "too large" {
 		return map[string]any{"state": "unusable", "reason": "history too large to save (last saved file kept)", "savingFailed": true}
 	}
-	if h.issue == "" {
-		if h.saveFailed != "" {
+	if s.issue == "" {
+		if s.saveFailed != "" {
 			return map[string]any{"state": "unusable", "reason": "save failed (read-only or full)", "savingFailed": true}
 		}
 		return map[string]any{"state": "ok"}
 	}
-	m := map[string]any{"state": "unusable", "reason": h.issue}
-	if h.movedTo != nil && *h.movedTo != "" {
-		m["movedTo"] = *h.movedTo
+	m := map[string]any{"state": "unusable", "reason": s.issue}
+	if s.movedTo != nil && *s.movedTo != "" {
+		m["movedTo"] = *s.movedTo
 	}
-	if h.saveDisabled {
+	if s.saveDisabled {
 		m["savingDisabled"] = true
 	}
 	return m

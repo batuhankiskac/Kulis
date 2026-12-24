@@ -1,10 +1,8 @@
 package app
 
 import (
-	"maps"
 	"math"
 	"net/url"
-	"slices"
 	"sort"
 
 	"kulis/internal/event"
@@ -13,6 +11,7 @@ import (
 	"kulis/internal/project"
 	"kulis/internal/repocommits"
 	"kulis/internal/store"
+	"kulis/internal/vault"
 	"kulis/internal/workflowruns"
 )
 
@@ -78,7 +77,16 @@ func (a *App) projectsView(q url.Values) any {
 	return map[string]any{"range": r, "projects": a.stats.Projects(r, jsx.NowMs())}
 }
 
-func (a *App) hotspotsView(q url.Values) any {
+// prepareHotspots asks the vault which notes are private before the answer is built. Must be called without a.mu.
+func (a *App) prepareHotspots(url.Values) viewFunc {
+	var pv *vault.PrivacyView
+	if a.vault != nil && a.vault.HidesPrivate() {
+		pv = a.vault.PrivacyViewWithin(privacyWait)
+	}
+	return func(q url.Values) any { return a.hotspotsView(q, pv) }
+}
+
+func (a *App) hotspotsView(q url.Values, pv *vault.PrivacyView) any {
 	key := q.Get("key")
 	if key == "" || len([]rune(key)) > 300 {
 		return nil
@@ -92,7 +100,8 @@ func (a *App) hotspotsView(q url.Values) any {
 	if len(ss) == 0 {
 		return map[string]any{"key": key, "files": []any{}, "totalFiles": 0, "truncated": false}
 	}
-	res := hotspots.Build(hotspots.Options{Sessions: ss, Conflicts: a.insights.RawConflicts(jsx.NowMs()), Shorten: a.red.Path})
+	res := hotspots.Build(hotspots.Options{Sessions: ss, Conflicts: a.insights.RawConflicts(jsx.NowMs()), Shorten: a.red.Path,
+		Unnamed: func(p string) bool { return a.privateNote(p, pv) }})
 	m := map[string]any{"key": key}
 	for k, v := range res {
 		m[k] = v
@@ -123,24 +132,6 @@ func (a *App) commitsView(url.Values) any {
 			projMap[p.Key] = repocommits.ProjectIn{Key: p.Key, Name: p.Name, Root: p.Root, Branch: b}
 			projOrder = append(projOrder, p.Key)
 		}
-	}
-	for _, sid := range slices.Sorted(maps.Keys(a.projectBySid)) {
-		ent := a.projectBySid[sid]
-		p := ent.proj
-		if p == nil || p.Root == "" {
-			continue
-		}
-		if _, ok := projMap[p.Key]; ok || a.hide.IsHiddenProject(p.Name) || a.hide.IsHiddenCwd(p.Root) {
-			continue
-		}
-		ts := 0.0
-		if s := a.store.Get(sid); s != nil {
-			ts = math.Max(num(s.LastActivityAt), num(s.StartedAt))
-		}
-		touch(p.Key, ts)
-		b, _ := a.branchOf("", p)
-		projMap[p.Key] = repocommits.ProjectIn{Key: p.Key, Name: p.Name, Root: p.Root, Branch: b}
-		projOrder = append(projOrder, p.Key)
 	}
 	projects := make([]repocommits.ProjectIn, 0, len(projOrder))
 	for _, k := range projOrder {

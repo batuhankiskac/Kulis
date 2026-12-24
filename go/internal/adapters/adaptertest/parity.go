@@ -106,11 +106,8 @@ func FileCase(adapter string, ref adapters.SourceRef, n int, ctx Ctx) (Case, err
 	return c, nil
 }
 
-// clipFields are produced by safe.Clip (they differ while redact is a stub).
-var clipFields = map[string]bool{"text": true, "title": true, "branch": true, "summary": true}
-
-// mask drops fields that cannot match while a dependency is still a stub.
-func mask(v any, stubClip, stubPerf bool) any {
+// mask drops the values that Go cannot hold as JS does.
+func mask(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
 		out := map[string]any{}
@@ -121,30 +118,23 @@ func mask(v any, stubClip, stubPerf bool) any {
 			if f, ok := y.(float64); ok && k == "errorStatus" && (f > 9007199254740991 || f < -9007199254740991) {
 				continue // Go keeps errorStatus as an int and drops integers beyond ±2^53
 			}
-			if stubClip && clipFields[k] {
-				continue
-			}
-			if stubPerf && k == "errorText" {
-				continue
-			}
-			out[k] = mask(y, stubClip, stubPerf)
+			out[k] = mask(y)
 		}
 		return out
 	case []any:
 		out := make([]any, len(x))
 		for i, y := range x {
-			out[i] = mask(y, stubClip, stubPerf)
+			out[i] = mask(y)
 		}
 		return out
 	}
 	return v
 }
 
-// Diff compares two results; it returns "" when equal (stub-dependent fields ignored while stubs remain).
+// Diff compares two results; it returns "" when equal.
 func Diff(want, got Result) string {
-	sc, sp := RedactStub(), PerfStub()
-	w := Canon(mask(Canon(want), sc, sp))
-	g := Canon(mask(Canon(got), sc, sp))
+	w := Canon(mask(Canon(want)))
+	g := Canon(mask(Canon(got)))
 	if reflect.DeepEqual(w, g) {
 		return ""
 	}

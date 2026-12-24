@@ -60,7 +60,6 @@ var commands = map[string]bool{"app": true, "serve": true, "window": true, "stat
 
 type opts struct {
 	command   string
-	flags     []string
 	port      *int
 	idleMs    *float64
 	finishMs  *float64
@@ -84,7 +83,6 @@ func parse(argv []string) opts {
 		o.command = argv[0]
 		argv = argv[1:]
 	}
-	o.flags = append([]string(nil), argv...)
 	numArg := func(name, v string, ok bool) float64 {
 		if !ok || !decimal.MatchString(v) {
 			fail("kulis: " + name + " needs a non-negative number")

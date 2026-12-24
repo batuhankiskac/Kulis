@@ -6,7 +6,8 @@ package vault
 // (same skips and
 // bounds as the index walk: dot entries, node_modules, depth, a listing budget) and keeps ONE 64-bit fingerprint
 // per folder (names, kinds, sizes, mtimes and change times of its notes, images and subfolders). A listing that takes
-// long is repeated less often (at most about 5% of the time goes into it). When any fingerprint changes,
+// long is repeated less often (at most about 5% of the time goes into it). When any fingerprint changes, or the vault
+// wants to try again what it could not read (Vault.RetryDue),
 // it waits Debounce (restarted by further changes, at most MaxWait after the first), then calls
 // vault.Invalidate(nil) (a rescan: the vault re-parses only notes whose mtime, size or change time changed, which is
 // everything a poll can see) and OnRev({rev}). The payload is exactly {rev}: no file names and no text leave this file.
@@ -92,6 +93,7 @@ func (w *Watcher) loop() {
 	if x, ok := w.o.Vault.(interface{ Indexed() bool }); ok && x.Indexed() {
 		w.changed()
 	}
+	due, _ := w.o.Vault.(interface{ RetryDue() bool })
 	t := time.NewTimer(w.pause(time.Since(start)))
 	defer t.Stop()
 	for {
@@ -102,7 +104,7 @@ func (w *Watcher) loop() {
 		}
 		start = time.Now()
 		cur := w.scan()
-		if !sameFingerprints(prev, cur) {
+		if !sameFingerprints(prev, cur) || due != nil && due.RetryDue() {
 			w.changed()
 		}
 		prev = cur

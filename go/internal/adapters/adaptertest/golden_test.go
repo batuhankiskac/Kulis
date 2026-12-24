@@ -77,9 +77,6 @@ func TestGoldenParse(t *testing.T) {
 	if bad > 0 {
 		t.Errorf("%d of %d cases differ", bad, len(g.Cases))
 	}
-	if adaptertest.RedactStub() {
-		t.Log("redact is still a stub: clip-produced fields (text/title/branch/summary) are not compared yet")
-	}
 }
 
 func raw(a string) jv.Raw {
@@ -109,7 +106,6 @@ func planView(p *event.Plan) any {
 func TestGoldenHelpers(t *testing.T) {
 	g := loadGolden(t)
 	counts := map[string][2]int{}
-	stubClip := adaptertest.RedactStub()
 	for _, c := range g.Calls {
 		var want any = "undefined"
 		if c.Result != nil {
@@ -156,10 +152,6 @@ func TestGoldenHelpers(t *testing.T) {
 				got = nil
 			}
 		case "safe.clip":
-			if stubClip {
-				skip = true
-				break
-			}
 			n := 160
 			if f, ok := raw(arg(1)).Num(); ok {
 				n = int(f)

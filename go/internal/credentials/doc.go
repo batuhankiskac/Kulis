@@ -59,14 +59,7 @@ func parseObject(b []byte) (*Doc, error) {
 	return d, nil
 }
 
-func (d *Doc) Keys() []string { return append([]string(nil), d.keys...) }
-
 func (d *Doc) Has(k string) bool { _, ok := d.vals[k]; return ok }
-
-func (d *Doc) Raw(k string) (json.RawMessage, bool) {
-	v, ok := d.vals[k]
-	return v, ok
-}
 
 // Get decodes member k into a generic value (nil when absent or JSON null).
 func (d *Doc) Get(k string) any {

@@ -47,7 +47,7 @@ func (a *App) startTimers() {
 	a.every(time.Second, func() { a.ifOpen(func() { a.tickOnce(false, 0) }) })
 	a.every(5*time.Second, a.slowTick)
 	if a.history != nil {
-		a.every(10*time.Minute, func() { a.ifOpen(a.saveHistory) })
+		a.every(10*time.Minute, a.saveHistory)
 	}
 }
 

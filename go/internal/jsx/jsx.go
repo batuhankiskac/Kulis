@@ -173,9 +173,4 @@ func (re *Re) ReplaceFunc(s string, fn func(m *Match) string) string {
 	return out
 }
 
-// Replace is s.replace(/re/g, lit) with a literal replacement (no $ expansion).
-func (re *Re) Replace(s, lit string) string {
-	return re.ReplaceFunc(s, func(*Match) string { return lit })
-}
-
 func (re *Re) Raw() *regexp2.Regexp { return re.r }

@@ -56,9 +56,6 @@ func TestConvertAndExactLookup(t *testing.T) {
 	if r == nil || !near(r.In, 3) || !near(r.Out, 15) || r.CacheRead == nil || !near(*r.CacheRead, 0.3) {
 		t.Fatal(r)
 	}
-	if _, has := r.Map()["cacheRead"]; !has {
-		t.Fatal()
-	}
 }
 
 func TestLookupNotFuzzy(t *testing.T) {

@@ -98,14 +98,6 @@ type Price struct {
 	CacheRead *float64
 }
 
-func (p Price) Map() map[string]any {
-	m := map[string]any{"in": p.In, "out": p.Out}
-	if p.CacheRead != nil {
-		m["cacheRead"] = *p.CacheRead
-	}
-	return m
-}
-
 // Seen is one model seen unpriced locally (ExportCache input). Provider "" = none.
 type Seen struct {
 	Model    string

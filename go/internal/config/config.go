@@ -11,7 +11,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -36,23 +35,13 @@ const (
 	ReasonTooLarge    = "too_large"
 )
 
-// VaultConfig is {connected:true, root, hidePrivate} or {connected:false, reason}.
+// VaultConfig has a Root and HidePrivate when Connected, else a Reason.
 type VaultConfig struct {
 	Connected   bool
 	Root        string
 	HidePrivate bool
 	Reason      string
 }
-
-// Map is the JSON object shape.
-func (v VaultConfig) Map() map[string]any {
-	if v.Connected {
-		return map[string]any{"connected": true, "root": v.Root, "hidePrivate": v.HidePrivate}
-	}
-	return map[string]any{"connected": false, "reason": v.Reason}
-}
-
-func (v VaultConfig) MarshalJSON() ([]byte, error) { return json.Marshal(v.Map()) }
 
 func expandHome(p, home string) string {
 	if p == "~" {

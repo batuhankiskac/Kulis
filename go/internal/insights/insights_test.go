@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -733,5 +734,33 @@ func TestSkewCapIsTheStores(t *testing.T) {
 	ins.Observe(tool("s", T0+3*3600e3, "a"), nil)
 	if st, _ := ins.sess.Get("s"); st.lastTs != T0+event.MaxSkewMs {
 		t.Fatal(st.lastTs - T0)
+	}
+}
+
+// A conflict on a hidden path is not reported anywhere, and is there once the path is no longer hidden.
+func TestHiddenPathsAreNotReported(t *testing.T) {
+	hidden := true
+	var alerts []string
+	ins := New(Options{Now: func() float64 { return T0 }, Hidden: func(p string) bool { return hidden && p == "/v/secret.md" },
+		Alert: func(_, _, body string) bool { alerts = append(alerts, body); return true }})
+	edit := func(sid string, ts float64) {
+		ins.Observe(&event.Event{Harness: "claude", SessionID: sid, Ts: ts, Type: "tool", Tool: &event.Tool{Name: "Edit", Files: []string{"/v/secret.md"}}}, nil)
+	}
+	reported := func() []int {
+		replay := 0
+		for _, f := range ins.Replay(T0-MIN, T0, 5000) {
+			replay += len(f.(map[string]any)["conflicts"].([]any))
+		}
+		return []int{len(ins.Conflicts(NaN)), len(ins.RawConflicts(NaN)), len(ins.BySession("a", NaN)), min(replay, 1), len(alerts)}
+	}
+	edit("a", T0-3000)
+	edit("b", T0-2000)
+	if got := reported(); !slices.Equal(got, []int{0, 0, 0, 0, 0}) {
+		t.Errorf("hidden, but reported: %v", got)
+	}
+	hidden = false
+	edit("a", T0-1000) // the alert was withheld, not used up
+	if got := reported(); !slices.Equal(got, []int{1, 1, 1, 1, 1}) {
+		t.Errorf("no longer hidden: %v", got)
 	}
 }

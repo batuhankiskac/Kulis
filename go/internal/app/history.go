@@ -10,11 +10,27 @@ import (
 	"kulis/internal/store"
 )
 
+// saveHistory writes the history file. Takes a.mu, but not while it writes: a.saving keeps the saves apart and in order.
 func (a *App) saveHistory() {
-	if a.history == nil || !a.ready {
+	if a.history == nil {
 		return
 	}
+	a.saving.Lock()
+	defer a.saving.Unlock()
 	defer a.guard("history")
+	if sections := a.historySections(); sections != nil {
+		a.history.Save(sections...)
+	}
+}
+
+// historySections builds what is saved, nil before the app is ready. Every part exports a copy: nothing in it is shared
+// with the live state. Takes a.mu.
+func (a *App) historySections() []history.Section {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.ready {
+		return nil
+	}
 	sections := []history.Section{ // in the order of the file; each is read where its part is built
 		{Key: "stats", Value: a.stats.ExportArchive(jsx.NowMs())},
 		{Key: "limits", Value: a.limits.ledger.ExportState()},
@@ -28,7 +44,7 @@ func (a *App) saveHistory() {
 	for i, s := range sections {
 		sections[i].Value = a.hide.Scrub(s.Key, s.Value)
 	}
-	a.history.Save(sections...)
+	return sections
 }
 
 func (a *App) noteArchive(s *store.Session) {

@@ -261,18 +261,18 @@ func (r *Registry) forgetFile(a *adapterState, p string) {
 	}
 }
 
-func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) []workItem {
-	var det adapters.Detect
+// detect asks the adapter whether its agent is there, and keeps the answer for Health. A degraded one stays degraded
+// until Discover works too (see plan). False when it failed.
+func (r *Registry) detect(a *adapterState) (det adapters.Detect, ok bool) {
 	if err := call(func() { det = a.ad.Detect(r.env()) }); err != nil {
 		r.degrade(a, "detect failed: "+err.Error())
-		return nil
+		return det, false
 	}
 	if det.State == "" {
 		det = adapters.Detect{State: "unknown-format", Reason: "detect returned nothing"}
 	}
-	wasDegraded := a.state == "degraded"
 	r.locked(func() {
-		if !wasDegraded || det.State == "absent" {
+		if a.state != "degraded" || det.State == "absent" {
 			a.state, a.reason = det.State, det.Reason
 		}
 		if det.State == "absent" {
@@ -280,6 +280,11 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 			a.retry.Failures = 0
 		}
 	})
+	return det, true
+}
+
+func (r *Registry) plan(a *adapterState, det adapters.Detect, hint map[string]bool, cutoff float64) []workItem {
+	wasDegraded := a.state == "degraded"
 	if det.State == "absent" {
 		for p := range a.files {
 			r.forgetFile(a, p)
@@ -638,12 +643,21 @@ func (r *Registry) Scan(paths []string, deliver func([]event.Event)) {
 	if hint == nil {
 		r.dirs = map[string]float64{}
 	}
+	// Every adapter is asked before the first one is walked: Health shows the answers while the first scan runs.
+	found := map[*adapterState]adapters.Detect{}
 	for _, a := range r.list {
 		if a.waiting(r.o.Now()) {
 			continue
 		}
 		ran[a] = true
-		plans = append(plans, r.plan(a, hint, cutoff)...)
+		if det, ok := r.detect(a); ok {
+			found[a] = det
+		}
+	}
+	for _, a := range r.list {
+		if det, ok := found[a]; ok {
+			plans = append(plans, r.plan(a, det, hint, cutoff)...)
+		}
 	}
 
 	r.runPlans(plans, isInitial, safeDeliver)
@@ -825,21 +839,16 @@ func (r *Registry) PendingStarts() []adapters.PendingStart {
 	return out
 }
 
+// Health is one row per adapter, as the scans left them: it asks no adapter. Before the first scan every one is absent,
+// "not scanned yet".
 func (r *Registry) Health() []map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]map[string]any, 0, len(r.list))
 	for _, a := range r.list {
-		state, reason := a.state, a.reason // only the scan writes the adapter's own state
-		if !a.lastScanSet && state != "degraded" {
-			var d adapters.Detect
-			if call(func() { d = a.ad.Detect(r.env()) }) == nil && d.State != "" {
-				state, reason = d.State, d.Reason
-			}
-		}
 		h := map[string]any{
-			"id": a.ad.ID(), "label": a.ad.Label(), "color": a.ad.Color(), "state": state,
-			"sessions": len(a.sessions), "badLines": a.badLines, "lastScanAt": nil, "reason": reason,
+			"id": a.ad.ID(), "label": a.ad.Label(), "color": a.ad.Color(), "state": a.state,
+			"sessions": len(a.sessions), "badLines": a.badLines, "lastScanAt": nil, "reason": a.reason,
 		}
 		if c := a.ad.Confidence(); c != "" {
 			h["confidence"] = c

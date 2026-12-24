@@ -9,15 +9,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
-	"kulis/internal/perf"
-	"kulis/internal/redact"
 )
-
-// RedactStub reports whether internal/redact is still the stub (clip does not cut or scrub yet).
-func RedactStub() bool { return redact.CutText("abcdef", 3, redact.CutOpts{}) == "abcdef" }
-
-// PerfStub reports whether perf.SanitizeError is still the stub.
-func PerfStub() bool { return perf.SanitizeError("<html>x", nil) == "<html>x" }
 
 // Records turns JSONL lines into records (invalid JSON lines are skipped, like the tailer), with byte offsets.
 func Records(lines ...string) []adapters.Record {

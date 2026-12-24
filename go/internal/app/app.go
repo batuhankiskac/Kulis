@@ -17,7 +17,7 @@
 // So a method of App that touches this state runs with a.mu held by its caller (or in Start before the server listens,
 // when nothing else runs yet). The exceptions say "Takes a.mu" in their comment and must be called without it: they are
 // where a goroutine enters (receive, the timers, the network parts, the routes). Work that can block (the network, the
-// vault, the setup files, a scan) is done without a.mu.
+// vault, the setup files, a scan, writing the history) is done without a.mu.
 package app
 
 import (
@@ -112,6 +112,7 @@ type App struct {
 	srv      *server.Server
 	notifier *notifier.Notifier
 	history  *history.History
+	saving   sync.Mutex // one save at a time; taken before a.mu
 	registry *registry.Registry
 	scans    scanQueue
 	hide     *hiding.Gate
@@ -303,14 +304,14 @@ func Start(o Options) (*App, error) {
 	if a.limits.ledger != nil {
 		a.limits.ledger.MarkReady() // calibration needs the full initial scan in the ledger
 	}
-	a.saveHistory()
 	a.buildLive()
 	a.mu.Unlock()
+	a.saveHistory()
 	a.src.run()
 	a.mu.Lock()
 	all := make([]map[string]any, 0)
 	for _, s := range a.store.List() {
-		all = append(all, a.sessionView(s))
+		all = append(all, a.sentView(s))
 	}
 	a.emitPatch(all) // under the lock: rescans run already and may send a newer one
 	a.mu.Unlock()
@@ -324,7 +325,7 @@ func Start(o Options) (*App, error) {
 // rest of the saved state is used: nothing hidden may come back from it.
 func (a *App) initTrackers(saved history.State) {
 	clock := jsx.NowMs
-	a.insights = insights.New(insights.Options{Now: clock, Alert: a.alertNote, Shorten: a.red.Path, Label: a.label})
+	a.insights = insights.New(insights.Options{Now: clock, Alert: a.alertNote, Shorten: a.red.Path, Label: a.label, Hidden: a.hidesConflict})
 	a.search = search.New(search.Options{Now: clock, Redact: func(t string) string { return a.red.StrN(t, searchTextMax) }})
 	a.resolver = project.New(project.Options{Env: harness.Env{Home: a.o.Home, Platform: jsx.Platform(), Now: jsx.NowMs()}, Now: clock, NoFsAccess: a.o.Demo})
 	a.runs = workflowruns.New(workflowruns.Options{Now: clock})
@@ -368,9 +369,7 @@ func (a *App) Close() {
 	close(a.stopTimers)
 	a.timersDone.Wait()
 	a.src.stop()
-	a.mu.Lock()
 	a.saveHistory()
-	a.mu.Unlock()
 	if a.srv != nil {
 		a.srv.Close()
 	}

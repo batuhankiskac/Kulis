@@ -28,6 +28,7 @@ import (
 	"io/fs"
 	"kulis/internal/jsx"
 	"kulis/internal/nfc"
+	"kulis/internal/retry"
 	"math"
 	"path/filepath"
 	"sort"
@@ -157,6 +158,11 @@ type snapshot struct {
 	truncated   bool
 	rev         int  // the revision it was built for
 	incomplete  bool // a folder could not be listed: private notes may be missing from hiddenNames
+	unread      bool // incomplete, or a note could not be read: worth another try without a change (see RetryDue)
+}
+
+func (s *snapshot) privacyView() *PrivacyView {
+	return &PrivacyView{IDs: s.visible, HiddenNames: s.hiddenNames, Truncated: s.truncated || s.incomplete}
 }
 
 // PrivacyView is what callers need to decide whether an edited path may be named (never sent in a payload):
@@ -180,6 +186,7 @@ type Vault struct {
 	fs          FS
 	hidePrivate bool
 	maxFiles    int
+	now         func() float64
 
 	mu        sync.Mutex
 	rev       int
@@ -189,6 +196,7 @@ type Vault struct {
 	snap      *snapshot
 	building  *buildRun
 	dirty     bool
+	again     retry.Schedule // of an index with something unread
 	textChars int
 	hidden    map[string]bool // every HiddenNameKey seen so far, except names a visible note has now
 
@@ -210,7 +218,7 @@ type pvRequest struct {
 }
 
 func New(o Options) *Vault {
-	v := &Vault{root: o.Root, fs: o.FS, hidePrivate: o.HidePrivate, maxFiles: o.MaxFiles,
+	v := &Vault{root: o.Root, fs: o.FS, hidePrivate: o.HidePrivate, maxFiles: o.MaxFiles, now: jsx.NowMs,
 		parsed: map[string]*entry{}, files: map[string]walked{}, dirty: true}
 	if v.fs == nil {
 		v.fs = OSFS{}
@@ -229,9 +237,6 @@ func (v *Vault) Rev() int {
 }
 
 func (v *Vault) HidesPrivate() bool { return v.hidePrivate }
-
-// Root is the configured root path (server-side only).
-func (v *Vault) Root() string { return v.root }
 
 func (v *Vault) dropParsedLocked(rel string) {
 	if e := v.parsed[rel]; e != nil && e.hasText {
@@ -538,6 +543,7 @@ func (v *Vault) parseNote(rel string, f walked) {
 			defer func() { _ = recover() }()
 			info, err := v.SafeResolve(rel)
 			if err != nil {
+				e.retry = ErrorCode(err) == "not_found" // it was there a moment ago: as below
 				return
 			}
 			b, err := v.readChecked(info)
@@ -659,6 +665,12 @@ func (v *Vault) build() (s *snapshot, err error) {
 	}
 	v.mu.Unlock()
 
+	unread := incomplete
+	for _, rel := range noteRels {
+		if e := ents[rel]; e == nil || e.retry {
+			unread = true
+		}
+	}
 	hidden := 0
 	hiddenNames := map[string]bool{}
 	var visible []string
@@ -789,7 +801,7 @@ func (v *Vault) build() (s *snapshot, err error) {
 		sort.SliceStable(d.Dirs, func(i, j int) bool { return localeCompare(d.Dirs[i].Name, d.Dirs[j].Name) < 0 })
 	}
 	return &snapshot{tree: treeRoot, nodes: nodes, groups: groups, edges: edges, fwd: fwd, back: back, hidden: hidden,
-		hiddenNames: hiddenNames, catalog: catalog, images: len(images), visible: visibleSet, folders: len(dirMap) - 1, truncated: trunc, incomplete: incomplete}, nil
+		hiddenNames: hiddenNames, catalog: catalog, images: len(images), visible: visibleSet, folders: len(dirMap) - 1, truncated: trunc, incomplete: incomplete, unread: unread}, nil
 }
 
 // maxKeptNames bounds the names of private notes that are gone (a visible note takes its name out).
@@ -848,6 +860,11 @@ func (v *Vault) ensure() (*snapshot, error) {
 				if b.err == nil {
 					b.snap.rev = rev
 					v.snap = b.snap
+					if b.snap.unread {
+						v.again.Fail(v.now(), retryStartMs, retryMaxMs, nil)
+					} else {
+						v.again = retry.Schedule{}
+					}
 				} else {
 					v.dirty = true
 				}
@@ -866,6 +883,20 @@ func (v *Vault) ensure() (*snapshot, error) {
 			return b.snap, nil
 		}
 	}
+}
+
+// The wait before an index with something unread is built again. It doubles: a folder may be unreadable for good.
+const (
+	retryStartMs = 10_000
+	retryMaxMs   = 30 * 60_000
+)
+
+// RetryDue reports whether the index lacks something that could not be read and it is time to try again. The watcher
+// then invalidates the index as after a change, so that a new index always has a new revision.
+func (v *Vault) RetryDue() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.snap != nil && v.snap.unread && !v.dirty && v.building == nil && v.again.Due(v.now())
 }
 
 // Invalidate marks the index stale and returns the new revision. paths (absolute) drop the cached parse of every
@@ -914,13 +945,44 @@ func (v *Vault) PrivacyView() (*PrivacyView, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &PrivacyView{IDs: s.visible, HiddenNames: s.hiddenNames, Truncated: s.truncated || s.incomplete}, nil
+	return s.privacyView(), nil
+}
+
+// KnownPrivacyView is the PrivacyView of the last index, nil before the first one. It never waits; when a newer index is
+// needed it has it built in the background, for a later call.
+func (v *Vault) KnownPrivacyView() *PrivacyView {
+	v.mu.Lock()
+	s, stale := v.snap, v.snap == nil || v.dirty
+	v.mu.Unlock()
+	if stale {
+		v.askPrivacyView()
+	}
+	if s == nil {
+		return nil
+	}
+	return s.privacyView()
 }
 
 // PrivacyViewWithin waits at most d for PrivacyView, sharing one in-flight request between callers (a hung mount
 // or a huge vault must not pile up waiters); nil when it is not ready in time or failed.
 func (v *Vault) PrivacyViewWithin(d time.Duration) *PrivacyView {
+	req := v.askPrivacyView()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-req.done:
+		v.pvMu.Lock()
+		defer v.pvMu.Unlock()
+		return req.res
+	case <-t.C:
+		return nil
+	}
+}
+
+// askPrivacyView returns the request that is in flight, or a new one.
+func (v *Vault) askPrivacyView() *pvRequest {
 	v.pvMu.Lock()
+	defer v.pvMu.Unlock()
 	req := v.pvReq
 	if req == nil {
 		req = &pvRequest{done: make(chan struct{})}
@@ -937,17 +999,7 @@ func (v *Vault) PrivacyViewWithin(d time.Duration) *PrivacyView {
 			close(req.done)
 		}()
 	}
-	v.pvMu.Unlock()
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-req.done:
-		v.pvMu.Lock()
-		defer v.pvMu.Unlock()
-		return req.res
-	case <-t.C:
-		return nil
-	}
+	return req
 }
 
 // Index is {tree, nodes, groups, edges, truncated, rev}.

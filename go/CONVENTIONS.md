@@ -35,6 +35,8 @@ change it.
   fetch again is a `retry.Schedule`.
 - `internal/app` has one mutex, `a.mu`. A method of `App` expects it held; one that takes it says "Takes a.mu" in its
   comment. Nothing that can block runs under it.
+- Every list of edited files that leaves `internal/app` asks `App.privateNote` (`app/vault.go`), the one rule for
+  `hidePrivate`.
 - Memory matters: stream files line by line, never hold whole transcripts, keep only the summaries the API needs,
   and bound every cache and map.
 - Every string that leaves the process goes through `internal/redact`, except the raw vault routes (see

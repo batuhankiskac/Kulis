@@ -212,7 +212,7 @@ func (a *App) flushDirty() {
 	for _, id := range ids {
 		if s := a.store.Get(id); s != nil {
 			if a.ready { // nothing is sent before that: the first scan would build every view many times
-				sessions = append(sessions, a.sessionView(s))
+				sessions = append(sessions, a.sentView(s))
 			}
 			a.noteArchive(s)
 		}

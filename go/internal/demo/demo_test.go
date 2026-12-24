@@ -27,7 +27,7 @@ func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 func histJSON(d *Demo) string {
 	var parts []string
 	for _, e := range d.History() {
-		parts = append(parts, js(jsShape(e, true)))
+		parts = append(parts, js(jsShape(e)))
 	}
 	return "[" + strings.Join(parts, ",") + "]"
 }
@@ -247,7 +247,7 @@ func TestPerfFields(t *testing.T) {
 		case "estimated":
 			estimated++
 			if e.TtftMs != nil || e.Tokens.Out < 20 || *e.DurationMs <= 300 || *e.DurationMs > 600_000 || (e.Harness != "claude" && e.Harness != "codex") {
-				t.Fatal("estimated row", js(jsShape(e, true)))
+				t.Fatal("estimated row", js(jsShape(e)))
 			}
 		}
 		if e.ErrorStatus != nil {
@@ -263,7 +263,7 @@ func TestPerfFields(t *testing.T) {
 	if measured < 20 || ttft < 10 || estimated < 10 || !statuses[429] || !statuses[530] || !statuses[503] {
 		t.Fatal(measured, ttft, estimated, statuses)
 	}
-	if !html530 && sanitizeReal() {
+	if !html530 {
 		t.Fatal("sanitised HTML 530 missing")
 	}
 }

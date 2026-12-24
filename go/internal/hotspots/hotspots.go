@@ -33,14 +33,16 @@ type Options struct {
 	Sessions  []Session
 	Conflicts []insights.Conflict   // e.g. ins.RawConflicts(now)
 	Shorten   func(p string) string // default: identity
+	Unnamed   func(p string) bool   // a file (raw path) that totalFiles counts and files does not list. Default: none
 }
 
 // Build returns {files: [{path, edits, sessions, conflicts, firstTs, lastTs, harnesses}], totalFiles,
-// truncated}. firstTs/lastTs are nil when no valid timestamp was seen.
+// truncated}; truncated means that more than the cap could be listed. firstTs/lastTs are nil when no valid timestamp was seen.
 func Build(o Options) map[string]any { return build(o, maxFiles) }
 
 func build(o Options, limit int) map[string]any {
 	harnessOf := map[string]string{}
+	unnamed := map[string]bool{}
 	var lists []insights.SessionFiles
 	for _, s := range o.Sessions {
 		if _, dup := harnessOf[s.ID]; s.ID == "" || dup {
@@ -49,7 +51,11 @@ func build(o Options, limit int) map[string]any {
 		harnessOf[s.ID] = strings.TrimSpace(s.Harness)
 		files := slices.Clone(s.Files)
 		for i := range files {
-			files[i].Path = jsx.Head(files[i].Path, maxPathLen)
+			raw := files[i].Path
+			files[i].Path = jsx.Head(raw, maxPathLen)
+			if o.Unnamed != nil && o.Unnamed(raw) {
+				unnamed[files[i].Path] = true
+			}
 		}
 		lists = append(lists, insights.SessionFiles{Sid: s.ID, Files: files})
 	}
@@ -68,7 +74,11 @@ func build(o Options, limit int) map[string]any {
 		shown string
 	}
 	rows := []row{}
-	for _, m := range insights.MergeFiles(lists) {
+	merged := insights.MergeFiles(lists)
+	for _, m := range merged {
+		if unnamed[m.Path] {
+			continue
+		}
 		rows = append(rows, row{m, shorten(o.Shorten, m.Path)})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -86,9 +96,8 @@ func build(o Options, limit int) map[string]any {
 		}
 		return a.Path < b.Path
 	})
-	total := len(rows)
 	files := []any{}
-	for _, x := range rows[:min(total, limit)] {
+	for _, x := range rows[:min(len(rows), limit)] {
 		var names []string
 		for sid := range x.BySession {
 			if h := harnessOf[sid]; h != "" {
@@ -105,7 +114,7 @@ func build(o Options, limit int) map[string]any {
 			"firstTs": jsx.NumOrNull(x.FirstTs), "lastTs": jsx.NumOrNull(x.LastTs), "harnesses": hs,
 		})
 	}
-	return map[string]any{"files": files, "totalFiles": total, "truncated": total > limit}
+	return map[string]any{"files": files, "totalFiles": len(merged), "truncated": len(rows) > limit}
 }
 
 // shorten falls back to the raw path when fn gives nothing.

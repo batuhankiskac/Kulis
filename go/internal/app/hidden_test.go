@@ -65,9 +65,7 @@ func assertNoTrace(t *testing.T, a *App, marks ...string) {
 		res.Body.Close()
 		check(p, string(b))
 	}
-	a.mu.Lock()
 	a.saveHistory()
-	a.mu.Unlock()
 	b, err := os.ReadFile(filepath.Join(a.o.Home, ".config", "kulis", "history.json"))
 	if err != nil || !json.Valid(b) {
 		t.Fatalf("history.json: %v", err)

@@ -14,6 +14,8 @@
 //   - Replay builds fresh values on every call; the ring is never exposed.
 //   - Files() returns RAW absolute paths and EditsOf() raw-path edit entries: callers must shorten paths before
 //     anything reaches a payload.
+//   - A conflict on a path that Hidden names is kept, but no query, replay frame or alert reports it. The answer may
+//     change at any time.
 //   - Alert(key, title, body) is the notifier hook; it returns false when the notifier withheld the alert (not ready
 //     yet), which does not use the key up. This package keeps its own once-per-key bookkeeping.
 //
@@ -113,6 +115,7 @@ type Options struct {
 	Alert   func(key, title, body string) bool // true = delivered; false = withheld. Default: withheld.
 	Shorten func(p string) string              // default: identity
 	Label   func(sid string) string            // default: identity
+	Hidden  func(p string) bool                // true = a conflict on this raw path is not reported (for now). Default: none.
 }
 
 // Meta is the optional session context of Observe.
@@ -217,6 +220,7 @@ type Insights struct {
 	alert   func(key, title, body string) bool
 	shorten func(string) string
 	label   func(string) string
+	hidden  func(string) bool
 
 	paths      ordmap.Map[string, []editEntry]
 	pairs      ordmap.Map[string, *pair]
@@ -232,7 +236,7 @@ type Insights struct {
 }
 
 func New(o Options) *Insights {
-	in := &Insights{now: o.Now, alert: o.Alert, shorten: o.Shorten, label: o.Label, ring: map[float64]map[frameKey]*frame{}, noted: map[string]struct{}{}}
+	in := &Insights{now: o.Now, alert: o.Alert, shorten: o.Shorten, label: o.Label, hidden: o.Hidden, ring: map[float64]map[frameKey]*frame{}, noted: map[string]struct{}{}}
 	if in.now == nil {
 		in.now = jsx.NowMs
 	}
@@ -241,6 +245,9 @@ func New(o Options) *Insights {
 	}
 	if in.label == nil {
 		in.label = func(s string) string { return s }
+	}
+	if in.hidden == nil {
+		in.hidden = func(string) bool { return false }
 	}
 	return in
 }
@@ -520,8 +527,8 @@ func (in *Insights) noteEdit(sid, harness, file string, ts float64) {
 				in.dropOldestPair()
 			}
 		}
-		if hasAlert && !in.safeAlert("conflict:"+a+"|"+b+"|"+pathTag(file)+":"+jsx.NumString(alertAt), "Edit conflict",
-			in.lbl(a)+" and "+in.lbl(b)+" both edited "+in.short(file)) {
+		if hasAlert && (in.hidden(file) || !in.safeAlert("conflict:"+a+"|"+b+"|"+pathTag(file)+":"+jsx.NumString(alertAt), "Edit conflict",
+			in.lbl(a)+" and "+in.lbl(b)+" both edited "+in.short(file))) {
 			if p, ok := in.pairs.Get(pk); ok && p.alertAt == alertAt {
 				p.alertAt = math.Inf(-1) // withheld: the window has not started
 			}
@@ -892,7 +899,7 @@ func (in *Insights) active(at float64) []*pair {
 	at = in.at(at)
 	var out []*pair
 	for _, c := range in.pairs.All() {
-		if c.lastTs >= at-ConflictWindowMs {
+		if c.lastTs >= at-ConflictWindowMs && !in.hidden(c.path) {
 			out = append(out, c)
 		}
 	}
@@ -1074,6 +1081,9 @@ func (in *Insights) Replay(from, to, stepMs float64) []any {
 			continue
 		}
 		for _, f := range m {
+			if f.kind == "conflict" && in.hidden(f.path) {
+				continue
+			}
 			flat = append(flat, *f)
 		}
 	}

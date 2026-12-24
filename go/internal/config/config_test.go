@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -56,7 +55,7 @@ func TestVaultJSON(t *testing.T) {
 	home, vault := t.TempDir(), t.TempDir()
 	cfgFile(t, home, map[string]any{"path": vault})
 	r := ReadVaultConfig(Options{Home: home})
-	eq(t, r.Map(), map[string]any{"connected": true, "root": real(t, vault), "hidePrivate": false})
+	eq(t, r, VaultConfig{Connected: true, Root: real(t, vault)})
 	p := filepath.Join(home, "elsewhere.json")
 	_ = os.WriteFile(p, []byte(`{"path":`+strings.TrimSpace(mustJSON(vault))+`,"hidePrivate":true}`), 0o600)
 	o := ReadVaultConfig(Options{Home: home, OverridePath: p})
@@ -92,13 +91,7 @@ func TestReasons(t *testing.T) {
 	home := t.TempDir()
 	cfgFile(t, home, "{not json")
 	r := ReadVaultConfig(Options{Home: home})
-	var ks []string
-	for k := range r.Map() {
-		ks = append(ks, k)
-	}
-	sort.Strings(ks)
-	eq(t, ks, []string{"connected", "reason"})
-	eq(t, r.Reason, "bad_json")
+	eq(t, r, VaultConfig{Reason: "bad_json"})
 	cfgFile(t, home, mustJSON(map[string]any{"path": "/x", "pad": strings.Repeat("a", 70*1024)}))
 	eq(t, ReadVaultConfig(Options{Home: home}).Reason, "too_large")
 	cfgFile(t, home, map[string]any{"path": "relative/dir"})
@@ -177,8 +170,4 @@ func TestHidePrivateTyposAndBOM(t *testing.T) {
 	}
 	_ = os.WriteFile(f, []byte("\uFEFF"+`{"path":`+mustJSON(notes)+`}`), 0o600)
 	eq(t, ReadVaultConfig(Options{OverridePath: f}).Connected, true)
-	b, _ := json.Marshal(ReadVaultConfig(Options{OverridePath: f}))
-	if !strings.Contains(string(b), `"connected":true`) {
-		t.Fatal(string(b))
-	}
 }

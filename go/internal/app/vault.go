@@ -2,7 +2,6 @@ package app
 
 import (
 	"sort"
-	"strings"
 	"time"
 
 	"kulis/internal/jsx"
@@ -57,63 +56,61 @@ func (a *App) vaultWriters(abs []string) []any {
 	return a.out(out).([]any)
 }
 
-// vaultNotes finds the notes of the vault among the files of a session: the rows to show, and the indexes of the files
-// that must not be named because their note is private. It can wait for the vault to be read, so it must not be called
-// with a.mu held.
-func (a *App) vaultNotes(files []sessionfacts.MergedFile) (notes []any, private map[int]bool) {
-	notes, private = []any{}, map[int]bool{}
-	root := a.vaultRoot
-	if root == "" || a.vault == nil {
-		return notes, private
-	}
-	type inv struct {
-		i   int
-		rel string
-	}
-	var inVault []inv
-	for i, x := range files {
-		if rel := sessionfacts.VaultRel(x.Path, root); rel != "" {
-			inVault = append(inVault, inv{i, rel})
-		}
-	}
-	pv := a.vault.PrivacyViewWithin(1500 * time.Millisecond)
-	guard := a.vault.HidesPrivate()
-	closed := guard && (pv == nil || pv.Truncated)
-	placed := map[int]bool{}
-	for _, v := range inVault {
-		placed[v.i] = true
-		if isNote(v.rel) {
-			if pv != nil {
-				if !pv.IDs[v.rel] {
-					private[v.i] = true
-				}
-			} else if guard {
-				private[v.i] = true
-			}
-		}
-	}
-	for i, x := range files {
-		if placed[i] || !isNote(x.Path) {
-			continue
-		}
-		if closed || (pv != nil && pv.HiddenNames[vault.HiddenNameKey(x.Path)]) {
-			private[i] = true
-		}
-	}
-	if pv != nil {
-		for _, v := range inVault {
-			if len(notes) >= drawerFilesMax {
-				break
-			}
-			if pv.IDs[v.rel] && a.red.Str(v.rel) == v.rel {
-				notes = append(notes, map[string]any{"path": v.rel, "edits": files[v.i].Edits})
-			}
-		}
-	}
-	return notes, private
+// The privacy of notes (hidePrivate in vault.json). Every list of edited files that leaves the app asks privateNote: the
+// session drawer, the hot files and the conflicts (sessions, snapshot, replay, notifications).
+
+// privacyWait bounds how long a request waits for the vault to be read.
+const privacyWait = 1500 * time.Millisecond
+
+// mayBePrivate reports whether the privacy of this path matters at all.
+func (a *App) mayBePrivate(p string) bool {
+	return a.vault != nil && a.vault.HidesPrivate() && vault.IsNote(p)
 }
 
-func isNote(p string) bool {
-	l := strings.ToLower(p)
-	return strings.HasSuffix(l, ".md") || strings.HasSuffix(l, ".markdown")
+// privateNote reports whether a file must not be named, by what the vault knows (pv; nil = nothing yet). It fails
+// closed: a note of the vault is private until the index shows it, and every note is while there is no index. A note
+// outside the vault counts when it has the name of a private one: it can be the same file through a link.
+func (a *App) privateNote(p string, pv *vault.PrivacyView) bool {
+	if !a.mayBePrivate(p) {
+		return false
+	}
+	if pv == nil {
+		return true
+	}
+	if rel := vault.RelPath(p, a.vaultRoot); rel != "" {
+		return !pv.IDs[rel]
+	}
+	return pv.Truncated || pv.HiddenNames[vault.HiddenNameKey(p)]
+}
+
+// hidesConflict is privateNote for what is built with a.mu held: by the last known index, without waiting for the vault.
+// refreshInsightFlags sends the sessions again whose conflicts a newer index shows or hides.
+func (a *App) hidesConflict(p string) bool {
+	return a.mayBePrivate(p) && a.privateNote(p, a.vault.KnownPrivacyView())
+}
+
+// vaultNotes finds the notes of the vault among the files of a session: the rows to show, and the indexes of the files
+// that must not be named because their note is private (or gone from the vault). It can wait for the vault to be read, so
+// it must not be called with a.mu held.
+func (a *App) vaultNotes(files []sessionfacts.MergedFile) (notes []any, unnamed map[int]bool) {
+	notes, unnamed = []any{}, map[int]bool{}
+	if a.vault == nil {
+		return notes, unnamed
+	}
+	pv := a.vault.PrivacyViewWithin(privacyWait)
+	for i, x := range files {
+		if a.privateNote(x.Path, pv) {
+			unnamed[i] = true
+			continue
+		}
+		rel := vault.RelPath(x.Path, a.vaultRoot)
+		switch {
+		case pv == nil || rel == "":
+		case !pv.IDs[rel]:
+			unnamed[i] = true
+		case len(notes) < drawerFilesMax && a.red.Str(rel) == rel:
+			notes = append(notes, map[string]any{"path": rel, "edits": x.Edits})
+		}
+	}
+	return notes, unnamed
 }

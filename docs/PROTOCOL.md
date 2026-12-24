@@ -122,6 +122,16 @@ reported as `running`.
   call) or the session ends. One notification per episode.
 * `Conflict` (snapshot field `conflicts`): `{a, b, path, lastTs}` with `a` and `b` session ids, the pairs still inside the 10 minute window.
 
+### Private notes in lists of edited files
+
+With `"hidePrivate": true` in `vault.json`, no list of edited files names a private note: session `files` and
+`/api/hotspots` only count it; `conflicts` (sessions, snapshot, replay) and the conflict notification leave it out. A
+Markdown file inside the vault counts as private until the vault index shows it, and one outside the vault when it has
+the name of a private note or when part of the vault could not be read. While there is no index yet, every Markdown file
+counts as private. Conflicts use the last index without waiting for a newer one, so one on a new public note appears,
+and one on a note that became private disappears, a few seconds after the change. Free text (activity, timeline,
+messages, search results, commands) is not covered.
+
 ### Session film (`usage` on SessionDetail)
 
 `usage` is an additive, optional array on `SessionDetail`, newest last, capped to the
@@ -148,7 +158,8 @@ Kulis runs; nothing here is persisted.
 
 Drawer summary fields (additive, optional; absent from servers that predate them):
 
-* `files`: files the session **and its subagents** edited (`tool.files`, see Conflicts), most edits first, at most 40. A Markdown file inside the vault that is not in the visible vault index (a private note with hidePrivate on, or a deleted one) is not named; it only counts towards `filesMore`.
+* `files`: files the session **and its subagents** edited (`tool.files`, see Conflicts), most edits first, at most 40.
+  A private note (see Private notes) and a note that is no longer in the vault are not named; they only count towards `filesMore`.
   `path` is shortened like every path (the file name unless `--show-paths`); `sub` is how many of the `edits` were made
   by subagents. An edit is counted once per file and timestamp. Insights keep at most 100 files per session;
   `filesMore` counts the ones not listed (beyond 40, or dropped by that bound).
@@ -344,7 +355,8 @@ memory and sorted by `lastTs`; a run of a finished session is reported `done`.
 `{key, files: [{path, edits, sessions, conflicts, firstTs, lastTs, harnesses}], totalFiles, truncated}`. Aggregates the
 edited files (from edit-tool `tool.files`) of all sessions belonging to the project key in the current scan window;
 `path` is shortened like every API path (file name unless `--show-paths`), `conflicts` counts the currently active
-same-file conflict pairs involving those sessions. Sorted by edits descending, capped at 120 rows; missing/too long
+same-file conflict pairs involving those sessions. Sorted by edits descending, capped at 120 rows (`truncated` when
+there are more). `totalFiles` also counts the private notes, which `files` never names (see Private notes); missing/too long
 `key` returns 404. Raw paths never leave the server.
 
 ### Session archive (`/api/archive?days=<n>`)
@@ -427,7 +439,7 @@ Read-only access to one configured Markdown notes vault (`--vault` or `vault.jso
   (`project` is a base name). Files written by shell commands are not seen, so the list may be empty. The Brain view
   also asks this endpoint for a write of up to 3 notes announced by the `vault` event, to colour the flash with the
   writing agent's harness.
-* `rev` increases whenever the vault changed; the SSE `vault` event announces it.
+* `rev` increases whenever the vault changed, or a part that could not be read is tried again; the SSE `vault` event announces it.
 
 ### Pipeline progress (`progress`, additive and optional on `Session`)
 

@@ -40,10 +40,10 @@ func TestOldErrorsKeepTheErrorWindow(t *testing.T) {
 	defer a.mu.Unlock()
 	now := jsx.NowMs()
 	for i := 0; i < 3; i++ {
-		a.noteError("anthropic", now-float64(i)*1000)
+		a.noteError(fmt.Sprint("new", i), "anthropic", now-float64(i)*1000)
 	}
 	for i := 0; i < 300; i++ {
-		a.noteError("anthropic", now-calendar.DayMs-float64(i)*1000)
+		a.noteError(fmt.Sprint("old", i), "anthropic", now-calendar.DayMs-float64(i)*1000)
 	}
 	if n := a.errorCount("anthropic"); n != 3 {
 		t.Fatalf("%v recent errors, want 3", n)

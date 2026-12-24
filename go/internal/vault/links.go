@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"kulis/internal/jsx"
+	"kulis/internal/nfc"
 )
 
 var noteExt = map[string]bool{".md": true, ".markdown": true}
@@ -28,8 +29,11 @@ func extOf(name string) string {
 	return jsx.Lower(name[i:])
 }
 
+// IsNote reports whether a file name or path is one of a Markdown note.
+func IsNote(p string) bool { return noteExt[extOf(p)] }
+
 func stripNoteExt(name string) string {
-	if noteExt[extOf(name)] {
+	if IsNote(name) {
 		return name[:strings.LastIndexByte(name, '.')]
 	}
 	return name
@@ -39,14 +43,37 @@ func baseOf(rel string) string { return rel[strings.LastIndexByte(rel, '/')+1:] 
 
 // kindOf is "note", "image" or "" for a file name.
 func kindOf(name string) string {
-	ext := extOf(name)
-	if noteExt[ext] {
+	if IsNote(name) {
 		return "note"
 	}
-	if imageTypes[ext] != "" {
+	if imageTypes[extOf(name)] != "" {
 		return "image"
 	}
 	return ""
+}
+
+// RelPath is the vault-relative '/'-separated path of abs when it is a Markdown note inside root, else "". Dot
+// segments, '..' and empty segments are refused as SafeResolve refuses them. A string check, not a filesystem guard: the
+// result is only an id to look up or link to.
+func RelPath(abs, root string) string {
+	if abs == "" || root == "" {
+		return ""
+	}
+	a := strings.ReplaceAll(nfc.String(abs), `\`, "/")
+	r := strings.TrimRight(strings.ReplaceAll(nfc.String(root), `\`, "/"), "/")
+	if r == "" || !strings.HasPrefix(a, r+"/") {
+		return ""
+	}
+	rel := a[len(r)+1:]
+	if !IsNote(rel) {
+		return ""
+	}
+	for _, s := range strings.Split(rel, "/") {
+		if s == "" || strings.HasPrefix(s, ".") {
+			return ""
+		}
+	}
+	return rel
 }
 
 // Link is one outgoing link of a note body.
@@ -353,7 +380,7 @@ func ExtractLinks(body string) []Link {
 		if d, ok := decodeURIComponent(href); ok {
 			href = d
 		}
-		if !noteExt[extOf(href)] {
+		if !IsNote(href) {
 			continue
 		}
 		out = append(out, Link{Target: nfcJS(href), Kind: "md"})

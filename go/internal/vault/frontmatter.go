@@ -43,13 +43,6 @@ func (f *FM) Get(k string) (any, bool) {
 	return v, ok
 }
 
-func (f *FM) Len() int {
-	if f == nil {
-		return 0
-	}
-	return len(f.keys)
-}
-
 // Keys lists the keys in Object.keys order.
 func (f *FM) Keys() []string {
 	if f == nil {
@@ -58,18 +51,6 @@ func (f *FM) Keys() []string {
 	keys := slices.Clone(f.keys)
 	jsx.SortKeys(keys)
 	return keys
-}
-
-// Map returns the frontmatter as a plain map (for JSON views and tests).
-func (f *FM) Map() map[string]any {
-	if f == nil {
-		return nil
-	}
-	m := make(map[string]any, len(f.vals))
-	for k, v := range f.vals {
-		m[k] = v
-	}
-	return m
 }
 
 var errBad = errors.New("bad frontmatter")

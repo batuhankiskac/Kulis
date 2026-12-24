@@ -163,6 +163,9 @@ func (s liveSource) run() {
 	a.mu.Unlock()
 	a.every(5*time.Minute, func() { a.ifOpen(func() { a.checkPrices(jsx.NowMs()) }) })
 	if a.vault != nil {
+		if a.vault.HidesPrivate() {
+			a.vault.KnownPrivacyView() // has the index built: conflicts on notes are left out until it is there
+		}
 		a.try("vault watcher", func() {
 			a.vaultWatch = vault.NewWatcher(vault.WatchOptions{Root: a.vaultRoot, Vault: a.vault, OnRev: func(p map[string]any) { a.emit("vault", p) }})
 		})
