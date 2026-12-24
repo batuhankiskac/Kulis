@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -295,7 +296,7 @@ func TestR56_04FileWrites(t *testing.T) {
 	os.Mkdir(filepath.Join(h, ".claude"), 0o700)
 	file := filepath.Join(h, ".claude", ".credentials.json")
 	os.WriteFile(file, []byte(`{"claudeAiOauth":{"refreshToken":"old"}}`), 0o600)
-	stale := filepath.Join(h, ".claude", ".credentials.json.kulis-"+itoa(os.Getpid())+".tmp")
+	stale := filepath.Join(h, ".claude", ".credentials.json.kulis-"+strconv.Itoa(os.Getpid())+".tmp")
 	os.WriteFile(stale, []byte("stale"), 0o600)
 	if !WriteClaudeCredentials("file", ParseDoc(`{"claudeAiOauth":{"refreshToken":"new"}}`), Options{Home: h}) {
 		t.Fatal("write")

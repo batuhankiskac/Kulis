@@ -91,11 +91,11 @@ func (a *Alerts) load(state any) {
 			a.order = nil
 		}
 	}()
-	st, ok := obj(state)
+	st, ok := jsx.Object(state)
 	if !ok {
 		return
 	}
-	src, ok := obj(st["instances"])
+	src, ok := jsx.Object(st["instances"])
 	if !ok {
 		return
 	}
@@ -119,7 +119,7 @@ func (a *Alerts) load(state any) {
 				list = list[:8]
 			}
 			for _, lv := range list {
-				if n, ok := num(lv); ok {
+				if n, ok := jsx.Finite(lv); ok {
 					in.add(n)
 				}
 			}
@@ -128,7 +128,7 @@ func (a *Alerts) load(state any) {
 				list = list[:8]
 			}
 			for _, n := range list {
-				if finite(n) {
+				if jsx.IsFinite(n) {
 					in.add(n)
 				}
 			}
@@ -182,13 +182,13 @@ func (a *Alerts) touch(key string) *instance {
 	return in
 }
 
-func money(x float64) string   { return "$" + toFixed2(jsRound(float64(x*100))/100) }
-func pctText(x float64) string { return jsNumber(jsRound(float64(x*10))/10) + "%" }
+func money(x float64) string   { return "$" + toFixed2(jsx.RoundTo(x, 100)) }
+func pctText(x float64) string { return jsx.NumString(jsx.RoundTo(x, 10)) + "%" }
 
 func (a *Alerts) consider(baseKey, label, periodPhrase string, spent, budget, pct any, warnPct, critPct float64, subject string) {
-	s, ok1 := num(spent)
-	b, ok2 := num(budget)
-	p, ok3 := num(pct)
+	s, ok1 := jsx.Finite(spent)
+	b, ok2 := jsx.Finite(budget)
+	p, ok3 := jsx.Finite(pct)
 	if !ok1 || !ok2 || !ok3 {
 		return
 	}
@@ -212,14 +212,14 @@ func (a *Alerts) consider(baseKey, label, periodPhrase string, spent, budget, pc
 	for _, l := range levels {
 		top = math.Max(top, l)
 	}
-	key := "budget:" + baseKey + ":" + jsNumber(top)
+	key := "budget:" + baseKey + ":" + jsx.NumString(top)
 	who := ""
 	head := label + " budget"
 	if subject != "" {
 		who = subject + " "
 		head = subject
 	}
-	title := head + " " + jsNumber(top) + "% threshold reached"
+	title := head + " " + jsx.NumString(top) + "% threshold reached"
 	body := who + "spent " + money(s) + " of " + money(b) + " " + periodPhrase + " (" + pctText(p) + " used)."
 	if !a.fire(key, title, body) {
 		return
@@ -258,29 +258,29 @@ func weekKey(t float64) string {
 // Best effort: never panics.
 func (a *Alerts) Observe(evaluation any, at float64) {
 	defer func() { _ = recover() }()
-	ev, ok := obj(evaluation)
+	ev, ok := jsx.Object(evaluation)
 	if !ok {
 		return
 	}
 	t := at
-	if !finite(t) {
+	if !jsx.IsFinite(t) {
 		t = a.now()
 	}
-	if !finite(t) || math.Abs(t) > 8.64e15 {
+	if !jsx.IsFinite(t) || math.Abs(t) > 8.64e15 {
 		return
 	}
 	warnPct := DefaultWarnPct
-	if n, ok := num(ev["warnPct"]); ok {
+	if n, ok := jsx.Finite(ev["warnPct"]); ok {
 		warnPct = n
 	}
 	critPct := DefaultCritPct
-	if n, ok := num(ev["critPct"]); ok {
+	if n, ok := jsx.Finite(ev["critPct"]); ok {
 		critPct = n
 	}
-	wins, _ := obj(ev["windows"])
+	wins, _ := jsx.Object(ev["windows"])
 	day, week, month := dayKey(t), weekKey(t), monthKey(t)
 	check := func(wv any, baseKey, label, phrase string) {
-		w, ok := obj(wv)
+		w, ok := jsx.Object(wv)
 		if !ok || w["budgetUsd"] == nil || w["usedPct"] == nil {
 			return
 		}
@@ -291,7 +291,7 @@ func (a *Alerts) Observe(evaluation any, at float64) {
 	check(field(wins, "d30"), "month:"+month, "Monthly", "in the last 30 days")
 	if list, ok := ev["projects"].([]any); ok {
 		for _, pv := range list {
-			p, ok := obj(pv)
+			p, ok := jsx.Object(pv)
 			if !ok {
 				continue
 			}

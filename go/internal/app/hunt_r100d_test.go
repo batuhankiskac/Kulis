@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // R100-D2: agents record the folder as the system names it, so a hidden path written through a link has to hide it, and
@@ -30,7 +31,7 @@ func TestHiddenPathBehindALink(t *testing.T) {
 	cfg, _ := json.Marshal(map[string]any{"projects": []string{"secretproj"},
 		"paths": []string{filepath.Join(w, "dev", "alpha"), filepath.Join(w, "away", "gamma"), filepath.Join(disk, "beta")}})
 	a := startHidden(t, string(cfg))
-	now := nowMs()
+	now := jsx.NowMs()
 	ev := func(id string, cwd ...string) event.Event {
 		return event.Event{Key: id, Harness: "claude", SessionID: id, Ts: now, Type: "message", Role: "user", Text: "zzmarker", Cwd: filepath.Join(append([]string{w}, cwd...)...)}
 	}

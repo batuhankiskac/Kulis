@@ -22,10 +22,10 @@ func CountRaw(r jv.Raw) int64 {
 		return SafeCount(f)
 	case jv.Str:
 		s := r.S()
-		if jv.Trim(s) == "" {
+		if jsx.Trim(s) == "" {
 			return 0
 		}
-		return SafeCount(jv.StrToNumber(s))
+		return SafeCount(jsx.ToNumber(s))
 	}
 	return 0
 }
@@ -40,10 +40,10 @@ func CountAny(v any) int64 {
 	case float64:
 		return SafeCount(x)
 	case string:
-		if jv.Trim(x) == "" {
+		if jsx.Trim(x) == "" {
 			return 0
 		}
-		return SafeCount(jv.StrToNumber(x))
+		return SafeCount(jsx.ToNumber(x))
 	}
 	return 0
 }
@@ -170,13 +170,13 @@ func ToMs(v any, maxAhead ...float64) (float64, bool) {
 		n, isNum = float64(x), true
 	}
 	if isStr && digitsOnly.MatchString(s) {
-		n = jv.StrToNumber(s)
+		n = jsx.ToNumber(s)
 		isNum, isStr = true, false
 	}
 	t := math.NaN()
 	if isNum && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		if n < 1e11 {
-			t = jsRound(float64(n * 1000))
+			t = jsx.Round(float64(n * 1000))
 		} else {
 			t = n
 		}
@@ -194,12 +194,6 @@ func ToMs(v any, maxAhead ...float64) (float64, bool) {
 	}
 	return t, true
 }
-
-// jsRound is Math.round (half up toward +Infinity).
-func jsRound(x float64) float64 { return math.Floor(x + 0.5) }
-
-// JSRound is Math.round.
-func JSRound(x float64) float64 { return jsRound(x) }
 
 // CutoffMs interprets discover()'s sinceMs: < 1e12 is a window back from now, larger an absolute epoch.
 func CutoffMs(sinceMs, now float64) float64 {

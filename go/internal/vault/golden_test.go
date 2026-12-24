@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"kulis/internal/jsx"
 	"kulis/internal/nfc"
 )
 
@@ -85,7 +86,7 @@ func loadGolden(t *testing.T) *golden {
 
 // norm round-trips v through JSON so Go values compare with decoded golden values.
 func norm(v any) any {
-	b := marshalJS(v)
+	b := mustJSON(v)
 	var out any
 	_ = json.Unmarshal(b, &out)
 	return out
@@ -95,7 +96,7 @@ func same(t *testing.T, what string, got, want any) {
 	t.Helper()
 	g, w := norm(got), norm(want)
 	if !reflect.DeepEqual(g, w) {
-		t.Errorf("%s:\n got  %s\n want %s", what, marshalJS(g), marshalJS(w))
+		t.Errorf("%s:\n got  %s\n want %s", what, mustJSON(g), mustJSON(w))
 	}
 }
 
@@ -116,8 +117,8 @@ func TestGoldenNormalization(t *testing.T) {
 		if nfcJS(c.S) != c.NFC || nfc.NFD(c.S) != c.NFD || nfc.NFKC(c.S) != c.NFKC {
 			t.Errorf("%q: nfc %q/%q nfd %q/%q nfkc %q/%q", c.S, nfcJS(c.S), c.NFC, nfc.NFD(c.S), c.NFD, nfc.NFKC(c.S), c.NFKC)
 		}
-		if FoldText(c.S) != c.Fold || jsLower(c.S) != c.Lower {
-			t.Errorf("%q: fold %q/%q lower %q/%q", c.S, FoldText(c.S), c.Fold, jsLower(c.S), c.Lower)
+		if FoldText(c.S) != c.Fold || jsx.Lower(c.S) != c.Lower {
+			t.Errorf("%q: fold %q/%q lower %q/%q", c.S, FoldText(c.S), c.Fold, jsx.Lower(c.S), c.Lower)
 		}
 	}
 }
@@ -303,3 +304,5 @@ func TestGoldenRealVaultRoutes(t *testing.T) {
 		}
 	}
 }
+
+func mustJSON(v any) []byte { b, _ := jsx.Stringify(v); return b }

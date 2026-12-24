@@ -27,6 +27,7 @@ import (
 
 	"kulis/internal/credentials"
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 	knet "kulis/internal/net"
 )
 
@@ -46,28 +47,11 @@ var OpencodeGoWindows = []string{"rolling", "weekly", "monthly"}
 
 // ---------------------------------------------------------------- parsers
 
-func numOf(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case json.Number:
-		f, err := n.Float64()
-		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
-	}
-	return 0, false
-}
-
 // pctOf returns a percentage 0..100 (no clamping: an out-of-range value means the payload was misread).
 func pctOf(v any) (float64, bool) {
-	n, ok := numOf(v)
+	n, ok := jsx.Finite(v)
 	return n, ok && n >= 0 && n <= 100
 }
-
-func ptr(f float64) *float64 { return &f }
 
 // jsDateParse approximates Date.parse for the ISO forms the endpoints send (date-time with a zone is absolute,
 // a date-time without a zone is local time, a bare date is UTC) plus RFC 1123. NaN when unparseable.
@@ -93,13 +77,13 @@ func resetMs(v any) *float64 {
 		if math.IsNaN(t) {
 			return nil
 		}
-		return ptr(t)
+		return jsx.Ptr(t)
 	}
-	if n, ok := numOf(v); ok && n > 0 {
+	if n, ok := jsx.Finite(v); ok && n > 0 {
 		if n < 1e11 {
-			return ptr(math.Floor(float64(n*1000) + 0.5))
+			return jsx.Ptr(jsx.Round(float64(n * 1000)))
 		}
-		return ptr(math.Floor(n + 0.5))
+		return jsx.Ptr(jsx.Round(n))
 	}
 	return nil
 }
@@ -217,7 +201,7 @@ func codexWindow(v any, atMs *float64) *event.LimitWindow {
 		return nil
 	}
 	used, ok := pctOf(w["used_percent"])
-	secs, okS := numOf(w["limit_window_seconds"])
+	secs, okS := jsx.Finite(w["limit_window_seconds"])
 	if !ok || !okS || secs <= 0 {
 		return nil
 	}
@@ -226,10 +210,10 @@ func codexWindow(v any, atMs *float64) *event.LimitWindow {
 		resetsAt = resetMs(ra)
 	}
 	// An unparseable reset_at (0, a numeric string) falls back to reset_after_seconds: a null reset never rolls over.
-	if after, ok := numOf(w["reset_after_seconds"]); resetsAt == nil && atMs != nil && ok && after >= 0 {
-		resetsAt = ptr(math.Floor(*atMs + float64(after*1000) + 0.5))
+	if after, ok := jsx.Finite(w["reset_after_seconds"]); resetsAt == nil && atMs != nil && ok && after >= 0 {
+		resetsAt = jsx.Ptr(jsx.Round(*atMs + float64(after*1000)))
 	}
-	return &event.LimitWindow{UsedPct: used, WindowMinutes: math.Max(1, math.Floor(secs/60+0.5)), ResetsAt: resetsAt}
+	return &event.LimitWindow{UsedPct: used, WindowMinutes: math.Max(1, jsx.Round(secs/60)), ResetsAt: resetsAt}
 }
 
 var planRe = regexp.MustCompile(`(?i)^[a-z0-9_-]{1,24}$`)
@@ -341,7 +325,7 @@ type LiveLimits struct {
 // New is createLiveLimits.
 func New(o Options) *LiveLimits {
 	if o.Now == nil {
-		o.Now = func() float64 { return float64(time.Now().UnixMilli()) }
+		o.Now = jsx.NowMs
 	}
 	l := &LiveLimits{o: o, on: map[string]bool{}, st: map[string]*provState{}}
 	for _, p := range Providers {
@@ -458,7 +442,7 @@ func (l *LiveLimits) run(provider string) {
 				reading = r
 			}
 		case "codex":
-			if r := ParseCodexUsage(res.JSON, ptr(t1)); r != nil {
+			if r := ParseCodexUsage(res.JSON, jsx.Ptr(t1)); r != nil {
 				reading = r
 			}
 		default:
@@ -472,7 +456,7 @@ func (l *LiveLimits) run(provider string) {
 				s.failures = 0
 				s.nextAt = t1 + MinIntervalMs
 				s.state = "ok"
-				s.lastOkAt = ptr(t1)
+				s.lastOkAt = jsx.Ptr(t1)
 				s.kind = ""
 			})
 			return

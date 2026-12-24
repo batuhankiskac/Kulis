@@ -15,8 +15,6 @@ package pricewatch
 import (
 	"math"
 	"sort"
-	"strings"
-	"unicode"
 
 	"kulis/internal/jsx"
 )
@@ -27,40 +25,6 @@ const (
 	providerMax      = 80
 	eps              = 1e-12
 )
-
-func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
-
-func num(v any) (float64, bool) {
-	var f float64
-	switch x := v.(type) {
-	case float64:
-		f = x
-	case float32:
-		f = float64(x)
-	case int:
-		f = float64(x)
-	case int64:
-		f = float64(x)
-	case int32:
-		f = float64(x)
-	case uint64:
-		f = float64(x)
-	default:
-		return 0, false
-	}
-	return f, finite(f)
-}
-
-func isJSSpace(r rune) bool { return r != 0x85 && (r == 0xFEFF || unicode.IsSpace(r)) }
-
-// clip: trimmed and cut to max UTF-16 units; "" stands for JS null.
-func clip(s string, max int) string {
-	s = strings.TrimFunc(s, isJSSpace)
-	if s == "" {
-		return ""
-	}
-	return jsx.Head(s, max)
-}
 
 // Row is one used model price (app.js usedPriceRows()). Provider "" = null. CacheReadPerM nil = unknown.
 type Row struct {
@@ -125,7 +89,7 @@ func New(o Options) *Watch {
 }
 
 func nonNeg(v any) (float64, bool) {
-	n, ok := num(v)
+	n, ok := jsx.Finite(v)
 	return n, ok && n >= 0
 }
 
@@ -158,7 +122,7 @@ func (w *Watch) bind(raw any) {
 			continue
 		}
 		ms, _ := val["m"].(string)
-		m := clip(ms, modelMax)
+		m := jsx.TrimHead(ms, modelMax)
 		if m == "" {
 			continue
 		}
@@ -168,11 +132,11 @@ func (w *Watch) bind(raw any) {
 			continue
 		}
 		ps, _ := val["p"].(string)
-		s := &snap{key: key, m: m, p: clip(ps, providerMax), i: i, o: o}
+		s := &snap{key: key, m: m, p: jsx.TrimHead(ps, providerMax), i: i, o: o}
 		if c, ok := nonNeg(val["c"]); ok {
 			s.c = &c
 		}
-		if ts, ok := num(val["ts"]); ok {
+		if ts, ok := jsx.Finite(val["ts"]); ok {
 			s.ts = ts
 		}
 		w.set(s)
@@ -222,21 +186,21 @@ func (w *Watch) Observe(rows []Row, at float64) (res Result) {
 	changes := []Change{}
 	hadModels := len(w.order) > 0
 	t := at
-	if !finite(t) {
+	if !jsx.IsFinite(t) {
 		t = jsx.NowMs()
 	}
 	for _, row := range rows {
-		model := clip(row.Model, modelMax)
+		model := jsx.TrimHead(row.Model, modelMax)
 		if model == "" {
 			continue
 		}
 		i, o := row.InputPerM, row.OutputPerM
-		if !finite(i) || i < 0 || !finite(o) || o < 0 {
+		if !jsx.IsFinite(i) || i < 0 || !jsx.IsFinite(o) || o < 0 {
 			continue
 		}
-		provider := clip(row.Provider, providerMax)
+		provider := jsx.TrimHead(row.Provider, providerMax)
 		var c *float64
-		if row.CacheReadPerM != nil && finite(*row.CacheReadPerM) && *row.CacheReadPerM >= 0 {
+		if row.CacheReadPerM != nil && jsx.IsFinite(*row.CacheReadPerM) && *row.CacheReadPerM >= 0 {
 			v := *row.CacheReadPerM
 			c = &v
 		}

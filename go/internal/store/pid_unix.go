@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -27,7 +28,7 @@ func isZombie(pid int) bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	b, err := os.ReadFile("/proc/" + itoa(pid) + "/stat")
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return false
 	}
@@ -38,7 +39,7 @@ func isZombie(pid int) bool {
 		return false
 	}
 	// A main thread that exited while others run also shows 'Z': the process is alive while it has other threads.
-	ents, err := os.ReadDir("/proc/" + itoa(pid) + "/task")
+	ents, err := os.ReadDir("/proc/" + strconv.Itoa(pid) + "/task")
 	if err != nil {
 		return false
 	}

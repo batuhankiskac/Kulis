@@ -58,25 +58,14 @@ const growthChars = 600
 // keychainStickyMs: how long after a Keychain answer a credentials-file answer is distrusted (see readStore).
 const keychainStickyMs = 60 * 60 * 1000.0
 
-func fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
-func isNumPtr(p *float64) bool { return p != nil && fin(*p) }
-
-// isJSSpace matches the JS regex class \s.
-func isJSSpace(r rune) bool {
-	switch r {
-	case '\t', '\n', '\v', '\f', '\r', ' ', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200a
-}
+func isNumPtr(p *float64) bool { return p != nil && jsx.IsFinite(*p) }
 
 func okTok(s string) bool {
 	n := jsx.Len(s)
 	if n < 8 || n > 4096 {
 		return false
 	}
-	return !strings.ContainsFunc(s, func(r rune) bool { return r == 0 || isJSSpace(r) })
+	return !strings.ContainsFunc(s, func(r rune) bool { return r == 0 || jsx.IsSpace(r) })
 }
 
 // fp is a non-reversible short fingerprint, so blocked / compared refresh tokens are not kept in clear.
@@ -87,10 +76,6 @@ func fp(s string) string {
 	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:])[:24]
 }
-
-func ptr(f float64) *float64 { return &f }
-
-func round(f float64) float64 { return math.Floor(f + 0.5) }
 
 // Credentials are the new credential fields of a refresh (or a login's fields). ExpiresAt nil = JSON null.
 type Credentials struct {
@@ -118,7 +103,7 @@ func ParseTokenResponse(j any, usedRefreshToken string, atMs float64) (out *Cred
 		return nil
 	}
 	exp, ok := m["expires_in"].(float64)
-	if !ok || !fin(exp) || exp <= 0 {
+	if !ok || !jsx.IsFinite(exp) || exp <= 0 {
 		return nil
 	}
 	rt := usedRefreshToken
@@ -132,12 +117,12 @@ func ParseTokenResponse(j any, usedRefreshToken string, atMs float64) (out *Cred
 	if !okTok(rt) {
 		return nil
 	}
-	out = &Credentials{AccessToken: at, RefreshToken: rt, ExpiresAt: ptr(round(atMs + float64(exp*1000)))}
-	if rte, ok := m["refresh_token_expires_in"].(float64); ok && fin(rte) && rte > 0 {
-		out.RefreshTokenExpiresAt = ptr(round(atMs + float64(rte*1000)))
+	out = &Credentials{AccessToken: at, RefreshToken: rt, ExpiresAt: jsx.Ptr(jsx.Round(atMs + float64(exp*1000)))}
+	if rte, ok := m["refresh_token_expires_in"].(float64); ok && jsx.IsFinite(rte) && rte > 0 {
+		out.RefreshTokenExpiresAt = jsx.Ptr(jsx.Round(atMs + float64(rte*1000)))
 	}
 	if sc, ok := m["scope"].(string); ok && strings.TrimSpace(sc) != "" {
-		out.Scopes = strings.FieldsFunc(strings.TrimSpace(sc), isJSSpace)
+		out.Scopes = strings.FieldsFunc(strings.TrimSpace(sc), jsx.IsSpace)
 	}
 	return out
 }
@@ -360,7 +345,7 @@ func (a *Auth) storeHeld() {
 func New(o Options) *Auth {
 	now := o.Now
 	if now == nil {
-		now = func() float64 { return float64(time.Now().UnixMilli()) }
+		now = jsx.NowMs
 	}
 	return &Auth{now: now, store: o.Store, fetch: o.Fetch, enabled: o.Refresh && o.Store != nil && o.Fetch != nil, keychainAt: math.Inf(-1)}
 }
@@ -380,7 +365,7 @@ func (a *Auth) readStore() (out *storeRead) {
 		a.keychainAt = a.now()
 		a.keychainExp = nil
 		if f != nil && isNumPtr(f.expiresAt) {
-			a.keychainExp = ptr(*f.expiresAt)
+			a.keychainExp = jsx.Ptr(*f.expiresAt)
 		}
 	} else if a.now()-a.keychainAt < keychainStickyMs || (a.mem != nil && a.mem.src == "keychain") {
 		// While an unpersisted Keychain login is held, a file answer never replaces it. Only a file login that
@@ -406,7 +391,7 @@ func usable(f *fields, t float64) bool {
 func hand(f *fields) *credentials.Token {
 	var exp *float64
 	if f.expiresAt != nil {
-		exp = ptr(*f.expiresAt)
+		exp = jsx.Ptr(*f.expiresAt)
 	}
 	return &credentials.Token{Token: f.accessToken, ExpiresAt: exp}
 }
@@ -649,7 +634,7 @@ func (a *Auth) resolve() *credentials.Token {
 	}
 	// The kept refresh token keeps its own expiry (an unsaved held login has it only in memory) (R91-03).
 	if nc != nil && nc.RefreshToken == eff.refreshToken && !isNumPtr(nc.RefreshTokenExpiresAt) && isNumPtr(eff.refreshTokenExpiresAt) {
-		nc.RefreshTokenExpiresAt = ptr(*eff.refreshTokenExpiresAt)
+		nc.RefreshTokenExpiresAt = jsx.Ptr(*eff.refreshTokenExpiresAt)
 	}
 	if nc == nil {
 		if !res.OK && res.Kind == "http" && (res.Status == 400 || res.Status == 401) {
@@ -665,7 +650,7 @@ func (a *Auth) resolve() *credentials.Token {
 		}
 		a.back.failures++
 		ra := 0.0
-		if res.RetryAfterS != nil && fin(*res.RetryAfterS) && *res.RetryAfterS > 0 {
+		if res.RetryAfterS != nil && jsx.IsFinite(*res.RetryAfterS) && *res.RetryAfterS > 0 {
 			ra = float64(*res.RetryAfterS * 1000)
 		}
 		a.back.setAt = t1
@@ -680,7 +665,7 @@ func (a *Auth) resolve() *credentials.Token {
 		return nil
 	}
 	a.back.failures, a.back.nextAt = 0, 0
-	a.st.lastRefreshAt = ptr(t1)
+	a.st.lastRefreshAt = jsx.Ptr(t1)
 	a.refreshedFp = fp(nc.AccessToken)
 	ncf := fields{accessToken: nc.AccessToken, refreshToken: nc.RefreshToken, expiresAt: nc.ExpiresAt, refreshTokenExpiresAt: nc.RefreshTokenExpiresAt, scopes: nc.Scopes}
 

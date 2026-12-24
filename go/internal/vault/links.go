@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"kulis/internal/jsx"
 )
 
 var noteExt = map[string]bool{".md": true, ".markdown": true}
@@ -23,7 +25,7 @@ func extOf(name string) string {
 	if i <= 0 {
 		return ""
 	}
-	return jsLower(name[i:])
+	return jsx.Lower(name[i:])
 }
 
 func stripNoteExt(name string) string {
@@ -58,7 +60,7 @@ func fenceOpen(line string) string {
 	i, n := 0, 0
 	for i < len(line) && n < 3 {
 		r, w := utf8.DecodeRuneInString(line[i:])
-		if !isJSSpace(r) {
+		if !jsx.IsSpace(r) {
 			break
 		}
 		i += w
@@ -193,7 +195,7 @@ func titleEnd(text string, i int) int {
 	u := 0
 	for j < len(text) && text[j] != '"' && text[j] != '\n' {
 		r, w := utf8.DecodeRuneInString(text[j:])
-		u += units(r)
+		u += jsx.RuneUnits(r)
 		if u > 1000 {
 			return -1
 		}
@@ -214,7 +216,7 @@ func plainDest(text string, i int) (string, int) {
 	j := i
 	for j < len(text) {
 		r, w := utf8.DecodeRuneInString(text[j:])
-		if r == ')' || r == '[' || isJSSpace(r) {
+		if r == ')' || r == '[' || jsx.IsSpace(r) {
 			break
 		}
 		j += w
@@ -254,7 +256,7 @@ func ExtractLinks(body string) []Link {
 			t = strings.SplitN(t, "|", 2)[0]
 			t = strings.SplitN(t, "#", 2)[0]
 			t = strings.SplitN(t, "^", 2)[0]
-			t = jsTrim(strings.TrimSuffix(t, "\\"))
+			t = jsx.Trim(strings.TrimSuffix(t, "\\"))
 			if t != "" {
 				out = append(out, Link{Target: nfcJS(t), Kind: kind})
 			}
@@ -280,7 +282,7 @@ func ExtractLinks(body string) []Link {
 		ok := true
 		for q < len(text) && text[q] != '[' && text[q] != ']' && text[q] != '\n' {
 			r, w := utf8.DecodeRuneInString(text[q:])
-			u += units(r)
+			u += jsx.RuneUnits(r)
 			if u > 1000 {
 				ok = false
 				break
@@ -319,7 +321,7 @@ func ExtractLinks(body string) []Link {
 			if gt < nl {
 				span = gt - pos
 				if span > 2000 && span <= 6000 {
-					span = jsLen(text[pos:gt])
+					span = jsx.Len(text[pos:gt])
 				}
 			}
 			if gt < nl && span >= 1 && span <= 2000 && tailEndV >= 0 {
@@ -381,7 +383,7 @@ type CatalogItem struct {
 func BuildCatalog(items []CatalogItem, extraAliases map[string]string) *Catalog {
 	c := &Catalog{paths: map[string]bool{}, byKey: map[string][]string{}, aliases: map[string]string{}, maxSegs: -1}
 	addAlias := func(alias, rel string) {
-		k := jsLower(nfcJS(alias))
+		k := jsx.Lower(nfcJS(alias))
 		if cur, ok := c.aliases[k]; !ok || cmpPath(rel, cur) < 0 {
 			c.aliases[k] = rel
 		}
@@ -392,10 +394,10 @@ func BuildCatalog(items []CatalogItem, extraAliases map[string]string) *Catalog 
 			continue
 		}
 		c.paths[rel] = true
-		key := jsLower(nfcJS(stripNoteExt(baseOf(rel))))
+		key := jsx.Lower(nfcJS(stripNoteExt(baseOf(rel))))
 		c.byKey[key] = append(c.byKey[key], rel)
 		for _, a := range it.Aliases {
-			if t := jsTrim(a); t != "" {
+			if t := jsx.Trim(a); t != "" {
 				addAlias(t, rel)
 			}
 		}
@@ -442,7 +444,7 @@ func (c *Catalog) suffixIndex(k int) map[string]string {
 		idx = map[string]string{}
 		for _, list := range c.byKey {
 			for _, rel := range list {
-				segs := strings.Split(jsLower(stripNoteExt(rel)), "/")
+				segs := strings.Split(jsx.Lower(stripNoteExt(rel)), "/")
 				if len(segs) < k {
 					continue
 				}
@@ -479,7 +481,7 @@ func posixDirname(p string) string {
 
 // ResolveLink is resolveLink(target, fromRel, catalog, kind): the vault-relative path, or "" when unresolved.
 func ResolveLink(target, fromRel string, c *Catalog, kind string) string {
-	t := strings.TrimLeft(jsTrim(nfcJS(target)), "/")
+	t := strings.TrimLeft(jsx.Trim(nfcJS(target)), "/")
 	if t == "" {
 		return ""
 	}
@@ -515,15 +517,15 @@ func ResolveLink(target, fromRel string, c *Catalog, kind string) string {
 	if exact := hasPath(t); exact != "" {
 		return exact
 	}
-	key := jsLower(nfcJS(stripNoteExt(baseOf(t))))
+	key := jsx.Lower(nfcJS(stripNoteExt(baseOf(t))))
 	if cands := c.byKey[key]; len(cands) > 0 {
 		if !strings.Contains(t, "/") {
 			return cands[0]
 		}
-		segs := strings.Split(jsLower(nfcJS(stripNoteExt(t))), "/")
+		segs := strings.Split(jsx.Lower(nfcJS(stripNoteExt(t))), "/")
 		if hit := c.suffixIndex(len(segs))[strings.Join(segs, "/")]; hit != "" {
 			return hit
 		}
 	}
-	return c.aliases[jsLower(t)]
+	return c.aliases[jsx.Lower(t)]
 }

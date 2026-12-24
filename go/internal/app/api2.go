@@ -1,9 +1,11 @@
 package app
 
 import (
+	"maps"
 	"math"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"kulis/internal/config"
 	"kulis/internal/hotspots"
 	"kulis/internal/insights"
+	"kulis/internal/jsx"
 	"kulis/internal/repocommits"
 	"kulis/internal/server"
 	"kulis/internal/sessionarchive"
@@ -79,7 +82,7 @@ func (a *App) vaultWriters(abs []string) []any {
 			continue
 		}
 		v := by[sid]
-		rows = append(rows, row{map[string]any{"id": sid, "harness": s.Harness, "title": nullStr(s.Title), "project": nullStr(s.Project), "ts": v.ts, "n": v.n}, v.ts})
+		rows = append(rows, row{map[string]any{"id": sid, "harness": s.Harness, "title": jsx.StrOrNull(s.Title), "project": jsx.StrOrNull(s.Project), "ts": v.ts, "n": v.n}, v.ts})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].ts > rows[j].ts })
 	out := []any{}
@@ -299,7 +302,7 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 		return a.out(a.x.search.Query(text, lim, 150))
 	})
 	routes["/api/replay"] = lock(func(q url.Values) any {
-		t := nowMs()
+		t := jsx.NowMs()
 		b := math.Min(numArg(q.Get("to"), t), t)
 		from := math.Max(numArg(q.Get("from"), b-dayMs), b-dayMs)
 		if from > b {
@@ -330,11 +333,11 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 		m["warnings"] = w
 		return a.out(m)
 	})
-	routes["/api/waiting"] = lock(func(url.Values) any { return a.out(a.x.wait.Snapshot(a.store.List(), nowMs())) })
-	routes["/api/tools"] = lock(func(url.Values) any { return a.out(a.x.tools.Snapshot(nowMs())) })
-	routes["/api/tests"] = lock(func(url.Values) any { return a.out(a.x.tests.Snapshot(nowMs())) })
+	routes["/api/waiting"] = lock(func(url.Values) any { return a.out(a.x.wait.Snapshot(a.store.List(), jsx.NowMs())) })
+	routes["/api/tools"] = lock(func(url.Values) any { return a.out(a.x.tools.Snapshot(jsx.NowMs())) })
+	routes["/api/tests"] = lock(func(url.Values) any { return a.out(a.x.tests.Snapshot(jsx.NowMs())) })
 	routes["/api/waste"] = lock(func(url.Values) any {
-		now := nowMs()
+		now := jsx.NowMs()
 		snap := a.x.waste.Snapshot(now)
 		func() {
 			defer func() { _ = recover() }()
@@ -368,11 +371,11 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 		return a.out(snap)
 	})
 	routes["/api/trends"] = lock(func(url.Values) any {
-		at := nowMs()
+		at := jsx.NowMs()
 		return a.out(trends.Build(a.stats.Daily(60.0, at), trends.Options{At: at, SeriesDays: 30.0}))
 	})
 	routes["/api/today"] = lock(func(url.Values) any {
-		at := nowMs()
+		at := jsx.NowMs()
 		func() {
 			defer func() { _ = recover() }()
 			// The first call decides what is not new, so it must see every session: not during the first scan (R101-C1).
@@ -426,7 +429,7 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 		if f, ok := parseNum(q.Get("days")); ok {
 			n = math.Min(400, math.Max(1, math.Floor(f)))
 		}
-		return a.out(map[string]any{"days": n, "sessions": a.x.archive.List(sessionarchive.ListOptions{Days: n, At: nowMs(), Limit: 200})})
+		return a.out(map[string]any{"days": n, "sessions": a.x.archive.List(sessionarchive.ListOptions{Days: n, At: jsx.NowMs(), Limit: 200})})
 	})
 	routes["/api/hotspots"] = func(q url.Values) (any, error) {
 		key := q.Get("key")
@@ -445,7 +448,7 @@ func (a *App) stage2Routes(routes map[string]func(url.Values) (any, error)) {
 			return a.out(map[string]any{"key": key, "files": []any{}, "totalFiles": 0, "truncated": false}), nil
 		}
 		res := hotspots.Build(hotspots.Options{Sessions: ss, FilesOf: func(sid string) []insightsFileEdit { return a.x.insights.Files(sid).Files },
-			Conflicts: a.x.insights.RawConflicts(nowMs()), Shorten: a.red.Path})
+			Conflicts: a.x.insights.RawConflicts(jsx.NowMs()), Shorten: a.red.Path})
 		m := map[string]any{"key": key}
 		for k, v := range res {
 			m[k] = v
@@ -483,7 +486,7 @@ func fnum(v any) float64 {
 }
 
 func (a *App) runsView() map[string]any {
-	now := nowMs()
+	now := jsx.NowMs()
 	runs := []any{}
 	for _, r := range a.x.runs.List() {
 		s := a.store.Get(r.SessionID)
@@ -504,7 +507,7 @@ func (a *App) runsView() map[string]any {
 			if label == "" {
 				label = "agent"
 			}
-			agents[i] = map[string]any{"label": label, "phase": ptrAny(ag.Phase), "active": ag.Active, "startedAt": ag.StartedAt, "resultAt": ptrAny(ag.ResultAt)}
+			agents[i] = map[string]any{"label": label, "phase": jsx.PtrOrNull(ag.Phase), "active": ag.Active, "startedAt": ag.StartedAt, "resultAt": jsx.PtrOrNull(ag.ResultAt)}
 		}
 		end := now
 		if r.EndedAt != nil {
@@ -519,9 +522,9 @@ func (a *App) runsView() map[string]any {
 		runs = append(runs, map[string]any{
 			"phaseEconomics": workflowruns.PhaseEconomics(&rs, a.usage.List(r.SessionID)),
 			"key":            r.Key, "sessionId": r.SessionID, "harness": s.Harness, "runId": r.RunID,
-			"label": a.label(r.SessionID), "title": nullStr(s.Title), "project": nullStr(s.Project), "model": nullStr(s.Model),
-			"sessionStatus": s.Status, "done": done, "current": ptrAny(r.Current), "phases": workflowruns.DerivePhases(&rs),
-			"agents": agents, "agentsTotal": len(r.Agents), "startedAt": r.StartedAt, "lastTs": r.LastTs, "endedAt": ptrAny(r.EndedAt),
+			"label": a.label(r.SessionID), "title": jsx.StrOrNull(s.Title), "project": jsx.StrOrNull(s.Project), "model": jsx.StrOrNull(s.Model),
+			"sessionStatus": s.Status, "done": done, "current": jsx.PtrOrNull(r.Current), "phases": workflowruns.DerivePhases(&rs),
+			"agents": agents, "agentsTotal": len(r.Agents), "startedAt": r.StartedAt, "lastTs": r.LastTs, "endedAt": jsx.PtrOrNull(r.EndedAt),
 			"durationMs": math.Max(0, end-r.StartedAt), "cost": a.costView(r.SessionID), "stuck": f["stuck"], "conflictCount": cc,
 		})
 	}
@@ -529,7 +532,7 @@ func (a *App) runsView() map[string]any {
 }
 
 func (a *App) commitsView() map[string]any {
-	at := nowMs()
+	at := jsx.NowMs()
 	projMap := map[string]repocommits.ProjectIn{}
 	var projOrder []string
 	activity := map[string]float64{}
@@ -545,7 +548,7 @@ func (a *App) commitsView() map[string]any {
 			continue
 		}
 		sessions = append(sessions, repocommits.SessionIn{ID: s.ID, Harness: s.Harness, ProjectKey: p.Key, StartedAt: s.StartedAt, LastActivityAt: s.LastActivityAt})
-		touch(p.Key, math.Max(nz(s.LastActivityAt), nz(s.StartedAt)))
+		touch(p.Key, math.Max(num(s.LastActivityAt), num(s.StartedAt)))
 		root := p.Root
 		if root == "" && a.o.Demo {
 			root = "/demo/" + p.Name
@@ -556,7 +559,7 @@ func (a *App) commitsView() map[string]any {
 			projOrder = append(projOrder, p.Key)
 		}
 	}
-	for _, sid := range sortedKeys(a.x.projectBySid) {
+	for _, sid := range slices.Sorted(maps.Keys(a.x.projectBySid)) {
 		ent := a.x.projectBySid[sid]
 		p := ent.proj
 		if p == nil || p.Root == "" {
@@ -567,7 +570,7 @@ func (a *App) commitsView() map[string]any {
 		}
 		ts := 0.0
 		if s := a.store.Get(sid); s != nil {
-			ts = math.Max(nz(s.LastActivityAt), nz(s.StartedAt))
+			ts = math.Max(num(s.LastActivityAt), num(s.StartedAt))
 		}
 		touch(p.Key, ts)
 		b, _ := a.branchOf("", p)
@@ -594,13 +597,6 @@ func (a *App) commitsView() map[string]any {
 		read = func(root string) (string, bool) { s := a.demoRun.Reflog(root); return s, s != "" }
 	}
 	return a.x.commits.Snapshot(repocommits.SnapshotInput{At: at, Projects: projects, Sessions: sessions, ReadReflog: read})
-}
-
-func nz(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return v
 }
 
 const dayMs = 86_400_000.0

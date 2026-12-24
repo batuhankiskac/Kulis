@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -90,8 +91,8 @@ func (a *LimitAlerts) load(state any) {
 		}
 		k, ok1 := x["k"].(string)
 		pw, ok2 := x["pw"].(string)
-		resetsAt, ok3 := num(x["resetsAt"])
-		if !ok1 || !ok2 || !ok3 || !Fin(resetsAt) {
+		resetsAt, ok3 := jsx.Finite(x["resetsAt"])
+		if !ok1 || !ok2 || !ok3 || !jsx.IsFinite(resetsAt) {
 			continue
 		}
 		label := pw
@@ -99,19 +100,19 @@ func (a *LimitAlerts) load(state any) {
 			label = jsx.Head(l, 80)
 		}
 		maxV := 0.0
-		if v, ok := num(x["max"]); ok && Fin(v) {
+		if v, ok := jsx.Finite(x["max"]); ok && jsx.IsFinite(v) {
 			maxV = v
 		}
 		fired := []float64{}
 		if fl, ok := x["fired"].([]any); ok {
 			for _, l := range fl {
-				if v, ok := num(l); ok && isLevel(v) {
+				if v, ok := jsx.Finite(l); ok && isLevel(v) {
 					fired = append(fired, v)
 				}
 			}
 		}
 		seen := 0.0
-		if v, ok := num(x["seen"]); ok && Fin(v) {
+		if v, ok := jsx.Finite(x["seen"]); ok && jsx.IsFinite(v) {
 			seen = v
 		}
 		// A window that reset long before this start (the app was off) is old news: no notice for it.
@@ -175,7 +176,7 @@ func (a *LimitAlerts) prune() {
 	}
 }
 
-func secs(ms float64) float64 { return float64(JSRound(ms/1000) * 1000) }
+func secs(ms float64) float64 { return float64(jsx.Round(ms/1000) * 1000) }
 
 // Observe is observe(payload): payload is the limits view ({providers:[{id,label,windows:[...]}]}) as
 // map[string]any (or any value that JSON-encodes to that shape).
@@ -201,11 +202,11 @@ func (a *LimitAlerts) Observe(payload any) {
 }
 
 func (a *LimitAlerts) observeWindow(p, w map[string]any, t float64) {
-	used, okU := num(w["usedPct"])
-	reset, okR := num(w["resetsAt"])
+	used, okU := jsx.Finite(w["usedPct"])
+	reset, okR := jsx.Finite(w["resetsAt"])
 	pid, okP := p["id"].(string)
 	wid, okW := w["id"].(string)
-	if !okU || !Fin(used) || !okR || !Fin(reset) || !okP || !okW {
+	if !okU || !jsx.IsFinite(used) || !okR || !jsx.IsFinite(reset) || !okP || !okW {
 		return
 	}
 	estimated := w["estimated"] == true || w["source"] == "estimated"
@@ -213,7 +214,7 @@ func (a *LimitAlerts) observeWindow(p, w map[string]any, t float64) {
 		return
 	}
 	pw := pid + "|" + wid
-	k := pw + "|" + JSNumber(secs(reset))
+	k := pw + "|" + jsx.NumString(secs(reset))
 	if cur := a.inst[a.current[pw]]; cur != nil && math.Abs(cur.ResetsAt-reset) < instanceTolMs {
 		k = cur.K
 	}
@@ -222,7 +223,7 @@ func (a *LimitAlerts) observeWindow(p, w map[string]any, t float64) {
 		if prev := a.inst[prevKey]; prev != nil && prev.Max >= AlertLevels[0] && !prev.ResetNotified {
 			prev.ResetNotified = true
 			a.fire("limit-reset:"+prevKey, prev.Label+" limit reset",
-				"The "+prev.Label+" window reset after reaching "+JSNumber(JSRound(prev.Max))+"%. Full capacity is available again.")
+				"The "+prev.Label+" window reset after reaching "+jsx.NumString(jsx.Round(prev.Max))+"%. Full capacity is available again.")
 		}
 	}
 	in := a.inst[k]
@@ -237,7 +238,7 @@ func (a *LimitAlerts) observeWindow(p, w map[string]any, t float64) {
 	}
 	var crossed []float64
 	for _, l := range AlertLevels {
-		if used >= l && !containsF(in.Fired, l) {
+		if used >= l && !slices.Contains(in.Fired, l) {
 			crossed = append(crossed, l)
 		}
 	}
@@ -253,9 +254,9 @@ func (a *LimitAlerts) observeWindow(p, w map[string]any, t float64) {
 	if estimated {
 		about, est = "about ", " (estimated)"
 	}
-	body := label + " is " + about + JSNumber(JSRound(used)) + "% used" + est + resetText + "."
+	body := label + " is " + about + jsx.NumString(jsx.Round(used)) + "% used" + est + resetText + "."
 	in.Fired = append(in.Fired, crossed...)
-	a.fire("limit:"+k+":"+JSNumber(top), label+" at "+JSNumber(top)+"%"+est, body)
+	a.fire("limit:"+k+":"+jsx.NumString(top), label+" at "+jsx.NumString(top)+"%"+est, body)
 }
 
 // isoMinute is new Date(ms).toISOString().slice(0, 16).replace('T', ' ').
@@ -276,14 +277,14 @@ func isoMinute(ms float64) string {
 }
 
 func calibrated(w map[string]any) bool {
-	if v, ok := num(w["usedPct"]); ok && Fin(v) {
+	if v, ok := jsx.Finite(w["usedPct"]); ok && jsx.IsFinite(v) {
 		return true
 	}
 	if w["calibrated"] == true || truthy(w["projection"]) {
 		return true
 	}
 	if pl, ok := asMap(w["planning"]); ok {
-		if v, ok := num(pl["remainingUsd"]); ok && Fin(v) {
+		if v, ok := jsx.Finite(pl["remainingUsd"]); ok && jsx.IsFinite(v) {
 			return true
 		}
 	}
@@ -305,15 +306,6 @@ func (a *LimitAlerts) ExportState() State {
 	return s
 }
 
-func containsF(xs []float64, v float64) bool {
-	for _, x := range xs {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
-
 func labelOf(v any, fallback string) string {
 	switch x := v.(type) {
 	case nil:
@@ -321,7 +313,7 @@ func labelOf(v any, fallback string) string {
 	case string:
 		return x
 	case float64:
-		return JSNumber(x)
+		return jsx.NumString(x)
 	case bool:
 		return strconv.FormatBool(x)
 	}
@@ -379,37 +371,6 @@ func listOf(v any) []any {
 		return nil
 	}
 	return out
-}
-
-func num(v any) (float64, bool) {
-	switch x := v.(type) {
-	case float64:
-		return x, true
-	case float32:
-		return float64(x), true
-	case int:
-		return float64(x), true
-	case int64:
-		return float64(x), true
-	case int32:
-		return float64(x), true
-	case *float64:
-		if x != nil {
-			return *x, true
-		}
-	case *int64:
-		if x != nil {
-			return float64(*x), true
-		}
-	case *int:
-		if x != nil {
-			return float64(*x), true
-		}
-	case json.Number:
-		f, err := x.Float64()
-		return f, err == nil
-	}
-	return 0, false
 }
 
 func truthy(v any) bool {

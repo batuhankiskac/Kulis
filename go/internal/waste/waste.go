@@ -41,16 +41,12 @@ const (
 	reasonBurn     = "burn"
 )
 
-func fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
 func finNonNeg(p *float64) float64 {
-	if p != nil && fin(*p) && *p >= 0 {
+	if p != nil && jsx.IsFinite(*p) && *p >= 0 {
 		return *p
 	}
 	return math.NaN()
 }
-
-func r9(x float64) float64 { return math.Floor(float64(x*1e9)+0.5) / 1e9 }
 
 func label(v string) string {
 	if v == "" {
@@ -90,7 +86,7 @@ type Obs struct {
 }
 
 var (
-	ws        = `[\s\p{Zs}\x{FEFF}\x{2028}\x{2029}]`
+	ws        = `[` + jsx.SpaceClass + `]`
 	reRate    = regexp.MustCompile(`(?i)rate(?:` + ws + `|[_-])?limit|too many requests|quota|throttl`)
 	reAuth    = regexp.MustCompile(`(?i)unauthori[sz]ed|forbidden|invalid api key|api(?:` + ws + `|[_-])?key|authenticat|permission denied`)
 	reTimeout = regexp.MustCompile(`(?i)time(d)?(?:` + ws + `|-)?out|etimedout|deadline exceeded`)
@@ -131,7 +127,7 @@ func categoryOf(status *int, errorText string) string {
 
 // localDayNum is the local calendar day index (UTC-epoch days of the local Y/M/D); ok=false for invalid ts.
 func localDayNum(ts float64) (int64, bool) {
-	if !fin(ts) || math.Abs(ts) > maxJSDateMs {
+	if !jsx.IsFinite(ts) || math.Abs(ts) > maxJSDateMs {
 		return 0, false
 	}
 	t := time.UnixMilli(int64(math.Floor(ts))).In(time.Local)
@@ -186,7 +182,7 @@ type Tracker struct {
 }
 
 func capInt(v float64, dflt int) int {
-	if fin(v) && v > 0 {
+	if jsx.IsFinite(v) && v > 0 {
 		return int(math.Min(hardCap, math.Floor(v)))
 	}
 	return dflt
@@ -199,7 +195,7 @@ func New(o Options) *Tracker {
 		now = jsx.NowMs
 	}
 	retry := float64(defaultRetryMs)
-	if o.RetryWindowMs != nil && fin(*o.RetryWindowMs) && *o.RetryWindowMs >= 0 {
+	if o.RetryWindowMs != nil && jsx.IsFinite(*o.RetryWindowMs) && *o.RetryWindowMs >= 0 {
 		retry = *o.RetryWindowMs
 	}
 	rows := capInt(o.MaxRows, defaultMaxRows)
@@ -250,7 +246,7 @@ func (w *Tracker) rememberKey(key string) bool {
 func (w *Tracker) Observe(info Obs) {
 	defer func() { _ = recover() }()
 	ts := info.Ts
-	if !fin(ts) {
+	if !jsx.IsFinite(ts) {
 		return
 	}
 	key := jsx.Head(info.Key, maxKey)
@@ -267,7 +263,7 @@ func (w *Tracker) Observe(info Obs) {
 	since, stuckCost := math.NaN(), math.NaN()
 	if st := info.Stuck; st != nil && validReason(st.Reason) {
 		reason = st.Reason
-		if st.Since != nil && fin(*st.Since) {
+		if st.Since != nil && jsx.IsFinite(*st.Since) {
 			since = *st.Since
 		}
 		stuckCost = finNonNeg(st.Cost)
@@ -304,7 +300,7 @@ func (w *Tracker) Observe(info Obs) {
 		if reason != "" {
 			if st.reason != reason {
 				st.reason = reason
-				if fin(since) && since <= ts {
+				if jsx.IsFinite(since) && since <= ts {
 					st.since = since
 				} else {
 					st.since = ts
@@ -313,7 +309,7 @@ func (w *Tracker) Observe(info Obs) {
 			} else if math.IsNaN(st.since) {
 				st.since = ts
 			}
-			if fin(cost) {
+			if jsx.IsFinite(cost) {
 				st.cost = cost
 			}
 		} else if st.reason != "" {
@@ -365,7 +361,7 @@ func (w *Tracker) Amend(info Obs) bool {
 	r.harness, r.model, r.project = label(info.Harness), label(info.Model), label(info.Project)
 	r.tokens, r.api, r.billed = amounts(&info)
 	r.failed, r.kind = outcome(&info)
-	if fin(info.Ts) && info.Ts != r.ts {
+	if jsx.IsFinite(info.Ts) && info.Ts != r.ts {
 		r.ts, r.stuck = info.Ts, ""
 		if info.Stuck != nil && validReason(info.Stuck.Reason) {
 			r.stuck = info.Stuck.Reason
@@ -406,7 +402,7 @@ func (w *Tracker) trimRecords() {
 
 func usd(sum float64, priced int) any {
 	if priced > 0 {
-		return r9(sum)
+		return jsx.RoundTo(sum, 1e9)
 	}
 	return nil
 }
@@ -426,13 +422,13 @@ func windowOf(list []*record) map[string]any {
 		if r.failed {
 			failedCalls++
 			failedTokens += r.tokens
-			if fin(r.api) {
+			if jsx.IsFinite(r.api) {
 				failedPriced++
 				failedApi += r.api
 			} else {
 				failedUnpriced++
 			}
-			if fin(r.billed) {
+			if jsx.IsFinite(r.billed) {
 				failedBilledN++
 				failedBilled += r.billed
 			}
@@ -448,7 +444,7 @@ func windowOf(list []*record) map[string]any {
 			}
 			c.calls++
 			c.tokens += r.tokens
-			if fin(r.api) {
+			if jsx.IsFinite(r.api) {
 				c.priced++
 				c.api += r.api
 			}
@@ -456,7 +452,7 @@ func windowOf(list []*record) map[string]any {
 		if r.retry {
 			retryCalls++
 			retryTokens += r.tokens
-			if fin(r.api) {
+			if jsx.IsFinite(r.api) {
 				retryPriced++
 				retryApi += r.api
 			}
@@ -464,7 +460,7 @@ func windowOf(list []*record) map[string]any {
 		if r.stuck != "" {
 			stuckCalls++
 			stuckTokens += r.tokens
-			if fin(r.api) {
+			if jsx.IsFinite(r.api) {
 				stuckPriced++
 				stuckApi += r.api
 			}
@@ -525,7 +521,7 @@ func entityRows(list []*record, field func(*record) string) []any {
 		if r.failed {
 			a.failedCalls++
 			a.failedTokens += r.tokens
-			if fin(r.api) {
+			if jsx.IsFinite(r.api) {
 				a.failedPriced++
 				a.failedApi += r.api
 			} else {
@@ -534,14 +530,14 @@ func entityRows(list []*record, field func(*record) string) []any {
 		}
 		if r.retry {
 			a.retryCalls++
-			if fin(r.api) {
+			if jsx.IsFinite(r.api) {
 				a.retryPriced++
 				a.retryApi += r.api
 			}
 		}
 		if r.stuck != "" {
 			a.stuckCalls++
-			if fin(r.api) {
+			if jsx.IsFinite(r.api) {
 				a.stuckPriced++
 				a.stuckApi += r.api
 			}
@@ -576,24 +572,15 @@ func entityRows(list []*record, field func(*record) string) []any {
 	return out
 }
 
-func (w *Tracker) safeNow() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = math.NaN()
-		}
-	}()
-	return w.now()
-}
-
 // Snapshot is the API view {generatedAt, windows: {today, d7, d30}, rows: {byHarness, byModel, byProject},
 // stuck: {active, reasons, sessions}}. A non-finite at falls back to now(). (app.js: waste.snapshot(now); the app
 // then replaces `stuck` with the live insights view.)
 func (w *Tracker) Snapshot(at float64) map[string]any {
 	ref := at
-	if !fin(ref) {
-		ref = w.safeNow()
+	if !jsx.IsFinite(ref) {
+		ref = jsx.SafeNow(w.now)
 	}
-	if !fin(ref) {
+	if !jsx.IsFinite(ref) {
 		ref = jsx.NowMs()
 	}
 	w.trimRecords()
@@ -648,11 +635,11 @@ func (w *Tracker) Snapshot(at float64) map[string]any {
 	sessions := make([]any, 0, len(act))
 	for _, a := range act {
 		var since, cost any
-		if fin(a.since) {
+		if jsx.IsFinite(a.since) {
 			since = a.since
 		}
-		if fin(a.cost) {
-			cost = r9(a.cost)
+		if jsx.IsFinite(a.cost) {
+			cost = jsx.RoundTo(a.cost, 1e9)
 		}
 		sessions = append(sessions, map[string]any{"id": a.id, "reason": a.reason, "since": since, "cost": cost})
 	}

@@ -79,43 +79,13 @@ func kindOf(m string) string {
 	return "other"
 }
 
-func isJSSpace(r rune) bool {
-	switch r {
-	case ' ', '\t', '\n', '\v', '\f', '\r', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200a
-}
-
-// headUnits is s.slice(0, n) in UTF-16 units without converting the whole string.
-func headUnits(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	u := 0
-	for i, r := range s {
-		w := 1
-		if r >= 0x10000 {
-			w = 2
-		}
-		if u+w > n {
-			if u < n { // JS keeps the high surrogate of a cut pair; it becomes U+FFFD
-				return s[:i] + "\uFFFD"
-			}
-			return s[:i]
-		}
-		u += w
-	}
-	return s
-}
-
 // parseLine parses one reflog line (no trailing newline); ok=false for malformed/absurd/future lines.
 func parseLine(line string, nowMs float64) (Entry, bool) {
 	tab := strings.IndexByte(line, '\t')
 	if tab <= 0 {
 		return Entry{}, false // reflog format always has `<identity> <ts> <tz>\t<message>`
 	}
-	head := strings.TrimRightFunc(line[:tab], isJSSpace)
+	head := jsx.TrimEnd(line[:tab])
 	m := headRe.FindStringSubmatch(head)
 	if m == nil || !tzRe.MatchString(m[3]) {
 		return Entry{}, false
@@ -132,8 +102,6 @@ func parseLine(line string, nowMs float64) (Entry, bool) {
 	msg := safe.Clip(line[tab+1:], maxMessage)
 	return Entry{Sha: sha, Short: sha[:7], Ts: ts, Message: msg, Kind: kindOf(msg)}, true
 }
-
-func fin(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
 
 // ParseReflog is parseReflog(text, {limit, now}): entries newest first. limit is clamped to 0..1000 (use
 // DefaultLimit for the JS default); a non-finite nowMs means the wall clock.
@@ -153,7 +121,7 @@ func ParseReflog(text string, limit int, nowMs float64) (out []Entry) {
 	if limit <= 0 {
 		return out
 	}
-	if !fin(nowMs) {
+	if !jsx.IsFinite(nowMs) {
 		nowMs = jsx.NowMs()
 	}
 	type ranked struct {
@@ -176,7 +144,7 @@ func ParseReflog(text string, limit int, nowMs float64) (out []Entry) {
 		}
 		line := text[start:end]
 		if end-start > maxLineUnits && jsx.Len(text[start:end]) > maxLineUnits {
-			line = headUnits(text[start:pos], maxLineUnits)
+			line = jsx.Head(text[start:pos], maxLineUnits)
 		}
 		scanned++
 		if e, ok := parseLine(line, nowMs); ok {
@@ -345,21 +313,11 @@ func New(o Options) *Commits {
 	return c
 }
 
-func (c *Commits) resolveAt(at float64) (t float64) {
-	if fin(at) {
+func (c *Commits) resolveAt(at float64) float64 {
+	if jsx.IsFinite(at) {
 		return at
 	}
-	defer func() {
-		if recover() != nil {
-			t = jsx.NowMs()
-		}
-	}()
-	if c.now != nil {
-		if v := c.now(); fin(v) {
-			return v
-		}
-	}
-	return jsx.NowMs()
+	return jsx.NowOr(c.now)
 }
 
 func (c *Commits) touch(k string) {
@@ -437,7 +395,7 @@ func (c *Commits) Snapshot(in SnapshotInput) (res map[string]any) {
 	// Newest session activity first, so a bounded candidate set never drops a recently active project by input order.
 	ordered := append([]ProjectIn(nil), in.Projects...)
 	lastTsOf := func(p ProjectIn) float64 {
-		if fin(p.LastTs) {
+		if jsx.IsFinite(p.LastTs) {
 			return p.LastTs
 		}
 		return math.Inf(-1)
@@ -472,10 +430,10 @@ func (c *Commits) Snapshot(in SnapshotInput) (res map[string]any) {
 	if len(sessions) > maxSessions { // the newest ones: a session that started after the first scan comes last
 		sessions = append([]SessionIn(nil), sessions...)
 		last := func(s SessionIn) float64 {
-			if fin(s.LastActivityAt) {
+			if jsx.IsFinite(s.LastActivityAt) {
 				return s.LastActivityAt
 			}
-			if fin(s.StartedAt) {
+			if jsx.IsFinite(s.StartedAt) {
 				return s.StartedAt
 			}
 			return math.Inf(-1)
@@ -488,14 +446,14 @@ func (c *Commits) Snapshot(in SnapshotInput) (res map[string]any) {
 			continue
 		}
 		s0, l0 := s.StartedAt, s.LastActivityAt
-		if !fin(s0) && !fin(l0) {
+		if !jsx.IsFinite(s0) && !jsx.IsFinite(l0) {
 			continue
 		}
 		start, last := s0, l0
-		if !fin(start) {
+		if !jsx.IsFinite(start) {
 			start = l0
 		}
-		if !fin(last) {
+		if !jsx.IsFinite(last) {
 			last = s0
 		}
 		iv := &sessIv{id: safe.Clip(s.ID, 200), start: start, last: last, lo: math.Min(start, last), hi: math.Max(start, last)}
@@ -522,7 +480,7 @@ func (c *Commits) Snapshot(in SnapshotInput) (res map[string]any) {
 		}
 		sess := byProject[p.Key]
 		var branch any
-		if b := strings.TrimFunc(p.Branch, isJSSpace); b != "" {
+		if b := jsx.Trim(p.Branch); b != "" {
 			branch = safe.Clip(b, 120)
 		}
 		commits := []any{}

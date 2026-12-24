@@ -17,9 +17,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strings"
 	"time"
-	"unicode"
 
 	"kulis/internal/jsx"
 	"kulis/internal/store"
@@ -54,17 +52,8 @@ var recordFields = map[string][]string{
 
 var genericRecordFields = []string{"value", "durationMs", "tokens", "count", "rate", "minutes"}
 
-func fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
-func clip(v string, max int) string {
-	return jsx.Head(strings.TrimFunc(v, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }), max)
-}
-
-// jsRound is Math.round.
-func jsRound(x float64) float64 { return math.Floor(x + 0.5) }
-
 func clampInt(v *float64, dflt, lo, hi int) int {
-	if v == nil || !fin(*v) {
+	if v == nil || !jsx.IsFinite(*v) {
 		return dflt
 	}
 	return int(math.Min(float64(hi), math.Max(float64(lo), math.Floor(*v))))
@@ -77,7 +66,7 @@ type dayBounds struct {
 
 // localDay returns the local day bounds of ts (start inclusive, end exclusive) and its YYYY-MM-DD label.
 func localDay(ts float64) dayBounds {
-	if !fin(ts) || math.Abs(ts) > maxJSDateMs {
+	if !jsx.IsFinite(ts) || math.Abs(ts) > maxJSDateMs {
 		ts = jsx.NowMs()
 	}
 	d := time.UnixMilli(int64(math.Floor(ts))).In(time.Local)
@@ -90,7 +79,7 @@ func localDay(ts float64) dayBounds {
 }
 
 func clampToDay(ts float64, b dayBounds) float64 {
-	if !fin(ts) {
+	if !jsx.IsFinite(ts) {
 		return b.start
 	}
 	return math.Min(math.Max(ts, b.start), math.Max(b.start, b.end-1))
@@ -177,24 +166,11 @@ func New(o Options) *Feed {
 		known: map[string]*known{}, recordBase: map[string]float64{}}
 }
 
-func (f *Feed) clock() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = jsx.NowMs()
-		}
-	}()
-	t = f.now()
-	if !fin(t) {
-		return jsx.NowMs()
-	}
-	return t
-}
-
 func (f *Feed) resolveAt(at float64) float64 {
-	if fin(at) {
+	if jsx.IsFinite(at) {
 		return at
 	}
-	return f.clock()
+	return jsx.NowOr(f.now)
 }
 
 func (f *Feed) unlink(k *known) {
@@ -238,7 +214,7 @@ func (f *Feed) push(ev *feedEvent) {
 }
 
 func (f *Feed) pushEvent(typ string, ts float64, ctx *sessCtx, waitKind string, waitMs *float64) {
-	ev := &feedEvent{typ: typ, ts: jsRound(ts), waitKind: waitKind, waitMs: waitMs}
+	ev := &feedEvent{typ: typ, ts: jsx.Round(ts), waitKind: waitKind, waitMs: waitMs}
 	if ctx != nil {
 		ev.sessionID, ev.harness, ev.project, ev.model, ev.title = ctx.sid, ctx.harness, ctx.project, ctx.model, ctx.title
 	}
@@ -293,11 +269,11 @@ func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun
 	if s == nil {
 		return
 	}
-	sid := clip(s.ID, 200)
+	sid := jsx.TrimHead(s.ID, 200)
 	if sid == "" {
 		return
 	}
-	ctx := &sessCtx{sid: sid, harness: clip(s.Harness, 40), project: clip(s.Project, 120), model: clip(s.Model, 120), title: clip(s.Title, 120)}
+	ctx := &sessCtx{sid: sid, harness: jsx.TrimHead(s.Harness, 40), project: jsx.TrimHead(s.Project, 120), model: jsx.TrimHead(s.Model, 120), title: jsx.TrimHead(s.Title, 120)}
 	finished := s.Status == statusFinished
 	status := statusActive
 	if finished {
@@ -305,7 +281,7 @@ func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun
 	}
 	startedAt, lastActivityAt := s.StartedAt, s.LastActivityAt
 	or := func(v float64) float64 {
-		if fin(v) {
+		if jsx.IsFinite(v) {
 			return v
 		}
 		return t
@@ -322,10 +298,10 @@ func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun
 
 	prev := f.known[sid]
 	if firstRun {
-		if fin(startedAt) && startedAt >= b.start {
+		if jsx.IsFinite(startedAt) && startedAt >= b.start {
 			f.pushEvent("session_started", startedTs, ctx, "", nil)
 		}
-		if finished && fin(lastActivityAt) && lastActivityAt >= b.start {
+		if finished && jsx.IsFinite(lastActivityAt) && lastActivityAt >= b.start {
 			f.pushEvent("session_finished", activityTs, ctx, "", nil)
 		}
 		f.setKnown(sid, status, attKind, attSince, t)
@@ -345,7 +321,7 @@ func (f *Feed) processSession(s *store.Session, t float64, b dayBounds, firstRun
 	if prev.attKind != attKind {
 		if prev.attKind != "" {
 			since := or(prev.attSince)
-			waitMs := math.Max(0, jsRound(t-since))
+			waitMs := math.Max(0, jsx.Round(t-since))
 			f.pushEvent("waiting_resolved", clampToDay(t, b), ctx, prev.attKind, &waitMs)
 		}
 		if attKind != "" {
@@ -400,16 +376,16 @@ func (f *Feed) AddAlert(info Alert) (res map[string]any) {
 			res = nil
 		}
 	}()
-	ts := f.clock()
-	if info.At != nil && fin(*info.At) {
+	ts := jsx.NowOr(f.now)
+	if info.At != nil && jsx.IsFinite(*info.At) {
 		ts = *info.At
 	}
 	b := localDay(ts)
-	kind := clip(info.Kind, 40)
+	kind := jsx.TrimHead(info.Kind, 40)
 	if kind == "" {
 		kind = "alert"
 	}
-	ev := &feedEvent{typ: "alert", ts: jsRound(clampToDay(ts, b)), alertKind: kind, level: clip(info.Level, 20)}
+	ev := &feedEvent{typ: "alert", ts: jsx.Round(clampToDay(ts, b)), alertKind: kind, level: jsx.TrimHead(info.Level, 20)}
 	f.push(ev)
 	f.trimEvents()
 	return ev.view()
@@ -439,7 +415,7 @@ func toNum(v any) (float64, bool) {
 
 func recordValue(name string, raw any) (float64, bool) {
 	if n, ok := toNum(raw); ok {
-		return n, fin(n) && n >= 0
+		return n, jsx.IsFinite(n) && n >= 0
 	}
 	obj, ok := raw.(map[string]any)
 	if !ok || obj == nil {
@@ -447,7 +423,7 @@ func recordValue(name string, raw any) (float64, bool) {
 	}
 	for _, fields := range [][]string{recordFields[name], genericRecordFields} {
 		for _, k := range fields {
-			if n, ok := toNum(obj[k]); ok && fin(n) && n >= 0 {
+			if n, ok := toNum(obj[k]); ok && jsx.IsFinite(n) && n >= 0 {
 				return n, true
 			}
 		}
@@ -476,7 +452,7 @@ func (f *Feed) ObserveRecords(records map[string]any, at float64) {
 		if !ok {
 			return
 		}
-		name := clip(rawName, 60)
+		name := jsx.TrimHead(rawName, 60)
 		if name == "" {
 			return
 		}
@@ -497,7 +473,7 @@ func (f *Feed) ObserveRecords(records map[string]any, at float64) {
 		if improved {
 			f.recordBase[name] = value
 			v := value
-			f.push(&feedEvent{typ: "record", ts: jsRound(ts), recordName: name, value: &v})
+			f.push(&feedEvent{typ: "record", ts: jsx.Round(ts), recordName: name, value: &v})
 		}
 	}
 	isKnown := map[string]bool{}
@@ -554,7 +530,7 @@ func emptySummary() map[string]any {
 func (f *Feed) Snapshot(at float64) (res map[string]any) {
 	defer func() {
 		if recover() != nil {
-			res = map[string]any{"generatedAt": jsx.NowMs(), "day": localDay(f.clock()).label, "events": []any{}, "summary": emptySummary()}
+			res = map[string]any{"generatedAt": jsx.NowMs(), "day": localDay(jsx.NowOr(f.now)).label, "events": []any{}, "summary": emptySummary()}
 		}
 	}()
 	t := f.resolveAt(at)
@@ -577,7 +553,7 @@ func (f *Feed) Snapshot(at float64) (res map[string]any) {
 		out = append(out, sorted[i].ev.view())
 	}
 	return map[string]any{
-		"generatedAt": jsRound(t),
+		"generatedAt": jsx.Round(t),
 		"day":         b.label,
 		"events":      out,
 		"summary": map[string]any{

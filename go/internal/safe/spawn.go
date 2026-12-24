@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"kulis/internal/jsx"
-	"kulis/internal/jv"
 )
 
 var agentCLIs = map[string]string{
@@ -30,7 +29,7 @@ func maskShell(text string) string {
 	inTag := false
 	for _, line := range lines {
 		if inTag {
-			if jv.Trim(line) == tag {
+			if jsx.Trim(line) == tag {
 				inTag = false
 			}
 			continue

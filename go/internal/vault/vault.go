@@ -26,6 +26,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"kulis/internal/jsx"
+	"kulis/internal/nfc"
 	"math"
 	"path/filepath"
 	"sort"
@@ -33,8 +35,6 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
-
-	"kulis/internal/nfc"
 )
 
 const (
@@ -77,7 +77,7 @@ func HiddenNameKey(p string) string {
 	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
 		p = p[i+1:]
 	}
-	return jsLower(nfcJS(p))
+	return jsx.Lower(nfcJS(p))
 }
 
 // Options configure New (createVault).
@@ -240,7 +240,7 @@ func (v *Vault) Root() string { return v.root }
 
 func (v *Vault) dropParsedLocked(rel string) {
 	if e := v.parsed[rel]; e != nil && e.hasText {
-		v.textChars -= jsLen(e.text) * 2
+		v.textChars -= jsx.Len(e.text) * 2
 	}
 	delete(v.parsed, rel)
 }
@@ -297,7 +297,7 @@ func joinRel(root, rel string) string {
 
 // SafeResolve is the single path guard used by every read.
 func (v *Vault) SafeResolve(rel string) (*Resolved, error) {
-	if rel == "" || jsLen(rel) > 1024 {
+	if rel == "" || jsx.Len(rel) > 1024 {
 		return nil, vErr("bad_path")
 	}
 	n := nfcJS(rel)
@@ -488,7 +488,7 @@ func (v *Vault) walk() (found map[string]walked, trunc, incomplete bool) {
 func titleFrom(fm *FM, rest, rel string) string {
 	if t, ok := fm.Get("title"); ok {
 		if s, isStr := t.(string); isStr && !isBlank(s) {
-			return jsHead(jsTrim(s), 200)
+			return jsx.WholeHead(jsx.Trim(s), 200)
 		}
 	}
 	fence := ""
@@ -506,16 +506,16 @@ func titleFrom(fm *FM, rest, rel string) string {
 		}
 		if len(line) >= 2 && line[0] == '#' {
 			if n := spaceRunLen(line[1:]); n > 0 {
-				t := jsTrimEnd(line[1+n:])
+				t := jsx.TrimEnd(line[1+n:])
 				k := len(t)
 				for k > 0 && t[k-1] == '#' {
 					k--
 				}
 				if k > 0 && k < len(t) && endsWithSpace(t[:k]) {
-					t = jsTrimEnd(t[:k])
+					t = jsx.TrimEnd(t[:k])
 				}
 				if t != "" {
-					return jsHead(t, 200)
+					return jsx.WholeHead(t, 200)
 				}
 			}
 		}
@@ -574,7 +574,7 @@ func (v *Vault) parseNote(rel string, f walked) {
 				e.links[i].Target = strings.Clone(e.links[i].Target)
 			}
 			body = nfcJS(sp.rest)
-			if head := jsHead(body, SearchNoteChars); len(head) < len(body) {
+			if head := jsx.WholeHead(body, SearchNoteChars); len(head) < len(body) {
 				body = strings.Clone(head)
 			}
 			haveBody = true
@@ -582,7 +582,7 @@ func (v *Vault) parseNote(rel string, f walked) {
 	}
 	v.mu.Lock()
 	if haveBody {
-		n := jsLen(body)
+		n := jsx.Len(body)
 		if v.textChars+n*2 <= SearchBudgetChars {
 			e.text = body
 			e.fold = FoldText(body)
@@ -678,7 +678,7 @@ func (v *Vault) build() (s *snapshot, err error) {
 		}
 		if v.hidePrivate && (e == nil || e.private) { // nil: the note was listed, but its stat failed (R100-A3)
 			hidden++
-			hiddenNames[jsLower(baseOf(rel))] = true
+			hiddenNames[jsx.Lower(baseOf(rel))] = true
 		} else {
 			visible = append(visible, rel)
 		}
@@ -693,7 +693,7 @@ func (v *Vault) build() (s *snapshot, err error) {
 	}
 	catalog := BuildCatalog(items, nil)
 	sorted := append([]string(nil), visible...)
-	sort.Slice(sorted, func(i, j int) bool { return jsLess(sorted[i], sorted[j]) })
+	sort.Slice(sorted, func(i, j int) bool { return jsx.Less(sorted[i], sorted[j]) })
 	visibleSet := make(map[string]bool, len(sorted))
 	idx := make(map[string]int, len(sorted))
 	for i, rel := range sorted {
@@ -715,7 +715,7 @@ func (v *Vault) build() (s *snapshot, err error) {
 			}
 		}
 		ts := append([]string(nil), order...)
-		sort.Slice(ts, func(i, j int) bool { return jsLess(ts[i], ts[j]) })
+		sort.Slice(ts, func(i, j int) bool { return jsx.Less(ts[i], ts[j]) })
 		fwd[rel] = ts
 		for _, t := range order {
 			back[t] = append(back[t], rel)
@@ -748,10 +748,10 @@ func (v *Vault) build() (s *snapshot, err error) {
 		e := ents[rel]
 		nd := Node{ID: rel, T: e.title, G: g, D: degree[i]}
 		// m = last change, c = first seen on disk (birth time when the filesystem has one, else m).
-		if m := jsRound(e.mtimeMs); !math.IsNaN(m) && !math.IsInf(m, 0) && m > 0 {
+		if m := jsx.Round(e.mtimeMs); !math.IsNaN(m) && !math.IsInf(m, 0) && m > 0 {
 			nd.M = int64(m)
 			nd.C = nd.M
-			if b := jsRound(e.birthMs); !math.IsNaN(b) && !math.IsInf(b, 0) && b > 0 && b < m {
+			if b := jsx.Round(e.birthMs); !math.IsNaN(b) && !math.IsInf(b, 0) && b > 0 && b < m {
 				nd.C = int64(b)
 			}
 		}
@@ -812,7 +812,7 @@ func (v *Vault) keepHiddenNames(names map[string]bool, visible []string) {
 		if len(v.hidden) == 0 {
 			break
 		}
-		delete(v.hidden, jsLower(baseOf(rel)))
+		delete(v.hidden, jsx.Lower(baseOf(rel)))
 	}
 	kept := make(map[string]bool, len(names))
 	for n := range names {
@@ -968,8 +968,6 @@ func (v *Vault) Index() (map[string]any, error) {
 	return map[string]any{"tree": s.tree, "nodes": s.nodes, "groups": s.groups, "edges": s.edges, "truncated": s.truncated, "rev": s.rev}, nil
 }
 
-func clipUnitsRaw(s string, n int) string { return jsHead(s, n) }
-
 // scalarsOf keeps the first 30 frontmatter keys with scalar values (lists joined), strings clipped to 200 units.
 func scalarsOf(fm *FM) map[string]any {
 	out := map[string]any{}
@@ -989,7 +987,7 @@ func scalarsOf(fm *FM) map[string]any {
 				case string:
 					parts = append(parts, y)
 				case float64:
-					parts = append(parts, jsNumString(y))
+					parts = append(parts, jsx.NumString(y))
 				case bool:
 					if y {
 						parts = append(parts, "true")
@@ -1002,12 +1000,12 @@ func scalarsOf(fm *FM) map[string]any {
 		}
 		switch x := val.(type) {
 		case string:
-			val = clipUnitsRaw(x, 200)
+			val = jsx.WholeHead(x, 200)
 		case float64, bool:
 		default:
 			continue
 		}
-		key := clipUnitsRaw(k, 60)
+		key := jsx.WholeHead(k, 60)
 		if key != "__proto__" {
 			out[key] = val
 		}

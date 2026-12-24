@@ -28,8 +28,6 @@ import (
 	"kulis/internal/adapters/opencode"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
-	"kulis/internal/jv"
-	"kulis/internal/kit"
 	"kulis/internal/safe"
 )
 
@@ -39,7 +37,7 @@ const ID = "goose"
 const page = 1000
 
 var (
-	digitsRe = regexp.MustCompile(`^[` + jv.SpaceClass + `]*\d+(\.\d+)?[` + jv.SpaceClass + `]*$`)
+	digitsRe = regexp.MustCompile(`^[` + jsx.SpaceClass + `]*\d+(\.\d+)?[` + jsx.SpaceClass + `]*$`)
 	zoneRe   = regexp.MustCompile(`[zZ]|[+-]\d\d:?\d\d$`)
 )
 
@@ -47,18 +45,18 @@ var (
 func UtcMs(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64, int64:
-		return kit.ToMs(x)
+		return safe.ToMs(x)
 	case string:
 		if x == "" {
 			return 0, false
 		}
 		if digitsRe.MatchString(x) {
-			return kit.ToMs(jv.Trim(x)) // epoch digits stored as TEXT
+			return safe.ToMs(jsx.Trim(x)) // epoch digits stored as TEXT
 		}
 		if zoneRe.MatchString(x) {
-			return kit.ToMs(x)
+			return safe.ToMs(x)
 		}
-		return kit.ToMs(strings.Replace(x, " ", "T", 1) + "Z")
+		return safe.ToMs(strings.Replace(x, " ", "T", 1) + "Z")
 	}
 	return 0, false
 }

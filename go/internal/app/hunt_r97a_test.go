@@ -11,13 +11,14 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/event"
 	kextras "kulis/internal/extras"
+	"kulis/internal/jsx"
 	knet "kulis/internal/net"
 )
 
 // R97-A2: a session that turns out to be hidden while adoption passes are deferred still takes its adopted children along.
 func TestLateHiddenSpawnerTakesDeferredChildren(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	a.mu.Lock()
 	a.store.HoldSpawnCap(true)
 	a.mu.Unlock()
@@ -44,17 +45,17 @@ func TestLateHiddenSpawnerTakesDeferredChildren(t *testing.T) {
 // session's tokens and cost back into the statistics.
 func TestRepriceSkipsForgottenSession(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	usage := func(sid string, ts float64) event.Event {
 		return event.Event{Key: sid + ":u", Harness: "claude", SessionID: sid, Ts: ts, Type: "usage", Model: "zz-new-model", Provider: "zz", Tokens: &event.Tokens{In: 1000, Out: 500}}
 	}
 	a.mu.Lock()
-	a.lw.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result { return knet.Result{Kind: "network"} }, nowMs, nil)
+	a.lw.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result { return knet.Result{Kind: "network"} }, jsx.NowMs, nil)
 	a.mu.Unlock()
 	a.ingestLocked([]event.Event{usage("late", now-5000), usage("open", now-5000)})
 	a.ingestLocked([]event.Event{{Key: "h", Harness: "claude", SessionID: "late", Ts: now - 4000, Type: "message", Role: "user", Cwd: "/w/secretproj"}})
 	a.mu.Lock()
-	a.lw.openrouter = kextras.NewOpenRouterPrices(nil, nowMs, map[string]any{"fetchedAt": now, "prices": map[string]any{
+	a.lw.openrouter = kextras.NewOpenRouterPrices(nil, jsx.NowMs, map[string]any{"fetchedAt": now, "prices": map[string]any{
 		"zz/zz-new-model": map[string]any{"inPerM": 1.0, "outPerM": 2.0}}})
 	if a.lw.openrouter.Lookup("zz-new-model", "zz") == nil {
 		t.Fatal("test setup: no fallback price")

@@ -7,6 +7,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // Regression tests for bug-hunt round 101, state over time (see .bughunt/ledger.md).
@@ -14,7 +15,7 @@ import (
 // R101-B1: a start sees only the last version of a call, a running server all of them. The waste report must be the same:
 // the time and the outcome of the last version count.
 func TestWasteUsesTheOutcomeOfTheFinalCall(t *testing.T) {
-	now := nowMs()
+	now := jsx.NowMs()
 	usage := func(key string, ts float64, stop string) event.Event {
 		return event.Event{Key: key, Harness: "opencode", SessionID: "s", Ts: ts, Type: "usage", Model: "claude-opus-4-5",
 			StopReason: stop, Tokens: &event.Tokens{In: 1000, Out: 10}}
@@ -54,7 +55,7 @@ func TestWasteUsesTheOutcomeOfTheFinalCall(t *testing.T) {
 // R101-B2: usage before the first known branch belongs to the first one, not to the one the session ended on.
 func TestUsageBeforeTheFirstBranch(t *testing.T) {
 	a := startHidden(t, `{}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	session := func(branch string) event.Event {
 		return event.Event{Key: "s:session", Harness: "claude", SessionID: "s", Ts: now - 9000, Type: "session", Cwd: "/w/one", Branch: branch}
 	}
@@ -90,7 +91,7 @@ func TestLatePriceKeepsTheNewestCallsOfASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	now := nowMs()
+	now := jsx.NowMs()
 	const n = 600
 	var evs []event.Event
 	for i := 0; i < n; i++ { // the session changes to a model with a known price halfway

@@ -9,11 +9,12 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/event"
 	kextras "kulis/internal/extras"
+	"kulis/internal/jsx"
 	knet "kulis/internal/net"
 )
 
 func cwdEvent(id, cwd string) event.Event {
-	return event.Event{Key: id, Harness: "claude", SessionID: id, Ts: nowMs(), Type: "message", Role: "user", Text: "zzmarker", Cwd: cwd}
+	return event.Event{Key: id, Harness: "claude", SessionID: id, Ts: jsx.NowMs(), Type: "message", Role: "user", Text: "zzmarker", Cwd: cwd}
 }
 
 func realTemp(t *testing.T) string {
@@ -97,7 +98,7 @@ func TestHiddenFolderBehindALink(t *testing.T) {
 // R100-B3: a session that moves into a hidden project after it was listed takes everything derived from it along.
 func TestSessionMovingIntoAHiddenProjectLeavesNoTrace(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	ok, st := false, 500
 	mk := func(ev event.Event, key string, back float64) event.Event {
 		ev.Key, ev.Harness, ev.SessionID, ev.Ts = "hid-c1:"+key, "claude", "hid-c1", now-back
@@ -114,7 +115,7 @@ func TestSessionMovingIntoAHiddenProjectLeavesNoTrace(t *testing.T) {
 		mk(event.Event{Type: "usage", Model: "zzmarker-model", Provider: "zzmarker-prov", Tokens: &event.Tokens{In: 10, Out: 5}, ErrorStatus: &st, ErrorText: "zzmarker overloaded", StopReason: "error"}, "u", 60000),
 	})
 	a.mu.Lock()
-	a.x.feed.Observe(a.store.List(), nowMs())
+	a.x.feed.Observe(a.store.List(), jsx.NowMs())
 	a.refreshInsightFlags()
 	a.mu.Unlock()
 	a.ingestLocked([]event.Event{mk(event.Event{Type: "message", Role: "user", Text: "zzmarker", Cwd: "/w/secretproj"}, "m2", 1000)})
@@ -136,7 +137,7 @@ func TestHidingAProjectLaterScrubsTheSavedState(t *testing.T) {
 		return a
 	}
 	a := start()
-	now := nowMs()
+	now := jsx.NowMs()
 	for _, p := range []string{"SecretProj", "open"} {
 		a.ingestLocked([]event.Event{
 			{Key: p + ":s", Harness: "claude", SessionID: "s-" + p, Ts: now - 5000, Type: "session", Cwd: "/w/" + p, Branch: "b"},
@@ -144,7 +145,7 @@ func TestHidingAProjectLaterScrubsTheSavedState(t *testing.T) {
 		})
 	}
 	a.mu.Lock()
-	a.x.budgetAl.Observe(a.budgetNow(), nowMs())
+	a.x.budgetAl.Observe(a.budgetNow(), jsx.NowMs())
 	a.mu.Unlock()
 	a.Close()
 	b, err := os.ReadFile(filepath.Join(dir, "history.json"))
@@ -167,10 +168,10 @@ func TestHiddenSessionLeavesNoFallbackPricedModel(t *testing.T) {
 	a.mu.Lock()
 	a.lw.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result {
 		return knet.Result{OK: true, Status: 200, JSON: list}
-	}, nowMs, nil)
+	}, jsx.NowMs, nil)
 	a.mu.Unlock()
 	a.lw.openrouter.Refresh()
-	now := nowMs()
+	now := jsx.NowMs()
 	use := func(sid, model string) event.Event {
 		return event.Event{Key: sid + model, Harness: "omp", SessionID: sid, Ts: now - 2000, Type: "usage", Model: model, Provider: "acme", Cwd: "/w/other", Tokens: &event.Tokens{In: 1000, Out: 500}}
 	}
@@ -200,7 +201,7 @@ func TestCutHomePathIsNotShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
-	now := nowMs()
+	now := jsx.NowMs()
 	var evs []event.Event
 	for i := 0; i < 8; i++ { // the cut falls on every letter of the folder name
 		id := "s" + string(rune('0'+i))

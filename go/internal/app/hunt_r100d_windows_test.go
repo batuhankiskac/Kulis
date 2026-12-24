@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // R100-D1, D2, D3, Windows: a hidden project stays hidden in every form an agent may report its folder.
@@ -55,7 +56,7 @@ func TestHiddenProjectWindowsForms(t *testing.T) {
 		t.Logf("no junctions here: %v %s", err, out)
 	}
 	ev := func(id, cwd string) event.Event {
-		return event.Event{Key: id, Harness: "claude", SessionID: id, Ts: nowMs(), Type: "message", Role: "user", Text: "zzmarker", Cwd: cwd}
+		return event.Event{Key: id, Harness: "claude", SessionID: id, Ts: jsx.NowMs(), Type: "message", Role: "user", Text: "zzmarker", Cwd: cwd}
 	}
 	evs := []event.Event{ev("vis", filepath.Join(w, "work", "open"))}
 	for id, cwd := range hid {

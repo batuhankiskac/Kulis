@@ -109,7 +109,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 
 func thread(events []event.Event, st *state, o jv.Map, sid string, stamp float64) []event.Event {
 	// No thread time: the first-seen mtime, kept in the file state so a rewrite does not re-date old usage (R68-02).
-	created, ok := kit.ToMs(o.Get("created"))
+	created, ok := safe.ToMs(o.Get("created"))
 	if !ok {
 		if !st.hasFirstSeen {
 			st.hasFirstSeen, st.firstSeen = true, stamp
@@ -147,11 +147,11 @@ func thread(events []event.Event, st *state, o jv.Map, sid string, stamp float64
 		u := m.Get("usage").Obj()
 		ts, ok := 0.0, false
 		if u.OK() {
-			ts, ok = kit.ToMs(u.Get("timestamp"))
+			ts, ok = safe.ToMs(u.Get("timestamp"))
 		}
 		if !ok {
 			if meta := m.Get("meta"); meta.IsObj() {
-				ts, ok = kit.ToMs(meta.Get("sentAt"))
+				ts, ok = safe.ToMs(meta.Get("sentAt"))
 			}
 		}
 		if !ok {

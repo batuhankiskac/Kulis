@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // Regression tests for bug-hunt round 101, reviewer A (see .bughunt/ledger.md).
@@ -41,7 +42,7 @@ func testRows(t *testing.T, a *App) map[string]string {
 // and leaves the runs of the other sessions there.
 func TestHiddenSessionTakesOnlyItsOwnTestRuns(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	a.ingestLocked(testRun("vis", "c1", "/w/two", "npm test", now-9000, true))
 	a.ingestLocked(testRun("hid-c1", "c1", "/w/one", "npm test zzmarker-one", now-8000, false))
 	a.ingestLocked(testRun("hid-c1", "c2", "/w/two", "npm test zzmarker-two", now-7000, false))
@@ -58,7 +59,7 @@ func TestHiddenSessionTakesOnlyItsOwnTestRuns(t *testing.T) {
 // R101-A2: test runs and search hits belong to the folder the session was in at that time, also when a start reads the
 // whole transcript in one batch.
 func TestTestRunsAndSearchKeepTheirFolder(t *testing.T) {
-	now := nowMs()
+	now := jsx.NowMs()
 	evs := append(testRun("s", "c1", "/w/one", "npm test alpha", now-9000, true), testRun("s", "c2", "/w/two", "npm test beta", now-8000, false)...)
 	whole, lines := startHidden(t, `{}`), startHidden(t, `{}`)
 	whole.ingestLocked(evs)
@@ -108,7 +109,7 @@ func TestHiddenPathInAWorktreeIsHidden(t *testing.T) {
 // R101-A4: leaving out the sessions of a hidden project must not cost a walk over all calls each.
 func TestManyHiddenSessionsNextToMuchUsage(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	var calls, hidden []event.Event
 	for i := range 10_000 {
 		calls = append(calls, event.Event{Key: fmt.Sprint("u", i), Harness: "claude", SessionID: "vis", Ts: now - float64(i), Type: "usage", Cwd: "/w/open",

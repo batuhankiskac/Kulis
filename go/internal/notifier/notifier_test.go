@@ -278,7 +278,7 @@ func TestAlert(t *testing.T) {
 			t.Fatal(i)
 		}
 	}
-	if q.n.Alert("k4999", "t", "b") != nil || q.n.seen.size() != 5000 {
+	if q.n.Alert("k4999", "t", "b") != nil || q.n.seen.Len() != 5000 {
 		t.Fatal()
 	}
 	q.n.Alert("k5000", "t", "b")

@@ -16,9 +16,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
 	"kulis/internal/jsx"
 	"kulis/internal/store"
@@ -32,21 +30,8 @@ const (
 
 var attentionKinds = map[string]bool{"input": true, "permission": true, "stalled": true}
 
-func fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
-func capStr(v string, max int) string {
-	return jsx.Head(strings.TrimFunc(v, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }), max)
-}
-
-func nstr(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 func dayKey(t float64) string {
-	if !fin(t) || math.Abs(t) > maxJSDateMs {
+	if !jsx.IsFinite(t) || math.Abs(t) > maxJSDateMs {
 		return "Invalid"
 	}
 	d := time.UnixMilli(int64(math.Floor(t))).In(time.Local)
@@ -60,15 +45,15 @@ type row struct {
 }
 
 func (r *row) view() map[string]any {
-	return map[string]any{"id": r.id, "harness": nstr(r.harness), "kind": r.kind, "since": r.since, "waitedMs": r.waitedMs,
-		"status": nstr(r.status), "tool": nstr(r.tool), "title": nstr(r.title), "project": nstr(r.project), "model": nstr(r.model)}
+	return map[string]any{"id": r.id, "harness": jsx.StrOrNull(r.harness), "kind": r.kind, "since": r.since, "waitedMs": r.waitedMs,
+		"status": jsx.StrOrNull(r.status), "tool": jsx.StrOrNull(r.tool), "title": jsx.StrOrNull(r.title), "project": jsx.StrOrNull(r.project), "model": jsx.StrOrNull(r.model)}
 }
 
 func normalizeSession(s *store.Session, at float64) *row {
 	if s == nil || s.Attention == nil {
 		return nil
 	}
-	id := capStr(s.ID, 200)
+	id := jsx.TrimHead(s.ID, 200)
 	if id == "" {
 		return nil
 	}
@@ -77,15 +62,15 @@ func normalizeSession(s *store.Session, at float64) *row {
 		return nil
 	}
 	since := att.Since
-	if !fin(since) {
+	if !jsx.IsFinite(since) {
 		since = s.LastActivityAt
 	}
-	if !fin(since) {
+	if !jsx.IsFinite(since) {
 		return nil
 	}
-	return &row{id: id, harness: capStr(s.Harness, 80), kind: att.Kind, since: since, waitedMs: math.Max(0, at-since),
-		status: capStr(s.Status, 40), tool: capStr(att.Tool, 160), title: capStr(s.Title, 160), project: capStr(s.Project, 160),
-		model: capStr(s.Model, 160)}
+	return &row{id: id, harness: jsx.TrimHead(s.Harness, 80), kind: att.Kind, since: since, waitedMs: math.Max(0, at-since),
+		status: jsx.TrimHead(s.Status, 40), tool: jsx.TrimHead(att.Tool, 160), title: jsx.TrimHead(s.Title, 160), project: jsx.TrimHead(s.Project, 160),
+		model: jsx.TrimHead(s.Model, 160)}
 }
 
 type episode struct {
@@ -100,7 +85,7 @@ type resolvedEp struct {
 }
 
 func (r resolvedEp) view() map[string]any {
-	return map[string]any{"id": r.id, "harness": nstr(r.harness), "kind": r.kind, "since": r.since, "resolvedAt": r.resolvedAt, "waitedMs": r.waitedMs}
+	return map[string]any{"id": r.id, "harness": jsx.StrOrNull(r.harness), "kind": r.kind, "since": r.since, "resolvedAt": r.resolvedAt, "waitedMs": r.waitedMs}
 }
 
 // Options configures New. MaxResolved/MaxRecent nil = 300/25 (0 is valid and disables the list).
@@ -120,7 +105,7 @@ type Tracker struct {
 }
 
 func capOpt(v *float64, dflt int) int {
-	if v == nil || !fin(*v) {
+	if v == nil || !jsx.IsFinite(*v) {
 		return dflt
 	}
 	return int(math.Max(0, math.Min(math.Floor(*v), math.MaxInt32)))
@@ -136,15 +121,6 @@ func New(o Options) *Tracker {
 		active: map[string]episode{}}
 }
 
-func (w *Tracker) safeNow() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = math.NaN()
-		}
-	}()
-	return w.now()
-}
-
 func (w *Tracker) resolveEntry(ep episode, t float64) {
 	if w.capResolved == 0 {
 		return
@@ -157,7 +133,7 @@ func (w *Tracker) resolveEntry(ep episode, t float64) {
 
 // Forget drops every episode of one session, e.g. when a hidden project is learned late.
 func (w *Tracker) Forget(id string) {
-	id = capStr(id, 200)
+	id = jsx.TrimHead(id, 200)
 	w.activeOrder = slices.DeleteFunc(w.activeOrder, func(k string) bool {
 		if w.active[k].id != id {
 			return false
@@ -179,10 +155,10 @@ func (w *Tracker) observe(sessions []*store.Session, at float64) (out []*row) {
 		}
 	}()
 	t := at
-	if !fin(t) {
-		t = w.safeNow()
+	if !jsx.IsFinite(t) {
+		t = jsx.SafeNow(w.now)
 	}
-	if !fin(t) {
+	if !jsx.IsFinite(t) {
 		return nil
 	}
 	rows := []*row{}
@@ -249,10 +225,10 @@ func median(xs []float64) float64 {
 func (w *Tracker) Snapshot(sessions []*store.Session, at float64) map[string]any {
 	queue := w.observe(sessions, at)
 	t := at
-	if !fin(t) {
-		t = w.safeNow()
+	if !jsx.IsFinite(t) {
+		t = jsx.SafeNow(w.now)
 	}
-	if !fin(t) {
+	if !jsx.IsFinite(t) {
 		t = 0
 	}
 	today := dayKey(t)
@@ -315,7 +291,7 @@ func (w *Tracker) Snapshot(sessions []*store.Session, at float64) map[string]any
 	})
 	byHarness := make([]any, 0, len(order))
 	for _, b := range order {
-		byHarness = append(byHarness, map[string]any{"harness": nstr(b.harness), "waiting": b.waiting, "longestMs": b.longestMs,
+		byHarness = append(byHarness, map[string]any{"harness": jsx.StrOrNull(b.harness), "waiting": b.waiting, "longestMs": b.longestMs,
 			"resolvedToday": b.resolvedToday, "totalWaitedTodayMs": b.totalWaitedTodayMs})
 	}
 	qv := make([]any, 0, len(queue))

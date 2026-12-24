@@ -12,6 +12,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 func startHidden(t *testing.T, cfg string) *App {
@@ -69,7 +70,7 @@ func assertNoTrace(t *testing.T, a *App, marks ...string) {
 // its edit conflicts and replay frames stayed in insights and still named its files.
 func TestLateHiddenSessionLeavesNoTrace(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	file := "/w/secretproj/zzmarker.go"
 	var evs []event.Event
 	for i, sid := range []string{"hid-c1", "hid-c2"} {

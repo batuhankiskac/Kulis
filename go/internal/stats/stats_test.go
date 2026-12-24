@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // Ports of the original JS tests stats, stats-daily, stats-models, stats-projects, heatmap (stats parts), history-models
@@ -1188,12 +1189,12 @@ func TestHelpers(t *testing.T) {
 		s    string
 		want float64
 	}{{" 0x10 ", 16}, {".5", 0.5}, {"5.", 5}, {"+Infinity", math.Inf(1)}, {"1e3", 1000}} {
-		if jsNumber(c.s) != c.want {
+		if jsx.ToNumber(c.s) != c.want {
 			t.Fatal(c.s)
 		}
 	}
 	for _, s := range []string{"1_0", "-0b1", "1e", "abc", "inf", "NaN"} {
-		if !math.IsNaN(jsNumber(s)) {
+		if !math.IsNaN(jsx.ToNumber(s)) {
 			t.Fatal(s)
 		}
 	}
@@ -1204,9 +1205,9 @@ func TestHelpers(t *testing.T) {
 			t.Fatalf("%q !< %q", want[i], want[i+1])
 		}
 	}
-	eq(t, r9(-1e-12), 0)
-	eq(t, jsRound(-2.5), -2)
-	eq(t, jsRound(2.5), 3)
+	eq(t, jsx.RoundTo(-1e-12, 1e9), 0)
+	eq(t, jsx.Round(-2.5), -2)
+	eq(t, jsx.Round(2.5), 3)
 }
 
 func TestMemoIdentity(t *testing.T) {

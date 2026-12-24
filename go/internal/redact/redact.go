@@ -10,6 +10,8 @@ package redact
 import (
 	"sort"
 	"strings"
+
+	"kulis/internal/jsx"
 )
 
 var redacted = units("[redacted]")
@@ -509,8 +511,8 @@ func configLineSecret(s units, nameStart int, name, v units, vEnd int) bool {
 
 const quotedMax = 256
 
-func valueStop(c rune) bool { return isJSSpace(c) || inSet(c, "\"'`&;,<>)]}") }
-func tightStop(c rune) bool { return isJSSpace(c) || inSet(c, "\"'`&;") }
+func valueStop(c rune) bool { return jsx.IsSpace(c) || inSet(c, "\"'`&;,<>)]}") }
+func tightStop(c rune) bool { return jsx.IsSpace(c) || inSet(c, "\"'`&;") }
 
 // trimTightTrail is v.replace(/[)\]}>,.]+$/, ”).
 func trimTightTrail(v units) units {
@@ -676,7 +678,7 @@ func flagValue(s units, i int) (int, int) {
 		return i + 1, k
 	}
 	k := i
-	for k < len(s) && k-i < 256 && !(isJSSpace(s[k]) || inSet(s[k], "\"'`&;|")) {
+	for k < len(s) && k-i < 256 && !(jsx.IsSpace(s[k]) || inSet(s[k], "\"'`&;|")) {
 		k++
 	}
 	v := trimTightTrail(s[i:k])
@@ -722,7 +724,7 @@ func applySpans(s units, spans []span) units {
 func allDigits(v units) bool { return len(v) > 0 && all1(v, isDigit) }
 
 func shortOpt(str units, i int) bool {
-	return i >= 2 && str[i-2] == '-' && isAlpha(str[i-1]) && (i == 2 || isJSSpace(str[i-3]))
+	return i >= 2 && str[i-2] == '-' && isAlpha(str[i-1]) && (i == 2 || jsx.IsSpace(str[i-3]))
 }
 
 func quotedSpan(vStart int, val units) span {
@@ -756,7 +758,7 @@ func scrubFlags(s units) units {
 				vEnd++
 			}
 		} else {
-			for vEnd < len(s) && vEnd-vStart < 256 && !(isJSSpace(s[vEnd]) || inSet(s[vEnd], "\"'`")) {
+			for vEnd < len(s) && vEnd-vStart < 256 && !(jsx.IsSpace(s[vEnd]) || inSet(s[vEnd], "\"'`")) {
 				vEnd++
 			}
 		}
@@ -801,7 +803,7 @@ func scrubFlags(s units) units {
 				if c == q {
 					q = 0
 				}
-			} else if (c == '"' || c == '\'') && (end == start || isJSSpace(s[end-1]) || inSet(s[end-1], "=($\"'\\") || shortOpt(s, end)) {
+			} else if (c == '"' || c == '\'') && (end == start || jsx.IsSpace(s[end-1]) || inSet(s[end-1], "=($\"'\\") || shortOpt(s, end)) {
 				q = c
 			} else if c == '|' || c == ';' || c == '&' {
 				break

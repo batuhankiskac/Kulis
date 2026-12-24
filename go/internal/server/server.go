@@ -11,8 +11,6 @@
 package server
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -28,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"kulis/internal/jsx"
 	"kulis/internal/safe"
 )
 
@@ -117,40 +116,6 @@ func sendText(w http.ResponseWriter, r *http.Request, status int, body string, e
 	if r.Method != http.MethodHead {
 		_, _ = w.Write([]byte(body))
 	}
-}
-
-// JSON marshals like JSON.stringify (no HTML escaping, no trailing newline).
-func JSON(v any) ([]byte, error) {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(sanitizeFloats(v)); err != nil {
-		return nil, err
-	}
-	out := b.Bytes()
-	return out[:len(out)-1], nil
-}
-
-// sanitizeFloats turns NaN/Inf (which JSON.stringify writes as null) into nil so encoding never fails.
-func sanitizeFloats(v any) any {
-	switch x := v.(type) {
-	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return nil
-		}
-		return x
-	case map[string]any:
-		for k, e := range x {
-			x[k] = sanitizeFloats(e)
-		}
-		return x
-	case []any:
-		for i, e := range x {
-			x[i] = sanitizeFloats(e)
-		}
-		return x
-	}
-	return v
 }
 
 // Start listens on 127.0.0.1:port (0 = any free port) and serves until Close.
@@ -333,7 +298,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			sendText(w, r, 404, "not found", noStore)
 			return
 		}
-		buf, err := JSON(result)
+		buf, err := jsx.Stringify(result)
 		if err != nil {
 			sendText(w, r, 500, "internal error", noStore)
 			return
@@ -402,7 +367,7 @@ func (s *Server) route(p string) func(q url.Values) (any, error) {
 	case "/api/search":
 		return func(q url.Values) (any, error) {
 			text := strings.TrimSpace(q.Get("q"))
-			if n := jsLen(text); n < 2 || n > 200 {
+			if n := jsx.Len(text); n < 2 || n > 200 {
 				return nil, BadQuery
 			}
 			limit := 50
@@ -415,7 +380,7 @@ func (s *Server) route(p string) func(q url.Values) (any, error) {
 		}
 	case "/api/replay":
 		return func(q url.Values) (any, error) {
-			t := float64(time.Now().UnixMilli())
+			t := jsx.NowMs()
 			n := func(k string) (float64, bool) {
 				v, ok := q[k]
 				if !ok || strings.TrimSpace(v[0]) == "" {
@@ -442,24 +407,10 @@ func (s *Server) route(p string) func(q url.Values) (any, error) {
 				step = v
 			}
 			step = math.Max(5000, math.Floor(step))
-			return fn(url.Values{"from": {ftoa(math.Min(from, to))}, "to": {ftoa(to)}, "step": {ftoa(step)}})
+			return fn(url.Values{"from": {jsx.NumString(math.Min(from, to))}, "to": {jsx.NumString(to)}, "step": {jsx.NumString(step)}})
 		}
 	}
 	return fn
-}
-
-func ftoa(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
-
-func jsLen(s string) int {
-	n := 0
-	for _, r := range s {
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
 }
 
 func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, pathname string) {

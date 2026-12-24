@@ -26,8 +26,8 @@ func TestConflictCapsKeepNewest(t *testing.T) {
 	if n := len(m.ins.EditsOf("/w/p/note.md")); n != 1 {
 		t.Errorf("%d edits of the newest path left, want 1", n)
 	}
-	if m.ins.pairs.len() > maxPairs || m.ins.paths.len() > maxPaths {
-		t.Errorf("caps exceeded: %d pairs, %d paths", m.ins.pairs.len(), m.ins.paths.len())
+	if m.ins.pairs.Len() > maxPairs || m.ins.paths.Len() > maxPaths {
+		t.Errorf("caps exceeded: %d pairs, %d paths", m.ins.pairs.Len(), m.ins.paths.Len())
 	}
 	m.ins.Observe(edit("c", T0, "/w/p/note.md"), nil) // and a conflict with it is still found
 	if n := len(m.ins.Conflicts(T0)); n != 2 {

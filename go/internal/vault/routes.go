@@ -10,11 +10,10 @@ package vault
 // nosniff; images use a fixed allowlisted content type plus Content-Security-Policy: default-src 'none'.
 
 import (
-	"bytes"
-	"encoding/json"
 	"math"
 	"net/url"
 
+	"kulis/internal/jsx"
 	"kulis/internal/server"
 )
 
@@ -33,19 +32,9 @@ func baseHeaders() map[string]string {
 	return map[string]string{"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 }
 
-func marshalJS(v any) []byte {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false) // JSON.stringify does not escape <, > and &
-	if err := enc.Encode(v); err != nil {
-		return nil
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-}
-
 func jsonResponse(status int, v any) *server.RawResponse {
-	body := marshalJS(v)
-	if body == nil {
+	body, err := jsx.Stringify(v)
+	if err != nil {
 		status, body = 500, []byte(`{"error":"error"}`)
 	}
 	h := baseHeaders()
@@ -137,9 +126,9 @@ func Routes(v *Vault, o RouteOptions) map[string]func(q url.Values) (*server.Raw
 			return jsonResponse(200, n), nil
 		}),
 		"/api/vault/search": guarded(func(q url.Values) (*server.RawResponse, error) {
-			qs := ClipUnits(q.Get("q"), MaxQuery)
+			qs := jsx.WholeHead(q.Get("q"), MaxQuery)
 			limit := 0
-			if n := jsNumber(q.Get("limit")); !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 1 {
+			if n := jsx.ToNumber(q.Get("limit")); !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 1 {
 				limit = int(math.Min(100, math.Floor(n)))
 			}
 			r, err := v.Search(qs, limit)

@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 
+	"kulis/internal/jsx"
 	"kulis/internal/perf"
 	"kulis/internal/store"
 )
@@ -30,29 +31,6 @@ func num(v float64) float64 {
 		return 0
 	}
 	return v
-}
-
-func fptr(v float64) *float64 { return &v }
-
-func nullStr(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
-func numOrNull(v float64) any {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return nil
-	}
-	return v
-}
-
-func ptrAny[T any](p *T) any {
-	if p == nil {
-		return nil
-	}
-	return *p
 }
 
 // ---- cost bookkeeping (replace-by-key, idempotent) --------------------------------------------------------
@@ -172,10 +150,10 @@ func (a *App) perfFields(s *store.Session, f map[string]any) {
 		last := p.Ring[n-1]
 		spark := make([]any, n)
 		for i, e := range p.Ring {
-			spark[i] = jsRound(float64(e.Tps*10)) / 10
+			spark[i] = jsx.RoundTo(e.Tps, 10)
 		}
 		f["speed"] = map[string]any{
-			"tps": last.Tps, "basis": last.Basis, "ttftMs": ptrAny(last.TtftMs), "prefillTps": ptrAny(last.PrefillTps),
+			"tps": last.Tps, "basis": last.Basis, "ttftMs": jsx.PtrOrNull(last.TtftMs), "prefillTps": jsx.PtrOrNull(last.PrefillTps),
 			"spark": spark, "ts": last.Ts, "live": p.LiveTps != nil,
 		}
 	}
@@ -183,7 +161,7 @@ func (a *App) perfFields(s *store.Session, f map[string]any) {
 	if ratio := perf.CacheRatio(float64(t.In), float64(t.CacheRead), float64(t.CacheWrite)); ratio != nil {
 		var saved any
 		if c := a.cacheBySession[s.ID]; c != nil && c.priced > 0 {
-			saved = math.Max(0, jsRound(float64(c.saved*1e9))/1e9)
+			saved = math.Max(0, jsx.RoundTo(c.saved, 1e9))
 		}
 		f["cache"] = map[string]any{"ratio": *ratio, "savedUsd": saved, "basis": "notional"}
 	}
@@ -205,8 +183,6 @@ func (a *App) perfFields(s *store.Session, f map[string]any) {
 		f["errors"] = p.Errors
 	}
 }
-
-func jsRound(x float64) float64 { return math.Floor(x + 0.5) }
 
 func (a *App) parentModel(s *store.Session, harness string) string {
 	if s == nil || s.ParentID == "" {
@@ -253,15 +229,15 @@ func (a *App) sessionView(s *store.Session) map[string]any {
 	}
 	f["id"] = s.ID
 	f["harness"] = s.Harness
-	f["parentId"] = nullStr(s.ParentID)
+	f["parentId"] = jsx.StrOrNull(s.ParentID)
 	f["inferredParent"] = s.InferredParent
 	f["project"] = s.Project
 	f["cwd"] = cwd
-	f["model"] = nullStr(model)
-	f["provider"] = nullStr(s.Provider)
-	f["title"] = nullStr(s.Title)
-	f["startedAt"] = numOrNull(s.StartedAt)
-	f["lastActivityAt"] = numOrNull(s.LastActivityAt)
+	f["model"] = jsx.StrOrNull(model)
+	f["provider"] = jsx.StrOrNull(s.Provider)
+	f["title"] = jsx.StrOrNull(s.Title)
+	f["startedAt"] = jsx.NumOrNull(s.StartedAt)
+	f["lastActivityAt"] = jsx.NumOrNull(s.LastActivityAt)
 	f["status"] = s.Status
 	f["activity"] = activityView(s.Activity)
 	f["tokens"] = map[string]any{"in": float64(s.Tokens.In), "out": float64(s.Tokens.Out), "cacheRead": float64(s.Tokens.CacheRead), "cacheWrite": float64(s.Tokens.CacheWrite)}
@@ -315,7 +291,7 @@ func (a *App) label(id string) string {
 	if t == "" {
 		t = "session"
 	}
-	return headUnits(a.red.Str(l+" · "+t), 80)
+	return jsx.Head(a.red.Str(l+" · "+t), 80)
 }
 
 // sortedSessions returns the store's sessions sorted by a key (stable on the store order).

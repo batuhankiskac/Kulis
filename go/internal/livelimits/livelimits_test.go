@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kulis/internal/credentials"
+	"kulis/internal/jsx"
 	"kulis/internal/limits"
 	knet "kulis/internal/net"
 )
@@ -81,10 +82,10 @@ func rig(o rigOpts) *rigT {
 		o.enabled = map[string]bool{"claude": true, "codex": true}
 	}
 	if o.claudeTok == nil && !o.noClaude {
-		o.claudeTok = &credentials.Token{Token: SENTINEL, ExpiresAt: ptr(T0 + 9e6)}
+		o.claudeTok = &credentials.Token{Token: SENTINEL, ExpiresAt: jsx.Ptr(T0 + 9e6)}
 	}
 	if o.codexTok == nil {
-		o.codexTok = &credentials.Token{Token: SENTINEL, AccountID: "acct-1", ExpiresAt: ptr(T0 + 9e6)}
+		o.codexTok = &credentials.Token{Token: SENTINEL, AccountID: "acct-1", ExpiresAt: jsx.Ptr(T0 + 9e6)}
 	}
 	r := &rigT{t: T0, reads: map[string]int{"claude": 0, "codex": 0}}
 	r.ll = New(Options{
@@ -280,12 +281,16 @@ func TestBackoff(t *testing.T) {
 }
 
 func TestRetryAfter(t *testing.T) {
-	r := rig(rigOpts{respond: func(string) knet.Result { return knet.Result{Kind: "http", Status: 429, RetryAfterS: ptr(2 * 3600)} }})
+	r := rig(rigOpts{respond: func(string) knet.Result {
+		return knet.Result{Kind: "http", Status: 429, RetryAfterS: jsx.Ptr[float64](2 * 3600)}
+	}})
 	r.ll.Poll("claude")
 	if d := r.minutesUntilFetch("claude"); d < 120 || d > 121 {
 		t.Fatal(d)
 	}
-	r2 := rig(rigOpts{respond: func(string) knet.Result { return knet.Result{Kind: "http", Status: 429, RetryAfterS: ptr(1)} }})
+	r2 := rig(rigOpts{respond: func(string) knet.Result {
+		return knet.Result{Kind: "http", Status: 429, RetryAfterS: jsx.Ptr[float64](1)}
+	}})
 	r2.ll.Poll("claude")
 	if r2.minutesUntilFetch("claude") < 5 {
 		t.Fatal("a tiny Retry-After never undercuts the throttle")
@@ -713,7 +718,7 @@ func TestReadingsFeedLimits(t *testing.T) {
 	if !lim.IngestLive("claude", ParseClaudeUsage(claudeBody(10, 20, GT0+HOUR)), GT0) {
 		t.Fatal("claude")
 	}
-	if !lim.IngestLive("codex", ParseCodexUsage(codexBody(41.0), ptr(GT0)), GT0) {
+	if !lim.IngestLive("codex", ParseCodexUsage(codexBody(41.0), jsx.Ptr(GT0)), GT0) {
 		t.Fatal("codex")
 	}
 }

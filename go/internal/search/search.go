@@ -120,15 +120,6 @@ func New(o Options) *Search {
 	return s
 }
 
-func (s *Search) clock() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = jsx.NowMs()
-		}
-	}()
-	return s.now()
-}
-
 func (s *Search) scrub(t string) (out string) {
 	if s.redact == nil {
 		return t
@@ -174,13 +165,15 @@ func fold(t string) string {
 	if !need {
 		return t
 	}
-	if strings.ContainsRune(t, 0x3A3) {
-		return foldSigma(t)
-	}
+	rs := []rune(t)
 	var b strings.Builder
 	b.Grow(len(t))
-	for _, r := range t {
-		b.WriteRune(lowerRune(r))
+	for i, r := range rs {
+		if r == 0x3A3 {
+			b.WriteRune(jsx.LowerSigma(rs, i))
+		} else {
+			b.WriteRune(lowerRune(r))
+		}
 	}
 	return b.String()
 }
@@ -194,90 +187,6 @@ func lowerRune(r rune) rune {
 		return r
 	}
 	return l
-}
-
-func isCased(r rune) bool {
-	return unicode.IsUpper(r) || unicode.IsLower(r) || unicode.IsTitle(r)
-}
-
-func isCaseIgnorable(r rune) bool {
-	switch r {
-	case '\'', '.', ':', '^', '`', 0xB7, 0x2018, 0x2019, 0x2024, 0xFE52, 0xFE55, 0xFF07, 0xFF0E, 0xFF1A:
-		return true
-	}
-	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk)
-}
-
-// foldSigma is fold with the Final_Sigma rule of toLowerCase.
-func foldSigma(t string) string {
-	rs := []rune(t)
-	var b strings.Builder
-	b.Grow(len(t))
-	for i, r := range rs {
-		if r != 0x3A3 {
-			b.WriteRune(lowerRune(r))
-			continue
-		}
-		before := false
-		for j := i - 1; j >= 0; j-- {
-			if isCaseIgnorable(rs[j]) {
-				continue
-			}
-			before = isCased(rs[j])
-			break
-		}
-		after := false
-		for j := i + 1; j < len(rs); j++ {
-			if isCaseIgnorable(rs[j]) {
-				continue
-			}
-			after = isCased(rs[j])
-			break
-		}
-		if before && !after {
-			b.WriteRune(0x3C2)
-		} else {
-			b.WriteRune(0x3C3)
-		}
-	}
-	return b.String()
-}
-
-// clipUnitsNoHalf is s.slice(0, n) without a trailing high surrogate (a pair is never cut in half).
-func clipUnitsNoHalf(t string, n int) string {
-	u := 0
-	for i, r := range t {
-		w := 1
-		if r >= 0x10000 {
-			w = 2
-		}
-		if u+w > n {
-			return t[:i]
-		}
-		u += w
-	}
-	return t
-}
-
-func isJSSpace(r rune) bool {
-	switch r {
-	case ' ', '\t', '\n', '\v', '\f', '\r', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200a
-}
-
-// unitsOf is the UTF-16 length of s.
-func unitsOf(t string) int {
-	n := 0
-	for _, r := range t {
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
 }
 
 // ---------------------------------------------------------------- indexing
@@ -330,8 +239,8 @@ func (s *Search) compact() {
 }
 
 func (s *Search) push(key, sid, harness, project string, ts float64, k kind, raw string) {
-	text := clipUnitsNoHalf(s.scrub(nfc.String(raw)), clipUnits)
-	if strings.TrimFunc(text, isJSSpace) == "" {
+	text := jsx.WholeHead(s.scrub(nfc.String(raw)), clipUnits)
+	if jsx.Trim(text) == "" {
 		return
 	}
 	text = strings.Clone(text) // never pin a large redacted/raw buffer
@@ -434,7 +343,7 @@ func (s *Search) Index(ev *event.Event, meta Meta) {
 	}
 	ts := ev.Ts
 	if math.IsNaN(ts) || math.IsInf(ts, 0) {
-		ts = s.clock()
+		ts = jsx.NowOr(s.now)
 	}
 	harness := meta.Harness
 	if harness == "" {
@@ -463,14 +372,14 @@ func (s *Search) Index(ev *event.Event, meta Meta) {
 // ---------------------------------------------------------------- query
 
 // byteToUnit converts a byte offset of t into a UTF-16 offset.
-func byteToUnit(t string, b int) int { return unitsOf(t[:b]) }
+func byteToUnit(t string, b int) int { return jsx.Len(t[:b]) }
 
 // rangesOf finds up to 10 non-overlapping hits per token in the folded text and merges them (UTF-16 offsets).
 func rangesOf(lower string, tokens []string) [][2]int {
 	var out [][2]int
 	for _, t := range tokens {
 		from := 0
-		tu := unitsOf(t)
+		tu := jsx.Len(t)
 		for n := 0; n < 10; n++ {
 			i := strings.Index(lower[from:], t)
 			if i < 0 {
@@ -514,7 +423,7 @@ func windowed(text string, tokens []string) (string, []any) {
 		}
 		return out
 	}
-	n := unitsOf(text)
+	n := jsx.Len(text)
 	if n <= snipUnits {
 		return text, toAny(all, 0)
 	}
@@ -594,7 +503,7 @@ func (s *Search) Query(q string, limit int, budgetMs float64) (res map[string]an
 	// filters; only the first maxTokens are highlighted in the snippet.
 	var tokens []string
 	seen := map[string]bool{}
-	for _, t := range strings.FieldsFunc(fold(nfc.String(q)), isJSSpace) {
+	for _, t := range strings.FieldsFunc(fold(nfc.String(q)), jsx.IsSpace) {
 		if !seen[t] {
 			seen[t] = true
 			tokens = append(tokens, t)
@@ -609,12 +518,12 @@ func (s *Search) Query(q string, limit int, budgetMs float64) (res map[string]an
 	if math.IsNaN(budgetMs) || math.IsInf(budgetMs, 0) {
 		budgetMs = 150
 	}
-	deadline := s.clock() + budgetMs
+	deadline := jsx.NowOr(s.now) + budgetMs
 	hits := make([]*entry, 0, lim+1)
 	truncated := false
 	scanned, matched := 0, 0
 	for i := len(s.queue) - 1; i >= s.head; i-- {
-		if scanned > 0 && scanned%256 == 0 && s.clock() >= deadline {
+		if scanned > 0 && scanned%256 == 0 && jsx.NowOr(s.now) >= deadline {
 			truncated = true
 			break
 		}

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+
+	"kulis/internal/jsx"
 )
 
 const (
@@ -38,8 +40,6 @@ type Speed struct {
 	Basis      string
 }
 
-func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
 // CallSpeed returns the speed of one call or nil.
 func CallSpeed(r SpeedInput) *Speed {
 	basis := r.SpeedBasis
@@ -50,7 +50,7 @@ func CallSpeed(r SpeedInput) *Speed {
 		return nil
 	}
 	out := float64(r.Out)
-	if out <= 0 || r.DurationMs == nil || !finite(*r.DurationMs) || *r.DurationMs <= 0 {
+	if out <= 0 || r.DurationMs == nil || !jsx.IsFinite(*r.DurationMs) || *r.DurationMs <= 0 {
 		return nil
 	}
 	dur := *r.DurationMs
@@ -61,7 +61,7 @@ func CallSpeed(r SpeedInput) *Speed {
 		}
 		return &Speed{Tps: tps, Basis: basis}
 	}
-	if r.TtftMs == nil || !finite(*r.TtftMs) {
+	if r.TtftMs == nil || !jsx.IsFinite(*r.TtftMs) {
 		return nil
 	}
 	ttft := *r.TtftMs
@@ -131,7 +131,7 @@ func ClassifyError(stopReason string, errorStatus *int, errorText string) *ErrCl
 // CacheRatio is cacheRead / (in + cacheRead + cacheWrite); nil without prompt tokens.
 func CacheRatio(in, cacheRead, cacheWrite float64) *float64 {
 	c := func(v float64) float64 {
-		if finite(v) && v > 0 {
+		if jsx.IsFinite(v) && v > 0 {
 			return v
 		}
 		return 0
@@ -152,11 +152,11 @@ type Rates struct {
 
 // CacheSavingsUsd is the notional USD saved by cache reads vs the input price; nil when a price is unknown.
 func CacheSavingsUsd(cacheRead float64, r *Rates) *float64 {
-	if r == nil || r.InputPerM == nil || r.CacheReadPerM == nil || !finite(*r.InputPerM) || !finite(*r.CacheReadPerM) {
+	if r == nil || r.InputPerM == nil || r.CacheReadPerM == nil || !jsx.IsFinite(*r.InputPerM) || !jsx.IsFinite(*r.CacheReadPerM) {
 		return nil
 	}
 	cr := 0.0
-	if finite(cacheRead) && cacheRead > 0 {
+	if jsx.IsFinite(cacheRead) && cacheRead > 0 {
 		cr = cacheRead
 	}
 	v := float64(cr*(*r.InputPerM-*r.CacheReadPerM)) / 1e6
@@ -166,10 +166,10 @@ func CacheSavingsUsd(cacheRead float64, r *Rates) *float64 {
 // ContextFill is {tokens, window, pct, level} as a JSON view.
 func ContextFill(tokens float64, window *float64) map[string]any {
 	tk := 0.0
-	if finite(tokens) && tokens > 0 {
+	if jsx.IsFinite(tokens) && tokens > 0 {
 		tk = tokens
 	}
-	if window == nil || !finite(*window) || *window <= 0 {
+	if window == nil || !jsx.IsFinite(*window) || *window <= 0 {
 		return map[string]any{"tokens": tk, "window": nil, "pct": nil, "level": "unknown"}
 	}
 	raw := float64(100*tk) / *window
@@ -211,7 +211,7 @@ func HistNew() Hist { return Hist{} }
 // BinOf is the bin index for v (clamped to the edge bins; NaN/non-positive land in bin 0).
 func BinOf(kind string, v float64) int {
 	r := rangeOf(kind)
-	if !finite(v) || v <= r.lo {
+	if !jsx.IsFinite(v) || v <= r.lo {
 		return 0
 	}
 	if v >= r.hi {
@@ -297,7 +297,7 @@ func HistFromJSON(obj any) (Hist, bool) {
 		if err != nil || n < 0 || n >= 64 || strconv.Itoa(n) != k && !allDigits(k) {
 			return nil, false
 		}
-		f, ok := num(v)
+		f, ok := jsx.Finite(v)
 		if !ok || f <= 0 || f != math.Trunc(f) {
 			return nil, false
 		}
@@ -316,19 +316,4 @@ func allDigits(s string) bool {
 		}
 	}
 	return true
-}
-
-func num(v any) (float64, bool) {
-	switch x := v.(type) {
-	case float64:
-		return x, finite(x)
-	case int:
-		return float64(x), true
-	case int64:
-		return float64(x), true
-	case interface{ Float64() (float64, error) }:
-		f, err := x.Float64()
-		return f, err == nil && finite(f)
-	}
-	return 0, false
 }

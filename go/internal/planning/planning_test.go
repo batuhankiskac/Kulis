@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kulis/internal/jsx"
 )
 
 const (
@@ -137,11 +139,11 @@ func TestMedian(t *testing.T) {
 
 func TestJSNumber(t *testing.T) {
 	for in, want := range map[float64]string{0: "0", 1: "1", -2.5: "-2.5", 1768910400000: "1768910400000", 1e21: "1e+21", 1e-7: "1e-7", 0.000001: "0.000001", 123.456: "123.456", 1.5e300: "1.5e+300"} {
-		if got := JSNumber(in); got != want {
+		if got := jsx.NumString(in); got != want {
 			t.Errorf("%v: %q want %q", in, got, want)
 		}
 	}
-	if JSRound(-2.5) != -2 || JSRound(2.5) != 3 || JSRound(0.49999999999999994) != 0 {
+	if jsx.Round(-2.5) != -2 || jsx.Round(2.5) != 3 || jsx.Round(0.49999999999999994) != 0 {
 		t.Fatal("JSRound")
 	}
 }

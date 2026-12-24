@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"kulis/internal/pricing"
@@ -122,7 +123,7 @@ func (t *Table) Lookup(model, provider string) *float64 {
 	}
 	for _, id := range ids {
 		for _, e := range t.Entries {
-			if e.providers != nil && p != "" && !has(e.providers, p) {
+			if e.providers != nil && p != "" && !slices.Contains(e.providers, p) {
 				continue
 			}
 			if e.re.Test(id) {
@@ -132,15 +133,6 @@ func (t *Table) Lookup(model, provider string) *float64 {
 		}
 	}
 	return nil
-}
-
-func has(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // Describe is the JSON view {entries:[{match, window, source, provider?}], warnings:[...]}.

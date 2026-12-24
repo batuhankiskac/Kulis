@@ -18,6 +18,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,16 +30,8 @@ import (
 	"kulis/internal/safe"
 )
 
-func isJSSpace(r rune) bool {
-	switch r {
-	case '\t', '\n', 0x0B, '\f', '\r', ' ', 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200A
-}
-
 // Norm is (typeof s === 'string' ? s.trim().toLowerCase() : ”).
-func Norm(s string) string { return strings.ToLower(strings.TrimFunc(s, isJSSpace)) }
+func Norm(s string) string { return strings.ToLower(jsx.Trim(s)) }
 
 // normAny is norm() over a JSON value (non-strings become "").
 func normAny(v any) string {
@@ -181,16 +174,8 @@ func ReadJSONFile(p string) (v any, errMsg string, enoent bool) {
 	return v, "", false
 }
 
-func num(v any) (float64, bool) {
-	f, ok := v.(float64)
-	if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, false
-	}
-	return f, true
-}
-
 func numPtr(v any) *float64 {
-	if f, ok := num(v); ok {
+	if f, ok := jsx.Finite(v); ok {
 		return &f
 	}
 	return nil
@@ -229,8 +214,8 @@ func prepareEntries(list any, present bool, source string, warnings *[]string) [
 			*warnings = append(*warnings, fmt.Sprintf(`%s: models[%d] skipped (missing "match")`, source, i))
 			continue
 		}
-		in, ok1 := num(e["inputPerM"])
-		outP, ok2 := num(e["outputPerM"])
+		in, ok1 := jsx.Finite(e["inputPerM"])
+		outP, ok2 := jsx.Finite(e["outputPerM"])
 		if !ok1 || !ok2 {
 			*warnings = append(*warnings, fmt.Sprintf(`%s: models[%d] skipped (inputPerM/outputPerM must be numbers)`, source, i))
 			continue
@@ -336,7 +321,7 @@ func MatchModel(t *Table, model, provider string) *Entry {
 func matchIn(models []*Entry, model, provider string) *Entry {
 	p := Norm(provider)
 	for _, e := range models {
-		if e.providers != nil && p != "" && !contains(e.providers, p) {
+		if e.providers != nil && p != "" && !slices.Contains(e.providers, p) {
 			continue
 		}
 		if e.re.Test(model) {
@@ -344,15 +329,6 @@ func matchIn(models []*Entry, model, provider string) *Entry {
 		}
 	}
 	return nil
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // BillingOf is the provider's billing class: paid, free, subscription or unknown.
@@ -423,8 +399,6 @@ func or(v *float64, d float64) float64 {
 	return d
 }
 
-func ptr(v float64) *float64 { return &v }
-
 func priceWith(entry *Entry, billing string, u Usage) Price {
 	var api *float64
 	if entry != nil {
@@ -447,10 +421,10 @@ func priceWith(entry *Entry, billing string, u Usage) Price {
 		if entry != nil {
 			basis = "notional"
 		}
-		return Price{ApiEquivalentUsd: api, BilledUsd: ptr(0), Basis: basis}
+		return Price{ApiEquivalentUsd: api, BilledUsd: jsx.Ptr[float64](0), Basis: basis}
 	}
 	if billing == "paid" && u.ReportedCost != nil && !math.IsNaN(*u.ReportedCost) && !math.IsInf(*u.ReportedCost, 0) && *u.ReportedCost >= 0 {
-		return Price{ApiEquivalentUsd: api, BilledUsd: ptr(*u.ReportedCost), Basis: "billed"}
+		return Price{ApiEquivalentUsd: api, BilledUsd: jsx.Ptr(*u.ReportedCost), Basis: "billed"}
 	}
 	if entry == nil {
 		return Price{Basis: "unpriced"}
@@ -512,10 +486,10 @@ func (p *Pricer) fallbackEntry(model, provider string) (e *Entry) {
 	}
 	e = &Entry{InputPerM: r.In, OutputPerM: r.Out}
 	if r.CacheRead != nil && okRate(*r.CacheRead) {
-		e.CacheReadPerM = ptr(*r.CacheRead)
+		e.CacheReadPerM = jsx.Ptr(*r.CacheRead)
 	}
 	if r.CacheWrite != nil && okRate(*r.CacheWrite) {
-		e.CacheWritePerM = ptr(*r.CacheWrite)
+		e.CacheWritePerM = jsx.Ptr(*r.CacheWrite)
 	}
 	return e
 }
@@ -611,7 +585,7 @@ func (p *Pricer) Rates(model, provider string) *perf.Rates {
 	in := e.InputPerM
 	var cr *float64
 	if e.CacheReadPerM != nil {
-		cr = ptr(*e.CacheReadPerM)
+		cr = jsx.Ptr(*e.CacheReadPerM)
 	}
 	return &perf.Rates{InputPerM: &in, CacheReadPerM: cr}
 }

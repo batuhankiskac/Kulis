@@ -8,7 +8,6 @@ package copilot
 import (
 	"math"
 	"sort"
-	"strconv"
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
@@ -171,7 +170,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 	st.lastTs, st.hasLastTs = ts, true
 	idk := str(o.Get("id"))
 	if idk == "" {
-		idk = "o" + jv.NumStr(float64(rec.Offset))
+		idk = "o" + jsx.NumString(float64(rec.Offset))
 	}
 	fs.Recognized++
 	pre := ID + ":" + sid + ":"
@@ -306,18 +305,6 @@ type entry struct {
 	val jv.Raw
 }
 
-// arrayIndex reports whether k is a canonical array index (JS integer-like property key).
-func arrayIndex(k string) (uint64, bool) {
-	if k == "" || (len(k) > 1 && k[0] == '0') {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(k, 10, 64)
-	if err != nil || n >= 4294967295 {
-		return 0, false
-	}
-	return n, true
-}
-
 // objectEntries is Object.entries(JSON.parse(r)): duplicate keys keep their first position with the last
 // value, and integer-like keys come first in ascending order.
 func objectEntries(r jv.Raw) []entry {
@@ -332,13 +319,6 @@ func objectEntries(r jv.Raw) []entry {
 		out = append(out, entry{k, v})
 		return true
 	})
-	sort.SliceStable(out, func(i, j int) bool {
-		a, aok := arrayIndex(out[i].key)
-		b, bok := arrayIndex(out[j].key)
-		if aok && bok {
-			return a < b
-		}
-		return aok && !bok
-	})
+	sort.SliceStable(out, func(i, j int) bool { return jsx.KeyLess(out[i].key, out[j].key) })
 	return out
 }

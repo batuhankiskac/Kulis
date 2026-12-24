@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"kulis/internal/jsx"
 	"kulis/internal/server"
 	"kulis/internal/vault"
 )
@@ -26,8 +27,8 @@ func (a *App) snapshot() any {
 		sessions = append(sessions, a.sessionView(s))
 	}
 	return map[string]any{
-		"generatedAt": nowMs(), "demo": a.o.Demo, "ready": a.ready, "sessions": sessions,
-		"conflicts": a.out(a.x.insights.Conflicts(nowMs())), "totals": a.out(a.totals()), "health": a.healthView(),
+		"generatedAt": jsx.NowMs(), "demo": a.o.Demo, "ready": a.ready, "sessions": sessions,
+		"conflicts": a.out(a.x.insights.Conflicts(jsx.NowMs())), "totals": a.out(a.totals()), "health": a.healthView(),
 	}
 }
 
@@ -124,7 +125,7 @@ func (a *App) api() *server.API {
 			case "30d":
 				w, label = "d30", "30d"
 			}
-			at := nowMs()
+			at := jsx.NowMs()
 			return a.out(map[string]any{"window": label, "rows": a.stats.Compare(w, at), "providers": a.stats.ProviderHealth(w, at)}), nil
 		},
 		"/api/activity": func(q url.Values) (any, error) {
@@ -134,7 +135,7 @@ func (a *App) api() *server.API {
 			if q.Has("days") {
 				days = q.Get("days")
 			}
-			return a.out(a.stats.Activity(days, nowMs())), nil
+			return a.out(a.stats.Activity(days, jsx.NowMs())), nil
 		},
 		"/api/projects": func(q url.Values) (any, error) {
 			a.mu.Lock()
@@ -145,7 +146,7 @@ func (a *App) api() *server.API {
 			default:
 				r = "7d"
 			}
-			return a.out(map[string]any{"range": r, "projects": a.stats.Projects(r, nowMs())}), nil
+			return a.out(map[string]any{"range": r, "projects": a.stats.Projects(r, jsx.NowMs())}), nil
 		},
 	}
 	api := &server.API{

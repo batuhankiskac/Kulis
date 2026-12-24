@@ -12,6 +12,7 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 	"kulis/internal/safe"
 )
 
@@ -144,48 +145,34 @@ func URIToPath(u string) (string, bool) {
 	return "", false
 }
 
-// NameMap is a bounded insertion-ordered map (JS Map with "delete the oldest when size > cap"): updating an
-// existing key keeps its position, like Map.set.
+// NameMap keeps the newest cap names by id; updating an id keeps its place.
 type NameMap struct {
-	cap   int
-	m     map[string]string
-	order []string
-	head  int
+	cap int
+	m   ordmap.Map[string, string]
 }
 
 // NewNameMap returns an empty map bounded to cap entries.
-func NewNameMap(cap int) *NameMap { return &NameMap{cap: cap, m: map[string]string{}} }
+func NewNameMap(cap int) *NameMap { return &NameMap{cap: cap} }
 
-// Set is Map.set + the size cap.
+// Set stores v under k and drops the oldest names beyond the bound.
 func (n *NameMap) Set(k, v string) {
-	if _, ok := n.m[k]; !ok {
-		n.order = append(n.order, k)
-	}
-	n.m[k] = v
-	for len(n.m) > n.cap && n.head < len(n.order) {
-		old := n.order[n.head]
-		n.order[n.head] = ""
-		n.head++
-		delete(n.m, old)
-	}
-	if n.head > n.cap {
-		n.order = append([]string(nil), n.order[n.head:]...)
-		n.head = 0
-	}
+	n.m.Set(k, v)
+	n.m.Trim(n.cap)
 }
 
-// Get is Map.get ("" when absent).
+// Get is the name of k ("" when absent).
 func (n *NameMap) Get(k string) string {
 	if n == nil {
 		return ""
 	}
-	return n.m[k]
+	v, _ := n.m.Get(k)
+	return v
 }
 
-// Len is Map.size.
+// Len is the number of names kept.
 func (n *NameMap) Len() int {
 	if n == nil {
 		return 0
 	}
-	return len(n.m)
+	return n.m.Len()
 }

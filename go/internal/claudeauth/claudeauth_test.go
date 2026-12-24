@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"kulis/internal/credentials"
+	"kulis/internal/jsx"
 	"kulis/internal/livelimits"
 	knet "kulis/internal/net"
 )
@@ -752,18 +753,18 @@ func TestParseTokenResponse(t *testing.T) {
 // R90-03: a rotated refresh token without an expiry drops the old refreshTokenExpiresAt.
 func TestR90_03Merge(t *testing.T) {
 	d := credentials.ParseDoc(`{"claudeAiOauth":{"accessToken":"a","refreshToken":"r1","expiresAt":1,"refreshTokenExpiresAt":2000000000000,"keep":1},"other":2}`)
-	rotated := MergeCredentials(d, Credentials{AccessToken: "b", RefreshToken: "r2", ExpiresAt: ptr(5)})
+	rotated := MergeCredentials(d, Credentials{AccessToken: "b", RefreshToken: "r2", ExpiresAt: jsx.Ptr[float64](5)})
 	if rotated.Text() != `{"claudeAiOauth":{"accessToken":"b","refreshToken":"r2","expiresAt":5,"keep":1},"other":2}` {
 		t.Fatal(rotated.Text())
 	}
-	same := MergeCredentials(d, Credentials{AccessToken: "b", RefreshToken: "r1", ExpiresAt: ptr(5)})
+	same := MergeCredentials(d, Credentials{AccessToken: "b", RefreshToken: "r1", ExpiresAt: jsx.Ptr[float64](5)})
 	if same.Text() != `{"claudeAiOauth":{"accessToken":"b","refreshToken":"r1","expiresAt":5,"refreshTokenExpiresAt":2000000000000,"keep":1},"other":2}` {
 		t.Fatal(same.Text())
 	}
 	if d.Text() != `{"claudeAiOauth":{"accessToken":"a","refreshToken":"r1","expiresAt":1,"refreshTokenExpiresAt":2000000000000,"keep":1},"other":2}` {
 		t.Fatal("input mutated")
 	}
-	if MergeCredentials(nil, Credentials{AccessToken: "b", RefreshToken: "r", ExpiresAt: ptr(1), Scopes: []string{"x"}}).Text() != `{"claudeAiOauth":{"accessToken":"b","refreshToken":"r","expiresAt":1,"scopes":["x"]}}` {
+	if MergeCredentials(nil, Credentials{AccessToken: "b", RefreshToken: "r", ExpiresAt: jsx.Ptr[float64](1), Scopes: []string{"x"}}).Text() != `{"claudeAiOauth":{"accessToken":"b","refreshToken":"r","expiresAt":1,"scopes":["x"]}}` {
 		t.Fatal()
 	}
 }

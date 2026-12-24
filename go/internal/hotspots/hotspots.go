@@ -10,7 +10,6 @@
 package hotspots
 
 import (
-	"math"
 	"sort"
 	"strings"
 
@@ -42,15 +41,6 @@ type row struct {
 	lastTs    *float64
 	sids      map[string]bool
 	harnesses map[string]bool
-}
-
-func fin(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
-
-func cut(p string) string {
-	if len(p) > maxPathLen && jsx.Len(p) > maxPathLen {
-		return jsx.Head(p, maxPathLen)
-	}
-	return p
 }
 
 // Build is buildHotspots(o): {files: [{path, edits, sessions, conflicts, firstTs, lastTs, harnesses}], totalFiles,
@@ -92,7 +82,7 @@ func Build(o Options) map[string]any {
 			if f.Path == "" {
 				continue
 			}
-			raw := cut(f.Path)
+			raw := jsx.Head(f.Path, maxPathLen)
 			r := byPath[raw]
 			if r == nil {
 				r = &row{path: raw, sids: map[string]bool{}, harnesses: map[string]bool{}}
@@ -106,11 +96,11 @@ func Build(o Options) map[string]any {
 			if f.Edits > 0 {
 				r.edits += float64(f.Edits)
 			}
-			if fin(f.FirstTs) && (r.firstTs == nil || f.FirstTs < *r.firstTs) {
+			if jsx.IsFinite(f.FirstTs) && (r.firstTs == nil || f.FirstTs < *r.firstTs) {
 				v := f.FirstTs
 				r.firstTs = &v
 			}
-			if fin(f.LastTs) && (r.lastTs == nil || f.LastTs > *r.lastTs) {
+			if jsx.IsFinite(f.LastTs) && (r.lastTs == nil || f.LastTs > *r.lastTs) {
 				v := f.LastTs
 				r.lastTs = &v
 			}
@@ -122,7 +112,7 @@ func Build(o Options) map[string]any {
 		if c.Path == "" || (!idSet[c.A] && !idSet[c.B]) {
 			continue
 		}
-		conflictCounts[cut(c.Path)]++
+		conflictCounts[jsx.Head(c.Path, maxPathLen)]++
 	}
 
 	type outRow struct {

@@ -1,4 +1,4 @@
-package kit
+package safe
 
 import (
 	"testing"

@@ -20,6 +20,7 @@ import (
 
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 )
 
 const (
@@ -36,78 +37,14 @@ const (
 	callKeySeparator = "\u0000"
 )
 
-func fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
-func cleanText(v string, max int) string { return jsx.Head(jsTrim(v), max) }
-
 func capOpt(v *float64, dflt int) int {
-	if v == nil || !fin(*v) {
+	if v == nil || !jsx.IsFinite(*v) {
 		return dflt
 	}
 	if n := math.Floor(*v); n >= 0 {
 		return int(math.Min(n, math.MaxInt32))
 	}
 	return dflt
-}
-
-// ordered is a small insertion-ordered map (JS Map semantics needed for oldest-first eviction).
-type ordered[V any] struct {
-	m    map[string]V
-	keys []string
-}
-
-func newOrdered[V any]() *ordered[V] { return &ordered[V]{m: map[string]V{}} }
-
-func (o *ordered[V]) del(k string) {
-	if _, ok := o.m[k]; !ok {
-		return
-	}
-	delete(o.m, k)
-	for i, x := range o.keys {
-		if x == k {
-			o.keys = append(o.keys[:i], o.keys[i+1:]...)
-			break
-		}
-	}
-}
-
-// setBounded re-inserts k at the newest end and evicts the oldest beyond limit.
-func (o *ordered[V]) setBounded(k string, v V, limit int) {
-	if limit <= 0 {
-		return
-	}
-	o.del(k)
-	o.m[k] = v
-	o.keys = append(o.keys, k)
-	for len(o.keys) > limit {
-		delete(o.m, o.keys[0])
-		o.keys = o.keys[1:]
-	}
-}
-
-// seenSet is a FIFO-bounded set of event keys.
-type seenSet struct {
-	m    map[string]struct{}
-	ring []string
-	head int
-}
-
-func (s *seenSet) remember(key string) bool {
-	if key == "" {
-		return true
-	}
-	if _, ok := s.m[key]; ok {
-		return false
-	}
-	if len(s.ring) < maxSeen {
-		s.ring = append(s.ring, key)
-	} else {
-		delete(s.m, s.ring[s.head])
-		s.ring[s.head] = key
-		s.head = (s.head + 1) % maxSeen
-	}
-	s.m[key] = struct{}{}
-	return true
 }
 
 type pendingRun struct {
@@ -169,8 +106,8 @@ type Health struct {
 	capProjects, capRuns, capPen int
 	projects                     map[string]*projectState
 	projectOrder                 []string
-	pending                      *ordered[*pendingRun]
-	seen                         seenSet
+	pending                      ordmap.Map[string, *pendingRun]
+	seen                         ordmap.Map[string, struct{}]
 }
 
 // New is createTestHealth.
@@ -180,21 +117,11 @@ func New(o Options) *Health {
 		now = jsx.NowMs
 	}
 	return &Health{now: now, capProjects: capOpt(o.MaxProjects, defaultProjects), capRuns: capOpt(o.MaxRunsPerProject, defaultRuns),
-		capPen: capOpt(o.MaxPending, defaultPending), projects: map[string]*projectState{}, pending: newOrdered[*pendingRun](),
-		seen: seenSet{m: map[string]struct{}{}}}
-}
-
-func (h *Health) safeNow() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = math.NaN()
-		}
-	}()
-	return h.now()
+		capPen: capOpt(o.MaxPending, defaultPending), projects: map[string]*projectState{}}
 }
 
 func (h *Health) nowOr0() float64 {
-	if t := h.safeNow(); fin(t) {
+	if t := jsx.SafeNow(h.now); jsx.IsFinite(t) {
 		return t
 	}
 	return 0
@@ -210,12 +137,12 @@ func callKeyOf(ev *event.Event) string {
 }
 
 func (h *Health) prunePending(at float64) {
-	if !fin(at) {
+	if !jsx.IsFinite(at) {
 		return
 	}
-	for _, k := range append([]string(nil), h.pending.keys...) {
-		if at-h.pending.m[k].startTs > pendingTTLMs {
-			h.pending.del(k)
+	for k, p := range h.pending.All() {
+		if at-p.startTs > pendingTTLMs {
+			h.pending.Delete(k)
 		}
 	}
 }
@@ -370,15 +297,26 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 	}
 	// Only events that start, fail or finish a recognised run are remembered: other tool calls would push the keys of
 	// the runs out of the bounded set, and a transcript that is read again would count them twice.
-	first := func() bool { return h.seen.remember(jsx.Head(ev.Key, keyMax)) }
+	first := func() bool { // false for an event that was counted before
+		k := jsx.Head(ev.Key, keyMax)
+		if k == "" {
+			return true
+		}
+		if h.seen.Has(k) {
+			return false
+		}
+		h.seen.Set(k, struct{}{})
+		h.seen.Trim(maxSeen)
+		return true
+	}
 	ts := ev.Ts
-	if fin(ts) {
+	if jsx.IsFinite(ts) {
 		h.prunePending(ts)
 	}
-	project := cleanText(meta.Project, projectMax)
-	harness := cleanText(meta.Harness, harnessMax)
+	project := jsx.TrimHead(meta.Project, projectMax)
+	harness := jsx.TrimHead(meta.Harness, harnessMax)
 	if harness == "" {
-		harness = cleanText(ev.Harness, harnessMax)
+		harness = jsx.TrimHead(ev.Harness, harnessMax)
 	}
 
 	switch ev.Type {
@@ -392,21 +330,22 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 			return
 		}
 		start := ts
-		if !fin(start) {
+		if !jsx.IsFinite(start) {
 			start = h.nowOr0()
 		}
-		h.pending.setBounded(ck, &pendingRun{sid: sidOf(ev), kind: cls.Kind, command: cls.Command, startTs: start, project: project, harness: harness}, h.capPen)
+		h.pending.Renew(ck, &pendingRun{sid: sidOf(ev), kind: cls.Kind, command: cls.Command, startTs: start, project: project, harness: harness})
+		h.pending.Trim(h.capPen)
 	case "tool_error":
 		ck := callKeyOf(ev)
 		if ck == "" {
 			return
 		}
-		p := h.pending.m[ck]
+		p, _ := h.pending.Get(ck)
 		if p == nil || !first() {
 			return
 		}
-		if fin(ts) && ts-p.startTs > pendingTTLMs {
-			h.pending.del(ck)
+		if jsx.IsFinite(ts) && ts-p.startTs > pendingTTLMs {
+			h.pending.Delete(ck)
 			return
 		}
 		p.failedByError = true
@@ -416,13 +355,13 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 		if ck == "" {
 			return
 		}
-		p := h.pending.m[ck]
+		p, _ := h.pending.Get(ck)
 		if p == nil || !first() {
 			return
 		}
-		h.pending.del(ck)
+		h.pending.Delete(ck)
 		end := ts
-		if !fin(end) {
+		if !jsx.IsFinite(end) {
 			end = p.startTs
 		}
 		if end-p.startTs > pendingTTLMs {
@@ -446,25 +385,11 @@ func (h *Health) Observe(ev *event.Event, meta Meta) {
 	}
 }
 
-func nullable(v float64) any {
-	if fin(v) {
-		return v
-	}
-	return nil
-}
-
-func nstr(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 func (k *knownRun) view() any {
 	if k == nil {
 		return nil
 	}
-	return map[string]any{"ts": k.ts, "kind": k.kind, "command": k.command, "ok": k.ok, "durationMs": k.durationMs, "harness": nstr(k.harness)}
+	return map[string]any{"ts": k.ts, "kind": k.kind, "command": k.command, "ok": k.ok, "durationMs": k.durationMs, "harness": jsx.StrOrNull(k.harness)}
 }
 
 func emptyTotals() map[string]any {
@@ -475,7 +400,7 @@ func emptyTotals() map[string]any {
 // A non-finite at falls back to now(). (app.js: testHealth.snapshot(Date.now()))
 func (h *Health) Snapshot(at float64) (res map[string]any) {
 	t := at
-	if !fin(t) {
+	if !jsx.IsFinite(t) {
 		t = h.nowOr0()
 	}
 	defer func() {
@@ -506,7 +431,7 @@ func (h *Health) Snapshot(at float64) (res map[string]any) {
 		}
 		entries = append(entries, entry{ps.latestTs, ps.project, map[string]any{
 			"project": ps.project, "lastTest": ps.lastTest.view(), "lastBuild": ps.lastBuild.view(),
-			"pass": ps.pass, "fail": ps.fail, "unknown": ps.unknown, "redSince": nullable(ps.redSince), "redMs": redMs, "timeline": timeline,
+			"pass": ps.pass, "fail": ps.fail, "unknown": ps.unknown, "redSince": jsx.NumOrNull(ps.redSince), "redMs": redMs, "timeline": timeline,
 		}})
 		pass += ps.pass
 		fail += ps.fail
@@ -542,9 +467,9 @@ func (h *Health) Snapshot(at float64) (res map[string]any) {
 func (h *Health) ForgetSession(sid string) {
 	defer func() { _ = recover() }()
 	sid = jsx.Head(sid, callPartMax)
-	for _, k := range slices.Clone(h.pending.keys) {
-		if h.pending.m[k].sid == sid {
-			h.pending.del(k)
+	for k, p := range h.pending.All() {
+		if p.sid == sid {
+			h.pending.Delete(k)
 		}
 	}
 	h.projectOrder = slices.DeleteFunc(h.projectOrder, func(name string) bool {

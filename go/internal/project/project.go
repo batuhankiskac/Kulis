@@ -33,6 +33,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 	"kulis/internal/safe"
 )
 
@@ -134,26 +135,16 @@ func MakeProject(root string) Project {
 	return Project{Key: name + "#" + hex.EncodeToString(sum[:])[:6], Name: name, Root: root}
 }
 
-func isJSSpace(r rune) bool {
-	switch r {
-	case ' ', '\t', '\n', '\v', '\f', '\r', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200a
-}
-
-func jsTrim(s string) string { return strings.TrimFunc(s, isJSSpace) }
-
 var detachedRe = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 
 // ParseHead is parseHead(text): the branch of a HEAD file ("" = JS null).
 func ParseHead(text string) string {
-	t := jsTrim(text)
+	t := jsx.Trim(text)
 	if t == "" {
 		return ""
 	}
 	if strings.HasPrefix(t, "ref:") {
-		ref := jsTrim(t[4:])
+		ref := jsx.Trim(t[4:])
 		b := ""
 		if strings.HasPrefix(ref, "refs/heads/") {
 			b = ref[len("refs/heads/"):]
@@ -199,32 +190,32 @@ type ttlEntry[V any] struct {
 
 // ttlLRU is a Map with insertion-order LRU and a TTL; get refreshes recency.
 type ttlLRU[V any] struct {
-	m   lmap[string, ttlEntry[V]]
+	m   ordmap.Map[string, ttlEntry[V]]
 	max int
 	ttl float64
 	now func() float64
 }
 
 func (c *ttlLRU[V]) get(k string) (V, bool) {
-	e, ok := c.m.get(k)
+	e, ok := c.m.Get(k)
 	var zero V
 	if !ok {
 		return zero, false
 	}
 	age := c.now() - e.at
 	if age > c.ttl || age < 0 { // age < 0: the clock stepped back, the entry's age is unknown
-		c.m.del(k)
+		c.m.Delete(k)
 		return zero, false
 	}
-	c.m.toBack(k)
+	c.m.Touch(k)
 	return e.v, true
 }
 
 func (c *ttlLRU[V]) set(k string, v V) {
-	c.m.del(k)
-	c.m.set(k, ttlEntry[V]{v: v, at: c.now()})
-	if c.m.len() > c.max {
-		c.m.dropOldest()
+	c.m.Delete(k)
+	c.m.Set(k, ttlEntry[V]{v: v, at: c.now()})
+	if c.m.Len() > c.max {
+		c.m.DropOldest()
 	}
 }
 
@@ -243,7 +234,7 @@ type Resolver struct {
 	projects ttlLRU[Project]
 	branches ttlLRU[optStr]
 	reflogs  ttlLRU[optStr]
-	gitdirs  lmap[string, string] // root -> directory holding HEAD (bounded with the project cache)
+	gitdirs  ordmap.Map[string, string] // root -> directory holding HEAD (bounded with the project cache)
 
 	wait    time.Duration
 	stuckMu sync.Mutex
@@ -319,14 +310,7 @@ func New(o Options) *Resolver {
 	if r.now == nil {
 		r.now = jsx.NowMs
 	}
-	clock := func() (t float64) {
-		defer func() {
-			if recover() != nil {
-				t = jsx.NowMs()
-			}
-		}()
-		return r.now()
-	}
+	clock := func() float64 { return jsx.NowOr(r.now) }
 	r.projects = ttlLRU[Project]{max: maxEntries, ttl: projectTTLMs, now: clock}
 	r.branches = ttlLRU[optStr]{max: maxEntries, ttl: branchTTLMs, now: clock}
 	r.reflogs = ttlLRU[optStr]{max: maxReflogEntries, ttl: reflogTTLMs, now: clock}
@@ -432,10 +416,10 @@ func (r *Resolver) MainRepo(root string) (main, twin string) {
 var worktreeDir = regexp.MustCompile(`^/worktrees/[^/]+|/worktrees/[^/]+$`)
 
 func (r *Resolver) remember(root, gitdir string) {
-	r.gitdirs.del(root)
-	r.gitdirs.set(root, gitdir)
-	if r.gitdirs.len() > maxEntries {
-		r.gitdirs.dropOldest()
+	r.gitdirs.Delete(root)
+	r.gitdirs.Set(root, gitdir)
+	if r.gitdirs.Len() > maxEntries {
+		r.gitdirs.DropOldest()
 	}
 }
 
@@ -459,7 +443,7 @@ func (r *Resolver) walk(cwd string) (root string, ok, answered bool) {
 			}
 			if ok {
 				if m := gitdirRe.FindStringSubmatch(txt); m != nil {
-					r.remember(dir, resolvePath(dir, jsTrim(m[1])))
+					r.remember(dir, resolvePath(dir, jsx.Trim(m[1])))
 					return dir, true, true
 				}
 			}
@@ -505,7 +489,7 @@ func (r *Resolver) ResolveProject(cwd string) (p *Project) {
 
 // gitdirFor is the gitdir of a root: remembered from ResolveProject, else detected from `.git`.
 func (r *Resolver) gitdirFor(root string) string {
-	if g, ok := r.gitdirs.get(root); ok {
+	if g, ok := r.gitdirs.Get(root); ok {
 		return g
 	}
 	gitdir := filepath.Join(root, ".git")
@@ -516,7 +500,7 @@ func (r *Resolver) gitdirFor(root string) string {
 				return gitdir
 			}
 			if m := gitdirRe.FindStringSubmatch(txt); m != nil {
-				gitdir = resolvePath(root, jsTrim(m[1]))
+				gitdir = resolvePath(root, jsx.Trim(m[1]))
 			}
 		}
 		r.remember(root, gitdir)
@@ -531,7 +515,7 @@ func (r *Resolver) ResolveBranch(root, hint string) (b string, ok bool) {
 			b, ok = "", false
 		}
 	}()
-	if h := jsTrim(hint); h != "" {
+	if h := jsx.Trim(hint); h != "" {
 		return jsx.Head(h, 200), true
 	}
 	if !r.fs || root == "" {

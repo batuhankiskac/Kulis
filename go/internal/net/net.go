@@ -179,8 +179,6 @@ func readCapped(res *http.Response, maxBytes int64) ([]byte, bool, error) {
 	return b, true, nil
 }
 
-func nowMs() float64 { return float64(time.Now().UnixMilli()) }
-
 // FetchJSON GETs (or, with Options.JSON, POSTs) a JSON document from an allowlisted https host. Never panics.
 func FetchJSON(rawURL string, o Options) (res Result) {
 	defer func() {
@@ -206,7 +204,7 @@ func FetchJSON(rawURL string, o Options) (res Result) {
 	}
 	now := o.Now
 	if now == nil {
-		now = nowMs
+		now = jsx.NowMs
 	}
 	timeout := o.TimeoutMs
 	if !(timeout > 0) || math.IsInf(timeout, 0) {
@@ -288,7 +286,7 @@ func exchange(doer Doer, req *http.Request, maxBytes int64, now func() float64) 
 		return Result{Kind: "toolarge"}
 	}
 	var v any
-	if err := jsx.ParseJSON(bytes.TrimPrefix(b, []byte("\uFEFF")), &v); err != nil {
+	if v, err = jsx.ParseJSONText(b); err != nil {
 		return Result{Kind: "badjson"}
 	}
 	return Result{OK: true, Status: res.StatusCode, JSON: v}

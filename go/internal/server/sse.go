@@ -2,8 +2,11 @@ package server
 
 import (
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
+
+	"kulis/internal/jsx"
 )
 
 // Bus is a tiny synchronous pub/sub for server frames: patch, stats, health, notify, limits, vault.
@@ -114,7 +117,7 @@ func (c *client) writeFrame(f frameData) {
 func (c *client) send(f frameData) {
 	c.seq++
 	frame := make([]byte, 0, len(f.json)+64)
-	frame = append(frame, `data: {"v":`+itoa(APIVersion)+`,"type":"`+f.typ+`","seq":`+itoa(c.seq)+`,"data":`...)
+	frame = append(frame, `data: {"v":`+strconv.Itoa(APIVersion)+`,"type":"`+f.typ+`","seq":`+strconv.Itoa(c.seq)+`,"data":`...)
 	frame = append(frame, f.json...)
 	frame = append(frame, "}\n\n"...)
 	c.enqueue(frame, true)
@@ -161,7 +164,7 @@ func (s *Server) broadcast(typ string, data any) {
 	if len(cs) == 0 {
 		return
 	}
-	b, err := JSON(data) // encoded once: the payload is shared by all clients
+	b, err := jsx.Stringify(data) // encoded once: the payload is shared by all clients
 	if err != nil {
 		return
 	}
@@ -191,7 +194,7 @@ func (s *Server) onBus(typ string, payload any) {
 		for _, sess := range p.Sessions {
 			id, _ := sess["id"].(string)
 			if id == "" {
-				id = "__anon" + itoa(s.anon)
+				id = "__anon" + strconv.Itoa(s.anon)
 				s.anon++
 			}
 			put(id, sess)
@@ -233,20 +236,6 @@ func (s *Server) onBus(typ string, payload any) {
 		}
 		s.broadcast("vault", map[string]any{"rev": rev})
 	}
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }
 
 func (s *Server) flushPatch() {
@@ -294,7 +283,7 @@ func (s *Server) openStream(w http.ResponseWriter, r *http.Request) {
 	s.clients[c] = struct{}{}
 	s.mu.Unlock()
 	defer c.drop()
-	hello, err := JSON(map[string]any{"apiVersion": APIVersion, "snapshot": s.o.API.Snapshot()})
+	hello, err := jsx.Stringify(map[string]any{"apiVersion": APIVersion, "snapshot": s.o.API.Snapshot()})
 	if err != nil {
 		return
 	}
@@ -304,7 +293,7 @@ func (s *Server) openStream(w http.ResponseWriter, r *http.Request) {
 		func() {
 			defer func() { _ = recover() }()
 			if l := s.o.API.Limits(); l != nil {
-				if b, err := JSON(l); err == nil {
+				if b, err := jsx.Stringify(l); err == nil {
 					first = append(first, frameData{"limits", b})
 				}
 			}

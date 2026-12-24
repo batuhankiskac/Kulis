@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+
+	"kulis/internal/jsx"
 )
 
 // Doc is a parsed JSON object that keeps its key order and its member values as raw JSON, so that a credentials
@@ -114,7 +116,7 @@ func (d *Doc) Set(k string, raw json.RawMessage) {
 
 // SetValue sets member k to v encoded as JSON (no HTML escaping, like JSON.stringify).
 func (d *Doc) SetValue(k string, v any) error {
-	raw, err := marshal(v)
+	raw, err := jsx.Stringify(v)
 	if err != nil {
 		return err
 	}
@@ -159,7 +161,7 @@ func (d *Doc) MarshalJSON() ([]byte, error) {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		kb, err := marshal(k)
+		kb, err := jsx.Stringify(k)
 		if err != nil {
 			return nil, err
 		}
@@ -185,13 +187,3 @@ func (d *Doc) String() string { return "credentials.Doc{redacted}" }
 
 // GoString hides the content too.
 func (d *Doc) GoString() string { return d.String() }
-
-func marshal(v any) ([]byte, error) {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(b.Bytes(), "\n"), nil
-}

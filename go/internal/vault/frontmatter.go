@@ -10,12 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"kulis/internal/jsx"
 	"kulis/internal/nfc"
 )
 
@@ -51,41 +52,14 @@ func (f *FM) Len() int {
 	return len(f.keys)
 }
 
-func isArrayIndex(k string) bool {
-	if k == "" || len(k) > 10 || (len(k) > 1 && k[0] == '0') {
-		return false
-	}
-	for i := 0; i < len(k); i++ {
-		if k[i] < '0' || k[i] > '9' {
-			return false
-		}
-	}
-	n, err := strconv.ParseUint(k, 10, 64)
-	return err == nil && n < 4294967295
-}
-
 // Keys lists the keys in Object.keys order.
 func (f *FM) Keys() []string {
 	if f == nil {
 		return nil
 	}
-	var idx, rest []string
-	for _, k := range f.keys {
-		if isArrayIndex(k) {
-			idx = append(idx, k)
-		} else {
-			rest = append(rest, k)
-		}
-	}
-	if len(idx) == 0 {
-		return rest
-	}
-	sort.Slice(idx, func(a, b int) bool {
-		x, _ := strconv.ParseUint(idx[a], 10, 64)
-		y, _ := strconv.ParseUint(idx[b], 10, 64)
-		return x < y
-	})
-	return append(idx, rest...)
+	keys := slices.Clone(f.keys)
+	jsx.SortKeys(keys)
+	return keys
 }
 
 // Map returns the frontmatter as a plain map (for JSON views and tests).
@@ -108,7 +82,7 @@ func foldCase(v string) string {
 	if strings.ContainsRune(s, 0x130) || strings.ContainsRune(s, 0x131) {
 		s = strings.NewReplacer("\u0130", "i", "\u0131", "i").Replace(s)
 	}
-	return jsLower(s)
+	return jsx.Lower(s)
 }
 
 func countPrivate(v string) int { return strings.Count(foldCase(v), "private") }
@@ -210,9 +184,9 @@ func stripComment(v string) string {
 		if (r == '"' || r == '\'') && opens {
 			q = byte(r)
 		} else if r == '#' && k > 0 && prevSpace {
-			return jsTrimEnd(v[:k])
+			return jsx.TrimEnd(v[:k])
 		}
-		sp := isJSSpace(r)
+		sp := jsx.IsSpace(r)
 		if !sp {
 			opens = r == '[' || r == ','
 		}
@@ -224,9 +198,9 @@ func stripComment(v string) string {
 
 // scalar reads one YAML scalar: true/false/null/~/empty or a (quoted) string.
 func scalar(raw string) (any, error) {
-	v := stripComment(jsTrim(raw))
+	v := stripComment(jsx.Trim(raw))
 	if len(v) >= 2 && v[0] == '*' {
-		if r, _ := utf8.DecodeRuneInString(v[1:]); !isJSSpace(r) && r != '*' {
+		if r, _ := utf8.DecodeRuneInString(v[1:]); !jsx.IsSpace(r) && r != '*' {
 			return nil, errBad // an alias: the value lives elsewhere
 		}
 	}
@@ -275,7 +249,7 @@ func splitInline(inner string) ([]any, error) {
 		} else {
 			cur.WriteRune(ch)
 		}
-		if !isJSSpace(ch) {
+		if !jsx.IsSpace(ch) {
 			blank = false
 		}
 	}
@@ -335,8 +309,8 @@ func matchKeyLine(line string) (keyLine, bool) {
 	if after != "" && !startsWithSpace(after) {
 		return keyLine{}, false
 	}
-	t := jsTrim(after)
-	return keyLine{key: jsTrimEnd(line[:c]), val: t, hasVal: t != ""}, true
+	t := jsx.Trim(after)
+	return keyLine{key: jsx.TrimEnd(line[:c]), val: t, hasVal: t != ""}, true
 }
 
 // stripNodeProps drops leading `&anchor` / `!tag` node properties. needSpace: each must be followed by
@@ -346,7 +320,7 @@ func stripNodeProps(s string, needSpace bool) string {
 		k := 1
 		for k < len(s) {
 			r, w := utf8.DecodeRuneInString(s[k:])
-			if isJSSpace(r) || r == ',' || r == '[' || r == ']' || r == '{' || r == '}' {
+			if jsx.IsSpace(r) || r == ',' || r == '[' || r == ']' || r == '{' || r == '}' {
 				break
 			}
 			k += w
@@ -428,7 +402,7 @@ func parseYamlSubset(block string) (fm *FM, err error) {
 		if !ok {
 			continue
 		}
-		rawKey := stripNodeProps(jsTrim(m.key), true)
+		rawKey := stripNodeProps(jsx.Trim(m.key), true)
 		if rawKey != "" && rawKey[0] == '"' {
 			inner := rawKey[1:]
 			if e := strings.IndexByte(inner, '"'); e >= 0 {
@@ -448,7 +422,7 @@ func parseYamlSubset(block string) (fm *FM, err error) {
 		if key == "__proto__" || key == "constructor" || key == "prototype" {
 			continue
 		}
-		raw := jsTrim(m.val)
+		raw := jsx.Trim(m.val)
 		var rest string
 		if raw != "" && raw[0] == '#' && (len(raw) == 1 || startsWithSpace(raw[1:])) {
 			rest = ""
@@ -465,7 +439,7 @@ func parseYamlSubset(block string) (fm *FM, err error) {
 			for ; j < len(lines); j++ {
 				l := lines[j]
 				inFlow := !folded && len(text) > 0 && text[0] != "" && text[0][0] == '[' && !strings.HasSuffix(text[len(text)-1], "]")
-				if !isBlank(l) && !startsWithSpace(l) && l[0] != '#' && !(l[0] == '-' && startsWithSpace(l[1:])) && jsTrim(l) != "-" {
+				if !isBlank(l) && !startsWithSpace(l) && l[0] != '#' && !(l[0] == '-' && startsWithSpace(l[1:])) && jsx.Trim(l) != "-" {
 					if !inFlow {
 						break
 					}
@@ -480,9 +454,9 @@ func parseYamlSubset(block string) (fm *FM, err error) {
 					}
 					items = append(items, v)
 				} else if folded && startsWithSpace(l) && !isBlank(l) {
-					text = append(text, jsTrim(l))
+					text = append(text, jsx.Trim(l))
 				} else if !folded && !isBlank(l) && !isCommentLine(l) {
-					if t := stripComment(jsTrim(l)); t != "" {
+					if t := stripComment(jsx.Trim(l)); t != "" {
 						text = append(text, t)
 					}
 				}
@@ -494,7 +468,7 @@ func parseYamlSubset(block string) (fm *FM, err error) {
 			case len(items) > 0:
 				data.set(key, items)
 			case len(text) > 0:
-				v := jsTrim(strings.Join(text, " "))
+				v := jsx.Trim(strings.Join(text, " "))
 				if v != "" && v[0] == '[' && strings.HasSuffix(v, "]") {
 					list, err := splitInline(v[1 : len(v)-1])
 					if err != nil {
@@ -525,7 +499,7 @@ func parseYamlSubset(block string) (fm *FM, err error) {
 					}
 				}
 				if !isBlank(l) && !isCommentLine(l) {
-					t := stripComment(jsTrim(l))
+					t := stripComment(jsx.Trim(l))
 					parts = append(parts, t)
 					open = !strings.HasSuffix(t, "]")
 				}
@@ -588,7 +562,7 @@ func parseYamlSubset(block string) (fm *FM, err error) {
 				} else {
 					parts := []string{rest}
 					for ; j < len(lines); j++ {
-						t := jsTrim(lines[j])
+						t := jsx.Trim(lines[j])
 						if t == "" {
 							continue
 						}
@@ -627,7 +601,7 @@ func parseYamlSubset(block string) (fm *FM, err error) {
 					if isBlank(l) || isCommentLine(l) {
 						continue
 					}
-					t := stripComment(jsTrim(l))
+					t := stripComment(jsx.Trim(l))
 					if mappingInScalar(t) {
 						return nil, errBad // invalid YAML
 					}
@@ -705,7 +679,7 @@ func jsonObjectEnd(text string) int {
 				// JS skips the next code unit; skip the whole next character (its units are counted the same).
 				if i+1 < len(text) {
 					r, w := utf8.DecodeRuneInString(text[i+1:])
-					u += units(r)
+					u += jsx.RuneUnits(r)
 					i += w
 				}
 			} else if c == '"' {
@@ -837,7 +811,7 @@ func splitFrontmatter(input string) (sp split) {
 			}
 			block := afterOpen[:ci]
 			rest := afterOpen[ce:]
-			if strings.HasPrefix(jsTrim(block), "{") {
+			if strings.HasPrefix(jsx.Trim(block), "{") {
 				obj, ok, isObj := parseJSONObject(block)
 				if !ok {
 					return split{rest: text, bad: true}
@@ -889,7 +863,7 @@ func asList(v any) []string {
 		var out []string
 		for _, e := range x {
 			if s, ok := e.(string); ok && !isBlank(s) {
-				out = append(out, jsTrim(s))
+				out = append(out, jsx.Trim(s))
 			}
 		}
 		return out
@@ -899,7 +873,7 @@ func asList(v any) []string {
 		}
 		var out []string
 		for _, p := range strings.FieldsFunc(x, func(r rune) bool { return r == ',' || r == '\n' }) {
-			if t := jsTrim(p); t != "" {
+			if t := jsx.Trim(p); t != "" {
 				out = append(out, t)
 			}
 		}
@@ -937,7 +911,7 @@ func isPrivate(raw *FM) bool {
 	}
 	low := func(v any) (string, bool) {
 		if s, ok := v.(string); ok {
-			return foldCase(jsTrim(s)), true
+			return foldCase(jsx.Trim(s)), true
 		}
 		return "", false
 	}
@@ -964,7 +938,7 @@ func isPrivate(raw *FM) bool {
 	}
 	for _, v := range append(all("tags"), all("tag")...) {
 		for _, t := range asList(v) {
-			for _, w := range strings.FieldsFunc(t, isJSSpace) {
+			for _, w := range strings.FieldsFunc(t, jsx.IsSpace) {
 				if foldCase(strings.TrimPrefix(w, "#")) == "private" {
 					return true
 				}

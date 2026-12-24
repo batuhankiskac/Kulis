@@ -4,17 +4,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 )
 
 const commandMax = 120
-
-func isJSSpace(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }
-
-func jsTrim(s string) string { return strings.TrimFunc(s, isJSSpace) }
 
 // tokenize splits on whitespace outside single/double quotes (quotes are removed).
 func tokenize(s string) []string {
@@ -31,7 +26,7 @@ func tokenize(s string) []string {
 			}
 		case ch == '"' || ch == '\'':
 			quote = ch
-		case isJSSpace(ch):
+		case jsx.IsSpace(ch):
 			if cur.Len() > 0 {
 				out = append(out, cur.String())
 				cur.Reset()
@@ -114,10 +109,10 @@ func prepareTokens(input string, depth int) []string {
 	if depth > 4 {
 		return nil
 	}
-	s := jsTrim(input)
-	s = jsTrim(reTrailClose.ReplaceAllString(reLeadOpen.ReplaceAllString(s, ""), ""))
+	s := jsx.Trim(input)
+	s = jsx.Trim(reTrailClose.ReplaceAllString(reLeadOpen.ReplaceAllString(s, ""), ""))
 	if strings.HasPrefix(s, "!") {
-		s = jsTrim(s[1:])
+		s = jsx.Trim(s[1:])
 	}
 	toks := tokenize(s)
 	for guard := 0; guard < 12 && len(toks) > 0; guard++ {
@@ -536,14 +531,14 @@ func ClassifyTestTool(tool *event.Tool) *Class {
 		return nil
 	}
 	candidates := []string{}
-	if jsTrim(tool.Summary) != "" {
+	if jsx.Trim(tool.Summary) != "" {
 		candidates = append(candidates, tool.Summary)
 	}
-	if jsTrim(tool.Name) != "" {
+	if jsx.Trim(tool.Name) != "" {
 		candidates = append(candidates, tool.Name)
 	}
 	for _, raw := range candidates {
-		shown := jsTrim(raw)
+		shown := jsx.Trim(raw)
 		if shown == "" {
 			continue
 		}

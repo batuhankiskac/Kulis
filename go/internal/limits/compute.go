@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 
+	"kulis/internal/jsx"
 	"kulis/internal/planning"
 )
 
@@ -25,10 +26,10 @@ func (l *Limits) claudeWindowsCfg() map[string]winCfg {
 	w := asMap(asMap(l.providers["claude"])["windows"])
 	f, s := asMap(w["five_hour"]), asMap(w["seven_day"])
 	fw, sw := numOf(f["windowMs"]), numOf(s["windowMs"])
-	if !fin(fw) {
+	if !jsx.IsFinite(fw) {
 		fw = 5 * hour
 	}
-	if !fin(sw) {
+	if !jsx.IsFinite(sw) {
 		sw = 7 * day
 	}
 	return map[string]winCfg{
@@ -48,7 +49,7 @@ func (l *Limits) calibrate(reading *ClaudeReading, tier string) {
 			return
 		}
 	}
-	if !fin(l.firstTs("claude")) {
+	if !jsx.IsFinite(l.firstTs("claude")) {
 		return // no local data yet: try again later
 	}
 	l.claude.calibrated = append(l.claude.calibrated, reading.FetchedAtMs)
@@ -67,14 +68,14 @@ func (l *Limits) calibrate(reading *ClaudeReading, tier string) {
 			continue
 		}
 		start := off.StartedAt
-		if !fin(start) {
+		if !jsx.IsFinite(start) {
 			start = off.ResetsAt - cfgW[wid].windowMs
 		}
 		if start < l.horizon {
 			continue // local data does not cover the whole window (scan horizon)
 		}
 		share := reading.LocalShare
-		if !fin(share) {
+		if !jsx.IsFinite(share) {
 			share = 1
 		}
 		pctLocal := float64(off.Pct * share)
@@ -142,7 +143,7 @@ func (l *Limits) fiveHourWindow(at float64, off *ClaudeWindow, W float64) *span 
 	}
 	for guard := 0; guard < 400; guard++ {
 		t := l.firstAfter("claude", anchor)
-		if !fin(t) || t > at {
+		if !jsx.IsFinite(t) || t > at {
 			return nil
 		}
 		start := float64(math.Floor(t/hour) * hour)
@@ -168,7 +169,7 @@ func planFromCfg(cfg map[string]any, id string) map[string]any {
 	if pc == nil || !ok {
 		return nil
 	}
-	return map[string]any{"name": name, "monthlyUsd": nf(numOf(pc["monthlyUsd"]))}
+	return map[string]any{"name": name, "monthlyUsd": jsx.NumOrNull(numOf(pc["monthlyUsd"]))}
 }
 
 func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
@@ -185,7 +186,7 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 	cfg := asMap(l.providers["claude"])
 	plan := planFromCfg(cfg, tier)
 	cfgW := l.claudeWindowsCfg()
-	hasLocal := fin(l.firstTs("claude"))
+	hasLocal := jsx.IsFinite(l.firstTs("claude"))
 	if reading == nil && !hasLocal && tier == "" {
 		return nil
 	}
@@ -224,7 +225,7 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 		}
 		usedPct := nan
 		estimated := true
-		sameWindow := win != nil && off != nil && truthy(off.ResetsAt) && fin(win.reset) && math.Abs(off.ResetsAt-win.reset) < minMs && reading.FetchedAtMs >= win.start
+		sameWindow := win != nil && off != nil && truthy(off.ResetsAt) && jsx.IsFinite(win.reset) && math.Abs(off.ResetsAt-win.reset) < minMs && reading.FetchedAtMs >= win.start
 		if win == nil {
 			usedPct = 0 // no 5-hour window running: nothing counted since the last one ended
 		} else if sameWindow {
@@ -244,18 +245,18 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 		}
 		// Far above 100% cannot be real: the calibration does not fit this machine's usage any more.
 		rateUsable := truthy(rate)
-		if fin(usedPct) && usedPct > 125 && estimated {
+		if jsx.IsFinite(usedPct) && usedPct > 125 && estimated {
 			usedPct = nan
 			rateUsable = false
 			suspect = true
 		}
-		if !fin(usedPct) {
+		if !jsx.IsFinite(usedPct) {
 			usedPct = nan
 		} else {
 			raw := math.Min(100, math.Max(0, usedPct))
 			// 99.96 must not round to a "full" 100: only a real 100 reads as full.
 			if raw < 100 {
-				usedPct = math.Min(99.9, r1(raw))
+				usedPct = math.Min(99.9, jsx.RoundTo(raw, 10))
 			} else {
 				usedPct = 100
 			}
@@ -266,25 +267,25 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 		}
 		var projection map[string]any
 		pctPerHourV := 0.0
-		if rateUsable && fin(usedPct) && win != nil {
+		if rateUsable && jsx.IsFinite(usedPct) && win != nil {
 			pctPerHour := l.usd("claude", at-hour, at) / rate
 			fullAt := nan
 			if usedPct >= 100 {
 				fullAt = at
 			} else if pctPerHour > 0 {
-				fullAt = planning.JSRound(at + float64(((100-usedPct)/pctPerHour)*hour))
-				if fin(win.reset) && fullAt >= win.reset {
+				fullAt = jsx.Round(at + float64(((100-usedPct)/pctPerHour)*hour))
+				if jsx.IsFinite(win.reset) && fullAt >= win.reset {
 					fullAt = nan
 				}
 			}
-			pctPerHourV = r2(pctPerHour)
-			projection = map[string]any{"pctPerHour": pctPerHourV, "fullAt": nf(fullAt)}
+			pctPerHourV = jsx.RoundTo(pctPerHour, 100)
+			projection = map[string]any{"pctPerHour": pctPerHourV, "fullAt": jsx.NumOrNull(fullAt)}
 		}
 		resetsAt := nan
 		if win != nil {
 			resetsAt = win.reset
 		}
-		w := map[string]any{"id": wid, "label": cfgW[wid].label, "usedPct": nf(usedPct), "estimated": estimated, "resetsAt": nf(resetsAt), "windowMs": W, "projection": nil, "localUsd": r4(localUsd)}
+		w := map[string]any{"id": wid, "label": cfgW[wid].label, "usedPct": jsx.NumOrNull(usedPct), "estimated": estimated, "resetsAt": jsx.NumOrNull(resetsAt), "windowMs": W, "projection": nil, "localUsd": jsx.RoundTo(localUsd, 1e4)}
 		if projection != nil {
 			w["projection"] = projection
 		}
@@ -293,18 +294,18 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 			ageMs = math.Max(0, at-reading.FetchedAtMs)
 		}
 		w["source"] = sourceOf(estimated, reading != nil && reading.Origin == "live", ageMs, !sameWindow)
-		w["ageMs"] = nf(ageMs)
+		w["ageMs"] = jsx.NumOrNull(ageMs)
 		// Pace samples: official readings of THIS window instance, then the current value; with only one point the
 		// last hour of local usage (projection.pctPerHour) stands in for a second one.
 		var samples []planning.Sample
-		if win != nil && fin(win.reset) {
+		if win != nil && jsx.IsFinite(win.reset) {
 			for _, x := range l.claudeLog {
 				xw, ok := x.windows[wid]
-				if x.ts >= at-planWindowMs && ok && fin(xw.ResetsAt) && math.Abs(xw.ResetsAt-win.reset) < instanceTolMs {
+				if x.ts >= at-planWindowMs && ok && jsx.IsFinite(xw.ResetsAt) && math.Abs(xw.ResetsAt-win.reset) < instanceTolMs {
 					samples = append(samples, planning.Sample{Ts: x.ts, UsedPct: xw.Pct, ResetsAt: nan})
 				}
 			}
-			if fin(usedPct) {
+			if jsx.IsFinite(usedPct) {
 				has := false
 				for _, s := range samples {
 					if s.Ts >= at {
@@ -316,7 +317,7 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 					samples = append(samples, planning.Sample{Ts: at, UsedPct: usedPct, ResetsAt: nan})
 				}
 			}
-			if len(samples) < 2 && projection != nil && pctPerHourV > 0 && fin(usedPct) {
+			if len(samples) < 2 && projection != nil && pctPerHourV > 0 && jsx.IsFinite(usedPct) {
 				samples = []planning.Sample{{Ts: at - hour, UsedPct: usedPct - pctPerHourV, ResetsAt: nan}, {Ts: at, UsedPct: usedPct, ResetsAt: nan}}
 			}
 		}
@@ -380,23 +381,16 @@ func (l *Limits) claudeProvider(at, medianUsd float64) map[string]any {
 		asOf = reading.FetchedAtMs
 	}
 	return map[string]any{
-		"id": "claude", "label": strOr(cfg["label"], "Claude"), "plan": nilMap(plan), "source": source, "asOf": asOf, "note": note,
+		"id": "claude", "label": strOr(cfg["label"], "Claude"), "plan": jsx.MapOrNull(plan), "source": source, "asOf": asOf, "note": note,
 		"windows": windows, "rates": []any{}, "value": l.planValue(plan, "claude", at),
 	}
-}
-
-func nilMap(m map[string]any) any {
-	if m == nil {
-		return nil
-	}
-	return m
 }
 
 func (l *Limits) planValue(plan map[string]any, group string, at float64) any {
 	if plan == nil || plan["monthlyUsd"] == nil {
 		return nil
 	}
-	return map[string]any{"apiEquivalentUsd30d": r2(l.usd(group, at-30*day, at)), "planUsd": plan["monthlyUsd"]}
+	return map[string]any{"apiEquivalentUsd30d": jsx.RoundTo(l.usd(group, at-30*day, at), 100), "planUsd": plan["monthlyUsd"]}
 }
 
 // paceProjection is the pace from consecutive official readings inside the current window (Codex and OpenCode Go).
@@ -408,23 +402,23 @@ func paceProjection(aTs, aPct, bTs, bPct, reset, at float64) map[string]any {
 	pctPerHour := math.Max(0, (bPct-aPct)/hours)
 	fullAt := nan
 	if pctPerHour > 0 {
-		fullAt = planning.JSRound(bTs + float64(((100-bPct)/pctPerHour)*hour))
+		fullAt = jsx.Round(bTs + float64(((100-bPct)/pctPerHour)*hour))
 	}
-	if fin(fullAt) && fin(reset) && fullAt >= reset {
+	if jsx.IsFinite(fullAt) && jsx.IsFinite(reset) && fullAt >= reset {
 		fullAt = nan
 	}
 	// A pace from old readings is not the current pace: dropped when the newest reading is over 30 min old or fullAt is past.
-	if at-bTs <= 30*minMs && (!fin(fullAt) || fullAt > at) {
-		return map[string]any{"pctPerHour": r2(pctPerHour), "fullAt": nf(fullAt)}
+	if at-bTs <= 30*minMs && (!jsx.IsFinite(fullAt) || fullAt > at) {
+		return map[string]any{"pctPerHour": jsx.RoundTo(pctPerHour, 100), "fullAt": jsx.NumOrNull(fullAt)}
 	}
 	return nil
 }
 
 func shownPct(u float64) float64 {
 	if u < 100 {
-		return math.Min(99.9, r1(u))
+		return math.Min(99.9, jsx.RoundTo(u, 10))
 	}
-	return r1(u)
+	return jsx.RoundTo(u, 10)
 }
 
 // ---------------------------------------------------------------- codex
@@ -432,7 +426,7 @@ func shownPct(u float64) float64 {
 func (l *Limits) codexProvider(at float64, present func(string) bool, medianUsd float64) map[string]any {
 	r := l.codex.reading
 	cfg := asMap(l.providers["codex"])
-	hasLocal := fin(l.firstTs("codex"))
+	hasLocal := jsx.IsFinite(l.firstTs("codex"))
 	if r == nil && !hasLocal && !present("codex") {
 		return nil
 	}
@@ -451,7 +445,7 @@ func (l *Limits) codexProvider(at float64, present func(string) bool, medianUsd 
 			reset := w.resetsAt
 			usedPct := w.usedPct
 			estimated := false
-			if fin(reset) && reset <= at {
+			if jsx.IsFinite(reset) && reset <= at {
 				// Rolled over since the last Codex call: nothing was used here since (other machines are invisible).
 				reset += float64(math.Ceil((at-reset+1)/W) * W)
 				usedPct = 0
@@ -461,7 +455,7 @@ func (l *Limits) codexProvider(at float64, present func(string) bool, medianUsd 
 			var pts []*codexReading
 			for _, x := range l.codex.recent {
 				xw := x.win(id)
-				if x.ts >= at-2*hour && xw != nil && fin(w.resetsAt) && fin(xw.resetsAt) && math.Abs(xw.resetsAt-w.resetsAt) < 2*minMs {
+				if x.ts >= at-2*hour && xw != nil && jsx.IsFinite(w.resetsAt) && jsx.IsFinite(xw.resetsAt) && math.Abs(xw.resetsAt-w.resetsAt) < 2*minMs {
 					pts = append(pts, x)
 				}
 			}
@@ -470,18 +464,18 @@ func (l *Limits) codexProvider(at float64, present func(string) bool, medianUsd 
 				projection = paceProjection(a.ts, a.win(id).usedPct, b.ts, b.win(id).usedPct, reset, at)
 			}
 			from := at - W
-			if fin(reset) {
+			if jsx.IsFinite(reset) {
 				from = reset - W
 			}
-			win := map[string]any{"id": id, "label": windowLabel(w.windowMinutes), "usedPct": shownPct(usedPct), "estimated": estimated, "resetsAt": nf(reset), "windowMs": W, "projection": nilMap(projection), "localUsd": r4(l.usd("codex", from, at))}
+			win := map[string]any{"id": id, "label": windowLabel(w.windowMinutes), "usedPct": shownPct(usedPct), "estimated": estimated, "resetsAt": jsx.NumOrNull(reset), "windowMs": W, "projection": jsx.MapOrNull(projection), "localUsd": jsx.RoundTo(l.usd("codex", from, at), 1e4)}
 			ageMs := math.Max(0, at-r.ts)
 			win["source"] = sourceOf(estimated, r.origin == "live", ageMs, estimated)
 			win["ageMs"] = ageMs
 			var samples []planning.Sample
-			if !estimated && fin(w.resetsAt) {
+			if !estimated && jsx.IsFinite(w.resetsAt) {
 				for _, x := range l.codex.recent {
 					xw := x.win(id)
-					if x.ts >= at-planWindowMs && xw != nil && fin(xw.resetsAt) && math.Abs(xw.resetsAt-w.resetsAt) < instanceTolMs {
+					if x.ts >= at-planWindowMs && xw != nil && jsx.IsFinite(xw.resetsAt) && math.Abs(xw.resetsAt-w.resetsAt) < instanceTolMs {
 						samples = append(samples, planning.Sample{Ts: x.ts, UsedPct: xw.usedPct, ResetsAt: nan})
 					}
 				}
@@ -506,7 +500,7 @@ func (l *Limits) codexProvider(at float64, present func(string) bool, medianUsd 
 		note = "No rate-limit reading in recent Codex sessions"
 	}
 	return map[string]any{
-		"id": "codex", "label": strOr(cfg["label"], "Codex"), "plan": nilMap(plan), "source": source, "asOf": asOf, "note": note,
+		"id": "codex", "label": strOr(cfg["label"], "Codex"), "plan": jsx.MapOrNull(plan), "source": source, "asOf": asOf, "note": note,
 		"windows": windows, "rates": []any{}, "value": l.planValue(plan, "codex", at),
 	}
 }
@@ -516,7 +510,7 @@ func (l *Limits) codexProvider(at float64, present func(string) bool, medianUsd 
 func (l *Limits) goProvider(at float64, present func(string) bool) map[string]any {
 	r := l.gor.reading
 	cfg := asMap(l.providers["opencode-go"])
-	hasLocal := fin(l.firstTs("opencode-go"))
+	hasLocal := jsx.IsFinite(l.firstTs("opencode-go"))
 	if r == nil && !hasLocal && !present("opencode-go") {
 		return nil
 	}
@@ -530,7 +524,7 @@ func (l *Limits) goProvider(at float64, present func(string) bool) map[string]an
 			reset := w.resetsAt
 			usedPct := w.pct
 			estimated := false
-			if fin(reset) && reset <= at {
+			if jsx.IsFinite(reset) && reset <= at {
 				// Rolled over since the reading: nothing official is known about the new instance.
 				usedPct = 0
 				estimated = true
@@ -547,17 +541,17 @@ func (l *Limits) goProvider(at float64, present func(string) bool) map[string]an
 			}
 			W := g.fixed
 			if W == 0 {
-				if fin(reset) {
+				if jsx.IsFinite(reset) {
 					W = reset - addMonthsUtc(reset, -1)
 				} else {
 					W = 30 * day
 				}
 			}
 			var pts []*goReading
-			if !estimated && fin(w.resetsAt) {
+			if !estimated && jsx.IsFinite(w.resetsAt) {
 				for _, x := range l.gor.recent {
 					xw, ok := x.windows[g.id]
-					if x.ts >= at-planWindowMs && ok && fin(xw.resetsAt) && math.Abs(xw.resetsAt-w.resetsAt) < instanceTolMs {
+					if x.ts >= at-planWindowMs && ok && jsx.IsFinite(xw.resetsAt) && math.Abs(xw.resetsAt-w.resetsAt) < instanceTolMs {
 						pts = append(pts, x)
 					}
 				}
@@ -568,11 +562,11 @@ func (l *Limits) goProvider(at float64, present func(string) bool) map[string]an
 				projection = paceProjection(a.ts, a.windows[g.id].pct, b.ts, b.windows[g.id].pct, reset, at)
 			}
 			from := at - W
-			if fin(reset) {
+			if jsx.IsFinite(reset) {
 				from = reset - W
 			}
 			shown := shownPct(usedPct)
-			win := map[string]any{"id": g.id, "label": g.label, "usedPct": shown, "estimated": estimated, "resetsAt": nf(reset), "windowMs": W, "projection": nilMap(projection), "localUsd": r4(l.usd("opencode-go", from, at))}
+			win := map[string]any{"id": g.id, "label": g.label, "usedPct": shown, "estimated": estimated, "resetsAt": jsx.NumOrNull(reset), "windowMs": W, "projection": jsx.MapOrNull(projection), "localUsd": jsx.RoundTo(l.usd("opencode-go", from, at), 1e4)}
 			ageMs := math.Max(0, at-r.ts)
 			win["source"] = sourceOf(estimated, true, ageMs, estimated)
 			win["ageMs"] = ageMs
@@ -648,7 +642,7 @@ func (l *Limits) rateProviders(at float64) []any {
 func (l *Limits) Compute(at float64, o ComputeOptions) map[string]any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !fin(at) {
+	if !jsx.IsFinite(at) {
 		at = l.now()
 	}
 	present := o.Present
@@ -656,7 +650,7 @@ func (l *Limits) Compute(at float64, o ComputeOptions) map[string]any {
 		present = func(string) bool { return false }
 	}
 	med := func(k string) float64 {
-		if v, ok := o.MedianSessionUsd[k]; ok && fin(v) {
+		if v, ok := o.MedianSessionUsd[k]; ok && jsx.IsFinite(v) {
 			return v
 		}
 		return nan
@@ -702,7 +696,7 @@ func (l *Limits) ExportState() map[string]any {
 			if s.tier != "" {
 				m["tier"] = s.tier
 			}
-			if fin(s.resetsAt) {
+			if jsx.IsFinite(s.resetsAt) {
 				m["resetsAt"] = s.resetsAt
 			}
 			xs = append(xs, m)
@@ -723,7 +717,7 @@ func (l *Limits) ExportState() map[string]any {
 			if x == nil {
 				return nil
 			}
-			return map[string]any{"usedPct": x.usedPct, "windowMinutes": x.windowMinutes, "resetsAt": nf(x.resetsAt)}
+			return map[string]any{"usedPct": x.usedPct, "windowMinutes": x.windowMinutes, "resetsAt": jsx.NumOrNull(x.resetsAt)}
 		}
 		m := map[string]any{"ts": r.ts, "planType": nil, "primary": w(r.primary), "secondary": w(r.secondary)}
 		if r.planType != nil {
@@ -737,7 +731,7 @@ func (l *Limits) ExportState() map[string]any {
 	if r := l.gor.reading; r != nil {
 		ws := map[string]any{}
 		for k, w := range r.windows {
-			ws[k] = map[string]any{"pct": w.pct, "resetsAt": nf(w.resetsAt)}
+			ws[k] = map[string]any{"pct": w.pct, "resetsAt": jsx.NumOrNull(w.resetsAt)}
 		}
 		gor = map[string]any{"ts": r.ts, "windows": ws}
 	}
@@ -832,7 +826,7 @@ func LimitsChangeKey(payload any) string {
 					continue
 				case "projectedFullAt", "fullAt":
 					if f, ok := val.(float64); ok {
-						out[k] = planning.JSRound(f / coarseMs)
+						out[k] = jsx.Round(f / coarseMs)
 						continue
 					}
 				}

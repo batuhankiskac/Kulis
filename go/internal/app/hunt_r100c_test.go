@@ -8,6 +8,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 	"kulis/internal/server"
 )
 
@@ -31,7 +32,7 @@ func TestStatsEventHoldsTheChange(t *testing.T) {
 	}
 	for i := 1; i <= 3; i++ {
 		getJSON(t, a.Port(), "/api/summary") // what the menu bar asks for every few seconds
-		a.ingestLocked([]event.Event{{Key: fmt.Sprint("u", i), Harness: "claude", SessionID: "s", Ts: nowMs(), Type: "usage",
+		a.ingestLocked([]event.Event{{Key: fmt.Sprint("u", i), Harness: "claude", SessionID: "s", Ts: jsx.NowMs(), Type: "usage",
 			Model: "claude-opus-4-5", Tokens: &event.Tokens{In: 10, Out: 5}}})
 		a.slowTick()
 		mu.Lock()
@@ -48,7 +49,7 @@ func TestStatsEventHoldsTheChange(t *testing.T) {
 // R100-C2: usage belongs to the branch and folder the session was in at the time. A start reads the whole transcript as one
 // batch and must give the same split as reading it line by line.
 func TestUsageKeepsItsBranchAndFolder(t *testing.T) {
-	now := nowMs()
+	now := jsx.NowMs()
 	var evs []event.Event
 	for i, w := range [][2]string{{"one", "feature-a"}, {"one", "feature-a"}, {"one", "main"}, {"two", "main"}} {
 		if i != 1 {
@@ -99,7 +100,7 @@ func TestLatePriceReachesAllUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	now := nowMs()
+	now := jsx.NowMs()
 	const n = 5000
 	var evs []event.Event
 	for i := 0; i < n; i++ {
@@ -139,7 +140,7 @@ func TestWasteUsesTheFinalCall(t *testing.T) {
 	a := startHidden(t, `{}`)
 	code := 500
 	call := func(model string, out int64) event.Event {
-		return event.Event{Key: "u1", Harness: "claude", SessionID: "s", Ts: nowMs() - 1000, Type: "usage", Model: model,
+		return event.Event{Key: "u1", Harness: "claude", SessionID: "s", Ts: jsx.NowMs() - 1000, Type: "usage", Model: model,
 			ErrorStatus: &code, Tokens: &event.Tokens{In: 1000, Out: out}}
 	}
 	a.ingestLocked([]event.Event{call("", 1)})
@@ -158,7 +159,7 @@ func TestWasteUsesTheFinalCall(t *testing.T) {
 
 // R100-C5: only calls made while a session was stuck count as such, also when a start reads the transcript as one batch.
 func TestStuckCallsAfterAStart(t *testing.T) {
-	now := nowMs()
+	now := jsx.NowMs()
 	var evs []event.Event
 	add := func(typ, name string, i int, ts float64) {
 		ev := event.Event{Key: fmt.Sprint(typ, name, i), Harness: "claude", SessionID: "s", Ts: ts, Type: typ}
@@ -197,7 +198,7 @@ func TestStuckCallsAfterAStart(t *testing.T) {
 // R100-C6: a child session without a model shows the one of its parent, so clients need it again when that changes.
 func TestChildIsSentWhenItsParentGetsAModel(t *testing.T) {
 	a := startHidden(t, `{}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	a.ingestLocked([]event.Event{
 		{Key: "p:session", Harness: "vibe", SessionID: "p", Ts: now - 5000, Type: "session"},
 		{Key: "c:session", Harness: "vibe", SessionID: "c", ParentSessionID: "p", Ts: now - 4000, Type: "session"},

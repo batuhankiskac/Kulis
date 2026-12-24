@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kulis/internal/jsx"
 )
 
 func f(v float64) *float64 { return &v }
@@ -108,7 +110,7 @@ func TestNormalizeCapAndStrings(t *testing.T) {
 	eq(t, pc.Projects, map[string]float64{})
 }
 
-func itoa(i int) string { return jsNumber(float64(i)) }
+func itoa(i int) string { return jsx.NumString(float64(i)) }
 
 func writeConfig(t *testing.T, home, text string) {
 	t.Helper()

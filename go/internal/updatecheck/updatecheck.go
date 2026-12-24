@@ -17,8 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
+	"kulis/internal/jsx"
 	knet "kulis/internal/net"
 )
 
@@ -33,19 +33,9 @@ type Semver struct {
 	HasPre bool
 }
 
-func trimJS(s string) string {
-	return strings.TrimFunc(s, func(r rune) bool {
-		switch r {
-		case '\t', '\n', '\v', '\f', '\r', ' ', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
-			return true
-		}
-		return r >= 0x2000 && r <= 0x200a
-	})
-}
-
 // ParseSemver parses "v1.2.3[-pre][+build]", or returns nil.
 func ParseSemver(s string) *Semver {
-	m := semverRe.FindStringSubmatch(trimJS(s))
+	m := semverRe.FindStringSubmatch(jsx.Trim(s))
 	if m == nil {
 		return nil
 	}
@@ -94,7 +84,7 @@ func safeURL(v any) string {
 	if !ok {
 		return ""
 	}
-	u, err := url.Parse(trimJS(s))
+	u, err := url.Parse(jsx.Trim(s))
 	if err != nil || u.Scheme != "https" || strings.ToLower(u.Hostname()) != "github.com" || u.Port() != "" || u.User != nil || u.Opaque != "" {
 		return ""
 	}
@@ -127,7 +117,7 @@ type Check struct {
 // New is createUpdateCheck.
 func New(o Options) *Check {
 	if o.Now == nil {
-		o.Now = func() float64 { return float64(time.Now().UnixMilli()) }
+		o.Now = jsx.NowMs
 	}
 	return &Check{o: o, lastTry: math.Inf(-1)}
 }
@@ -144,7 +134,7 @@ func (c *Check) doFetch() {
 	}
 	tag := ""
 	if s, ok := j["tag_name"].(string); ok {
-		tag = trimJS(s)
+		tag = jsx.Trim(s)
 		if len(tag) > 0 && (tag[0] == 'v' || tag[0] == 'V') {
 			tag = tag[1:]
 		}

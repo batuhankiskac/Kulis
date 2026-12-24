@@ -8,6 +8,7 @@ package vault
 import (
 	"unicode"
 
+	"kulis/internal/jsx"
 	"kulis/internal/nfc"
 )
 
@@ -18,7 +19,7 @@ type collKey struct {
 
 func collClass(r rune) int {
 	switch {
-	case isJSSpace(r):
+	case jsx.IsSpace(r):
 		return 0
 	case unicode.IsPunct(r):
 		return 1
@@ -80,5 +81,5 @@ func localeCompare(a, b string) int {
 			return ca[i] - cb[i]
 		}
 	}
-	return jsCompare(a, b)
+	return jsx.Compare(a, b)
 }

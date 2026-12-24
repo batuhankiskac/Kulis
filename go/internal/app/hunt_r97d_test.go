@@ -16,6 +16,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 	"kulis/internal/setupstatus"
 )
 
@@ -73,7 +74,7 @@ func TestRepriceLeavesPurgedSessionsOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	now := nowMs()
+	now := jsx.NowMs()
 	usage := func(sid string) event.Event {
 		return event.Event{Key: sid + ":u", Harness: "claude", SessionID: sid, Ts: now - 1000, Type: "usage", Model: "zz-model", Provider: "acme",
 			Tokens: &event.Tokens{In: 1000, Out: 0}}
@@ -91,7 +92,7 @@ func TestRepriceLeavesPurgedSessionsOut(t *testing.T) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	rows := jsonStr(a.stats.Compare("today", nowMs()))
+	rows := jsonStr(a.stats.Compare("today", jsx.NowMs()))
 	if !strings.Contains(rows, `"apiEquivalentUsd":1,`) && !strings.Contains(rows, `"apiEquivalentUsd":1}`) {
 		t.Errorf("want only the open session's cost: %s", rows)
 	}
@@ -166,7 +167,7 @@ func TestNetworkFeaturesOverFakeTransport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	now := nowMs()
+	now := jsx.NowMs()
 	put(".claude/.credentials.json", fmt.Sprintf(`{"other":{"n":12345678901234567890,"h":"a<b>&c"},"claudeAiOauth":{"accessToken":"zzold-access-0001","refreshToken":"zzold-refresh-0001","expiresAt":%.0f,"scopes":["user:inference"],"subscriptionType":"max"},"last":[1.10]}`, now-1000))
 	jwt := "eyJh." + base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"exp":%.0f}`, now/1000+9000))) + ".zzcodexsig"
 	put(".codex/auth.json", `{"tokens":{"access_token":"`+jwt+`","account_id":"zzacct-1"}}`)

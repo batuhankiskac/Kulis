@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // R98-B2: before the app is ready nothing is sent, so a batch must not pay for the redacted views of its sessions (the
 // last steps of a large start built every view several times under the app lock).
 func TestNoSessionViewsBeforeReady(t *testing.T) {
 	a := startHidden(t, `{}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	var evs []event.Event
 	for i := range 200 {
 		evs = append(evs, event.Event{Key: fmt.Sprint("s", i), Harness: "claude", SessionID: fmt.Sprint("id", i), Ts: now - 60000, Type: "session", Title: "a title", Cwd: "/w/demo"})

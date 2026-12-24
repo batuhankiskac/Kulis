@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"kulis/internal/jsx"
 	"kulis/internal/jv"
 	"kulis/internal/redact"
 )
@@ -15,27 +16,19 @@ const (
 	tokenReach = 4096
 )
 
-// units is the UTF-16 length of r.
-func units(r rune) int {
-	if r >= 0x10000 {
-		return 2
-	}
-	return 1
-}
-
 // headEnd is the byte index where the whitespace-collapsed text reaches target UTF-16 chars.
 func headEnd(s string, target int) int {
 	n := 0
 	inWs := true
 	for i := 0; i < len(s); {
 		r, w := utf8.DecodeRuneInString(s[i:])
-		if jv.IsSpace(r) {
+		if jsx.IsSpace(r) {
 			if !inWs {
 				n++
 				inWs = true
 			}
 		} else {
-			n += units(r)
+			n += jsx.RuneUnits(r)
 			inWs = false
 		}
 		i += w
@@ -54,7 +47,7 @@ func shrinkRuns(s string) string {
 	changed := false
 	for i := 0; i < len(s); {
 		r, w := utf8.DecodeRuneInString(s[i:])
-		if !jv.IsSpace(r) {
+		if !jsx.IsSpace(r) {
 			i += w
 			continue
 		}
@@ -62,7 +55,7 @@ func shrinkRuns(s string) string {
 		cnt := 0
 		for j < len(s) {
 			r2, w2 := utf8.DecodeRuneInString(s[j:])
-			if !jv.IsSpace(r2) {
+			if !jsx.IsSpace(r2) {
 				break
 			}
 			cnt++
@@ -105,29 +98,29 @@ func Clip(raw string, n int) string {
 		u := 0
 		for j < len(raw) && u < tokenReach {
 			r, w := utf8.DecodeRuneInString(raw[j:])
-			if jv.IsSpace(r) {
+			if jsx.IsSpace(r) {
 				break
 			}
 			j += w
-			u += units(r)
+			u += jsx.RuneUnits(r)
 		}
 		if j < len(raw) {
 			r, _ := utf8.DecodeRuneInString(raw[j:])
-			split = !jv.IsSpace(r)
+			split = !jsx.IsSpace(r)
 		}
 		end = j
 	}
 	k := end
 	for k < len(raw) {
 		r, w := utf8.DecodeRuneInString(raw[k:])
-		if !jv.IsSpace(r) {
+		if !jsx.IsSpace(r) {
 			break
 		}
 		k += w
 	}
 	more := k < len(raw)
 	head := shrinkRuns(raw[:end])
-	t := jv.Trim(jv.CollapseWS(redact.ScrubSecretText(head)))
+	t := jsx.Trim(jsx.CollapseSpace(redact.ScrubSecretText(head)))
 	return redact.CutText(t, n, redact.CutOpts{More: more, Split: split})
 }
 
@@ -164,7 +157,7 @@ func init() {
 	}
 }
 
-const ws = jv.SpaceClass
+const ws = jsx.SpaceClass
 
 var (
 	wrapOpen    = regexp.MustCompile(`^<([A-Za-z][A-Za-z0-9_-]*)((?:[` + ws + `][^<>]{0,300})?)/?>`)
@@ -176,16 +169,16 @@ var (
 // IsInjectedWrapper reports whether raw is an agent-injected wrapper (<system-reminder>..., <command-name>,
 // <environment_context>, ...) rather than a real prompt that merely starts with '<'.
 func IsInjectedWrapper(raw string) bool {
-	s := jv.Trim(raw)
+	s := jsx.Trim(raw)
 	m := wrapOpen.FindStringSubmatch(s)
 	if m == nil {
 		return false
 	}
 	first := m[1]
-	rest := jv.Trim(m[2])
+	rest := jsx.Trim(m[2])
 	full := first
 	if rest != "" && !attrChars.MatchString(rest) {
-		full = first + " " + jv.CollapseWS(rest)
+		full = first + " " + jsx.CollapseSpace(rest)
 	}
 	known := ""
 	if wrapperTags[strings.ToLower(full)] {

@@ -9,6 +9,7 @@ import (
 	"kulis/internal/adapters/adaptertest"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/kit"
 )
 
 func js(v any) string { b, _ := json.Marshal(v); return string(b) }
@@ -152,7 +153,7 @@ func TestPlatformRootsAndMissingHome(t *testing.T) {
 
 func TestBasename(t *testing.T) {
 	for in, want := range map[string]string{"": "", "/": "", "/a/b.json": "b.json", "/a/b/": "b", "c": "c"} {
-		if got := Basename(in); got != want {
+		if got := kit.Basename(in); got != want {
 			t.Errorf("Basename(%q) = %q, want %q", in, got, want)
 		}
 	}

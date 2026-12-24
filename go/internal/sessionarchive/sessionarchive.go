@@ -17,9 +17,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
-	"strings"
 	"time"
-	"unicode"
 
 	"kulis/internal/jsx"
 )
@@ -30,54 +28,20 @@ var hashRe = regexp.MustCompile(`^[a-f0-9]{12}$`)
 
 var bases = map[string]bool{"billed": true, "notional": true, "unpriced": true, "none": true}
 
-func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
-
-func num(v any) (float64, bool) {
-	var f float64
-	switch x := v.(type) {
-	case float64:
-		f = x
-	case float32:
-		f = float64(x)
-	case int:
-		f = float64(x)
-	case int64:
-		f = float64(x)
-	case int32:
-		f = float64(x)
-	case uint64:
-		f = float64(x)
-	default:
-		return 0, false
-	}
-	return f, finite(f)
-}
-
-func isJSSpace(r rune) bool { return r != 0x85 && (r == 0xFEFF || unicode.IsSpace(r)) }
-
-// clip: trimmed and cut to max UTF-16 units; "" stands for JS null.
-func clip(s string, max int) string {
-	s = strings.TrimFunc(s, isJSSpace)
-	if s == "" {
-		return ""
-	}
-	return jsx.Head(s, max)
-}
-
 func clipAny(v any, max int) string {
 	s, _ := v.(string)
-	return clip(s, max)
+	return jsx.TrimHead(s, max)
 }
 
 func nonNeg(v any) *float64 {
-	if n, ok := num(v); ok && n >= 0 {
+	if n, ok := jsx.Finite(v); ok && n >= 0 {
 		return &n
 	}
 	return nil
 }
 
 func nonNegF(p *float64) *float64 {
-	if p != nil && finite(*p) && *p >= 0 {
+	if p != nil && jsx.IsFinite(*p) && *p >= 0 {
 		n := *p
 		return &n
 	}
@@ -87,7 +51,7 @@ func nonNegF(p *float64) *float64 {
 // TokenTotal is tokenTotal(tokens): a non-negative number as is, or the sum of the input/output/in/out/cacheRead/
 // cacheWrite fields of an object (map[string]any); anything else is 0.
 func TokenTotal(tokens any) float64 {
-	if n, ok := num(tokens); ok && n >= 0 {
+	if n, ok := jsx.Finite(tokens); ok && n >= 0 {
 		return n
 	}
 	m, ok := tokens.(map[string]any)
@@ -96,7 +60,7 @@ func TokenTotal(tokens any) float64 {
 	}
 	sum := 0.0
 	for _, k := range []string{"input", "output", "cacheRead", "cacheWrite", "in", "out"} {
-		if x, ok := num(m[k]); ok && x >= 0 {
+		if x, ok := jsx.Finite(m[k]); ok && x >= 0 {
 			sum += x
 		}
 	}
@@ -113,25 +77,11 @@ type record struct {
 	dayKey                              int64 // local calendar day of ts (cap bookkeeping only)
 }
 
-func strOrNil(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
-func ptrOrNil(p *float64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 func (r *record) view(withKey bool) map[string]any {
 	m := map[string]any{
-		"h": r.h, "ts": r.ts, "end": r.end, "harness": strOrNil(r.harness), "model": strOrNil(r.model),
-		"project": strOrNil(r.project), "tokens": r.tokens, "api": ptrOrNil(r.api), "billed": ptrOrNil(r.billed),
-		"basis": strOrNil(r.basis), "partial": r.partial,
+		"h": r.h, "ts": r.ts, "end": r.end, "harness": jsx.StrOrNull(r.harness), "model": jsx.StrOrNull(r.model),
+		"project": jsx.StrOrNull(r.project), "tokens": r.tokens, "api": jsx.PtrOrNull(r.api), "billed": jsx.PtrOrNull(r.billed),
+		"basis": jsx.StrOrNull(r.basis), "partial": r.partial,
 	}
 	if withKey && r.projectKey != "" {
 		m["projectKey"] = r.projectKey
@@ -167,12 +117,12 @@ func compactRecord(v any) *record {
 		return nil
 	}
 	h, _ := m["h"].(string)
-	ts, tsOK := num(m["ts"])
+	ts, tsOK := jsx.Finite(m["ts"])
 	if !hashRe.MatchString(h) || !tsOK {
 		return nil
 	}
 	r := &record{h: h, ts: ts, end: ts}
-	if e, ok := num(m["end"]); ok {
+	if e, ok := jsx.Finite(m["end"]); ok {
 		r.end = e
 	}
 	r.model = clipAny(m["model"], 120)
@@ -261,20 +211,6 @@ func New(o Options) *Archive {
 		a.capDays = min(10000, max(0, *o.KeepDays))
 	}
 	return a
-}
-
-func (a *Archive) clock() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = jsx.NowMs()
-		}
-	}()
-	if a.now != nil {
-		if t = a.now(); finite(t) {
-			return t
-		}
-	}
-	return jsx.NowMs()
 }
 
 // newestFirst orders records by ts desc, then hash asc (deterministic).
@@ -373,19 +309,19 @@ func (a *Archive) Upsert(in Input) (ok bool) {
 			ok = false
 		}
 	}()
-	id := strings.TrimFunc(in.ID, isJSSpace)
-	if id == "" || !finite(in.StartedAt) {
+	id := jsx.Trim(in.ID)
+	if id == "" || !jsx.IsFinite(in.StartedAt) {
 		return false
 	}
 	r := &record{
 		h: hashID(id), ts: in.StartedAt, end: in.StartedAt,
-		harness: clip(in.Harness, 40), model: clip(in.Model, 120), project: clip(in.Project, 120), projectKey: clip(in.ProjectKey, 200),
+		harness: jsx.TrimHead(in.Harness, 40), model: jsx.TrimHead(in.Model, 120), project: jsx.TrimHead(in.Project, 120), projectKey: jsx.TrimHead(in.ProjectKey, 200),
 		basis: basisOf(in.Basis), billed: nonNegF(in.BilledUsd), partial: in.Partial,
 	}
-	if finite(in.LastActivityAt) {
+	if jsx.IsFinite(in.LastActivityAt) {
 		r.end = in.LastActivityAt
 	}
-	if finite(in.Tokens) && in.Tokens >= 0 {
+	if jsx.IsFinite(in.Tokens) && in.Tokens >= 0 {
 		r.tokens = in.Tokens
 	}
 	if r.basis != "unpriced" && r.basis != "none" {
@@ -395,7 +331,7 @@ func (a *Archive) Upsert(in Input) (ok bool) {
 	a.put(r)
 	// The age is counted from the newest loaded record when that is before now: a clock that is far ahead must not
 	// make every saved session "too old" and lose them with the next save.
-	now := a.clock()
+	now := jsx.NowOr(a.now)
 	if a.loadedNewest < now {
 		now = a.loadedNewest
 	}
@@ -416,7 +352,7 @@ type ListOptions struct {
 }
 
 func clampF(v, dflt, lo, hi float64) int {
-	if !finite(v) {
+	if !jsx.IsFinite(v) {
 		return int(dflt)
 	}
 	return int(math.Min(hi, math.Max(lo, math.Floor(v))))
@@ -432,8 +368,8 @@ func (a *Archive) List(o ListOptions) (out []any) {
 	}()
 	d := clampF(o.Days, 30, 1, 400)
 	t := o.At
-	if !finite(t) {
-		t = a.clock()
+	if !jsx.IsFinite(t) {
+		t = jsx.NowOr(a.now)
 	}
 	lim := clampF(o.Limit, 200, 1, 500)
 	cutoff := t - float64(float64(d)*day)
@@ -506,7 +442,7 @@ func (a *Archive) Count() int { return len(a.m) }
 
 // Forget is forget(id): drops the archived record for a raw session id (late hidden-project discovery).
 func (a *Archive) Forget(id string) bool {
-	id = strings.TrimFunc(id, isJSSpace)
+	id = jsx.Trim(id)
 	if id == "" {
 		return false
 	}

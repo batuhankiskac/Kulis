@@ -72,7 +72,7 @@ func TestReadsThatDoNotAnswerAreGivenUp(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	r.projects.m.del(sub)
+	r.projects.m.Delete(sub)
 	if p := run(sub); p.Root != dead || p.Unsure {
 		t.Errorf("answering again: %+v", p)
 	}

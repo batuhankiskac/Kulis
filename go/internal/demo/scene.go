@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 	"kulis/internal/perf"
 )
 
@@ -213,14 +214,14 @@ func perfFor(s *spec, key string, tok event.Tokens) perfFields {
 		e := flakyErrors[int(math.Floor(float64(u(2)*float64(len(flakyErrors)))))]
 		st := e.status
 		return perfFields{failed: true, stopReason: "error", errorStatus: event.I(st), errorText: perf.SanitizeError(e.body, &st),
-			durationMs: event.F(jsRound(lerp([2]float64{300, 4000}, u(3))))}
+			durationMs: event.F(jsx.Round(lerp([2]float64{300, 4000}, u(3))))}
 	}
 	tps := lerp(prof.tps, u(4))
 	if prof.basis == "measured" {
-		ttft := jsRound(lerp(prof.ttft, u(5)))
-		p := perfFields{durationMs: event.F(ttft + jsRound(float64((float64(tok.Out)/tps)*1000))), ttftMs: event.F(ttft), speedBasis: "measured"}
+		ttft := jsx.Round(lerp(prof.ttft, u(5)))
+		p := perfFields{durationMs: event.F(ttft + jsx.Round(float64((float64(tok.Out)/tps)*1000))), ttftMs: event.F(ttft), speedBasis: "measured"}
 		if s.harness == "omp" {
-			rt := int64(jsRound(float64(float64(float64(tok.Out)*0.2) * u(6))))
+			rt := int64(jsx.Round(float64(float64(float64(tok.Out)*0.2) * u(6))))
 			p.reasoningTokens = &rt
 		}
 		return p
@@ -228,7 +229,7 @@ func perfFor(s *spec, key string, tok event.Tokens) perfFields {
 	if u(7) < 0.2 {
 		return perfFields{}
 	}
-	dur := jsRound(float64((float64(tok.Out)/tps)*1000) + 800 + float64(u(6)*2500))
+	dur := jsx.Round(float64((float64(tok.Out)/tps)*1000) + 800 + float64(u(6)*2500))
 	if tok.Out >= 20 && dur < 9*minMs {
 		return perfFields{durationMs: event.F(dur), speedBasis: "estimated"}
 	}
@@ -294,7 +295,7 @@ func makeTokens(r *rng, s *spec) event.Tokens {
 	if r.chance(0.02) {
 		k = float64(s.scale * 6)
 	}
-	rr := func(lh [2]int) int64 { return int64(jsRound(float64(float64(r.intn(lh[0], lh[1])) * k))) }
+	rr := func(lh [2]int) int64 { return int64(jsx.Round(float64(float64(r.intn(lh[0], lh[1])) * k))) }
 	t := event.Tokens{}
 	t.In = rr(p.in)
 	t.Out = rr(p.out)
@@ -343,7 +344,7 @@ type emitter struct {
 }
 
 func (em *emitter) common(typ string, ts float64) event.Event {
-	key := em.s.harness + ":" + em.s.id + ":" + typ + ":" + itoa(em.n)
+	key := em.s.harness + ":" + em.s.id + ":" + typ + ":" + strconv.Itoa(em.n)
 	em.n++
 	return event.Event{Key: key, Harness: em.s.harness, SessionID: em.s.id, ParentSessionID: em.s.parentID, Ts: ts, Type: typ}
 }
@@ -416,7 +417,7 @@ func (em *emitter) exit(ts float64) event.Event { return em.common("exit", ts) }
 
 // plan uses its own key namespace (does not advance the shared counter).
 func (em *emitter) plan(ts float64, p *event.Plan, k int) event.Event {
-	return event.Event{Key: em.s.harness + ":" + em.s.id + ":plan:" + itoa(k), Harness: em.s.harness, SessionID: em.s.id,
+	return event.Event{Key: em.s.harness + ":" + em.s.id + ":plan:" + strconv.Itoa(k), Harness: em.s.harness, SessionID: em.s.id,
 		ParentSessionID: em.s.parentID, Ts: ts, Type: "plan", Plan: p}
 }
 
@@ -431,8 +432,6 @@ func (em *emitter) end(ts float64) event.Event {
 	e.StopReason = "end_turn"
 	return e
 }
-
-func itoa(i int) string { return strconv.Itoa(i) }
 
 // sortStableByTs is the JS stable sort by ts (ties keep emission order).
 func sortStableByTs(evs []event.Event) {

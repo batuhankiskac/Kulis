@@ -10,6 +10,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // R99-B7: a private note edited through another spelling of the vault path was named once the note was deleted.
@@ -39,7 +40,7 @@ func TestDrawerDoesNotNameADeletedPrivateNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	now := nowMs()
+	now := jsx.NowMs()
 	other := filepath.Join(home, "linked", "Zzplan.md") // the same note through a link
 	a.mu.Lock()
 	a.ingest([]event.Event{

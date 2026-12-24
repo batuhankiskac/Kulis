@@ -8,6 +8,7 @@ import (
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // R99-D2: the program without its web and pricing folders must say so instead of serving empty pages and no prices.
@@ -27,7 +28,7 @@ func TestZeroQuietTimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	ts := nowMs() - 100
+	ts := jsx.NowMs() - 100
 	a.ingestLocked([]event.Event{
 		{Key: "s:s", Harness: "claude", SessionID: "s", Ts: ts, Type: "session", Cwd: "/w/demo"},
 		{Key: "s:u", Harness: "claude", SessionID: "s", Ts: ts, Type: "usage", Model: "demo", Tokens: &event.Tokens{In: 1}}})

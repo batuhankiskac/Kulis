@@ -28,31 +28,9 @@ const (
 	GraceMs  = 5000
 )
 
-// JSNumber is JS Number(v) for a cursor or database value (NaN when not convertible).
-func JSNumber(v any) float64 {
-	switch x := v.(type) {
-	case nil:
-		return 0
-	case float64:
-		return x
-	case int64:
-		return float64(x)
-	case int:
-		return float64(x)
-	case bool:
-		if x {
-			return 1
-		}
-		return 0
-	case string:
-		return jv.StrToNumber(x)
-	}
-	return math.NaN()
-}
-
 // NumOr0 is `Number(v) || 0`.
 func NumOr0(v any) float64 {
-	f := JSNumber(v)
+	f := jsx.Number(v)
 	if math.IsNaN(f) {
 		return 0
 	}
@@ -183,7 +161,7 @@ func JSString(v any, present bool) string {
 	case int64:
 		return strconv.FormatInt(x, 10)
 	case float64:
-		return jv.NumStr(x)
+		return jsx.NumString(x)
 	case []byte:
 		// String(Uint8Array) joins the byte values with commas
 		var sb strings.Builder
@@ -198,15 +176,6 @@ func JSString(v any, present bool) string {
 	return ""
 }
 
-// TsVal maps a database value to what kit.ToMs accepts (blobs are not timestamps).
-func TsVal(v any) any {
-	switch x := v.(type) {
-	case string, float64, int64:
-		return x
-	}
-	return nil
-}
-
 // JSONText is the JS json(s): JSON.parse(s) for a string value, nil otherwise or when it throws.
 func JSONText(v any) jv.Raw {
 	s, ok := v.(string)
@@ -214,7 +183,7 @@ func JSONText(v any) jv.Raw {
 		return nil
 	}
 	b := []byte(s)
-	if !jsonValid(b) {
+	if !jv.Valid(b) {
 		return nil
 	}
 	return jv.Of(b)

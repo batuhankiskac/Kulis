@@ -43,32 +43,6 @@ func u16(s string) []uint16 {
 	return utf16.Encode([]rune(s))
 }
 
-// lessUTF16 is the JS default sort order (UTF-16 code unit comparison).
-func lessUTF16(a, b string) bool {
-	if jsx.IsASCII(a) && jsx.IsASCII(b) {
-		return a < b
-	}
-	ua, ub := u16(a), u16(b)
-	for i := 0; i < len(ua) && i < len(ub); i++ {
-		if ua[i] != ub[i] {
-			return ua[i] < ub[i]
-		}
-	}
-	return len(ua) < len(ub)
-}
-
-// arrayIndex reports whether k is a canonical array index (JS orders those keys first, ascending).
-func arrayIndex(k string) (uint64, bool) {
-	if k == "" || len(k) > 10 || (len(k) > 1 && k[0] == '0') {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(k, 10, 64)
-	if err != nil || n >= 1<<32-1 {
-		return 0, false
-	}
-	return n, true
-}
-
 // sigWriter renders JSON.stringify(normalize(v)) as UTF-16 code units, stopping once enough units exist.
 type sigWriter struct{ buf []uint16 }
 
@@ -125,7 +99,7 @@ func (w *sigWriter) quote(units []uint16) {
 
 // normString is v.replace(/\s+/g, ' ').trim().slice(0, SIG_CLIP) as UTF-16 units.
 func normString(s string) []uint16 {
-	u := u16(jv.Trim(jv.CollapseWS(s)))
+	u := u16(jsx.Trim(jsx.CollapseSpace(s)))
 	if len(u) > sigClip {
 		u = u[:sigClip]
 	}
@@ -137,7 +111,7 @@ func (w *sigWriter) number(f float64) {
 		w.ascii("null")
 		return
 	}
-	w.ascii(jv.NumStr(f))
+	w.ascii(jsx.NumString(f))
 }
 
 // value writes normalize(r) for a JSON value.
@@ -191,7 +165,7 @@ func (w *sigWriter) value(r jv.Raw, depth int) {
 			vals[k] = v
 			return true
 		})
-		sort.SliceStable(keys, func(i, j int) bool { return lessUTF16(keys[i], keys[j]) })
+		sort.SliceStable(keys, func(i, j int) bool { return jsx.Less(keys[i], keys[j]) })
 		if len(keys) > 64 {
 			keys = keys[:64]
 		}
@@ -202,14 +176,7 @@ func (w *sigWriter) value(r jv.Raw, depth int) {
 			}
 		}
 		// JS property order of the rebuilt object: array-index keys ascending first, then insertion order.
-		sort.SliceStable(kept, func(i, j int) bool {
-			ni, oi := arrayIndex(kept[i])
-			nj, oj := arrayIndex(kept[j])
-			if oi && oj {
-				return ni < nj
-			}
-			return oi && !oj
-		})
+		jsx.SortKeys(kept)
 		w.buf = append(w.buf, '{')
 		for i, k := range kept {
 			if w.full() {
@@ -236,7 +203,7 @@ func ToolSig(name string, args jv.Raw) (sig string) {
 	}()
 	w := &sigWriter{}
 	if s, ok := args.Str(); ok {
-		t := jv.Trim(s)
+		t := jsx.Trim(s)
 		if (strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[")) && json.Valid([]byte(t)) {
 			w.value(jv.Of([]byte(t)), 0)
 		} else {
@@ -336,7 +303,7 @@ func maskDigits(w string) string {
 // ErrorSig fingerprints an error: tool name + the first 200 chars of the normalized text (long digit runs and
 // hex ids masked).
 func ErrorSig(name, errText string) string {
-	t := jv.Trim(jv.CollapseWS(errText))
+	t := jsx.Trim(jsx.CollapseSpace(errText))
 	t = maskIDs(t)
 	u := u16(t)
 	if len(u) > errClip {

@@ -40,19 +40,19 @@ var (
 	imageTag       = regexp.MustCompile(`(?i)</?image\b[^<>]{0,400}>`)
 	parentKey      = regexp.MustCompile(`(?i)parent.*(thread|session|id)`)
 	planTypeRe     = regexp.MustCompile(`(?i)^[a-z0-9_-]{1,24}$`)
-	exitCodeRe     = regexp.MustCompile(`(?i)(?:exited with code|exit code:?)[` + jv.SpaceClass + `]*(\d+)`)
+	exitCodeRe     = regexp.MustCompile(`(?i)(?:exited with code|exit code:?)[` + jsx.SpaceClass + `]*(\d+)`)
 	closingTagOnly = regexp.MustCompile(`^</[A-Za-z][A-Za-z0-9_-]*>$`)
 )
 
 // CodexUserText is the text a Codex user message shows as the prompt; ok=false when it is injected.
 func CodexUserText(raw string) (string, bool) {
-	s := jv.Trim(raw)
+	s := jsx.Trim(raw)
 	if safe.IsInjectedWrapper(s) || isAgentsMD(s) {
 		return "", false
 	}
 	if filesPreamble.MatchString(s) {
 		if loc := myRequest.FindStringIndex(s); loc != nil {
-			req := jv.Trim(imageTag.ReplaceAllLiteralString(s[loc[1]:], ""))
+			req := jsx.Trim(imageTag.ReplaceAllLiteralString(s[loc[1]:], ""))
 			if req != "" && !safe.IsInjectedWrapper(req) {
 				return req, true
 			}
@@ -115,14 +115,6 @@ func (adapter) Detect(env adapters.Env) adapters.Detect {
 	return adapters.Detect{State: "ok", Reason: "sessions directory present (record types verified against real rollouts)"}
 }
 
-func basenameExt(p, ext string) string {
-	b := filepath.Base(p)
-	if b != ext && strings.HasSuffix(b, ext) {
-		return b[:len(b)-len(ext)]
-	}
-	return b
-}
-
 func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
 	defer func() {
 		if recover() != nil {
@@ -141,7 +133,7 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 	})
 	out = make([]adapters.SourceRef, 0, len(files))
 	for _, f := range files {
-		b := basenameExt(f.Path, ".jsonl")
+		b := kit.BasenameExt(f.Path, ".jsonl")
 		if m := uuidTail.FindStringSubmatch(b); m != nil {
 			b = m[1]
 		}
@@ -188,7 +180,7 @@ func parsedArgs(args jv.Raw) (jv.Raw, bool) {
 		return args, true
 	}
 	b := []byte(s)
-	if !jsonValid(b) {
+	if !jv.Valid(b) {
 		return nil, false
 	}
 	return jv.Of(b), true
@@ -236,7 +228,7 @@ func rlWindow(w jv.Raw, atMs float64) *event.LimitWindow {
 	if t, ok := safe.ToMs(o.Get("resets_at")); ok {
 		out.ResetsAt = event.F(t)
 	} else if rel, ok := o.Get("resets_in_seconds").Finite(); ok && rel >= 0 && !math.IsNaN(atMs) && !math.IsInf(atMs, 0) {
-		out.ResetsAt = event.F(safe.JSRound(atMs + float64(rel*1000)))
+		out.ResetsAt = event.F(jsx.Round(atMs + float64(rel*1000)))
 	}
 	return out
 }
@@ -291,7 +283,7 @@ func patchFiles(name string, args jv.Raw, cwd string) (out []string) {
 	}()
 	a := args
 	if s, ok := args.Str(); ok {
-		if jsonValid([]byte(s)) {
+		if jv.Valid([]byte(s)) {
 			a = jv.Of([]byte(s))
 		}
 	}
@@ -364,7 +356,7 @@ func failureText(p jv.Map) (string, bool) {
 		return "failed", true
 	}
 	o := out
-	if s, ok := out.Str(); ok && jsonValid([]byte(s)) {
+	if s, ok := out.Str(); ok && jv.Valid([]byte(s)) {
 		o = jv.Of([]byte(s))
 	}
 	if o.IsObjLike() {
@@ -372,14 +364,14 @@ func failureText(p jv.Map) (string, bool) {
 		if ok && code != 0 {
 			ov := o.Get("output")
 			if ov.Nullish() {
-				return "exit " + jv.NumStr(code), true
+				return "exit " + jsx.NumString(code), true
 			}
 			return ov.JSString(), true
 		}
 		return "", false
 	}
 	if s, ok := out.Str(); ok {
-		if m := exitCodeRe.FindStringSubmatch(jsx.Head(s, 400)); m != nil && jv.StrToNumber(m[1]) != 0 {
+		if m := exitCodeRe.FindStringSubmatch(jsx.Head(s, 400)); m != nil && jsx.ToNumber(m[1]) != 0 {
 			return s, true
 		}
 	}
@@ -413,7 +405,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 	}
 	hint := ref.SessionHint
 	if hint == "" && ref.Path != "" {
-		hint = basenameExt(ref.Path, ".jsonl")
+		hint = kit.BasenameExt(ref.Path, ".jsonl")
 	}
 	if hint == "" {
 		hint = "unknown"
@@ -457,7 +449,7 @@ func parseRecord(events []event.Event, fs *adapters.FileState, st *state, rec ad
 	}
 	st.lastTs, st.hasLastTs = ts, true
 	base := event.Event{Harness: ID, SessionID: sid, Ts: ts, ParentSessionID: st.parent}
-	seq := jv.NumStr(float64(rec.Offset))
+	seq := jsx.NumString(float64(rec.Offset))
 	if ord := o.Get("ordinal"); !ord.Nullish() {
 		seq = ord.JSString()
 	}
@@ -673,7 +665,7 @@ func parseRecord(events []event.Event, fs *adapters.FileState, st *state, rec ad
 					return true
 				}
 				all = append(all, t)
-				if !safe.IsInjectedWrapper(t) && !closingTagOnly.MatchString(jv.Trim(t)) {
+				if !safe.IsInjectedWrapper(t) && !closingTagOnly.MatchString(jsx.Trim(t)) {
 					kept = append(kept, t)
 				}
 				return true

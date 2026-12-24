@@ -7,12 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
 	"kulis/internal/adapters"
-	"kulis/internal/planning"
+	"kulis/internal/jsx"
 	"kulis/internal/safe"
 )
 
@@ -20,48 +19,16 @@ import (
 
 var nan = math.NaN()
 
-func fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
 // numOf is JS num(v): the finite number v, else NaN (strings and other types are not numbers).
 func numOf(v any) float64 {
-	var f float64
-	switch x := v.(type) {
-	case float64:
-		f = x
-	case float32:
-		f = float64(x)
-	case int:
-		f = float64(x)
-	case int64:
-		f = float64(x)
-	case int32:
-		f = float64(x)
-	case *float64:
-		if x == nil {
-			return nan
-		}
-		f = *x
-	case json.Number:
-		g, err := x.Float64()
-		if err != nil {
-			return nan
-		}
-		f = g
-	default:
-		return nan
+	if f, ok := jsx.Finite(v); ok {
+		return f
 	}
-	if !fin(f) {
-		return nan
-	}
-	return f
+	return nan
 }
 
 // truthy reports JS truthiness of num(v) (finite and not 0).
-func truthy(f float64) bool { return fin(f) && f != 0 }
-
-func r1(x float64) float64 { return planning.JSRound(float64(x*10)) / 10 }
-func r2(x float64) float64 { return planning.JSRound(float64(x*100)) / 100 }
-func r4(x float64) float64 { return planning.JSRound(float64(x*1e4)) / 1e4 }
+func truthy(f float64) bool { return jsx.IsFinite(f) && f != 0 }
 
 func norm(v any) string {
 	s, ok := v.(string)
@@ -71,26 +38,9 @@ func norm(v any) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
-// nf is a JSON view of a number that may be null (NaN).
-func nf(f float64) any {
-	if !fin(f) {
-		return nil
-	}
-	return f
-}
-
 func asMap(v any) map[string]any {
 	m, _ := v.(map[string]any)
 	return m
-}
-
-func sortedKeys(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // parseISO is Date.parse for the ISO strings the readings carry; NaN when unparseable.
@@ -117,8 +67,8 @@ type ClaudeWindow struct {
 
 // Map is the JSON view ({pct, resetsAt, startedAt?}).
 func (w ClaudeWindow) Map() map[string]any {
-	m := map[string]any{"pct": w.Pct, "resetsAt": nf(w.ResetsAt)}
-	if fin(w.StartedAt) {
+	m := map[string]any{"pct": w.Pct, "resetsAt": jsx.NumOrNull(w.ResetsAt)}
+	if jsx.IsFinite(w.StartedAt) {
 		m["startedAt"] = w.StartedAt
 	}
 	return m
@@ -143,7 +93,7 @@ func (r *ClaudeReading) Map() map[string]any {
 		ws[k] = w.Map()
 	}
 	m := map[string]any{"fetchedAtMs": r.FetchedAtMs, "windows": ws}
-	if fin(r.LocalShare) {
+	if jsx.IsFinite(r.LocalShare) {
 		m["localShare"] = r.LocalShare
 	}
 	if r.Origin != "" {
@@ -201,7 +151,7 @@ func ParseClaudeAccount(j any) *Account {
 				return nil
 			}
 			p := numOf(w["utilization"])
-			if !fin(p) {
+			if !jsx.IsFinite(p) {
 				return nil
 			}
 			ra := nan
@@ -220,7 +170,7 @@ func ParseClaudeAccount(j any) *Account {
 		if seven != nil {
 			if bd != nil {
 				if s, ok := bd["window_started_at"].(string); ok {
-					if st := parseISO(s); fin(st) {
+					if st := parseISO(s); jsx.IsFinite(st) {
 						seven.StartedAt = st
 					}
 				}
@@ -240,13 +190,13 @@ func ParseClaudeAccount(j any) *Account {
 				}
 			}
 		}
-		if cc != nil && fin(numOf(cc["percent_of_limit"])) && seven != nil && seven.Pct > 0 {
+		if cc != nil && jsx.IsFinite(numOf(cc["percent_of_limit"])) && seven != nil && seven.Pct > 0 {
 			localShare = math.Min(1, math.Max(0, numOf(cc["percent_of_limit"])/seven.Pct))
-		} else if cc != nil && fin(numOf(cc["percent"])) {
+		} else if cc != nil && jsx.IsFinite(numOf(cc["percent"])) {
 			localShare = math.Min(1, math.Max(0, numOf(cc["percent"])/100))
 		}
 		if len(windows) > 0 {
-			reading = &ClaudeReading{FetchedAtMs: numOf(c["fetchedAtMs"]), Windows: windows, LocalShare: r4(localShare)}
+			reading = &ClaudeReading{FetchedAtMs: numOf(c["fetchedAtMs"]), Windows: windows, LocalShare: jsx.RoundTo(localShare, 1e4)}
 		}
 	}
 	if reading == nil && tier == "" {
@@ -281,7 +231,7 @@ func NewClaudeAccountReader(o AccountReaderOptions) func() *Account {
 	}
 	now := o.Now
 	if now == nil {
-		now = func() float64 { return float64(time.Now().UnixMilli()) }
+		now = jsx.NowMs
 	}
 	checkedAt := math.Inf(-1)
 	var mtime int64

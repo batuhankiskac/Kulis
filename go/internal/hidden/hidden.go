@@ -25,7 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"kulis/internal/jsx"
 	"kulis/internal/nfc"
@@ -63,9 +62,6 @@ func (c Config) Map() map[string]any {
 	return map[string]any{"projects": p, "paths": q}
 }
 
-func isJSSpace(r rune) bool  { return r != 0x85 && (r == 0xFEFF || unicode.IsSpace(r)) }
-func jsTrim(s string) string { return strings.TrimFunc(s, isJSSpace) }
-
 // foldKey is the match key of a name or path: NFC first (macOS file names can be decomposed while the config is typed
 // composed, so a hidden project was shown), then case-insensitive; dotted capital I and final sigma fold to their
 // plain letters.
@@ -77,7 +73,7 @@ var keySuffix = regexp.MustCompile(`(?i)#[0-9a-f]{6}$`)
 
 // projectBase is the lowercased project basename; it strips the archive project-key suffix `<name>#<hex6>`.
 func projectBase(v string) string {
-	s := jsTrim(v)
+	s := jsx.Trim(v)
 	if s == "" {
 		return ""
 	}
@@ -89,7 +85,7 @@ func projectBase(v string) string {
 			break
 		}
 	}
-	s = jsTrim(keySuffix.ReplaceAllString(s, ""))
+	s = jsx.Trim(keySuffix.ReplaceAllString(s, ""))
 	return foldKey(s)
 }
 
@@ -109,7 +105,7 @@ func trimTrailingSlashes(s string) string {
 // normalizePath normalizes a filesystem path platform-independently; "" for relative/empty/NUL input. maxChars
 // clips the normalized result (0 = no clip).
 func normalizePath(p string, maxChars int) string {
-	s := jsTrim(p)
+	s := jsx.Trim(p)
 	if s == "" || strings.Contains(s, "\x00") {
 		return ""
 	}
@@ -156,17 +152,6 @@ func pathCovers(prefix, target string) bool {
 	return target == prefix || strings.HasPrefix(target, prefix+"/")
 }
 
-func parseJSON(b []byte) (any, error) {
-	if len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
-		b = b[3:]
-	}
-	var v any
-	if err := jsx.ParseJSON(b, &v); err != nil {
-		return nil, err
-	}
-	return v, nil
-}
-
 // NormalizeConfig is normalizeHiddenConfig(raw): raw is {projects, paths} (map[string]any, Config, *Config), a bare
 // projects array ([]any / []string), a JSON string / []byte of either, or nil.
 func NormalizeConfig(raw any) (config Config, warnings []string) {
@@ -180,13 +165,13 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 	input := raw
 	switch x := raw.(type) {
 	case string:
-		v, err := parseJSON([]byte(x))
+		v, err := jsx.ParseJSONText([]byte(x))
 		if err != nil {
 			return config, append(warnings, "hidden config is not valid JSON; using empty config")
 		}
 		input = v
 	case []byte:
-		v, err := parseJSON(x)
+		v, err := jsx.ParseJSONText(x)
 		if err != nil {
 			return config, append(warnings, "hidden config is not valid JSON; using empty config")
 		}
@@ -233,7 +218,7 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 					warnings = append(warnings, "projects["+strconv.Itoa(i)+"] is not a string; ignored")
 					continue
 				}
-				display := jsx.Head(jsTrim(s), maxProjectChars)
+				display := jsx.Head(jsx.Trim(s), maxProjectChars)
 				base := projectBase(display)
 				if base == "" {
 					warnings = append(warnings, "projects["+strconv.Itoa(i)+"] is empty; ignored")
@@ -345,7 +330,7 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 	if err != nil {
 		return fail("hidden config could not be read; using empty config")
 	}
-	parsed, err := parseJSON(b)
+	parsed, err := jsx.ParseJSONText(b)
 	if err != nil {
 		return fail("hidden config is not valid JSON; using empty config")
 	}

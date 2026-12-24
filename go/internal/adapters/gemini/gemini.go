@@ -151,9 +151,6 @@ func stampOf(ctx *adapters.ParseCtx) float64 {
 	return jsx.NowMs()
 }
 
-// baseName is Node's path.basename on the host (kit.Basename).
-func baseName(p string) string { return kit.Basename(p) }
-
 type parser struct {
 	ref    adapters.SourceRef
 	fs     *adapters.FileState
@@ -270,7 +267,7 @@ func (p *parser) message(o jv.Map, offset string) {
 			}
 			id := cm.Get("id").S()
 			if id == "" {
-				id = idk + ":" + jv.NumStr(float64(i))
+				id = idk + ":" + jsx.NumString(float64(i))
 			}
 			e := ev(pre+"tool:"+id, "tool")
 			e.Tool = &event.Tool{Name: name, Summary: argSummary(cm.Get("args"))}
@@ -307,7 +304,7 @@ func (p *parser) record(rec adapters.Record) {
 		return
 	}
 	o := r.Obj()
-	off := jv.NumStr(float64(rec.Offset))
+	off := jsx.NumString(float64(rec.Offset))
 	_, isType := o.Get("type").Str()
 	switch {
 	case o.Get("messages").IsArr():
@@ -315,7 +312,7 @@ func (p *parser) record(rec adapters.Record) {
 		p.meta(o)
 		o.Get("messages").Each(func(i int, m jv.Raw) bool {
 			if isMsg(m) {
-				p.message(m.Obj(), jv.NumStr(float64(i)))
+				p.message(m.Obj(), jsx.NumString(float64(i)))
 			} else {
 				p.fs.Unknown++
 			}
@@ -332,7 +329,7 @@ func (p *parser) record(rec adapters.Record) {
 			// Deprecated-but-real form seen on actual files: the whole message list arrives in one $set line.
 			set.Get("messages").Each(func(i int, m jv.Raw) bool {
 				if isMsg(m) {
-					p.message(m.Obj(), off+"."+jv.NumStr(float64(i)))
+					p.message(m.Obj(), off+"."+jsx.NumString(float64(i)))
 				} else {
 					p.fs.Unknown++
 				}
@@ -361,7 +358,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 		if path == "" {
 			path = "unknown"
 		}
-		p.hint = extRe.ReplaceAllString(baseName(path), "")
+		p.hint = extRe.ReplaceAllString(kit.Basename(path), "")
 	}
 	func() {
 		defer func() {

@@ -123,9 +123,6 @@ func stampOf(ctx *adapters.ParseCtx) float64 {
 	return jsx.NowMs()
 }
 
-// baseName is Node's path.basename on the host (kit.Basename).
-func baseName(p, ext string) string { return kit.BasenameExt(p, ext) }
-
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
 	if ctx == nil {
 		ctx = &adapters.ParseCtx{}
@@ -138,7 +135,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 		if p == "" {
 			p = "unknown"
 		}
-		sid = baseName(p, ".jsonl")
+		sid = kit.BasenameExt(p, ".jsonl")
 	}
 	func() {
 		defer func() {
@@ -183,7 +180,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 	}
 	idk := o.Get("uuid").S()
 	if idk == "" {
-		idk = "o" + jv.NumStr(float64(rec.Offset))
+		idk = "o" + jsx.NumString(float64(rec.Offset))
 	}
 	pre := ID + ":" + sid + ":"
 	cwd := o.Get("cwd").S()
@@ -254,7 +251,7 @@ func parseRecord(events []event.Event, sid string, fs *adapters.FileState, st *s
 				return true
 			}
 			if name := fc.Get("name").S(); name != "" {
-				e := ev(pre+"tool:"+idk+":"+jv.NumStr(float64(i)), "tool")
+				e := ev(pre+"tool:"+idk+":"+jsx.NumString(float64(i)), "tool")
 				e.Tool = &event.Tool{Name: name, Summary: argSummary(fc.Get("args"))}
 				events = append(events, e)
 			}

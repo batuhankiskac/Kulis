@@ -14,7 +14,6 @@ import (
 	"math"
 	"sort"
 	"strings"
-	"unicode"
 
 	"kulis/internal/event"
 	"kulis/internal/jsx"
@@ -45,11 +44,9 @@ const (
 
 var nan = math.NaN()
 
-func fin(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
-
 // nonNeg returns n when finite and >= 0, NaN otherwise (JS nonNegNum -> null).
 func nonNeg(n float64) float64 {
-	if fin(n) && n >= 0 {
+	if jsx.IsFinite(n) && n >= 0 {
 		return n
 	}
 	return nan
@@ -63,17 +60,8 @@ func clampTokens(n float64) float64 {
 	return math.Min(maxTokenValue, v)
 }
 
-// r9 is Math.round(n * 1e9) / 1e9.
-func r9(n float64) float64 { return math.Floor(float64(n*1e9)+0.5) / 1e9 }
-
-func jsTrim(s string) string {
-	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
-}
-
-func cleanText(v string, max int) string { return jsx.Head(jsTrim(v), max) }
-
 func ptr(v float64) *float64 {
-	if !fin(v) {
+	if !jsx.IsFinite(v) {
 		return nil
 	}
 	return &v
@@ -86,13 +74,6 @@ func val(p *float64) float64 {
 	return *p
 }
 
-func sptr(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
 func cleanPhases(list []string) []string {
 	out := []string{}
 	seen := map[string]bool{}
@@ -100,7 +81,7 @@ func cleanPhases(list []string) []string {
 		if len(out) >= maxPhases {
 			break
 		}
-		s := cleanText(raw, maxPhaseLen)
+		s := jsx.TrimHead(raw, maxPhaseLen)
 		if s == "" || seen[s] {
 			continue
 		}
@@ -210,7 +191,7 @@ type Runs struct {
 // New is createWorkflowRuns.
 func New(o Options) *Runs {
 	c := defaultMaxRuns
-	if fin(o.MaxRuns) && o.MaxRuns >= 1 {
+	if jsx.IsFinite(o.MaxRuns) && o.MaxRuns >= 1 {
 		c = int(math.Floor(o.MaxRuns))
 	}
 	now := o.Now
@@ -220,17 +201,11 @@ func New(o Options) *Runs {
 	return &Runs{now: now, capRuns: c, runs: map[string]*run{}}
 }
 
-func (w *Runs) safeNow() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = 0
-		}
-	}()
-	t = w.now()
-	if !fin(t) {
-		return 0
+func (w *Runs) safeNow() float64 {
+	if t := jsx.SafeNow(w.now); jsx.IsFinite(t) {
+		return t
 	}
-	return t
+	return 0
 }
 
 func (w *Runs) prune() {
@@ -276,7 +251,7 @@ func (w *Runs) getRun(sessionID, harness, runID string, ts float64) *run {
 // beginPhase starts or continues a phase occurrence. The same active phase refreshes its earliest ts; a new title
 // opens a new occurrence.
 func beginPhase(r *run, title string, ts float64) {
-	if title == "" || !fin(ts) {
+	if title == "" || !jsx.IsFinite(ts) {
 		return
 	}
 	if r.activePhase == title && len(r.phaseStarts) > 0 {
@@ -359,21 +334,21 @@ func addAgent(r *run, agentID, label, phase string, ts float64, active bool) *ag
 }
 
 func (w *Runs) applyWorkflow(sessionID, harness string, ts float64, p *event.Plan) {
-	runID := jsx.Head(jsTrim(p.RunID), maxRunIDLen)
+	runID := jsx.Head(jsx.Trim(p.RunID), maxRunIDLen)
 	if runID == "" {
 		return
 	}
 	r := w.getRun(sessionID, harness, runID, ts)
-	if callID := cleanText(p.CallID, maxCallIDLen); callID != "" {
+	if callID := jsx.TrimHead(p.CallID, maxCallIDLen); callID != "" {
 		r.callID = callID
 	}
 	if p.HasPhases || p.Phases != nil {
 		r.phases = cleanPhases(p.Phases)
 	}
 	if j := p.Journal; j != nil {
-		phase := cleanText(j.Phase, maxPhaseLen)
-		label := cleanText(j.Label, maxLabelLen)
-		agentID := cleanText(j.AgentID, maxAgentIDLen)
+		phase := jsx.TrimHead(j.Phase, maxPhaseLen)
+		label := jsx.TrimHead(j.Label, maxLabelLen)
+		agentID := jsx.TrimHead(j.AgentID, maxAgentIDLen)
 		recordPhaseTime(r, phase, ts)
 		aKey := agentID
 		if aKey == "" {
@@ -423,7 +398,7 @@ func (w *Runs) applyWorkflow(sessionID, harness string, ts float64, p *event.Pla
 }
 
 func (w *Runs) applyAgentsFinish(sessionID string, ts float64, p *event.Plan) {
-	cid := cleanText(p.CallID, maxCallIDLen)
+	cid := jsx.TrimHead(p.CallID, maxCallIDLen)
 	if cid == "" {
 		return
 	}
@@ -448,15 +423,15 @@ func (w *Runs) Observe(ev *event.Event) {
 	if ev == nil {
 		return
 	}
-	sessionID := cleanText(ev.SessionID, maxSessionIDLen)
+	sessionID := jsx.TrimHead(ev.SessionID, maxSessionIDLen)
 	if sessionID == "" {
 		return
 	}
 	ts := ev.Ts
-	if !fin(ts) {
+	if !jsx.IsFinite(ts) {
 		ts = w.safeNow()
 	}
-	harness := cleanText(ev.Harness, maxHarnessLen)
+	harness := jsx.TrimHead(ev.Harness, maxHarnessLen)
 	p := ev.Plan
 	if p == nil {
 		return
@@ -469,16 +444,6 @@ func (w *Runs) Observe(ev *event.Event) {
 	}
 }
 
-func cmpStr(a, b string) int {
-	if a < b {
-		return -1
-	}
-	if a > b {
-		return 1
-	}
-	return 0
-}
-
 // List returns deep copies of every run, newest lastTs first (ties by key).
 func (w *Runs) List() []Run {
 	out := make([]Run, 0, len(w.runs))
@@ -486,7 +451,7 @@ func (w *Runs) List() []Run {
 		agents := make([]Agent, 0, len(r.agents))
 		for _, k := range r.agentOrder {
 			a := r.agents[k]
-			agents = append(agents, Agent{ID: sptr(a.id), Label: a.label, Phase: sptr(a.phase), StartedAt: a.startedAt,
+			agents = append(agents, Agent{ID: jsx.NonEmpty(a.id), Label: a.label, Phase: jsx.NonEmpty(a.phase), StartedAt: a.startedAt,
 				ResultAt: ptr(a.resultAt), Active: a.active})
 		}
 		sort.SliceStable(agents, func(i, j int) bool {
@@ -494,10 +459,10 @@ func (w *Runs) List() []Run {
 			if x.StartedAt != y.StartedAt {
 				return x.StartedAt < y.StartedAt
 			}
-			if c := cmpStr(x.Label, y.Label); c != 0 {
+			if c := strings.Compare(x.Label, y.Label); c != 0 {
 				return c < 0
 			}
-			return cmpStr(deref(x.ID), deref(y.ID)) < 0
+			return strings.Compare(deref(x.ID), deref(y.ID)) < 0
 		})
 		pt := make(map[string]float64, len(r.phaseTimes))
 		for k, v := range r.phaseTimes {
@@ -514,7 +479,7 @@ func (w *Runs) List() []Run {
 		}
 		out = append(out, Run{
 			Key: r.key, SessionID: r.sessionID, Harness: r.harness, RunID: r.runID,
-			Phases: append([]string{}, r.phases...), Current: sptr(r.current), Done: r.done, CallID: sptr(r.callID),
+			Phases: append([]string{}, r.phases...), Current: jsx.NonEmpty(r.current), Done: r.done, CallID: jsx.NonEmpty(r.callID),
 			StartedAt: r.startedAt, LastTs: r.lastTs, EndedAt: ptr(r.endedAt), PhaseTimes: pt, PhaseTimeline: tl,
 			ReworkCount: rework, Retries: r.retries, Agents: agents,
 		})
@@ -542,20 +507,20 @@ func agentStats(agents []Agent, startTs, endTs float64, title string, runEndTs f
 	count := 0
 	ms := 0.0
 	phaseEnd := startTs
-	if fin(endTs) {
+	if jsx.IsFinite(endTs) {
 		phaseEnd = endTs
 	}
 	globalEnd := phaseEnd
-	if fin(runEndTs) {
+	if jsx.IsFinite(runEndTs) {
 		globalEnd = runEndTs
 	}
 	for _, ag := range agents {
-		if !fin(ag.StartedAt) {
+		if !jsx.IsFinite(ag.StartedAt) {
 			continue
 		}
 		agStart := ag.StartedAt
 		agEnd := math.Max(agStart, globalEnd)
-		if ra := val(ag.ResultAt); fin(ra) {
+		if ra := val(ag.ResultAt); jsx.IsFinite(ra) {
 			agEnd = math.Max(agStart, ra)
 		}
 		overlap := math.Max(0, math.Min(agEnd, phaseEnd)-math.Max(agStart, startTs))
@@ -577,15 +542,15 @@ func assembleTimeline(starts []phaseStart, declared []string, done bool, endedAt
 	}
 	sorted := make([]st, 0, len(starts))
 	for i, s := range starts {
-		if s.title == "" || !fin(s.ts) {
+		if s.title == "" || !jsx.IsFinite(s.ts) {
 			continue
 		}
-		t := cleanText(s.title, maxPhaseLen)
+		t := jsx.TrimHead(s.title, maxPhaseLen)
 		if t == "" {
 			continue
 		}
 		seq := s.seq
-		if !fin(seq) {
+		if !jsx.IsFinite(seq) {
 			seq = float64(i)
 		}
 		sorted = append(sorted, st{t, s.ts, seq})
@@ -596,17 +561,17 @@ func assembleTimeline(starts []phaseStart, declared []string, done bool, endedAt
 		}
 		return sorted[i].seq < sorted[j].seq
 	})
-	doneFlag := done || fin(endedAt)
+	doneFlag := done || jsx.IsFinite(endedAt)
 	hardEnd := nan
 	if doneFlag {
-		if fin(endedAt) {
+		if jsx.IsFinite(endedAt) {
 			hardEnd = endedAt
-		} else if fin(lastTs) {
+		} else if jsx.IsFinite(lastTs) {
 			hardEnd = lastTs
 		}
 	}
 	endTs := hardEnd
-	if !fin(endTs) && fin(lastTs) {
+	if !jsx.IsFinite(endTs) && jsx.IsFinite(lastTs) {
 		endTs = lastTs
 	}
 
@@ -624,7 +589,7 @@ func assembleTimeline(starts []phaseStart, declared []string, done bool, endedAt
 			durEnd, ended = endTs, hardEnd
 		}
 		dur := nan
-		if fin(durEnd) {
+		if jsx.IsFinite(durEnd) {
 			dur = math.Max(0, durEnd-s.ts)
 		}
 		status := statusCompleted
@@ -643,7 +608,7 @@ func assembleTimeline(starts []phaseStart, declared []string, done bool, endedAt
 		if len(rows) >= maxPhases+maxPhaseStarts {
 			break // bounded even for hostile declared lists
 		}
-		title := cleanText(raw, maxPhaseLen)
+		title := jsx.TrimHead(raw, maxPhaseLen)
 		if title == "" || seen[title] || pendingSeen[title] {
 			continue
 		}
@@ -665,10 +630,10 @@ func phaseTimelineFor(r *Run) []TimelineRow {
 	order := 0.0
 	if len(r.PhaseStarts) > 0 {
 		for _, p := range r.PhaseStarts {
-			t := cleanText(p.Title, maxPhaseLen)
+			t := jsx.TrimHead(p.Title, maxPhaseLen)
 			if t != "" {
 				declared = append(declared, t)
-				if v := val(p.StartedAt); fin(v) {
+				if v := val(p.StartedAt); jsx.IsFinite(v) {
 					starts = append(starts, phaseStart{t, v, order})
 					order++
 				}
@@ -679,7 +644,7 @@ func phaseTimelineFor(r *Run) []TimelineRow {
 		}
 	} else {
 		for _, p := range r.Phases {
-			if t := cleanText(p, maxPhaseLen); t != "" {
+			if t := jsx.TrimHead(p, maxPhaseLen); t != "" {
 				declared = append(declared, t)
 			}
 			if len(declared) > maxPhases {
@@ -689,7 +654,7 @@ func phaseTimelineFor(r *Run) []TimelineRow {
 	}
 	if len(starts) == 0 && r.PhaseTimes != nil {
 		for _, title := range declared {
-			if t, ok := r.PhaseTimes[title]; ok && fin(t) {
+			if t, ok := r.PhaseTimes[title]; ok && jsx.IsFinite(t) {
 				starts = append(starts, phaseStart{title, t, order})
 				order++
 			}
@@ -713,7 +678,7 @@ func DerivePhases(r *Run) (out []any) {
 	phases := []string{}
 	seen := map[string]bool{}
 	for _, raw := range r.Phases {
-		s := cleanText(raw, maxPhaseLen)
+		s := jsx.TrimHead(raw, maxPhaseLen)
 		if s == "" || seen[s] {
 			continue
 		}
@@ -724,7 +689,7 @@ func DerivePhases(r *Run) (out []any) {
 		return out
 	}
 	timeOf := func(title string) any {
-		if v, ok := r.PhaseTimes[title]; ok && fin(v) {
+		if v, ok := r.PhaseTimes[title]; ok && jsx.IsFinite(v) {
 			return v
 		}
 		return nil
@@ -767,7 +732,7 @@ func DerivePhases(r *Run) (out []any) {
 func normalizeTokens(t sessusage.Tokens) float64 {
 	sum := 0.0
 	for _, v := range []float64{t.In, t.Out, t.CacheRead, t.CacheWrite} {
-		if fin(v) {
+		if jsx.IsFinite(v) {
 			sum += clampTokens(v)
 		}
 	}
@@ -776,13 +741,6 @@ func normalizeTokens(t sessusage.Tokens) float64 {
 
 func emptyEconomics() map[string]any {
 	return map[string]any{"phases": []any{}, "totalDurationMs": 0.0}
-}
-
-func nullable(v float64) any {
-	if fin(v) {
-		return v
-	}
-	return nil
 }
 
 // PhaseEconomics is the pure per-phase duration/cost split of one run plus its session usage rows
@@ -808,10 +766,10 @@ func PhaseEconomics(r *Run, usage []sessusage.Row) (res map[string]any) {
 	entries := []entry{}
 	for i, e := range phaseTimelineFor(r) {
 		s := val(e.StartedAt)
-		if !fin(s) {
+		if !jsx.IsFinite(s) {
 			continue
 		}
-		entries = append(entries, entry{cleanText(e.Title, maxPhaseLen), s, nonNeg(val(e.EndedAt)), nonNeg(val(e.DurationMs)), e.AgentCount, i})
+		entries = append(entries, entry{jsx.TrimHead(e.Title, maxPhaseLen), s, nonNeg(val(e.EndedAt)), nonNeg(val(e.DurationMs)), e.AgentCount, i})
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		if entries[i].startedAt != entries[j].startedAt {
@@ -824,23 +782,23 @@ func PhaseEconomics(r *Run, usage []sessusage.Row) (res map[string]any) {
 	}
 	last := len(entries) - 1
 	runEnded := val(r.EndedAt)
-	doneFlag := r.Done || fin(runEnded)
+	doneFlag := r.Done || jsx.IsFinite(runEnded)
 	lastExplicitEnd := entries[last].endedAt // NaN when absent
 	hardEnd := nan
 	if doneFlag {
 		switch {
-		case fin(runEnded):
+		case jsx.IsFinite(runEnded):
 			hardEnd = runEnded
-		case fin(lastExplicitEnd):
+		case jsx.IsFinite(lastExplicitEnd):
 			hardEnd = lastExplicitEnd
-		case fin(r.LastTs):
+		case jsx.IsFinite(r.LastTs):
 			hardEnd = r.LastTs
 		}
 	} else {
 		hardEnd = lastExplicitEnd
 	}
 	endTs := hardEnd
-	if !fin(endTs) && fin(r.LastTs) {
+	if !jsx.IsFinite(endTs) && jsx.IsFinite(r.LastTs) {
 		endTs = r.LastTs
 	}
 	runStart := r.StartedAt
@@ -851,9 +809,9 @@ func PhaseEconomics(r *Run, usage []sessusage.Row) (res map[string]any) {
 		switch {
 		case i < last:
 			bounds[i] = math.Max(e.startedAt, entries[i+1].startedAt)
-		case fin(e.endedAt):
+		case jsx.IsFinite(e.endedAt):
 			bounds[i] = math.Max(e.startedAt, e.endedAt)
-		case fin(endTs):
+		case jsx.IsFinite(endTs):
 			bounds[i] = math.Max(e.startedAt, endTs)
 		default:
 			bounds[i] = nan
@@ -870,16 +828,16 @@ func PhaseEconomics(r *Run, usage []sessusage.Row) (res map[string]any) {
 	for u := 0; u < limit; u++ {
 		rec := &usage[u]
 		ts := rec.Ts
-		if !fin(ts) {
+		if !jsx.IsFinite(ts) {
 			continue
 		}
-		if fin(runStart) && ts < runStart {
+		if jsx.IsFinite(runStart) && ts < runStart {
 			continue
 		}
 		if ts < firstStart {
 			continue
 		}
-		if fin(hardEnd) && ts > hardEnd {
+		if jsx.IsFinite(hardEnd) && ts > hardEnd {
 			continue
 		}
 		// Last phase index with startedAt <= ts (ties pick the later-starting phase).
@@ -905,15 +863,15 @@ func PhaseEconomics(r *Run, usage []sessusage.Row) (res map[string]any) {
 			api = nonNeg(val(rec.ApiEquivalentUsd))
 			billed = nonNeg(val(rec.BilledUsd))
 		}
-		if fin(api) {
+		if jsx.IsFinite(api) {
 			a.apiKnown++
 			a.apiSum = math.Min(1e15, a.apiSum+api)
 		}
-		if fin(billed) {
+		if jsx.IsFinite(billed) {
 			a.billedKnown++
 			a.billedSum = math.Min(1e15, a.billedSum+billed)
 		}
-		if fin(api) || fin(billed) {
+		if jsx.IsFinite(api) || jsx.IsFinite(billed) {
 			a.pricedCalls++
 		} else {
 			a.unpricedCalls++
@@ -925,16 +883,16 @@ func PhaseEconomics(r *Run, usage []sessusage.Row) (res map[string]any) {
 	for i, e := range entries {
 		boundary := bounds[i]
 		dur := e.duration
-		if fin(boundary) {
+		if jsx.IsFinite(boundary) {
 			dur = math.Max(0, boundary-e.startedAt)
 		}
-		if fin(dur) {
+		if jsx.IsFinite(dur) {
 			total += dur
 		}
 		var endedAt float64
 		if i == last {
 			endedAt = e.endedAt
-			if !fin(endedAt) {
+			if !jsx.IsFinite(endedAt) {
 				endedAt = hardEnd
 			}
 		} else {
@@ -943,13 +901,13 @@ func PhaseEconomics(r *Run, usage []sessusage.Row) (res map[string]any) {
 		a := acc[i]
 		var api, billed any
 		if a.apiKnown > 0 {
-			api = r9(a.apiSum)
+			api = jsx.RoundTo(a.apiSum, 1e9)
 		}
 		if a.billedKnown > 0 {
-			billed = r9(a.billedSum)
+			billed = jsx.RoundTo(a.billedSum, 1e9)
 		}
 		phasesOut = append(phasesOut, map[string]any{
-			"title": e.title, "startedAt": e.startedAt, "endedAt": nullable(endedAt), "durationMs": nullable(dur),
+			"title": e.title, "startedAt": e.startedAt, "endedAt": jsx.NumOrNull(endedAt), "durationMs": jsx.NumOrNull(dur),
 			"apiEquivalentUsd": api, "billedUsd": billed, "calls": a.calls, "tokensTotal": a.tokens,
 			"pricedCalls": a.pricedCalls, "unpricedCalls": a.unpricedCalls, "agents": max(0, e.agents),
 		})

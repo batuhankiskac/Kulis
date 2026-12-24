@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"kulis/internal/jsx"
 )
 
 // Raw is one JSON value (or nil = JS undefined / missing key).
@@ -413,7 +415,7 @@ func (r Raw) JSString() string {
 		return r.S()
 	case Num:
 		f, _ := r.Num()
-		return NumStr(f)
+		return jsx.NumString(f)
 	case Arr:
 		return arrString(r)
 	}
@@ -461,9 +463,9 @@ func (r Raw) ToNumber() float64 {
 		f, _ := r.Num()
 		return f
 	case Str:
-		return StrToNumber(r.S())
+		return jsx.ToNumber(r.S())
 	case Arr:
-		return StrToNumber(r.JSString())
+		return jsx.ToNumber(r.JSString())
 	}
 	return math.NaN()
 }

@@ -32,9 +32,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"kulis/internal/adapters"
 	"kulis/internal/jsx"
@@ -136,7 +136,7 @@ func (o Options) now() float64 {
 	if o.Now != nil {
 		return o.Now()
 	}
-	return float64(time.Now().UnixMilli())
+	return jsx.NowMs()
 }
 
 func (o Options) readFile(p string) (string, error) {
@@ -186,13 +186,9 @@ func defaultReadFile(p string) (string, error) {
 	return string(b), nil
 }
 
-// isJSSpace is JS /\s/ (plus NUL handled by the callers).
-func isJSSpace(r rune) bool {
-	return unicode.IsSpace(r) || r == '\uFEFF' || r == '\u00A0' || r == '\u2028' || r == '\u2029'
-}
-
+// hasSpaceOrNul also counts U+0085, which JS does not take for a space.
 func hasSpaceOrNul(s string) bool {
-	return strings.IndexFunc(s, func(r rune) bool { return r == 0 || isJSSpace(r) }) >= 0
+	return strings.IndexFunc(s, func(r rune) bool { return r == 0 || r == 0x85 || jsx.IsSpace(r) }) >= 0
 }
 
 func okToken(t any) bool {
@@ -223,7 +219,7 @@ func JwtExpMs(token string) (out *float64) {
 	if !ok || math.IsNaN(exp) || math.IsInf(exp, 0) || exp <= 0 {
 		return nil
 	}
-	v := math.Floor(float64(exp*1000) + 0.5)
+	v := jsx.Round(float64(exp * 1000))
 	return &v
 }
 
@@ -265,7 +261,7 @@ func msOf(v any, present bool) (ms float64, has, valid bool) {
 		return 0, true, false
 	}
 	if f < 1e11 {
-		return math.Floor(float64(f*1000) + 0.5), true, true
+		return jsx.Round(float64(f * 1000)), true, true
 	}
 	return f, true, true
 }
@@ -477,7 +473,7 @@ func writeCredentialsFile(text, home string) (ok bool) {
 	if err != nil || !safe.IsRegular(st) {
 		return false
 	}
-	tmp = filepath.Join(filepath.Dir(file), ".credentials.json.kulis-"+itoa(os.Getpid())+".tmp")
+	tmp = filepath.Join(filepath.Dir(file), ".credentials.json.kulis-"+strconv.Itoa(os.Getpid())+".tmp")
 	if safe.AssertClaudeCredentialsWritable(tmp, home) != nil {
 		return false
 	}
@@ -525,28 +521,6 @@ func writeCredentialsFile(text, home string) (ok bool) {
 		return writeInPlace(file, text, st)
 	}
 	return false
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		b[i] = '-'
-	}
-	return string(b[i:])
 }
 
 // writeInPlaceForTest is the in-place writer on ~/.claude/.credentials.json under home (same path and guard).

@@ -29,10 +29,10 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
-	"time"
 
 	"kulis/internal/adapters"
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 	"kulis/internal/safe"
 	"kulis/internal/tailer"
 )
@@ -129,7 +129,7 @@ func New(list []adapters.Adapter, o Options) *Registry {
 		o.BackoffMs = 30000
 	}
 	if o.Now == nil {
-		o.Now = func() float64 { return float64(time.Now().UnixMilli()) }
+		o.Now = jsx.NowMs
 	}
 	r := &Registry{o: o, hintAt: math.Inf(-1), pendingAt: math.Inf(-1)}
 	for _, ad := range list {
@@ -197,9 +197,6 @@ func call(fn func()) (err error) {
 	fn()
 	return nil
 }
-
-// mtimeMs is Node's stat.mtimeMs to the last bit: adapters use it as an event time that is compared with others.
-func mtimeMs(fi fs.FileInfo) float64 { return safe.MtimeMs(fi) }
 
 type workItem struct {
 	a   *adapterState
@@ -343,15 +340,15 @@ func (r *Registry) plan(a *adapterState, hint map[string]bool, cutoff float64) [
 			r.forgetFile(a, ref.Path)
 			continue
 		}
-		if hint == nil && mtimeMs(st) >= r.o.Now()-recentMs {
+		if hint == nil && safe.MtimeMs(st) >= r.o.Now()-recentMs {
 			a.recent = append(a.recent, ref)
 			r.stampDir(filepath.Dir(ref.Path))
 		}
 		known := a.files[ref.Path]
-		if known != nil && known.mtimeMs == mtimeMs(st) && known.size == st.Size() {
+		if known != nil && known.mtimeMs == safe.MtimeMs(st) && known.size == st.Size() {
 			continue
 		}
-		if known == nil && mtimeMs(st) < cutoff {
+		if known == nil && safe.MtimeMs(st) < cutoff {
 			continue
 		}
 		items = append(items, workItem{a, ref, st})
@@ -408,7 +405,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 		unknownBefore := entry.fileState.Unknown
 		var evs []event.Event
 		err := call(func() {
-			evs = ad.Parse(it.ref, recs, &adapters.ParseCtx{Now: r.o.Now(), MtimeMs: mtimeMs(it.st), Size: it.st.Size(), FileState: entry.fileState})
+			evs = ad.Parse(it.ref, recs, &adapters.ParseCtx{Now: r.o.Now(), MtimeMs: safe.MtimeMs(it.st), Size: it.st.Size(), FileState: entry.fileState})
 		})
 		if err != nil {
 			failed = true // the file is forgotten below: here the tailer may still be inside Read, holding its lock
@@ -503,7 +500,7 @@ func (r *Registry) processItem(it workItem, deliver func([]event.Event)) {
 		r.forgetFile(a, it.ref.Path)
 		return
 	}
-	entry.mtimeMs = mtimeMs(it.st)
+	entry.mtimeMs = safe.MtimeMs(it.st)
 	entry.size = it.st.Size()
 }
 
@@ -559,9 +556,9 @@ func (r *Registry) readOneDB(a *adapterState, src adapters.SQLite, p string, ss 
 		}
 		walSig := ""
 		if wal, err := os.Stat(p + "-wal"); err == nil {
-			walSig = fmt.Sprintf("%v:%d", mtimeMs(wal), wal.Size())
+			walSig = fmt.Sprintf("%v:%d", safe.MtimeMs(wal), wal.Size())
 		}
-		sig := fmt.Sprintf("%v:%d:%s", mtimeMs(main), main.Size(), walSig)
+		sig := fmt.Sprintf("%v:%d:%s", safe.MtimeMs(main), main.Size(), walSig)
 		if ss.sigSet && sig == ss.sig {
 			return errSkip
 		}
@@ -724,7 +721,7 @@ func dirMtime(p string) float64 {
 	if err != nil {
 		return -1
 	}
-	return mtimeMs(st)
+	return safe.MtimeMs(st)
 }
 
 func (r *Registry) stampDir(p string) {
@@ -762,7 +759,7 @@ func (r *Registry) ScanRecent(deliver func([]event.Event)) bool {
 			if err != nil {
 				return true
 			}
-			if known := a.files[ref.Path]; known != nil && known.mtimeMs == mtimeMs(st) && known.size == st.Size() {
+			if known := a.files[ref.Path]; known != nil && known.mtimeMs == safe.MtimeMs(st) && known.size == st.Size() {
 				continue
 			}
 			plans = append(plans, workItem{a, ref, st})
@@ -770,7 +767,7 @@ func (r *Registry) ScanRecent(deliver func([]event.Event)) bool {
 		// The newest file first, as Discover lists them: a.recent has the order of the last full scan (R99-C3).
 		items := plans[from:]
 		sort.SliceStable(items, func(i, j int) bool {
-			if x, y := mtimeMs(items[i].st), mtimeMs(items[j].st); x != y {
+			if x, y := safe.MtimeMs(items[i].st), safe.MtimeMs(items[j].st); x != y {
 				return x > y
 			}
 			return items[i].ref.Path < items[j].ref.Path

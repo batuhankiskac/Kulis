@@ -61,13 +61,6 @@ func DefaultConfig() Config {
 	return Config{Projects: map[string]float64{}, WarnPct: DefaultWarnPct, CritPct: DefaultCritPct, AnomalyFactor: DefaultAnomalyFactor}
 }
 
-func optAny(p *float64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 // Map is the JSON view of the config ({dailyUsd, weeklyUsd, monthlyUsd, projects, warnPct, critPct, anomalyFactor}).
 func (c Config) Map() map[string]any {
 	projects := make(map[string]any, len(c.Projects))
@@ -75,7 +68,7 @@ func (c Config) Map() map[string]any {
 		projects[k] = v
 	}
 	return map[string]any{
-		"dailyUsd": optAny(c.DailyUsd), "weeklyUsd": optAny(c.WeeklyUsd), "monthlyUsd": optAny(c.MonthlyUsd),
+		"dailyUsd": jsx.PtrOrNull(c.DailyUsd), "weeklyUsd": jsx.PtrOrNull(c.WeeklyUsd), "monthlyUsd": jsx.PtrOrNull(c.MonthlyUsd),
 		"projects": projects, "warnPct": c.WarnPct, "critPct": c.CritPct, "anomalyFactor": c.AnomalyFactor,
 	}
 }
@@ -85,17 +78,6 @@ type LoadResult struct {
 	Config   Config
 	Warnings []string
 	Error    string
-}
-
-func parseJSONText(b []byte) (any, error) {
-	if len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
-		b = b[3:]
-	}
-	var v any
-	if err := jsx.ParseJSON(b, &v); err != nil {
-		return nil, err
-	}
-	return v, nil
 }
 
 // NormalizeConfig is normalizeBudgetConfig(raw): raw is a config object (map[string]any, Config, *Config), a JSON
@@ -112,13 +94,13 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 	input := raw
 	switch x := raw.(type) {
 	case string:
-		v, err := parseJSONText([]byte(x))
+		v, err := jsx.ParseJSONText([]byte(x))
 		if err != nil {
 			return config, append(warnings, "budget config is not valid JSON; using defaults")
 		}
 		input = v
 	case []byte:
-		v, err := parseJSONText(x)
+		v, err := jsx.ParseJSONText(x)
 		if err != nil {
 			return config, append(warnings, "budget config is not valid JSON; using defaults")
 		}
@@ -134,7 +116,7 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 	if input == nil {
 		return config, warnings
 	}
-	in, ok := obj(input)
+	in, ok := jsx.Object(input)
 	if !ok {
 		return config, append(warnings, "budget config must be an object; using defaults")
 	}
@@ -144,7 +126,7 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 		if !present || v == nil {
 			continue
 		}
-		n, ok := num(v)
+		n, ok := jsx.Finite(v)
 		if !ok || n <= 0 {
 			warnings = append(warnings, k+" must be a finite number > 0; ignored")
 			continue
@@ -165,9 +147,9 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 		if !present || v == nil {
 			return dflt
 		}
-		n, ok := num(v)
+		n, ok := jsx.Finite(v)
 		if !ok || n < 1 || n > 1000 {
-			warnings = append(warnings, k+" must be a finite number in 1..1000; using "+jsNumber(dflt))
+			warnings = append(warnings, k+" must be a finite number in 1..1000; using "+jsx.NumString(dflt))
 			return dflt
 		}
 		return n
@@ -180,16 +162,16 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 	}
 
 	if v, present := in["anomalyFactor"]; present && v != nil {
-		n, ok := num(v)
+		n, ok := jsx.Finite(v)
 		if !ok || n <= 1 {
-			warnings = append(warnings, "anomalyFactor must be a finite number > 1; using "+jsNumber(DefaultAnomalyFactor))
+			warnings = append(warnings, "anomalyFactor must be a finite number > 1; using "+jsx.NumString(DefaultAnomalyFactor))
 		} else {
 			config.AnomalyFactor = n
 		}
 	}
 
 	if v, present := in["projects"]; present && v != nil {
-		projects, ok := obj(v)
+		projects, ok := jsx.Object(v)
 		if !ok {
 			warnings = append(warnings, "projects must be an object; ignored")
 		} else {
@@ -203,10 +185,10 @@ func NormalizeConfig(raw any) (config Config, warnings []string) {
 				names = names[:maxProjects]
 			}
 			for _, name := range names {
-				if jsTrim(name) == "" {
+				if jsx.Trim(name) == "" {
 					continue
 				}
-				n, ok := num(projects[name])
+				n, ok := jsx.Finite(projects[name])
 				if !ok || n <= 0 {
 					warnings = append(warnings, `project "`+jsx.Head(name, 80)+`" budget must be a finite number > 0; ignored`)
 					continue
@@ -263,15 +245,15 @@ func LoadConfig(o LoadOptions) (res LoadResult) {
 	if err != nil {
 		return fail("budget config could not be read; using defaults")
 	}
-	parsed, err := parseJSONText(b)
+	parsed, err := jsx.ParseJSONText(b)
 	if err != nil {
 		return fail("budget config is not valid JSON; using defaults")
 	}
-	top, ok := obj(parsed)
+	top, ok := jsx.Object(parsed)
 	if !ok {
 		return fail("budget config must be a JSON object; using defaults")
 	}
-	if projects, ok := obj(top["projects"]); ok && o.Hidden != nil {
+	if projects, ok := jsx.Object(top["projects"]); ok && o.Hidden != nil {
 		maps.DeleteFunc(projects, func(name string, _ any) bool { return o.Hidden(name) })
 	}
 	cfg, warnings := NormalizeConfig(parsed)
@@ -292,7 +274,7 @@ func levelFor(pct, warnPct, critPct float64) string {
 
 // localDayFraction is the local fraction of the current day elapsed, 0..1 (DST-aware); invalid times yield 0.
 func localDayFraction(t float64) float64 {
-	if !finite(t) || math.Abs(t) > 8.64e15 {
+	if !jsx.IsFinite(t) || math.Abs(t) > 8.64e15 {
 		return 0
 	}
 	t = math.Trunc(t) // new Date(t) keeps whole milliseconds
@@ -320,7 +302,7 @@ func (o opt) json() any {
 }
 
 func fin(v any) opt {
-	n, ok := num(v)
+	n, ok := jsx.Finite(v)
 	return opt{n, ok}
 }
 
@@ -353,8 +335,8 @@ func evalWindow(w map[string]any, budget opt, warnPct, critPct float64) windowEv
 	if !spent.ok {
 		return windowEval{partial: partial, budget: budget, level: "none"}
 	}
-	usedPct := r2(float64((spent.v / budget.v) * 100))
-	remaining := r6(budget.v - spent.v)
+	usedPct := jsx.RoundTo(float64((spent.v/budget.v)*100), 100)
+	remaining := jsx.RoundTo(budget.v-spent.v, 1e6)
 	// Compare the rounded percentage so the displayed level matches the displayed number.
 	return windowEval{spent: spent, partial: partial, budget: budget, remaining: some(remaining), usedPct: some(usedPct), level: levelFor(usedPct, warnPct, critPct)}
 }
@@ -429,7 +411,7 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 	weekly := budgetOf(field(cfg, "weeklyUsd"))
 	monthly := budgetOf(field(cfg, "monthlyUsd"))
 	var projectBudgets []projectBudget
-	if pm, ok := obj(field(cfg, "projects")); ok {
+	if pm, ok := jsx.Object(field(cfg, "projects")); ok {
 		names := make([]string, 0, len(pm))
 		for k := range pm {
 			names = append(names, k)
@@ -445,10 +427,10 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 		}
 	}
 
-	w, _ := obj(o.Windows)
-	today, _ := obj(field(w, "today"))
-	d7w, _ := obj(field(w, "d7"))
-	d30w, _ := obj(field(w, "d30"))
+	w, _ := jsx.Object(o.Windows)
+	today, _ := jsx.Object(field(w, "today"))
+	d7w, _ := jsx.Object(field(w, "d7"))
+	d30w, _ := jsx.Object(field(w, "d30"))
 	evToday := evalWindow(today, daily, warnPct.v, critPct.v)
 	ev7 := evalWindow(d7w, weekly, warnPct.v, critPct.v)
 	ev30 := evalWindow(d30w, monthly, warnPct.v, critPct.v)
@@ -456,7 +438,7 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 	rows := map[string]map[string]any{}
 	if list, ok := o.Projects.([]any); ok {
 		for _, p := range list {
-			pm, ok := obj(p)
+			pm, ok := jsx.Object(p)
 			if !ok {
 				continue
 			}
@@ -475,8 +457,8 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 		spent := fin(field(row, "usd"))
 		pe := projectEval{name: pb.name, spent: spent, partial: field(row, "partial") == true, budget: pb.budget, level: "none"}
 		if spent.ok {
-			pe.usedPct = some(r2(float64((spent.v / pb.budget) * 100)))
-			pe.remaining = some(r6(pb.budget - spent.v))
+			pe.usedPct = some(jsx.RoundTo(float64((spent.v/pb.budget)*100), 100))
+			pe.remaining = some(jsx.RoundTo(pb.budget-spent.v, 1e6))
 			pe.level = levelFor(pe.usedPct.v, warnPct.v, critPct.v)
 		}
 		projectOut = append(projectOut, pe)
@@ -524,13 +506,13 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 	}
 
 	nowMs := o.Now
-	if !finite(nowMs) {
+	if !jsx.IsFinite(nowMs) {
 		nowMs = jsx.NowMs()
 	}
 	dayFraction := localDayFraction(nowMs)
 	projectedEod := opt{}
 	if todayUsd.ok && !todayPartial && dayFraction >= minDayFraction {
-		projectedEod = some(r6(todayUsd.v / dayFraction))
+		projectedEod = some(jsx.RoundTo(todayUsd.v/dayFraction, 1e6))
 	}
 	overOf := func(p, b opt) any {
 		if p.ok && b.ok {
@@ -549,7 +531,7 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 	}
 	pace, p7, p30 := opt{}, opt{}, opt{}
 	if paceRaw.ok {
-		pace, p7, p30 = some(r6(paceRaw.v)), some(r6(float64(paceRaw.v*7))), some(r6(float64(paceRaw.v*30)))
+		pace, p7, p30 = some(jsx.RoundTo(paceRaw.v, 1e6)), some(jsx.RoundTo(float64(paceRaw.v*7), 1e6)), some(jsx.RoundTo(float64(paceRaw.v*30), 1e6))
 	}
 	next7d := map[string]any{
 		"paceUsd": pace.json(), "projectedUsd": p7.json(), "budgetUsd": weekly.json(),
@@ -562,8 +544,8 @@ func Evaluate(o EvalOptions) (out map[string]any) {
 			// A partial d30 sum is a lower bound, so at/over is still certain.
 			daysToBudget = some(0)
 		} else if paceRaw.ok && paceRaw.v > 0 && !d30Partial {
-			if days := remaining / paceRaw.v; finite(days) {
-				daysToBudget = some(r6(days))
+			if days := remaining / paceRaw.v; jsx.IsFinite(days) {
+				daysToBudget = some(jsx.RoundTo(days, 1e6))
 			}
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 	"kulis/internal/project"
 )
 
@@ -59,7 +60,7 @@ func TestHiddenProjectWhoseLookupIsGivenUp(t *testing.T) {
 			return project.StatInfo{IsDir: true}, nil
 		}})
 	a.mu.Unlock()
-	now := nowMs()
+	now := jsx.NowMs()
 	ses := func(id string, cwd ...string) event.Event {
 		return event.Event{Key: id, Harness: "claude", SessionID: id, Ts: now, Type: "session", Title: id, Cwd: filepath.Join(append([]string{a.o.Home}, cwd...)...)}
 	}
@@ -78,7 +79,7 @@ func TestHiddenProjectWhoseLookupIsGivenUp(t *testing.T) {
 // R100-A4: with thousands of sessions the recorded branch of the ones read first, which are the newest, must be kept.
 func TestBranchesOfManySessions(t *testing.T) {
 	a := startHidden(t, `{"projects":[]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	var evs []event.Event
 	for i := range 6000 {
 		id := fmt.Sprintf("s-%d", i)

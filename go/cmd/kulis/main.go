@@ -26,6 +26,7 @@ import (
 
 	"kulis/internal/app"
 	"kulis/internal/desktop"
+	"kulis/internal/jsx"
 )
 
 const help = `Kulis - read-only backstage dashboard for AI coding agents
@@ -238,8 +239,6 @@ func numOr0(v any) float64 {
 	return 0
 }
 
-func fmtNum(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
-
 func fmtToday(today any) string {
 	switch t := today.(type) {
 	case nil:
@@ -269,7 +268,7 @@ func strOr(vals ...any) string {
 
 func printStatus(port int, s map[string]any) {
 	fmt.Printf("Kulis is running at http://127.0.0.1:%d\n", port)
-	fmt.Printf("Running: %s · Waiting on you: %s · Today: %s\n", fmtNum(numOr0(s["running"])), fmtNum(numOr0(s["waiting"])), fmtToday(s["today"]))
+	fmt.Printf("Running: %s · Waiting on you: %s · Today: %s\n", jsx.NumString(numOr0(s["running"])), jsx.NumString(numOr0(s["waiting"])), fmtToday(s["today"]))
 	att, _ := s["attention"].([]any)
 	for i, x := range att {
 		if i >= 12 {
@@ -296,7 +295,7 @@ func printStatus(port int, s map[string]any) {
 		if b, _ := l["estimated"].(bool); b {
 			est = " (est.)"
 		}
-		fmt.Printf("  - %s: %s%%%s\n", strOr(l["label"], l["id"], "limit"), fmtNum(numOr0(l["usedPct"])), est)
+		fmt.Printf("  - %s: %s%%%s\n", strOr(l["label"], l["id"], "limit"), jsx.NumString(numOr0(l["usedPct"])), est)
 	}
 }
 

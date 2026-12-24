@@ -26,6 +26,7 @@ import (
 	"kulis/internal/event"
 	kextras "kulis/internal/extras"
 	"kulis/internal/history"
+	"kulis/internal/jsx"
 	"kulis/internal/limithistory"
 	"kulis/internal/limits"
 	"kulis/internal/livelimits"
@@ -90,10 +91,10 @@ func (a *App) initLimits(saved *history.State) {
 	if saved != nil {
 		st = *saved
 	}
-	l.hist = limithistory.New(limithistory.Options{State: mapOrNil(st.LimitSamples)})
+	l.hist = limithistory.New(limithistory.Options{State: jsx.MapOrNull(st.LimitSamples)})
 	l.al = planning.NewLimitAlerts(planning.AlertsOptions{
 		Alert: func(key, title, body string) { a.alertNote(key, title, body) },
-		Now:   nowMs, State: mapOrNil(st.Alerts),
+		Now:   jsx.NowMs, State: jsx.MapOrNull(st.Alerts),
 	})
 	override := filepath.Join(a.o.Home, ".config", "kulis", "limits.json")
 	if a.o.LimitsOverridePath != "" {
@@ -106,7 +107,7 @@ func (a *App) initLimits(saved *history.State) {
 		return
 	}
 	l.lim = limits.New(limits.Options{
-		Now: nowMs, Config: l.cfg, State: mapOrNil(st.Limits),
+		Now: jsx.NowMs, Config: l.cfg, State: jsx.MapOrNull(st.Limits),
 		ReadClaudeAccount: limits.NewClaudeAccountReader(limits.AccountReaderOptions{Home: a.o.Home,
 			Env: &adapters.Env{Home: a.o.Home, Platform: platform()}}),
 	})
@@ -114,28 +115,21 @@ func (a *App) initLimits(saved *history.State) {
 		l.sw = limits.Switches{}
 		return
 	}
-	l.net = knet.New(knet.Config{Doer: a.o.NetDoer, Now: nowMs, Env: env})
+	l.net = knet.New(knet.Config{Doer: a.o.NetDoer, Now: jsx.NowMs, Env: env})
 	fetch := l.net.Fetch
 	if l.sw.Prices {
 		var cached any
 		if st.Net != nil {
 			cached = st.Net["openrouter"]
 		}
-		l.openrouter = kextras.NewOpenRouterPrices(fetch, nowMs, cached)
+		l.openrouter = kextras.NewOpenRouterPrices(fetch, jsx.NowMs, cached)
 	}
 	if l.sw.Status {
-		l.provStatus = kextras.NewProviderStatus(fetch, nowMs, func(t string) string { return a.red.StrN(t, 200) })
+		l.provStatus = kextras.NewProviderStatus(fetch, jsx.NowMs, func(t string) string { return a.red.StrN(t, 200) })
 		if u := releasesURL(env, a.repo); u != "" {
-			l.update = updatecheck.New(updatecheck.Options{Fetch: fetch, Current: packageVersion(a.repo), URL: u, Now: nowMs})
+			l.update = updatecheck.New(updatecheck.Options{Fetch: fetch, Current: packageVersion(a.repo), URL: u, Now: jsx.NowMs})
 		}
 	}
-}
-
-func mapOrNil(m map[string]any) any {
-	if m == nil {
-		return nil
-	}
-	return m
 }
 
 // releasesURL is KULIS_RELEASES_URL, else release.json {releasesApi} next to the repo (written by the release build).
@@ -256,16 +250,9 @@ func (a *App) fallbackPricedView() []any {
 		return out
 	}
 	for _, k := range a.lw.fallbackOrder {
-		out = append(out, map[string]any{"model": k.model, "provider": strOrNil(k.provider), "source": "openrouter"})
+		out = append(out, map[string]any{"model": k.model, "provider": jsx.StrOrNull(k.provider), "source": "openrouter"})
 	}
 	return out
-}
-
-func strOrNil(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }
 
 // noteUsageLimits feeds the limits ledger and the provider error-spike window for one priced usage event.
@@ -297,7 +284,7 @@ func (a *App) noteError(provider string, ts float64) {
 		return
 	}
 	l := a.lw
-	cut := nowMsF() - spikeWindowMs
+	cut := jsx.NowMs() - spikeWindowMs
 	if ts < cut {
 		return // the first scan reads old sessions after the recent ones
 	}
@@ -312,7 +299,7 @@ func (a *App) noteError(provider string, ts float64) {
 }
 
 func (a *App) errorCount(provider string) float64 {
-	cut := nowMsF() - spikeWindowMs
+	cut := jsx.NowMs() - spikeWindowMs
 	n := 0
 	for _, t := range a.lw.recentErrors[provider] {
 		if t >= cut {
@@ -321,8 +308,6 @@ func (a *App) errorCount(provider string) float64 {
 	}
 	return float64(n)
 }
-
-func nowMsF() float64 { return nowMs() }
 
 // present reports whether a limit provider's harness is installed (opencode-go: omp holds its key).
 func (a *App) present(harness string) bool {
@@ -343,7 +328,7 @@ func (a *App) present(harness string) bool {
 // medianSessions is the median API-equivalent cost of the last 20 priced sessions per limit provider (30 s memo).
 func (a *App) medianSessions() map[string]float64 {
 	l := a.lw
-	t := nowMs()
+	t := jsx.NowMs()
 	if t-l.medianAt < medianMemoTTLMs {
 		return l.median
 	}
@@ -387,9 +372,9 @@ func (a *App) medianSessions() map[string]float64 {
 func (a *App) limitsView() any {
 	var raw any
 	if a.demoRun != nil {
-		raw = a.demoRun.Limits(nowMs())
+		raw = a.demoRun.Limits(jsx.NowMs())
 	} else if a.lw != nil && a.lw.lim != nil {
-		raw = a.lw.lim.Compute(nowMs(), limits.ComputeOptions{Present: a.present, MedianSessionUsd: a.medianSessions()})
+		raw = a.lw.lim.Compute(jsx.NowMs(), limits.ComputeOptions{Present: a.present, MedianSessionUsd: a.medianSessions()})
 	} else {
 		return nil
 	}
@@ -404,7 +389,7 @@ func (a *App) attachSamples(raw any) (out any) {
 		}
 	}()
 	if a.ready { // from a part of the usage the window and its percentage are wrong, and replace saved samples (R101-C2)
-		a.lw.hist.Observe(raw, nowMs())
+		a.lw.hist.Observe(raw, jsx.NowMs())
 	}
 	if v := a.lw.hist.Attach(raw); v != nil {
 		return v
@@ -522,7 +507,7 @@ func (a *App) pricingFallback() any {
 
 func (a *App) providerStatusView() any {
 	if a.demoRun != nil {
-		return a.out(a.demoRun.ProviderStatus(nowMs()))
+		return a.out(a.demoRun.ProviderStatus(jsx.NowMs()))
 	}
 	if a.lw != nil && a.lw.provStatus != nil {
 		return a.out(a.lw.provStatus.Get())
@@ -541,11 +526,11 @@ func (a *App) buildNetwork() {
 	if l.sw.Live {
 		env := envMap()
 		refresh := limits.ResolveClaudeTokenRefresh(l.cfg, env, a.o.Demo)
-		copts := credentials.Options{Env: &adapters.Env{Home: a.o.Home, Platform: platform()}, Home: a.o.Home, Now: nowMs, OpenDB: a.openCredentialDB()}
+		copts := credentials.Options{Env: &adapters.Env{Home: a.o.Home, Platform: platform()}, Home: a.o.Home, Now: jsx.NowMs, OpenDB: a.openCredentialDB()}
 		store := credentials.NewClaudeCredentialStore(copts)
-		l.auth = claudeauth.New(claudeauth.Options{Now: nowMs, Store: store, Fetch: l.net.Fetch, Refresh: refresh})
+		l.auth = claudeauth.New(claudeauth.Options{Now: jsx.NowMs, Store: store, Fetch: l.net.Fetch, Refresh: refresh})
 		l.live = livelimits.New(livelimits.Options{
-			Now: nowMs, Fetch: l.net.Fetch,
+			Now: jsx.NowMs, Fetch: l.net.Fetch,
 			ReadClaudeToken: l.auth.GetToken,
 			ReadCodexToken:  func() *credentials.Token { return credentials.ReadCodexToken(copts) },
 			ReadOpencodeGoKey: func() *credentials.Token {

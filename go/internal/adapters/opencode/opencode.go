@@ -18,7 +18,6 @@ package opencode
 
 import (
 	"database/sql"
-	"encoding/json"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -27,14 +26,11 @@ import (
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
-	"kulis/internal/kit"
 	"kulis/internal/safe"
 )
 
 // ID is the adapter id.
 const ID = "opencode"
-
-func jsonValid(b []byte) bool { return json.Valid(b) }
 
 // Config is the JS createOpenCodeAdapter options.
 type Config struct {
@@ -182,9 +178,7 @@ func cursorField(c any, k string) any {
 	return nil
 }
 
-func recentMs(t any) bool { return JSNumber(t) > jsx.NowMs()-GraceMs }
-
-func toMs(v any) (float64, bool) { return kit.ToMs(TsVal(v)) }
+func recentMs(t any) bool { return jsx.Number(t) > jsx.NowMs()-GraceMs }
 
 func columnSet(db *sql.DB, table, id string) (map[string]bool, error) {
 	cols, err := safe.SafeColumns(db, table, id)
@@ -299,14 +293,14 @@ func sessionRow(events []event.Event, id string, r safe.Row, v2 bool) []event.Ev
 		return events
 	}
 	// never later than the last activity
-	created, ok := toMs(r["time_created"])
+	created, ok := safe.ToMs(r["time_created"])
 	if !ok {
-		created, ok = toMs(r["time_updated"])
+		created, ok = safe.ToMs(r["time_updated"])
 	}
 	if !ok {
 		created = jsx.NowMs()
 	}
-	updated, ok := toMs(r["time_updated"])
+	updated, ok := safe.ToMs(r["time_updated"])
 	if !ok {
 		updated = created
 	}
@@ -353,10 +347,10 @@ func messageRow(events []event.Event, id string, r safe.Row) []event.Event {
 	c := t.Get("cache").Obj() // not an object: every lookup is undefined, like {}
 	ts, ok := 0.0, false
 	if tm := m.Get("time"); tm.IsObj() {
-		ts, ok = kit.ToMs(tm.Get("completed"))
+		ts, ok = safe.ToMs(tm.Get("completed"))
 	}
 	if !ok {
-		ts, ok = toMs(r["time_updated"])
+		ts, ok = safe.ToMs(r["time_updated"])
 	}
 	if !ok {
 		ts = jsx.NowMs()
@@ -383,7 +377,7 @@ func partRow(events []event.Event, id string, r safe.Row) []event.Event {
 	if m.Get("type").S() != "tool" || !ok {
 		return events
 	}
-	ts, ok := toMs(r["time_updated"])
+	ts, ok := safe.ToMs(r["time_updated"])
 	if !ok {
 		ts = jsx.NowMs()
 	}

@@ -5,11 +5,8 @@ import (
 	"context"
 	"errors"
 	"os/exec"
-	"path/filepath"
 	"time"
 )
-
-func dirOf(p string) string { return filepath.Dir(p) }
 
 // cappedBuffer fails once more than max bytes arrive (execFile's maxBuffer).
 type cappedBuffer struct {

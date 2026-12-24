@@ -15,7 +15,6 @@ package cline
 
 import (
 	"encoding/json"
-	"runtime"
 	"strconv"
 
 	"kulis/internal/adapters"
@@ -80,23 +79,6 @@ type state struct {
 	firstSeen    float64
 }
 
-// Basename is Node's path.basename for the paths adapters see ("" for "" and "/").
-func Basename(p string) string {
-	end := len(p)
-	for end > 0 && isSep(p[end-1]) {
-		end--
-	}
-	start := end
-	for start > 0 && !isSep(p[start-1]) {
-		start--
-	}
-	return p[start:end]
-}
-
-var sepBackslash = runtime.GOOS == "windows"
-
-func isSep(c byte) bool { return c == '/' || (sepBackslash && c == '\\') }
-
 // stampOf is ctx.stat?.mtimeMs ?? ctx.now ?? Date.now().
 func stampOf(ctx *adapters.ParseCtx) float64 {
 	if ctx.MtimeMs != 0 {
@@ -119,14 +101,12 @@ func tsKey(r jv.Raw, mi int) string {
 		return "b:" + string(r)
 	case jv.Num:
 		f, _ := r.Num()
-		return "n:" + jv.NumStr(f)
+		return "n:" + jsx.NumString(f)
 	case jv.Str:
 		return "s:" + r.S()
 	}
 	return "o:" + strconv.Itoa(mi) // every object/array is its own key
 }
-
-func toMs(r jv.Raw) (float64, bool) { return kit.ToMs(r) }
 
 // ParseTask is the shared task-file parser; id is the harness id used for keys and the harness field.
 func ParseTask(id string, ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) (events []event.Event) {
@@ -152,7 +132,7 @@ func ParseTask(id string, ref adapters.SourceRef, records []adapters.Record, ctx
 	if sid == "" {
 		sid = "unknown"
 	}
-	file := Basename(ref.Path)
+	file := kit.Basename(ref.Path)
 	base := func(ts float64, typ, key string) event.Event {
 		return event.Event{Harness: id, SessionID: sid, Ts: ts, Type: typ, Key: id + ":" + sid + ":" + key}
 	}
@@ -181,7 +161,7 @@ func ParseTask(id string, ref adapters.SourceRef, records []adapters.Record, ctx
 					return true
 				})
 				if found {
-					ts, ok := toMs(last.Get("ts"))
+					ts, ok := safe.ToMs(last.Get("ts"))
 					if !ok {
 						ts = stamp
 					}
@@ -193,7 +173,7 @@ func ParseTask(id string, ref adapters.SourceRef, records []adapters.Record, ctx
 			case file == "history_item.json" && o.IsObj() && (o.Get("task").Defined() || o.Get("id").Defined()):
 				fs.Recognized++
 				m := o.Obj()
-				ts, ok := toMs(m.Get("ts"))
+				ts, ok := safe.ToMs(m.Get("ts"))
 				if !ok {
 					ts = stamp
 				}
@@ -210,7 +190,7 @@ func ParseTask(id string, ref adapters.SourceRef, records []adapters.Record, ctx
 				// Cline SDK session descriptor
 				fs.Recognized++
 				m := o.Obj()
-				ts, ok := toMs(m.Get("started_at"))
+				ts, ok := safe.ToMs(m.Get("started_at"))
 				if !ok {
 					ts = stamp
 				}
@@ -254,7 +234,7 @@ func uiMessages(events []event.Event, o jv.Raw, stamp float64, base func(float64
 			return true
 		}
 		if !haveFirst {
-			if t, ok := toMs(m.Get("ts")); ok {
+			if t, ok := safe.ToMs(m.Get("ts")); ok {
 				t0, haveFirst = t, true
 			}
 		}
@@ -277,7 +257,7 @@ func uiMessages(events []event.Event, o jv.Raw, stamp float64, base func(float64
 			return true
 		}
 		tsRaw := m.Get("ts")
-		ts, ok := toMs(tsRaw)
+		ts, ok := safe.ToMs(tsRaw)
 		if !ok {
 			ts = stamp
 		}
@@ -334,7 +314,7 @@ func sdkMessages(events []event.Event, msgs jv.Raw, stamp float64, base func(flo
 		if !m.OK() || m.Get("role").S() != "assistant" {
 			return true
 		}
-		ts, ok := toMs(m.Get("ts"))
+		ts, ok := safe.ToMs(m.Get("ts"))
 		if !ok {
 			ts = stamp
 		}

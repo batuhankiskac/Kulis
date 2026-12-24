@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf16"
+
+	"kulis/internal/jsx"
 )
 
 // Exec starts one native sender process: argv only (never a shell), extra environment entries ("K=V", appended
@@ -83,28 +84,8 @@ func EscapeAppleScript(s string) string {
 	return strings.ReplaceAll(s, `"`, `\"`)
 }
 
-// jsSpace is the JS String.prototype.trim whitespace set.
-func jsSpace(r rune) bool {
-	switch r {
-	case '\t', '\n', '\v', '\f', '\r', ' ', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200a
-}
-
 // clip strips control chars, trims, and cuts to max UTF-16 units with an ellipsis (never half a surrogate pair).
-func clip(s string, max int) string {
-	t := strings.TrimFunc(stripCtl(s), jsSpace)
-	u := utf16.Encode([]rune(t))
-	if len(u) <= max {
-		return t
-	}
-	end := max - 1
-	if c := u[end-1]; c >= 0xd800 && c <= 0xdbff {
-		end--
-	}
-	return string(utf16.Decode(u[:end])) + "…"
-}
+func clip(s string, max int) string { return jsx.Ellipsis(jsx.Trim(stripCtl(s)), max) }
 
 // OsascriptSend shows a macOS notification through osascript.
 func OsascriptSend(title, body string, run Exec) {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 	"kulis/internal/project"
 )
 
@@ -16,7 +17,7 @@ import (
 // there), a session from a folder inside a hidden project must stay hidden.
 func TestHiddenProjectWhoseFolderIsGone(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj","open"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	w := t.TempDir()
 	there := filepath.Join(w, "secretproj-notes", "sub")
 	inside := filepath.Join(w, "open", "own")
@@ -65,7 +66,7 @@ func TestDeadSessionFolderDoesNotStallRequests(t *testing.T) {
 		Stat:  func(string) (project.StatInfo, error) { <-gate; return project.StatInfo{}, os.ErrNotExist },
 	})
 	a.mu.Unlock()
-	now := nowMs()
+	now := jsx.NowMs()
 	go a.ingestLocked([]event.Event{
 		{Key: "a", Harness: "claude", SessionID: "vis-1", Ts: now, Type: "message", Role: "user", Cwd: "/net/open/sub"},
 		{Key: "b", Harness: "claude", SessionID: "hid-1", Ts: now, Type: "message", Role: "user", Cwd: "/net/secretproj/sub"},
@@ -91,7 +92,7 @@ func TestForgottenSessionsLeaveNoBranchOrder(t *testing.T) {
 	defer a.mu.Unlock()
 	for i := 0; i < 50; i++ {
 		id := fmt.Sprint("s", i%5)
-		a.ingest([]event.Event{{Key: fmt.Sprint("k", i), Harness: "claude", SessionID: id, Ts: nowMs(), Type: "message", Role: "user", Branch: "main"}})
+		a.ingest([]event.Event{{Key: fmt.Sprint("k", i), Harness: "claude", SessionID: id, Ts: jsx.NowMs(), Type: "message", Role: "user", Branch: "main"}})
 		a.forgetSession(id)
 	}
 	if n := len(a.x.branchOrder); n != len(a.x.branchHints) {

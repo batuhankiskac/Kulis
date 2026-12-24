@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/rand"
 	"testing"
+
+	"kulis/internal/jsx"
 )
 
 var cfgStore = Config{IdleMs: 90_000, FinishMs: 300_000, GraceMs: 20_000}
@@ -308,9 +310,9 @@ func TestForget(t *testing.T) {
 
 func TestJsNum(t *testing.T) {
 	for v, want := range map[float64]string{0: "0", 1.7e12: "1700000000000", 1.5: "1.5", 1e21: "1e+21", 1e-7: "1e-7", 0.000001: "0.000001", -3: "-3"} {
-		eq(t, jsNum(v), want)
+		eq(t, jsx.NumString(v), want)
 	}
-	eq(t, jsNum(nan), "NaN")
+	eq(t, jsx.NumString(nan), "NaN")
 }
 
 func TestPublicKey(t *testing.T) {

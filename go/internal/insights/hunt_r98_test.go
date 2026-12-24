@@ -16,7 +16,7 @@ func TestSessionCapKeepsNewest(t *testing.T) {
 	if n := len(m.ins.Files("today").Files); n != 1 {
 		t.Fatalf("%d files of the newest session left, want 1", n)
 	}
-	if n := m.ins.sess.len(); n > maxSessions {
+	if n := m.ins.sess.Len(); n > maxSessions {
 		t.Fatalf("%d sessions held", n)
 	}
 }

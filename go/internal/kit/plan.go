@@ -62,7 +62,7 @@ func cleanPlan(v string, max int) string {
 		}
 		sb.WriteRune(r)
 	}
-	t := jv.Trim(jv.CollapseWS(sb.String()))
+	t := jsx.Trim(jsx.CollapseSpace(sb.String()))
 	if jsx.IsASCII(t) {
 		if len(t) > max {
 			t = t[:max]
@@ -105,7 +105,7 @@ func idOf(r jv.Raw) string {
 	}
 	if n, ok := r.IsInteger(); ok && n >= 0 {
 		f, _ := r.Num()
-		return jv.NumStr(f)
+		return jsx.NumString(f)
 	}
 	return ""
 }
@@ -246,8 +246,6 @@ func NormalizePlan(toolName string, input jv.Raw) (p *event.Plan) {
 }
 
 // ---------------------------------------------------------------- workflow script meta (read as text only)
-
-func isWS(c rune) bool { return jv.IsSpace(c) }
 
 func isIdentStart(c rune) bool {
 	return c == '_' || c == '$' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
@@ -419,17 +417,17 @@ func readString(s []rune, i int) (value string, ok bool, end int) {
 }
 
 var (
-	reColon     = mustRuneRe(`^[` + jv.SpaceClass + `]*:[` + jv.SpaceClass + `]*`)
-	reKeyColon  = mustRuneRe(`^([A-Za-z_$][A-Za-z0-9_$]*)[` + jv.SpaceClass + `]*:[` + jv.SpaceClass + `]*`)
-	rePhases    = mustRuneRe(`^phases[` + jv.SpaceClass + `]*:[` + jv.SpaceClass + `]*\[`)
-	reMetaStart = mustRuneRe(`export[` + jv.SpaceClass + `]+const[` + jv.SpaceClass + `]+meta[` + jv.SpaceClass + `]*=[` + jv.SpaceClass + `]*\{`)
+	reColon     = mustRuneRe(`^[` + jsx.SpaceClass + `]*:[` + jsx.SpaceClass + `]*`)
+	reKeyColon  = mustRuneRe(`^([A-Za-z_$][A-Za-z0-9_$]*)[` + jsx.SpaceClass + `]*:[` + jsx.SpaceClass + `]*`)
+	rePhases    = mustRuneRe(`^phases[` + jsx.SpaceClass + `]*:[` + jsx.SpaceClass + `]*\[`)
+	reMetaStart = mustRuneRe(`export[` + jsx.SpaceClass + `]+const[` + jsx.SpaceClass + `]+meta[` + jsx.SpaceClass + `]*=[` + jsx.SpaceClass + `]*\{`)
 )
 
 // phaseTitle is the title of one phase element: a string literal or the object's top-level `title` string.
 func phaseTitle(el []rune) (string, bool) {
 	i := 0
 	for {
-		for i < len(el) && isWS(el[i]) {
+		for i < len(el) && jsx.IsSpace(el[i]) {
 			i++
 		}
 		if at(el, i) == '/' && at(el, i+1) == '*' {
@@ -563,7 +561,7 @@ func ParseWorkflowMeta(text string) (titles []string) {
 			return
 		}
 		el := arr[start:end]
-		if jv.Trim(string(el)) != "" {
+		if jsx.Trim(string(el)) != "" {
 			v, _ := phaseTitle(el)
 			if t := CleanPlanText(v, 0); t != "" {
 				titles = append(titles, t)

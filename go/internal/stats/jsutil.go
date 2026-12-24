@@ -7,199 +7,24 @@ package stats
 import (
 	"bytes"
 	"encoding/json"
-	"iter"
 	"math"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
+
+	"kulis/internal/jsx"
 )
-
-// ---------------------------------------------------------------- ordered map (JS Map semantics)
-
-// omap keeps insertion order like a JS Map: set() on an existing key keeps its position, delete + set moves it to
-// the end. Deleted slots are tombstones, compacted when they outnumber the live entries.
-type omap[K comparable, V any] struct {
-	idx  map[K]int
-	ents []oent[K, V]
-	dead int
-	head int // no live entry before this index
-}
-
-type oent[K comparable, V any] struct {
-	k  K
-	v  V
-	ok bool
-}
-
-func newOmap[K comparable, V any]() *omap[K, V] { return &omap[K, V]{idx: map[K]int{}} }
-
-func (m *omap[K, V]) get(k K) (V, bool) {
-	if i, ok := m.idx[k]; ok {
-		return m.ents[i].v, true
-	}
-	var z V
-	return z, false
-}
-
-func (m *omap[K, V]) has(k K) bool { _, ok := m.idx[k]; return ok }
-
-func (m *omap[K, V]) set(k K, v V) {
-	if i, ok := m.idx[k]; ok {
-		m.ents[i].v = v
-		return
-	}
-	m.idx[k] = len(m.ents)
-	m.ents = append(m.ents, oent[K, V]{k: k, v: v, ok: true})
-}
-
-func (m *omap[K, V]) del(k K) bool {
-	i, ok := m.idx[k]
-	if !ok {
-		return false
-	}
-	delete(m.idx, k)
-	var z oent[K, V]
-	m.ents[i] = z
-	m.dead++
-	if m.dead > 32 && m.dead*2 > len(m.ents) {
-		m.compact()
-	}
-	return true
-}
-
-func (m *omap[K, V]) compact() {
-	out := make([]oent[K, V], 0, len(m.idx))
-	for _, e := range m.ents {
-		if e.ok {
-			m.idx[e.k] = len(out)
-			out = append(out, e)
-		}
-	}
-	m.ents = out
-	m.dead = 0
-	m.head = 0
-}
-
-func (m *omap[K, V]) size() int { return len(m.idx) }
-
-// firstKey is the oldest live key (JS map.keys().next().value).
-func (m *omap[K, V]) firstKey() (K, bool) {
-	for m.head < len(m.ents) && !m.ents[m.head].ok {
-		m.head++
-	}
-	if m.head < len(m.ents) {
-		return m.ents[m.head].k, true
-	}
-	var z K
-	return z, false
-}
-
-// all iterates in insertion order. The map must not be modified during the iteration.
-func (m *omap[K, V]) all() iter.Seq2[K, V] {
-	return func(yield func(K, V) bool) {
-		for i := m.head; i < len(m.ents); i++ {
-			if e := m.ents[i]; e.ok && !yield(e.k, e.v) {
-				return
-			}
-		}
-	}
-}
-
-func (m *omap[K, V]) clear() { *m = omap[K, V]{idx: map[K]int{}} }
 
 // ---------------------------------------------------------------- numbers
 
-func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
-// jsRound is Math.round (half toward +Infinity); -0 becomes 0 (JSON.stringify(-0) is "0").
-func jsRound(x float64) float64 {
-	if !finite(x) {
-		return x
-	}
-	r := math.Floor(x)
-	if x-r >= 0.5 {
-		r++
-	}
-	if r == 0 {
-		return 0
-	}
-	return r
-}
-
-// r9 rounds USD to 1e-9 like the reference.
-func r9(x float64) float64 {
-	v := jsRound(float64(x*1e9)) / 1e9
-	if v == 0 {
-		return 0
-	}
-	return v
-}
-
-func r2(x float64) float64 { return jsRound(float64(x*100)) / 100 }
-
 // pos is the reference's `num`/`fin`: a finite positive number, else 0.
 func pos(v float64) float64 {
-	if finite(v) && v > 0 {
+	if jsx.IsFinite(v) && v > 0 {
 		return v
 	}
 	return 0
-}
-
-var reJSDecimal = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
-var reJSRadix = regexp.MustCompile(`^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)$`)
-
-// jsTrim trims the characters String.prototype.trim removes.
-func jsTrim(s string) string {
-	return strings.TrimFunc(s, func(r rune) bool {
-		switch r {
-		case '\t', '\n', '\v', '\f', '\r', ' ', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
-			return true
-		}
-		return r >= 0x2000 && r <= 0x200a
-	})
-}
-
-// jsNumber is Number(s) for a string.
-func jsNumber(s string) float64 {
-	t := jsTrim(s)
-	if t == "" {
-		return 0
-	}
-	switch t {
-	case "Infinity", "+Infinity":
-		return math.Inf(1)
-	case "-Infinity":
-		return math.Inf(-1)
-	}
-	if reJSRadix.MatchString(t) {
-		base := 16
-		switch t[1] {
-		case 'o', 'O':
-			base = 8
-		case 'b', 'B':
-			base = 2
-		}
-		f := 0.0
-		for _, c := range t[2:] {
-			d, _ := strconv.ParseInt(string(c), base, 64)
-			f = float64(f*float64(base)) + float64(d)
-		}
-		return f
-	}
-	if !reJSDecimal.MatchString(t) {
-		return math.NaN()
-	}
-	f, err := strconv.ParseFloat(t, 64)
-	if err != nil {
-		if ne, ok := err.(*strconv.NumError); ok && ne.Err == strconv.ErrRange {
-			return f // ±Inf or 0, like JS
-		}
-		return math.NaN()
-	}
-	return f
 }
 
 // clampDays is the days parameter rule of activity()/daily(): nil/blank string = default, else Number(), NaN =
@@ -210,10 +35,10 @@ func clampDays(days any, def int) int {
 	case nil:
 		dn = math.NaN()
 	case string:
-		if jsTrim(v) == "" {
+		if jsx.Trim(v) == "" {
 			dn = math.NaN()
 		} else {
-			dn = jsNumber(v)
+			dn = jsx.ToNumber(v)
 		}
 	case float64:
 		dn = v
@@ -230,7 +55,7 @@ func clampDays(days any, def int) int {
 			dn = 1
 		}
 	case json.Number:
-		dn = jsNumber(string(v))
+		dn = jsx.ToNumber(string(v))
 	default:
 		dn = math.NaN()
 	}
@@ -241,29 +66,6 @@ func clampDays(days any, def int) int {
 }
 
 // ---------------------------------------------------------------- strings
-
-// jsLess is the JS `a < b` on strings (UTF-16 code unit order).
-func jsLess(a, b string) bool {
-	if isASCII(a) && isASCII(b) {
-		return a < b
-	}
-	ua, ub := utf16.Encode([]rune(a)), utf16.Encode([]rune(b))
-	for i := 0; i < len(ua) && i < len(ub); i++ {
-		if ua[i] != ub[i] {
-			return ua[i] < ub[i]
-		}
-	}
-	return len(ua) < len(ub)
-}
-
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
 
 // asciiCollation is the order ICU's root collation (Node's localeCompare) gives printable ASCII; letters share a
 // primary weight per case pair.
@@ -413,35 +215,6 @@ func (o *jobj) MarshalJSON() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// arrayIndex reports whether k is a canonical array index (JS orders those first, ascending).
-func arrayIndex(k string) (uint64, bool) {
-	if k == "" || len(k) > 10 || (len(k) > 1 && k[0] == '0') {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(k, 10, 64)
-	if err != nil || n >= 1<<32-1 {
-		return 0, false
-	}
-	return n, true
-}
-
-func jsKeyOrder(keys []string) []string {
-	var ints []string
-	var rest []string
-	for _, k := range keys {
-		if _, ok := arrayIndex(k); ok {
-			ints = append(ints, k)
-		} else {
-			rest = append(rest, k)
-		}
-	}
-	if len(ints) == 0 {
-		return keys
-	}
-	sort.Slice(ints, func(i, j int) bool { a, _ := arrayIndex(ints[i]); b, _ := arrayIndex(ints[j]); return a < b })
-	return append(ints, rest...)
-}
-
 // decodeOrdered is JSON.parse with objects as *jobj (property order kept).
 func decodeOrdered(data []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -481,7 +254,7 @@ func decodeValue(dec *json.Decoder) (any, error) {
 			if _, err := dec.Token(); err != nil {
 				return nil, err
 			}
-			o.keys = jsKeyOrder(o.keys)
+			jsx.SortKeys(o.keys)
 			return o, nil
 		case '[':
 			arr := []any{}
@@ -542,7 +315,7 @@ func entries(v any) []kv {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		keys = jsKeyOrder(keys)
+		jsx.SortKeys(keys)
 		out := make([]kv, 0, len(keys))
 		for _, k := range keys {
 			out = append(out, kv{k, x[k]})
@@ -576,38 +349,9 @@ func prop(v any, k string) (any, bool) {
 
 func get(v any, k string) any { r, _ := prop(v, k); return r }
 
-// numOf is (value, true) when v is a JS number (typeof 'number'), NaN/Inf included.
-func numOf(v any) (float64, bool) {
-	switch x := v.(type) {
-	case float64:
-		return x, true
-	case float32:
-		return float64(x), true
-	case int:
-		return float64(x), true
-	case int64:
-		return float64(x), true
-	case int32:
-		return float64(x), true
-	case json.Number:
-		f, err := x.Float64()
-		return f, err == nil
-	}
-	return 0, false
-}
-
-// isFiniteNum is Number.isFinite(v).
-func isFiniteNum(v any) (float64, bool) {
-	f, ok := numOf(v)
-	if !ok || !finite(f) {
-		return 0, false
-	}
-	return f, true
-}
-
 // fin is the archive's `fin`: a finite positive number, else 0.
 func fin(v any) float64 {
-	f, ok := isFiniteNum(v)
+	f, ok := jsx.Finite(v)
 	if !ok || f <= 0 {
 		return 0
 	}

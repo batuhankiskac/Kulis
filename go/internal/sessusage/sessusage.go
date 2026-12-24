@@ -6,7 +6,6 @@
 package sessusage
 
 import (
-	"math"
 	"sort"
 	"strings"
 
@@ -75,8 +74,6 @@ func New(maxPerSession int) *Usage {
 	return &Usage{cap: maxPerSession, sessions: map[string]*sess{}}
 }
 
-func fin(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
-
 func clean(s string, max int) *string {
 	t := jsx.Slice(strings.TrimSpace(s), 0, max)
 	t = strings.TrimSpace(t)
@@ -87,7 +84,7 @@ func clean(s string, max int) *string {
 }
 
 func opt(p *float64) *float64 {
-	if p == nil || !fin(*p) {
+	if p == nil || !jsx.IsFinite(*p) {
 		return nil
 	}
 	v := *p
@@ -104,7 +101,7 @@ func tok(v int64) float64 {
 // Record stores one usage row (replace-by-key).
 func (u *Usage) Record(r Rec) {
 	key, sid := clean(r.Key, maxKeyLen), clean(r.Sid, maxSidLen)
-	if key == nil || sid == nil || !fin(r.Ts) {
+	if key == nil || sid == nil || !jsx.IsFinite(r.Ts) {
 		return
 	}
 	row := &Row{Key: *key, Sid: *sid, Ts: r.Ts, Model: clean(r.Model, maxModelLen), Provider: clean(r.Provider, maxModelLen),

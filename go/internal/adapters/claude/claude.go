@@ -52,7 +52,7 @@ var (
 	journalPath  = regexp.MustCompile(`[\\/]([^\\/]+)[\\/]subagents[\\/]workflows[\\/]([^\\/]+)[\\/]journal\.jsonl$`)
 	journalTypes = map[string]bool{"launched": true, "started": true, "result": true}
 	runIDRe      = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
-	toolUseIDRe  = regexp.MustCompile(`<tool-use-id>[` + jv.SpaceClass + `]*([^<` + jv.SpaceClass + `]{1,80})[` + jv.SpaceClass + `]*</tool-use-id>`)
+	toolUseIDRe  = regexp.MustCompile(`<tool-use-id>[` + jsx.SpaceClass + `]*([^<` + jsx.SpaceClass + `]{1,80})[` + jsx.SpaceClass + `]*</tool-use-id>`)
 	workflowRun  = regexp.MustCompile(`subagents[\\/]workflows[\\/]([A-Za-z0-9_-]{1,80})`)
 	hookRe       = regexp.MustCompile(`(?i)hook`)
 	digitsJSON   = regexp.MustCompile(`^\d+\.json$`)
@@ -133,15 +133,6 @@ func isJournalRel(rel []string) bool {
 	return len(rel) == 6 && rel[2] == "subagents" && rel[3] == "workflows" && rel[5] == "journal.jsonl"
 }
 
-// basenameExt is path.basename(p, ext).
-func basenameExt(p, ext string) string {
-	b := filepath.Base(p)
-	if b != ext && strings.HasSuffix(b, ext) {
-		return b[:len(b)-len(ext)]
-	}
-	return b
-}
-
 func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []adapters.SourceRef) {
 	defer func() {
 		if recover() != nil {
@@ -168,7 +159,7 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 	})
 	out = make([]adapters.SourceRef, 0, len(files))
 	for _, f := range files {
-		b := basenameExt(f.Path, ".jsonl")
+		b := kit.BasenameExt(f.Path, ".jsonl")
 		switch {
 		case len(f.Rel) == 2:
 			out = append(out, adapters.SourceRef{AdapterID: ID, Path: f.Path, Kind: "jsonl", SessionHint: b})
@@ -208,7 +199,7 @@ func (adapter) LiveHints(env adapters.Env, readJSON adapters.ReadJSON) (out []ad
 		pidRaw := j.Get("pid")
 		var pid float64
 		if pidRaw.Nullish() {
-			pid = jv.StrToNumber(name[:len(name)-5])
+			pid = jsx.ToNumber(name[:len(name)-5])
 		} else {
 			pid = pidRaw.ToNumber()
 		}
@@ -425,7 +416,7 @@ func parseJournal(ref adapters.SourceRef, records []adapters.Record, ctx *adapte
 			j.AgentID = kit.CleanPlanID(s, 60)
 		}
 		e := base()
-		e.Key = ID + ":" + sid + ":wf:" + runID + ":" + jv.NumStr(float64(rec.Offset))
+		e.Key = ID + ":" + sid + ":wf:" + runID + ":" + jsx.NumString(float64(rec.Offset))
 		e.Type = "progress"
 		e.Heartbeat = true
 		e.Plan = &event.Plan{Source: "workflow", Op: "phase", RunID: runID, Journal: j}
@@ -450,7 +441,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 	isSub := ref.ParentHint != ""
 	hint := ref.SessionHint
 	if hint == "" && ref.Path != "" {
-		hint = basenameExt(ref.Path, ".jsonl")
+		hint = kit.BasenameExt(ref.Path, ".jsonl")
 	}
 	fb := fallbackTs(ctx)
 	for _, rec := range records {
@@ -493,7 +484,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 			base.ParentSessionID = ref.ParentHint
 			base.AgentID = sid
 		}
-		off := jv.NumStr(float64(rec.Offset))
+		off := jsx.NumString(float64(rec.Offset))
 		uuid := o.Get("uuid")
 		recKey := truthyStr(uuid, "o"+off) // o.uuid || `o${off}`
 		ev := func(key, typ string) event.Event {
@@ -591,7 +582,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 				for i, b := range rs {
 					rk := recKey
 					if i > 0 {
-						rk += ":" + jv.NumStr(float64(i))
+						rk += ":" + jsx.NumString(float64(i))
 					}
 					bo := b.Obj()
 					cid := bo.Get("tool_use_id").S()
@@ -760,7 +751,7 @@ func parseAssistant(events []event.Event, st *state, o jv.Map, msg jv.Raw, base 
 			if input.IsObjLike() {
 				if cmd, ok := input.Get("command").Str(); ok {
 					for i, h := range safe.SpawnedHarnesses(cmd) {
-						se := ev(pre+"spawn:"+tid+":"+jv.NumStr(float64(i)), "spawn")
+						se := ev(pre+"spawn:"+tid+":"+jsx.NumString(float64(i)), "spawn")
 						se.Spawn = &event.Spawn{Harness: h}
 						events = append(events, se)
 					}

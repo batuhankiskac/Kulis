@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"kulis/internal/jsx"
@@ -114,7 +116,7 @@ func LoadConfig(o LoadOptions) *Config {
 				}
 			}
 			if len(f.providerIDs) != len(pv) {
-				f.providerIDs = sortedKeys(pv)
+				f.providerIDs = slices.Sorted(maps.Keys(pv))
 			}
 		}
 		return f
@@ -170,7 +172,7 @@ func LoadConfig(o LoadOptions) *Config {
 			}
 			id, ok := r["id"].(string)
 			pm := numOf(r["perMinute"])
-			if !ok || !fin(pm) || !(pm > 0) {
+			if !ok || !jsx.IsFinite(pm) || !(pm > 0) {
 				continue
 			}
 			if i, seen := rateIdx[id]; seen {

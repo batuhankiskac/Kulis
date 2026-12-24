@@ -25,7 +25,6 @@ import (
 	"kulis/internal/adapters"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
-	"kulis/internal/jv"
 	"kulis/internal/kit"
 	"kulis/internal/safe"
 )
@@ -56,13 +55,7 @@ func mtimeOf(p string) (float64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	return nodeMtimeMs(fi), true
-}
-
-// nodeMtimeMs is Node's stat.mtimeMs (sec * 1e3 + nsec / 1e6, which can differ from UnixNano / 1e6 in the last bit).
-func nodeMtimeMs(fi os.FileInfo) float64 {
-	t := fi.ModTime()
-	return float64(float64(t.Unix())*1e3) + float64(t.Nanosecond())/1e6
+	return safe.MtimeMs(fi), true
 }
 
 // walMtimeOf is mtimeOf of a database's -wal file. An empty one tells nothing about the conversation: SQLite creates
@@ -72,7 +65,7 @@ func walMtimeOf(p string) (float64, bool) {
 	if err != nil || fi.Size() == 0 {
 		return 0, false
 	}
-	return nodeMtimeMs(fi), true
+	return safe.MtimeMs(fi), true
 }
 
 type adapter struct{}
@@ -195,9 +188,6 @@ func (adapter) Discover(env adapters.Env, opts adapters.DiscoverOpts) (out []ada
 	return out
 }
 
-// baseName is Node's path.basename on the host (kit.Basename).
-func baseName(p string) string { return kit.Basename(p) }
-
 func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *adapters.ParseCtx) []event.Event {
 	if ctx == nil {
 		ctx = &adapters.ParseCtx{}
@@ -208,7 +198,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 		if p == "" {
 			p = "unknown"
 		}
-		hint = dbExt.ReplaceAllString(baseName(p), "")
+		hint = dbExt.ReplaceAllString(kit.Basename(p), "")
 	}
 	ts := ctx.MtimeMs
 	if ts == 0 {
@@ -270,7 +260,7 @@ type Cursor struct {
 
 // MarshalJSON writes the JS shape: parent is left out while unknown and null when there is none.
 func (c Cursor) MarshalJSON() ([]byte, error) {
-	s := `{"step":` + jv.NumStr(c.Step) + `,"n":` + jv.NumStr(c.N)
+	s := `{"step":` + jsx.NumString(c.Step) + `,"n":` + jsx.NumString(c.N)
 	if c.HasParent {
 		if c.Parent == "" {
 			s += `,"parent":null`
@@ -294,13 +284,13 @@ func cursorOf(c any) Cursor {
 		}
 	case map[string]any:
 		if v, ok := x["step"]; ok {
-			n := jsNumber(v)
+			n := jsx.Number(v)
 			if math.IsNaN(n) || math.IsInf(n, 0) {
 				n = -1
 			}
 			cur.Step = n
 		}
-		if n := jsNumber(x["n"]); !math.IsNaN(n) && n != 0 {
+		if n := jsx.Number(x["n"]); !math.IsNaN(n) && n != 0 {
 			cur.N = n
 		}
 		if v, ok := x["parent"]; ok {
@@ -318,31 +308,10 @@ func cursorOf(c any) Cursor {
 	return cur
 }
 
-func jsNumber(v any) float64 {
-	switch x := v.(type) {
-	case nil:
-		return 0
-	case float64:
-		return x
-	case int64:
-		return float64(x)
-	case int:
-		return float64(x)
-	case bool:
-		if x {
-			return 1
-		}
-		return 0
-	case string:
-		return jv.StrToNumber(x)
-	}
-	return math.NaN()
-}
-
 func jsString(v any) string {
 	switch x := v.(type) {
 	case float64:
-		return jv.NumStr(x)
+		return jsx.NumString(x)
 	case bool:
 		if x {
 			return "true"
@@ -358,11 +327,11 @@ func rowNum(v any) float64 {
 		// Number(Uint8Array) is Number of its comma-joined byte values.
 		parts := make([]string, len(x))
 		for i, c := range x {
-			parts[i] = jv.NumStr(float64(c))
+			parts[i] = jsx.NumString(float64(c))
 		}
-		return jv.StrToNumber(strings.Join(parts, ","))
+		return jsx.ToNumber(strings.Join(parts, ","))
 	}
-	return jsNumber(v)
+	return jsx.Number(v)
 }
 
 type respStep struct {
@@ -376,7 +345,7 @@ type respStep struct {
 func (adapter) SQLiteRead(db *sql.DB, cursor any, dbPath string, _ int) (events []event.Event, next any, err error) {
 	cur := cursorOf(cursor)
 	orig := cur
-	cid := strings.TrimSuffix(baseName(dbPath), ".db")
+	cid := strings.TrimSuffix(kit.Basename(dbPath), ".db")
 	dbMtime, _ := mtimeOf(dbPath) // fallback timestamp: never now, which would fake live activity
 	defer func() {
 		if r := recover(); r != nil {
@@ -454,7 +423,7 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, dbPath string, _ int) (events 
 				ts = t
 			}
 		}
-		idx := jv.NumStr(s.idx)
+		idx := jsx.NumString(s.idx)
 		if hasU {
 			e := event.Event{Harness: ID, SessionID: cid, Ts: ts, Key: ID + ":" + cid + ":step:" + idx, Type: "usage",
 				Tokens: &event.Tokens{In: u.int(2), Out: u.int(3), CacheRead: u.int(5), CacheWrite: u.int(4)}}

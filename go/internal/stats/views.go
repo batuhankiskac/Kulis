@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 	"kulis/internal/perf"
 )
 
@@ -45,9 +46,9 @@ func (a *agg) finish(o map[string]any) map[string]any {
 	if a.calls > 0 && a.priced == 0 {
 		o["apiEquivalentUsd"] = nil
 	} else {
-		o["apiEquivalentUsd"] = r9(a.api)
+		o["apiEquivalentUsd"] = jsx.RoundTo(a.api, 1e9)
 	}
-	o["billedUsd"] = r9(a.billed)
+	o["billedUsd"] = jsx.RoundTo(a.billed, 1e9)
 	o["calls"] = a.calls
 	if a.priced > 0 && a.priced < a.calls {
 		o["partial"] = true
@@ -64,7 +65,7 @@ func usdOr(v any) float64 {
 
 func (s *Stats) sessionCounts(eff *effData, harness string, minDay, maxDay float64) (float64, float64) {
 	var roots, agents float64
-	for _, c := range eff.counts.all() {
+	for _, c := range eff.counts.All() {
 		if c.harness != harness || float64(c.day) < minDay || float64(c.day) > maxDay {
 			continue
 		}
@@ -77,7 +78,7 @@ func (s *Stats) sessionCounts(eff *effData, harness string, minDay, maxDay float
 func (s *Stats) breakdown(eff *effData, minDay, maxDay float64) map[string]any {
 	out := map[string]any{}
 	for _, dim := range []string{"model", "provider", "project", "harness"} {
-		m := newOmap[string, *agg]()
+		m := &ordmap.Map[string, *agg]{}
 		for _, b := range eff.buckets {
 			if float64(b.day) < minDay || float64(b.day) > maxDay {
 				continue
@@ -93,25 +94,25 @@ func (s *Stats) breakdown(eff *effData, minDay, maxDay float64) map[string]any {
 			default:
 				name = b.harness
 			}
-			a, ok := m.get(name)
+			a, ok := m.Get(name)
 			if !ok {
 				a = &agg{}
-				m.set(name, a)
+				m.Set(name, a)
 			}
 			a.add(b)
 		}
 		if dim == "harness" {
-			for _, c := range eff.counts.all() {
+			for _, c := range eff.counts.All() {
 				if float64(c.day) < minDay || float64(c.day) > maxDay || c.agents == 0 {
 					continue
 				}
-				if !m.has(c.harness) {
-					m.set(c.harness, &agg{})
+				if !m.Has(c.harness) {
+					m.Set(c.harness, &agg{})
 				}
 			}
 		}
-		rows := make([]map[string]any, 0, m.size())
-		for name, a := range m.all() {
+		rows := make([]map[string]any, 0, m.Len())
+		for name, a := range m.All() {
 			o := a.finish(map[string]any{"name": name})
 			if dim == "harness" {
 				r, ag := s.sessionCounts(eff, name, minDay, maxDay)
@@ -129,7 +130,7 @@ func (s *Stats) breakdown(eff *effData, minDay, maxDay float64) map[string]any {
 			if ty != tx {
 				return ty-tx < 0
 			}
-			return jsLess(x["name"].(string), y["name"].(string))
+			return jsx.Less(x["name"].(string), y["name"].(string))
 		})
 		arr := make([]any, len(rows))
 		for i, r := range rows {
@@ -146,37 +147,23 @@ type derived struct {
 	peak, longest, most, biggest, bestCache map[string]any
 }
 
-func nilIfEmpty(v string) any {
-	if v == "" {
-		return nil
-	}
-	return v
-}
-
-func strPtr(p *string) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 func (s *Stats) derived(today int64) *derived {
 	if s.der != nil && s.der.version == s.version && s.der.today == today {
 		return s.der
 	}
-	future := func(ts float64) bool { return finite(ts) && s.dayOf(ts) > today }
+	future := func(ts float64) bool { return jsx.IsFinite(ts) && s.dayOf(ts) > today }
 	futureSession := func(x *sessRec) bool { return future(x.startedAt) || future(x.lastActivityAt) }
 	type evt struct {
 		t float64
 		d int
 	}
 	var ev []evt
-	for _, x := range s.sessions.all() {
-		if !finite(x.startedAt) || futureSession(x) {
+	for _, x := range s.sessions.All() {
+		if !jsx.IsFinite(x.startedAt) || futureSession(x) {
 			continue
 		}
 		end := x.startedAt
-		if finite(x.lastActivityAt) {
+		if jsx.IsFinite(x.lastActivityAt) {
 			end = math.Max(x.lastActivityAt, x.startedAt)
 		}
 		ev = append(ev, evt{x.startedAt, 1}, evt{end, -1})
@@ -199,38 +186,38 @@ func (s *Stats) derived(today int64) *derived {
 	}
 	var longest map[string]any
 	longestD := 0.0
-	treeCount := newOmap[string, float64]()
-	for _, x := range s.sessions.all() {
-		if finite(x.startedAt) && finite(x.lastActivityAt) && !futureSession(x) {
+	treeCount := &ordmap.Map[string, float64]{}
+	for _, x := range s.sessions.All() {
+		if jsx.IsFinite(x.startedAt) && jsx.IsFinite(x.lastActivityAt) && !futureSession(x) {
 			d := x.lastActivityAt - x.startedAt
 			if longest == nil || d > longestD {
 				longestD = d
-				longest = map[string]any{"id": x.id, "harness": nilIfEmpty(x.harness), "project": strPtr(x.project), "durationMs": d}
+				longest = map[string]any{"id": x.id, "harness": jsx.StrOrNull(x.harness), "project": jsx.PtrOrNull(x.project), "durationMs": d}
 			}
 		}
-		if x.parentID != "" && s.sessions.has(x.parentID) && !futureSession(x) {
+		if x.parentID != "" && s.sessions.Has(x.parentID) && !futureSession(x) {
 			root := x
-			for i := 0; i < 64 && root.parentID != "" && s.sessions.has(root.parentID); i++ {
-				root, _ = s.sessions.get(root.parentID)
+			for i := 0; i < 64 && root.parentID != "" && s.sessions.Has(root.parentID); i++ {
+				root, _ = s.sessions.Get(root.parentID)
 			}
 			if root != x {
-				n, _ := treeCount.get(root.id)
-				treeCount.set(root.id, n+1)
+				n, _ := treeCount.Get(root.id)
+				treeCount.Set(root.id, n+1)
 			}
 		}
 	}
 	var most map[string]any
 	mostN := 0.0
-	for id, count := range treeCount.all() {
+	for id, count := range treeCount.All() {
 		if most == nil || count > mostN {
-			r, _ := s.sessions.get(id)
+			r, _ := s.sessions.Get(id)
 			mostN = count
-			most = map[string]any{"id": id, "count": count, "harness": nilIfEmpty(r.harness), "project": strPtr(r.project)}
+			most = map[string]any{"id": id, "count": count, "harness": jsx.StrOrNull(r.harness), "project": jsx.PtrOrNull(r.project)}
 		}
 	}
 	var biggest, bestCache map[string]any
 	var bigTok, bestRate, bestPrompt float64
-	for _, c := range s.calls.all() {
+	for _, c := range s.calls.All() {
 		if future(c.ts) {
 			continue
 		}
@@ -239,7 +226,7 @@ func (s *Stats) derived(today int64) *derived {
 			bigTok = total
 			var api any
 			if c.hasAPIEq {
-				api = r9(c.api)
+				api = jsx.RoundTo(c.api, 1e9)
 			}
 			biggest = map[string]any{"key": c.key, "tokens": total, "apiEquivalentUsd": api, "model": c.model, "provider": c.provider, "harness": c.harness, "project": c.project, "ts": c.ts}
 		}
@@ -260,27 +247,20 @@ func (s *Stats) derived(today int64) *derived {
 func best(live map[string]any, old any, metric string) any {
 	om, ok := old.(map[string]any)
 	if !ok || om == nil {
-		return orNil(live)
+		return jsx.MapOrNull(live)
 	}
-	ov, ok := isFiniteNum(om[metric])
+	ov, ok := jsx.Finite(om[metric])
 	if !ok {
-		return orNil(live)
+		return jsx.MapOrNull(live)
 	}
 	if live == nil {
 		return om
 	}
-	lv, _ := numOf(live[metric])
+	lv, _ := jsx.Finite(live[metric])
 	if ov > lv {
 		return om
 	}
 	return live
-}
-
-func orNil(m map[string]any) any {
-	if m == nil {
-		return nil
-	}
-	return m
 }
 
 // Compute is the stats payload (see the package doc). The result depends on `at` only through its local day
@@ -319,7 +299,7 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 			}
 		}
 		var roots, agents float64
-		for _, c := range eff.counts.all() {
+		for _, c := range eff.counts.All() {
 			if float64(c.day) < minDay || float64(c.day) > ft {
 				continue
 			}
@@ -332,7 +312,7 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 		byWindow[sp.name] = s.breakdown(eff, minDay, ft)
 	}
 	allRoots, allAgents := eff.undRoots, eff.undAgents
-	for _, c := range eff.counts.all() {
+	for _, c := range eff.counts.All() {
 		if int64(c.day) <= today {
 			allRoots += c.roots
 			allAgents += c.agents
@@ -340,7 +320,7 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 	}
 	var heat [7][24]float64
 	var hourTotals [24]float64
-	dayTokens := newOmap[int32, float64]()
+	dayTokens := &ordmap.Map[int32, float64]{}
 	activeDays := map[int64]struct{}{}
 	for _, b := range eff.buckets {
 		if int64(b.day) > today {
@@ -349,15 +329,15 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 		tok := b.tok()
 		heat[weekdayOf(int64(b.day))][b.hour] += tok
 		hourTotals[b.hour] += tok
-		v, _ := dayTokens.get(b.day)
-		dayTokens.set(b.day, v+tok)
+		v, _ := dayTokens.Get(b.day)
+		dayTokens.Set(b.day, v+tok)
 		activeDays[int64(b.day)] = struct{}{}
 	}
 	dataDays := map[int64]struct{}{}
 	for d := range activeDays {
 		dataDays[d] = struct{}{}
 	}
-	for _, c := range eff.counts.all() {
+	for _, c := range eff.counts.All() {
 		if int64(c.day) <= today && (c.agents > 0 || c.calls > 0) {
 			dataDays[int64(c.day)] = struct{}{}
 		}
@@ -380,7 +360,7 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 	}
 	var mostDay map[string]any
 	mostDayTok := 0.0
-	for d, t := range dayTokens.all() {
+	for d, t := range dayTokens.All() {
 		if t > 0 && (mostDay == nil || t > mostDayTok) {
 			mostDayTok = t
 			mostDay = map[string]any{"day": dayLabel(int64(d)), "tokens": t}
@@ -417,7 +397,7 @@ func (s *Stats) computeFresh(today int64) map[string]any {
 	dv := s.derived(today)
 	ar := s.archiveRecords
 	streakBest := float64(bestRun)
-	if sb, ok := isFiniteNum(ar["streakBest"]); ok {
+	if sb, ok := jsx.Finite(ar["streakBest"]); ok {
 		streakBest = math.Max(streakBest, sb)
 	}
 	heatmap := make([]any, 7)
@@ -542,14 +522,7 @@ func quant(h perf.Hist, kind string, p float64) any {
 	if v == nil {
 		return nil
 	}
-	return r2(*v)
-}
-
-func ptrOrNil(p *float64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
+	return jsx.RoundTo(*v, 100)
 }
 
 func basisLabel(hasM, hasE bool) any {
@@ -575,13 +548,13 @@ func (s *Stats) Compare(window string, at float64) []any {
 		sum             *msum
 		hM, hE, hT      perf.Hist
 	}
-	groups := newOmap[[2]string, *group]()
+	groups := &ordmap.Map[[2]string, *group]{}
 	for _, c := range s.windowCells(window, s.at(at)) {
 		k := [2]string{c.provider, c.model}
-		g, ok := groups.get(k)
+		g, ok := groups.Get(k)
 		if !ok {
 			g = &group{provider: c.provider, model: c.model, harnesses: map[string]struct{}{}, sum: newSum(), hM: perf.Hist{}, hE: perf.Hist{}, hT: perf.Hist{}}
-			groups.set(k, g)
+			groups.Set(k, g)
 		}
 		g.harnesses[c.harness] = struct{}{}
 		g.sum.add(c)
@@ -594,8 +567,8 @@ func (s *Stats) Compare(window string, at float64) []any {
 		name  string
 		v     map[string]any
 	}
-	rows := make([]row, 0, groups.size())
-	for _, g := range groups.all() {
+	rows := make([]row, 0, groups.Len())
+	for _, g := range groups.All() {
 		a := g.sum
 		hasM, hasE := a.measured > 0, a.estimated > 0
 		h := g.hE
@@ -608,17 +581,17 @@ func (s *Stats) Compare(window string, at float64) []any {
 		for k := range g.harnesses {
 			hs = append(hs, k)
 		}
-		sort.Slice(hs, func(i, j int) bool { return jsLess(hs[i], hs[j]) })
+		sort.Slice(hs, func(i, j int) bool { return jsx.Less(hs[i], hs[j]) })
 		harr := make([]any, len(hs))
 		for i, x := range hs {
 			harr[i] = x
 		}
 		var cacheSaved, api any
 		if a.pricedCalls > 0 {
-			cacheSaved = r9(a.cacheSaved)
+			cacheSaved = jsx.RoundTo(a.cacheSaved, 1e9)
 		}
 		if a.apiPricedCalls > 0 {
-			api = r9(a.api)
+			api = jsx.RoundTo(a.api, 1e9)
 		}
 		var lastErr any
 		if a.lastErrorTs != 0 {
@@ -635,12 +608,12 @@ func (s *Stats) Compare(window string, at float64) []any {
 			"tpsP90":           quant(h, "tps", 0.9),
 			"speedBasis":       basisLabel(hasM, hasE),
 			"ttftP50":          quant(g.hT, "ttft", 0.5),
-			"cacheRatio":       ptrOrNil(perf.CacheRatio(a.in, a.cacheRead, a.cacheWrite)),
+			"cacheRatio":       jsx.PtrOrNull(perf.CacheRatio(a.in, a.cacheRead, a.cacheWrite)),
 			"cacheSavedUsd":    cacheSaved,
 			"tokens":           tokView(a.in, a.out, a.cacheRead, a.cacheWrite),
 			"apiEquivalentUsd": api,
 			"partial":          a.apiPricedCalls > 0 && a.apiPricedCalls < a.calls,
-			"billedUsd":        r9(a.billed),
+			"billedUsd":        jsx.RoundTo(a.billed, 1e9),
 			"lastErrorAt":      lastErr,
 		}
 		rows = append(rows, row{a.calls, g.provider + g.model, v})
@@ -649,7 +622,7 @@ func (s *Stats) Compare(window string, at float64) []any {
 		if rows[i].calls != rows[j].calls {
 			return rows[j].calls < rows[i].calls
 		}
-		return jsLess(rows[i].name, rows[j].name)
+		return jsx.Less(rows[i].name, rows[j].name)
 	})
 	out := make([]any, len(rows))
 	for i, r := range rows {
@@ -662,12 +635,12 @@ func (s *Stats) Compare(window string, at float64) []any {
 func (s *Stats) ProviderHealth(window string, at float64) []any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	groups := newOmap[string, *msum]()
+	groups := &ordmap.Map[string, *msum]{}
 	for _, c := range s.windowCells(window, s.at(at)) {
-		a, ok := groups.get(c.provider)
+		a, ok := groups.Get(c.provider)
 		if !ok {
 			a = newSum()
-			groups.set(c.provider, a)
+			groups.Set(c.provider, a)
 		}
 		a.add(c)
 	}
@@ -675,8 +648,8 @@ func (s *Stats) ProviderHealth(window string, at float64) []any {
 		p string
 		a *msum
 	}
-	rows := make([]row, 0, groups.size())
-	for p, a := range groups.all() {
+	rows := make([]row, 0, groups.Len())
+	for p, a := range groups.All() {
 		rows = append(rows, row{p, a})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -687,7 +660,7 @@ func (s *Stats) ProviderHealth(window string, at float64) []any {
 		if x.calls != y.calls {
 			return y.calls < x.calls
 		}
-		return jsLess(rows[i].p, rows[j].p)
+		return jsx.Less(rows[i].p, rows[j].p)
 	})
 	out := make([]any, len(rows))
 	for i, r := range rows {
@@ -732,22 +705,22 @@ func (s *Stats) Projects(rng string, at float64) []any {
 		acc
 		key    string
 		nameTs float64
-		br     *omap[string, *acc]
+		br     *ordmap.Map[string, *acc]
 	}
-	repos := newOmap[string, *repo]()
+	repos := &ordmap.Map[string, *repo]{}
 	for _, c := range eff.projects {
 		if float64(c.day) < minDay || int64(c.day) > today {
 			continue
 		}
-		r, ok := repos.get(c.pk)
+		r, ok := repos.Get(c.pk)
 		if !ok {
-			r = &repo{acc: acc{label: c.name, sess: map[string]struct{}{}}, key: c.pk, nameTs: -1, br: newOmap[string, *acc]()}
-			repos.set(c.pk, r)
+			r = &repo{acc: acc{label: c.name, sess: map[string]struct{}{}}, key: c.pk, nameTs: -1, br: &ordmap.Map[string, *acc]{}}
+			repos.Set(c.pk, r)
 		}
-		b, ok := r.br.get(c.branch)
+		b, ok := r.br.Get(c.branch)
 		if !ok {
 			b = &acc{label: c.branch, sess: map[string]struct{}{}}
-			r.br.set(c.branch, b)
+			r.br.Set(c.branch, b)
 		}
 		for _, a := range []*acc{&r.acc, b} {
 			a.tokens += c.tokens
@@ -780,7 +753,7 @@ func (s *Stats) Projects(rng string, at float64) []any {
 	mk := func(a *acc, o map[string]any) row {
 		var usd any
 		if a.priced > 0 {
-			usd = r9(a.api)
+			usd = jsx.RoundTo(a.api, 1e9)
 		}
 		var last any
 		if a.lastTs != 0 {
@@ -790,7 +763,7 @@ func (s *Stats) Projects(rng string, at float64) []any {
 		o["partial"] = a.priced > 0 && a.unpriced > 0
 		o["tokens"] = a.tokens
 		o["sessions"] = float64(len(a.sess)) + a.sessN
-		o["activeMs"] = jsRound(a.activeMs)
+		o["activeMs"] = jsx.Round(a.activeMs)
 		o["lastTs"] = last
 		return row{usd, a.tokens, a.label, o}
 	}
@@ -812,9 +785,9 @@ func (s *Stats) Projects(rng string, at float64) []any {
 		return out
 	}
 	var rows []row
-	for _, r := range repos.all() {
+	for _, r := range repos.All() {
 		var brs []row
-		for _, b := range r.br.all() {
+		for _, b := range r.br.All() {
 			brs = append(brs, mk(b, map[string]any{"branch": b.label}))
 		}
 		rw := mk(&r.acc, map[string]any{"key": r.key, "name": r.label})
@@ -833,10 +806,10 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 	defer s.mu.Unlock()
 	n := clampDays(days, 30)
 	ref := at
-	if !finite(ref) {
+	if !jsx.IsFinite(ref) {
 		ref = s.now()
 	}
-	if !finite(ref) {
+	if !jsx.IsFinite(ref) {
 		ref = jsx.NowMs()
 	}
 	today := s.dayOf(ref)
@@ -852,11 +825,11 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 		cacheSaved, cacheSavedPriced            float64
 		hM, hE                                  perf.Hist
 		measuredCalls, estimatedCalls           float64
-		models                                  *omap[string, *mrow]
+		models                                  *ordmap.Map[string, *mrow]
 	}
 	rowsByDay := make([]*drow, n)
 	for i := range rowsByDay {
-		rowsByDay[i] = &drow{hM: perf.Hist{}, hE: perf.Hist{}, models: newOmap[string, *mrow]()}
+		rowsByDay[i] = &drow{hM: perf.Hist{}, hE: perf.Hist{}, models: &ordmap.Map[string, *mrow]{}}
 	}
 	rowOf := func(day int32) *drow {
 		i := int64(day) - minDay
@@ -892,10 +865,10 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 		if name == "" {
 			name = "unknown"
 		}
-		m, ok := r.models.get(name)
+		m, ok := r.models.Get(name)
 		if !ok {
 			m = &mrow{model: name}
-			r.models.set(name, m)
+			r.models.Set(name, m)
 		}
 		m.tokens += total
 		m.calls += calls
@@ -911,7 +884,7 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 		r.modelCalls += pos(c.calls)
 		if pos(c.pricedCalls) > 0 {
 			r.cacheSavedPriced += pos(c.pricedCalls)
-			if finite(c.cacheSaved) {
+			if jsx.IsFinite(c.cacheSaved) {
 				r.cacheSaved += c.cacheSaved
 			}
 		}
@@ -935,18 +908,18 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 		var speed any
 		if h != nil {
 			if q := perf.HistQuantile(h, "tps", 0.5); q != nil {
-				speed = r2(*q)
+				speed = jsx.RoundTo(*q, 100)
 			}
 		}
-		ms := make([]*mrow, 0, r.models.size())
-		for _, m := range r.models.all() {
+		ms := make([]*mrow, 0, r.models.Len())
+		for _, m := range r.models.All() {
 			ms = append(ms, m)
 		}
 		sort.SliceStable(ms, func(i, j int) bool {
 			if ms[i].tokens != ms[j].tokens {
 				return ms[j].tokens < ms[i].tokens
 			}
-			return jsLess(ms[i].model, ms[j].model)
+			return jsx.Less(ms[i].model, ms[j].model)
 		})
 		if len(ms) > 8 {
 			ms = ms[:8]
@@ -955,7 +928,7 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 		for k, m := range ms {
 			var api any
 			if m.priced > 0 {
-				api = r9(m.api)
+				api = jsx.RoundTo(m.api, 1e9)
 			}
 			models[k] = map[string]any{"model": m.model, "tokens": m.tokens, "apiEquivalentUsd": api, "calls": m.calls}
 		}
@@ -965,10 +938,10 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 			errRate = r.errors / r.modelCalls
 		}
 		if r.pricedCalls > 0 {
-			api = r9(r.api)
+			api = jsx.RoundTo(r.api, 1e9)
 		}
 		if r.cacheSavedPriced > 0 {
-			cs = r9(r.cacheSaved)
+			cs = jsx.RoundTo(r.cacheSaved, 1e9)
 		}
 		rows = append(rows, map[string]any{
 			"day":              dayLabel(minDay + int64(i)),
@@ -977,11 +950,11 @@ func (s *Stats) Daily(days any, at float64) map[string]any {
 			"errorRate":        errRate,
 			"tokens":           tokens,
 			"apiEquivalentUsd": api,
-			"billedUsd":        r9(r.billed),
+			"billedUsd":        jsx.RoundTo(r.billed, 1e9),
 			"pricedCalls":      r.pricedCalls,
 			"unpricedCalls":    r.unpricedCalls,
 			"partial":          r.pricedCalls > 0 && r.unpricedCalls > 0,
-			"cacheHit":         ptrOrNil(perf.CacheRatio(r.in, r.cacheRead, r.cacheWrite)),
+			"cacheHit":         jsx.PtrOrNull(perf.CacheRatio(r.in, r.cacheRead, r.cacheWrite)),
 			"cacheSavedUsd":    cs,
 			"speedTps":         speed,
 			"speedBasis":       basisLabel(hasM, hasE),
@@ -1009,17 +982,17 @@ func (s *Stats) Activity(days any, at float64) map[string]any {
 		}
 	}
 	top := func(of func(*bucket) string) ([]any, func(string) int) {
-		t := newOmap[string, float64]()
+		t := &ordmap.Map[string, float64]{}
 		for _, b := range inRange {
-			v, _ := t.get(of(b))
-			t.set(of(b), v+b.tok())
+			v, _ := t.Get(of(b))
+			t.Set(of(b), v+b.tok())
 		}
 		type e struct {
 			name string
 			tok  float64
 		}
 		var sorted []e
-		for k, v := range t.all() {
+		for k, v := range t.All() {
 			if k != "other" {
 				sorted = append(sorted, e{k, v})
 			}
@@ -1028,7 +1001,7 @@ func (s *Stats) Activity(days any, at float64) map[string]any {
 			if sorted[i].tok != sorted[j].tok {
 				return sorted[j].tok < sorted[i].tok
 			}
-			return jsLess(sorted[i].name, sorted[j].name)
+			return jsx.Less(sorted[i].name, sorted[j].name)
 		})
 		if len(sorted) > activityTop {
 			sorted = sorted[:activityTop]
@@ -1040,7 +1013,7 @@ func (s *Stats) Activity(days any, at float64) map[string]any {
 			list = append(list, x.name)
 		}
 		other := -1
-		if t.size() > len(sorted) {
+		if t.Len() > len(sorted) {
 			other = len(list)
 			list = append(list, "other")
 		}
@@ -1068,7 +1041,7 @@ func (s *Stats) Activity(days any, at float64) map[string]any {
 			agg[k] = a
 		}
 		a[4] += b.tok()
-		if finite(b.api) {
+		if jsx.IsFinite(b.api) {
 			a[5] += b.api
 		}
 		a[6] += b.calls
@@ -1087,7 +1060,7 @@ func (s *Stats) Activity(days any, at float64) map[string]any {
 	})
 	rows := make([]any, len(list))
 	for i, a := range list {
-		rows[i] = []any{a[0], a[1], a[2], a[3], a[4], r9(a[5]), a[6]}
+		rows[i] = []any{a[0], a[1], a[2], a[3], a[4], jsx.RoundTo(a[5], 1e9), a[6]}
 	}
 	return map[string]any{"days": float64(n), "from": dayLabel(minDay), "tz": s.tz, "projects": pList, "models": mList, "rows": rows}
 }

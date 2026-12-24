@@ -54,15 +54,6 @@ func h01(str string, salt uint32) float64 {
 // lerp keeps the product unfused (float64 conversion) so arm64 FMA cannot change the last bit vs JS.
 func lerp(lohi [2]float64, u float64) float64 { return lohi[0] + float64((lohi[1]-lohi[0])*u) }
 
-// jsRound is Math.round (halves toward +Infinity).
-func jsRound(x float64) float64 {
-	f := math.Floor(x)
-	if x-f >= 0.5 {
-		return f + 1
-	}
-	return f
-}
-
 func hexPad(v float64, n int) string {
 	return padStart(strconv.FormatInt(int64(v), 16), n)
 }

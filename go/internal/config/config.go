@@ -19,7 +19,6 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
-	"unicode"
 
 	"kulis/internal/jsx"
 	"kulis/internal/safe"
@@ -58,9 +57,6 @@ func (v VaultConfig) Map() map[string]any {
 // MarshalJSON writes the JS object shape.
 func (v VaultConfig) MarshalJSON() ([]byte, error) { return json.Marshal(v.Map()) }
 
-func isJSSpace(r rune) bool  { return r != 0x85 && (r == 0xFEFF || unicode.IsSpace(r)) }
-func jsTrim(s string) string { return strings.TrimFunc(s, isJSSpace) }
-
 func expandHome(p, home string) string {
 	if p == "~" {
 		if home != "" {
@@ -77,10 +73,10 @@ func expandHome(p, home string) string {
 // resolveRoot validates a configured path: the realpath of a directory, or a failure reason.
 func resolveRoot(raw any, home string) (root, reason string) {
 	s, ok := raw.(string)
-	if !ok || jsTrim(s) == "" {
+	if !ok || jsx.Trim(s) == "" {
 		return "", ReasonNone
 	}
-	p := expandHome(jsTrim(s), home)
+	p := expandHome(jsx.Trim(s), home)
 	if !safe.IsAbs(p) {
 		return "", ReasonNotAbsolute
 	}
@@ -139,11 +135,8 @@ func readFile(file string) (map[string]any, string) {
 	if err != nil {
 		return nil, ReasonBadJSON
 	}
-	if len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF { // tolerate a UTF-8 BOM
-		b = b[3:]
-	}
-	var v any
-	if jsx.ParseJSON(b, &v) != nil {
+	v, err := jsx.ParseJSONText(b)
+	if err != nil {
 		return nil, ReasonBadJSON
 	}
 	m, ok := v.(map[string]any)
@@ -186,12 +179,12 @@ func ReadVaultConfig(o Options) (res VaultConfig) {
 		case float64:
 			hidePrivate = hp == 1
 		case string:
-			hidePrivate = truthy.MatchString(jsTrim(hp))
+			hidePrivate = truthy.MatchString(jsx.Trim(hp))
 		}
 	} else {
 		hidePrivate = reason != ReasonNone
 	}
-	if jsTrim(o.Flag) != "" {
+	if jsx.Trim(o.Flag) != "" {
 		if root, why := resolveRoot(o.Flag, o.Home); root != "" {
 			return VaultConfig{Connected: true, Root: root, HidePrivate: hidePrivate}
 		} else {

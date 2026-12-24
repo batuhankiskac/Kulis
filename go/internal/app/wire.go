@@ -2,12 +2,12 @@ package app
 
 import (
 	"cmp"
+	"maps"
 	"math"
 	"math/big"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +17,7 @@ import (
 	"kulis/internal/event"
 	"kulis/internal/hidden"
 	"kulis/internal/insights"
+	"kulis/internal/jsx"
 	"kulis/internal/notifier"
 	"kulis/internal/pricewatch"
 	"kulis/internal/pricing"
@@ -75,12 +76,12 @@ type projCache struct {
 
 func (a *App) initExtras(saved *historyState) {
 	x := &extras{branchHints: map[string]string{}, projectBySid: map[string]projCache{}, hiddenSess: map[string]bool{},
-		hiddenCwdMemo: map[string]bool{}, flagMemo: map[string]string{}, lastPriceAt: nowMs()}
+		hiddenCwdMemo: map[string]bool{}, flagMemo: map[string]string{}, lastPriceAt: jsx.NowMs()}
 	a.x = x
-	clock := nowMs
+	clock := jsx.NowMs
 	x.insights = insights.New(insights.Options{Now: clock, Alert: a.alertNote, Shorten: a.red.Path, Label: a.label})
 	x.search = search.New(search.Options{Now: clock, Redact: func(t string) string { return a.red.StrN(t, searchTextMax) }})
-	x.resolver = project.New(project.Options{Env: adapters.Env{Home: a.o.Home, Platform: platform(), Now: nowMs()}, Now: clock, NoFsAccess: a.o.Demo})
+	x.resolver = project.New(project.Options{Env: adapters.Env{Home: a.o.Home, Platform: platform(), Now: jsx.NowMs()}, Now: clock, NoFsAccess: a.o.Demo})
 	x.runs = workflowruns.New(workflowruns.Options{Now: clock})
 	x.tests = testhealth.New(testhealth.Options{Now: clock})
 	x.waste = waste.New(waste.Options{Now: clock})
@@ -146,7 +147,7 @@ func (a *App) alertNote(key, title, body string) bool {
 	if kind == "" {
 		kind = "alert"
 	}
-	at := nowMs()
+	at := jsx.NowMs()
 	func() {
 		defer func() { _ = recover() }()
 		a.x.feed.AddAlert(dayfeed.Alert{Kind: kind, Level: "warn", At: &at})
@@ -358,7 +359,7 @@ func (a *App) filterHidden(events []event.Event) ([]event.Event, []string) {
 	for qi := 0; qi < len(queue) && qi < 2000; qi++ {
 		sid := queue[qi]
 		if a.store.Get(sid) != nil {
-			a.noteSessions(sortedKeys(a.store.SettleAdoption())) // its children must be known before it goes
+			a.noteSessions(slices.Sorted(maps.Keys(a.store.SettleAdoption()))) // its children must be known before it goes
 		}
 		if k := a.store.Get(sid); k != nil {
 			for _, c := range k.Children {
@@ -545,7 +546,7 @@ func (a *App) checkPrices(at float64) {
 	for _, ch := range res.Changes {
 		body := ch.Model + ": input " + fmtRate(ch.From.InputPerM) + " → " + fmtRate(ch.To.InputPerM) + ", output " +
 			fmtRate(ch.From.OutputPerM) + " → " + fmtRate(ch.To.OutputPerM) + " per million tokens."
-		a.alertNote("price:"+ch.Key+":"+jsNum(ch.To.InputPerM)+":"+jsNum(ch.To.OutputPerM), "Model price changed", body)
+		a.alertNote("price:"+ch.Key+":"+jsx.NumString(ch.To.InputPerM)+":"+jsx.NumString(ch.To.OutputPerM), "Model price changed", body)
 	}
 }
 
@@ -554,20 +555,11 @@ func (a *App) budgetNow() map[string]any {
 	var rows any = []any{}
 	func() {
 		defer func() { _ = recover() }()
-		if r := a.stats.Projects("30d", nowMs()); r != nil {
+		if r := a.stats.Projects("30d", jsx.NowMs()); r != nil {
 			rows = r
 		}
 	}()
-	return budget.Evaluate(budget.EvalOptions{Config: a.x.budgetCfg.Config, Windows: sv["windows"], Projects: rows, Now: nowMs()})
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
+	return budget.Evaluate(budget.EvalOptions{Config: a.x.budgetCfg.Config, Windows: sv["windows"], Projects: rows, Now: jsx.NowMs()})
 }
 
 var _ = filepath.Join

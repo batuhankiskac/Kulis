@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 var nowFixed = float64(time.Date(2025, 6, 15, 12, 0, 0, 0, time.UTC).UnixMilli())
@@ -279,7 +280,7 @@ func TestRngAndHash(t *testing.T) {
 	if makeRng(-1).a != 0xffffffff {
 		t.Fatal("seed >>> 0")
 	}
-	if jsRound(-2.5) != -2 || jsRound(2.5) != 3 {
+	if jsx.Round(-2.5) != -2 || jsx.Round(2.5) != 3 {
 		t.Fatal("jsRound")
 	}
 }

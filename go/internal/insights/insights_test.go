@@ -48,7 +48,7 @@ func TestForget(t *testing.T) {
 	if n != m.ins.frameCount || n == 0 {
 		t.Errorf("frameCount %d, frames %d", m.ins.frameCount, n)
 	}
-	if _, ok := m.ins.paths.get("/w/p/only.js"); ok {
+	if _, ok := m.ins.paths.Get("/w/p/only.js"); ok {
 		t.Error("path kept")
 	}
 }

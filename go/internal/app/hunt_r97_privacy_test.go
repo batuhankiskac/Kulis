@@ -10,6 +10,7 @@ import (
 
 	"kulis/internal/event"
 	kextras "kulis/internal/extras"
+	"kulis/internal/jsx"
 	knet "kulis/internal/net"
 )
 
@@ -17,7 +18,7 @@ import (
 // found to be hidden must be taken back from it too, not only after the scan.
 func TestHiddenDuringFirstScanIsTakenBack(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	a.mu.Lock()
 	a.ready = false // as during the first scan
 	a.mu.Unlock()
@@ -57,12 +58,12 @@ func TestHiddenDuringFirstScanIsTakenBack(t *testing.T) {
 // re-price must not bring its cost back into the totals and the history.
 func TestRepriceSkipsHiddenSessions(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	list := map[string]any{"data": []any{map[string]any{"id": "acme/foo-model", "pricing": map[string]any{"prompt": "0.000001", "completion": "0.000002"}}}}
 	a.mu.Lock()
 	a.lw.openrouter = kextras.NewOpenRouterPrices(func(string, knet.Options) knet.Result {
 		return knet.Result{OK: true, Status: 200, JSON: list}
-	}, nowMs, nil)
+	}, jsx.NowMs, nil)
 	a.mu.Unlock()
 	usage := func(sid string) []event.Event {
 		return []event.Event{
@@ -92,7 +93,7 @@ func TestRepriceSkipsHiddenSessions(t *testing.T) {
 // R97-B3: a hidden session that was waiting for the user must not stay in the waiting room's list of resolved waits.
 func TestHiddenSessionLeavesNoResolvedWait(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	a.ingestLocked([]event.Event{
 		{Key: "c:s", Harness: "claude", SessionID: "hid-c1", ParentSessionID: "hid-p", Ts: now - 60000, Type: "session"},
 		{Key: "c:m", Harness: "claude", SessionID: "hid-c1", Ts: now - 59000, Type: "message", Role: "user", Text: "hi"},
@@ -100,7 +101,7 @@ func TestHiddenSessionLeavesNoResolvedWait(t *testing.T) {
 	})
 	a.mu.Lock()
 	a.tickOnce(false, 0)
-	q := jsonStr(a.x.wait.Snapshot(a.store.List(), nowMs()))
+	q := jsonStr(a.x.wait.Snapshot(a.store.List(), jsx.NowMs()))
 	a.mu.Unlock()
 	if !strings.Contains(q, "hid-c1") {
 		t.Fatalf("the session is not waiting: %s", q)
@@ -113,7 +114,7 @@ func TestHiddenSessionLeavesNoResolvedWait(t *testing.T) {
 // unread must not be listed before it can be matched, and must arrive complete when it turns out to be visible.
 func TestFirstScanHoldsSessionsNotYetMatched(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	child := func(id, parent, text string) []event.Event {
 		return []event.Event{
 			{Key: id + ":s", Harness: "claude", SessionID: id, ParentSessionID: parent, Ts: now - 60000, Type: "session"},

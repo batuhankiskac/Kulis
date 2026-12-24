@@ -17,9 +17,6 @@ package limithistory
 import (
 	"math"
 	"sort"
-	"strconv"
-	"strings"
-	"unicode"
 
 	"kulis/internal/jsx"
 )
@@ -32,41 +29,16 @@ const (
 	instanceTolMs = 60_000
 )
 
-func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
-
-func num(v any) (float64, bool) {
-	var f float64
-	switch x := v.(type) {
-	case float64:
-		f = x
-	case float32:
-		f = float64(x)
-	case int:
-		f = float64(x)
-	case int64:
-		f = float64(x)
-	case int32:
-		f = float64(x)
-	case uint64:
-		f = float64(x)
-	default:
-		return 0, false
-	}
-	return f, finite(f)
-}
-
-func isJSSpace(r rune) bool { return r != 0x85 && (r == 0xFEFF || unicode.IsSpace(r)) }
-
 func idStr(v any) string {
 	if s, ok := v.(string); ok {
-		s = strings.TrimFunc(s, isJSSpace)
+		s = jsx.Trim(s)
 		if s != "" && jsx.Len(s) <= keyMax {
 			return s
 		}
 		return ""
 	}
-	if n, ok := num(v); ok {
-		return jsNumber(n)
+	if n, ok := jsx.Finite(v); ok {
+		return jsx.NumString(n)
 	}
 	return ""
 }
@@ -81,20 +53,13 @@ func label(v any) *string {
 	return &s
 }
 
-func sameStr(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
-}
-
 type reset struct {
 	v  float64
 	ok bool
 }
 
 func resetOf(v any) reset {
-	n, ok := num(v)
+	n, ok := jsx.Finite(v)
 	return reset{n, ok}
 }
 
@@ -128,8 +93,8 @@ func validSamples(v any, maxSamples int) []sample {
 			if !ok || len(pair) < 2 {
 				continue
 			}
-			ts, ok1 := num(pair[0])
-			pct, ok2 := num(pair[1])
+			ts, ok1 := jsx.Finite(pair[0])
+			pct, ok2 := jsx.Finite(pair[1])
 			if !ok1 || !ok2 || pct < 0 {
 				continue
 			}
@@ -137,7 +102,7 @@ func validSamples(v any, maxSamples int) []sample {
 		}
 	} else if pairs, ok := v.([][2]float64); ok {
 		for _, p := range pairs {
-			if finite(p[0]) && finite(p[1]) && p[1] >= 0 {
+			if jsx.IsFinite(p[0]) && jsx.IsFinite(p[1]) && p[1] >= 0 {
 				out = append(out, sample(p))
 			}
 		}
@@ -179,7 +144,7 @@ func New(o Options) *History {
 	if o.MaxSamples > 0 {
 		h.capSamples = o.MaxSamples
 	}
-	if o.MinGapMs != nil && finite(*o.MinGapMs) && *o.MinGapMs >= 0 {
+	if o.MinGapMs != nil && jsx.IsFinite(*o.MinGapMs) && *o.MinGapMs >= 0 {
 		h.gapMs = *o.MinGapMs
 	}
 	if o.State != nil {
@@ -279,7 +244,7 @@ func (h *History) Observe(payload any, at float64) (changed bool) {
 	if !ok {
 		return false
 	}
-	tOK := finite(at)
+	tOK := jsx.IsFinite(at)
 	for _, pv := range providers {
 		prov, ok := pv.(map[string]any)
 		if !ok {
@@ -303,7 +268,7 @@ func (h *History) Observe(payload any, at float64) (changed bool) {
 			if wid == "" {
 				continue
 			}
-			pct, ok := num(win["usedPct"])
+			pct, ok := jsx.Finite(win["usedPct"])
 			if !ok || pct < 0 {
 				continue
 			}
@@ -323,7 +288,7 @@ func (h *History) Observe(payload any, at float64) (changed bool) {
 				changed = true
 				continue
 			}
-			if !sameStr(prev.p, pLabel) || !sameStr(prev.w, wLabel) {
+			if !jsx.SamePtr(prev.p, pLabel) || !jsx.SamePtr(prev.w, wLabel) {
 				prev.p, prev.w = pLabel, wLabel
 				changed = true
 			}
@@ -421,13 +386,6 @@ func (h *History) Attach(payload any) (out any) {
 	return res
 }
 
-func strAny(p *string) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 // ExportState is exportState(): nil when empty, else {v:1, keys:{key:{p,w,r,s}}}.
 func (h *History) ExportState() map[string]any {
 	if len(h.order) == 0 {
@@ -442,44 +400,7 @@ func (h *History) ExportState() map[string]any {
 		if len(s) > h.capSamples {
 			s = s[len(s)-h.capSamples:]
 		}
-		keys[e.key] = map[string]any{"p": strAny(e.p), "w": strAny(e.w), "r": e.r.json(), "s": samplesView(s)}
+		keys[e.key] = map[string]any{"p": jsx.PtrOrNull(e.p), "w": jsx.PtrOrNull(e.w), "r": e.r.json(), "s": samplesView(s)}
 	}
 	return map[string]any{"v": 1.0, "keys": keys}
-}
-
-// jsNumber formats f the way JS String(number) does.
-func jsNumber(f float64) string {
-	if f == 0 {
-		return "0"
-	}
-	sign := ""
-	if f < 0 {
-		sign = "-"
-		f = -f
-	}
-	e := strconv.FormatFloat(f, 'e', -1, 64)
-	mant, expS, _ := strings.Cut(e, "e")
-	digits := strings.Replace(mant, ".", "", 1)
-	x, _ := strconv.Atoi(expS)
-	k := len(digits)
-	n := x + 1
-	switch {
-	case k <= n && n <= 21:
-		return sign + digits + strings.Repeat("0", n-k)
-	case 0 < n && n <= 21:
-		return sign + digits[:n] + "." + digits[n:]
-	case -6 < n && n <= 0:
-		return sign + "0." + strings.Repeat("0", -n) + digits
-	}
-	es := "+"
-	ex := n - 1
-	if ex < 0 {
-		es = "-"
-		ex = -ex
-	}
-	m := digits[:1]
-	if k > 1 {
-		m += "." + digits[1:]
-	}
-	return sign + m + "e" + es + strconv.Itoa(ex)
 }

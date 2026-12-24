@@ -150,8 +150,6 @@ type App struct {
 	lw           *limitsWire
 }
 
-func nowMs() float64 { return float64(time.Now().UnixMilli()) }
-
 // hintMap is the demo's live-hint sink (demo.Hints), read by tick.
 type hintMap struct {
 	mu sync.Mutex
@@ -254,7 +252,7 @@ func Start(o Options) (*App, error) {
 		// Without them every page is "not found" and no usage has a price.
 		return nil, errors.New("cannot find the web and pricing folders; they must stay next to the program")
 	}
-	a := &App{o: o, started: nowMs(), repo: findRepo(o.RepoRoot),
+	a := &App{o: o, started: jsx.NowMs(), repo: findRepo(o.RepoRoot),
 		costByKey: map[string]costRec{}, costBySession: map[string]*sessCost{}, cacheByKey: map[string]cacheRec{},
 		cacheBySession: map[string]*cacheSess{}, orphanUsage: map[string]event.Event{},
 		dirty: map[string]struct{}{}, pendingLive: map[string]int{}, statsMemoAt: math.Inf(-1),
@@ -296,7 +294,7 @@ func Start(o Options) (*App, error) {
 	a.usage = sessusage.New(240)
 	var saved *historyState
 	if !o.Demo && o.History {
-		a.history = history.New(o.Home, nowMs)
+		a.history = history.New(o.Home, jsx.NowMs)
 		st := a.history.Load()
 		saved = &st
 	}
@@ -328,7 +326,7 @@ func Start(o Options) (*App, error) {
 		demoPrices = a.demoRun.OpenrouterPrices()
 		a.mu.Lock()
 		a.ingest(a.demoRun.History())
-		a.seedDemoDiagnostics(nowMs())
+		a.seedDemoDiagnostics(jsx.NowMs())
 		a.mu.Unlock()
 	} else {
 		a.setupRegistry()
@@ -366,7 +364,7 @@ func Start(o Options) (*App, error) {
 		a.mu.Lock()
 		a.releaseUnplaced()
 		linked := a.store.HoldSpawnCap(false)
-		a.noteSessions(sortedKeys(linked))
+		a.noteSessions(slices.Sorted(maps.Keys(linked)))
 		a.flushDirty()
 		a.mu.Unlock()
 		close(stop)
@@ -385,13 +383,13 @@ func Start(o Options) (*App, error) {
 	a.saveHistory()
 	a.buildNetwork()
 	if !a.o.Demo {
-		a.checkPrices(nowMs())
+		a.checkPrices(jsx.NowMs())
 		func() {
 			defer func() { _ = recover() }()
 			if l := a.limitsView(); l != nil {
 				a.observeLimitAlerts(l)
 			}
-			a.x.budgetAl.Observe(a.budgetNow(), nowMs())
+			a.x.budgetAl.Observe(a.budgetNow(), jsx.NowMs())
 		}()
 	}
 	a.mu.Unlock()
@@ -427,7 +425,7 @@ func (a *App) setupRegistry() {
 			vars[k] = v
 		}
 	}
-	env := adapters.Env{Home: a.o.Home, Platform: platform(), Vars: vars, Now: nowMs()}
+	env := adapters.Env{Home: a.o.Home, Platform: platform(), Vars: vars, Now: jsx.NowMs()}
 	list := a.o.Adapters
 	if list == nil {
 		list = builtinAdapters()
@@ -545,8 +543,6 @@ func (a *App) out(v any) any { return a.red.Deep(v) }
 func (a *App) insightFields(id string, f map[string]any) { a.insightFieldsX(id, f) }
 
 type historyState = history.State
-
-func headUnits(s string, n int) string { return jsx.Head(s, n) }
 
 // ---- ingest ------------------------------------------------------------------------------------------------
 
@@ -841,7 +837,7 @@ func (a *App) syncPendingStarts(hints map[string]store.Hint) {
 		if p.Pid <= 0 || !store.PidAlive(p.Pid) {
 			continue
 		}
-		id := p.Harness + ":start:" + strconv.Itoa(p.Pid) + ":" + jsNum(p.StartedAt)
+		id := p.Harness + ":start:" + strconv.Itoa(p.Pid) + ":" + jsx.NumString(p.StartedAt)
 		seen[id] = true
 		t := true
 		hints[id] = store.Hint{PidAlive: &t, RegistryStatus: "busy"}
@@ -865,8 +861,6 @@ func (a *App) syncPendingStarts(hints map[string]store.Hint) {
 		a.ingest(events)
 	}
 }
-
-func jsNum(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
 func (a *App) forgetSession(id string) {
 	// Most sessions of a hidden project were never listed or counted; for those the walks over all calls are left out
@@ -929,7 +923,7 @@ func (a *App) tickOnce(silent bool, offsetMs float64) {
 	} else {
 		hints = a.demoHint.copy()
 	}
-	trs := a.store.Tick(nowMs()+offsetMs, hints)
+	trs := a.store.Tick(jsx.NowMs()+offsetMs, hints)
 	var finished, seed []notifier.Transition
 	for _, t := range trs {
 		a.dirty[t.ID] = struct{}{}
@@ -953,7 +947,7 @@ func (a *App) tickOnce(silent bool, offsetMs float64) {
 	if a.ready {
 		func() {
 			defer func() { _ = recover() }()
-			a.x.wait.Observe(a.store.List(), nowMs())
+			a.x.wait.Observe(a.store.List(), jsx.NowMs())
 		}()
 	}
 	a.flushDirty()
@@ -962,7 +956,7 @@ func (a *App) tickOnce(silent bool, offsetMs float64) {
 // ---- views -------------------------------------------------------------------------------------------------
 
 func (a *App) statsNow() map[string]any {
-	t := nowMs()
+	t := jsx.NowMs()
 	if a.statsMemo == nil || t-a.statsMemoAt > 2000 {
 		a.statsMemo, a.statsMemoAt = a.stats.Compute(t), t
 	}
@@ -994,7 +988,7 @@ func (a *App) healthView() map[string]any {
 		for _, id := range harnessMetaOrder {
 			l, c := harnessMeta(id)
 			ads = append(ads, map[string]any{"id": id, "label": l, "color": c, "state": "ok", "reason": "demo data",
-				"sessions": counts[id], "badLines": 0, "lastScanAt": nowMs()})
+				"sessions": counts[id], "badLines": 0, "lastScanAt": jsx.NowMs()})
 		}
 	}
 	progress := 1.0
@@ -1005,7 +999,7 @@ func (a *App) healthView() map[string]any {
 	if a.history != nil {
 		hist = a.history.Status()
 	}
-	t := nowMs()
+	t := jsx.NowMs()
 	view := map[string]any{
 		"adapters": ads, "progress": progress, "ready": a.ready, "demo": a.o.Demo, "version": Version,
 		"history":        hist,
@@ -1034,7 +1028,7 @@ func (a *App) saveHistory() {
 		return
 	}
 	defer func() { _ = recover() }()
-	var st any = a.stats.ExportArchive(nowMs())
+	var st any = a.stats.ExportArchive(jsx.NowMs())
 	if a.x.hiddenOn {
 		st = hidden.FilterArchivedStats(st, a.x.hidden)
 	}
@@ -1097,7 +1091,7 @@ func (a *App) slowTick() {
 	}
 	// The 2 s memo starts again here: a request may have filled it before the latest usage, and sending that one would
 	// leave the clients behind until the next change (R100-C1).
-	a.statsMemoAt = nowMs()
+	a.statsMemoAt = jsx.NowMs()
 	a.statsMemo = a.stats.Compute(a.statsMemoAt)
 	sv := a.statsMemo
 	if s := jsonStr(sv); s != a.lastStats {
@@ -1116,7 +1110,7 @@ func (a *App) slowTick() {
 	}
 	func() {
 		defer func() { _ = recover() }()
-		at := nowMs()
+		at := jsx.NowMs()
 		a.x.feed.Observe(a.store.List(), at)
 		if r, ok := a.statsNow()["records"].(map[string]any); ok {
 			a.x.feed.ObserveRecords(r, at)
@@ -1130,11 +1124,11 @@ func (a *App) slowTick() {
 	}
 	func() {
 		defer func() { _ = recover() }()
-		a.x.budgetAl.Observe(a.budgetNow(), nowMs())
+		a.x.budgetAl.Observe(a.budgetNow(), jsx.NowMs())
 	}()
-	if !a.o.Demo && nowMs()-a.x.lastPriceAt >= 300_000 {
-		a.x.lastPriceAt = nowMs()
-		a.checkPrices(nowMs())
+	if !a.o.Demo && jsx.NowMs()-a.x.lastPriceAt >= 300_000 {
+		a.x.lastPriceAt = jsx.NowMs()
+		a.checkPrices(jsx.NowMs())
 	}
 	a.refreshInsightFlags()
 }
@@ -1146,7 +1140,7 @@ func (a *App) statsPayload() any {
 		m[k] = v
 	}
 	m["fallbackPriced"] = a.fallbackPricedView()
-	m["generatedAt"] = nowMs()
+	m["generatedAt"] = jsx.NowMs()
 	return a.out(m)
 }
 
@@ -1195,7 +1189,7 @@ func (a *App) Port() int { return a.srv.Port }
 var _ = url.Values{}
 
 func jsonStr(v any) string {
-	b, _ := server.JSON(v)
+	b, _ := jsx.Stringify(v)
 	return string(b)
 }
 

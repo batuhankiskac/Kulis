@@ -1,6 +1,10 @@
 package store
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"kulis/internal/jsx"
+)
 
 // Tokens are a session's (or a usage record's) token counters.
 type Tokens struct {
@@ -71,13 +75,6 @@ type Session struct {
 	Progress       *Progress
 }
 
-func nstr(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
 type sessionJSON struct {
 	ID             string          `json:"id"`
 	Harness        string          `json:"harness"`
@@ -109,8 +106,8 @@ func (s *Session) MarshalJSON() ([]byte, error) {
 	if ch == nil {
 		ch = []string{}
 	}
-	return json.Marshal(sessionJSON{s.ID, s.Harness, nstr(s.ParentID), s.InferredParent, s.Project, nstr(s.Cwd), nstr(s.Model),
-		nstr(s.Provider), nstr(s.Title), s.StartedAt, s.LastActivityAt, s.Status, act, s.Tokens, s.ReportedCost, ch, s.Attention, s.Progress})
+	return json.Marshal(sessionJSON{s.ID, s.Harness, jsx.NonEmpty(s.ParentID), s.InferredParent, s.Project, jsx.NonEmpty(s.Cwd), jsx.NonEmpty(s.Model),
+		jsx.NonEmpty(s.Provider), jsx.NonEmpty(s.Title), s.StartedAt, s.LastActivityAt, s.Status, act, s.Tokens, s.ReportedCost, ch, s.Attention, s.Progress})
 }
 
 // ProgressView returns the JS progress object as a map, nil when absent.
@@ -171,10 +168,10 @@ type UsageView struct {
 // MarshalJSON writes the JS usageRecords() entry shape.
 func (u UsageView) MarshalJSON() ([]byte, error) {
 	return json.Marshal(map[string]any{
-		"key": u.Key, "sessionId": u.SessionID, "harness": u.Harness, "model": nstr(u.Model), "provider": nstr(u.Provider),
+		"key": u.Key, "sessionId": u.SessionID, "harness": u.Harness, "model": jsx.NonEmpty(u.Model), "provider": jsx.NonEmpty(u.Provider),
 		"ts": u.Ts, "raw": u.Raw, "tokens": u.Tokens, "reportedCost": u.ReportedCost, "durationMs": u.DurationMs,
-		"ttftMs": u.TtftMs, "speedBasis": nstr(u.SpeedBasis), "copied": u.Copied, "stopReason": nstr(u.StopReason),
-		"errorStatus": u.ErrorStatus, "errorText": nstr(u.ErrorText), "project": u.Project,
+		"ttftMs": u.TtftMs, "speedBasis": jsx.NonEmpty(u.SpeedBasis), "copied": u.Copied, "stopReason": jsx.NonEmpty(u.StopReason),
+		"errorStatus": u.ErrorStatus, "errorText": jsx.NonEmpty(u.ErrorText), "project": u.Project,
 	})
 }
 

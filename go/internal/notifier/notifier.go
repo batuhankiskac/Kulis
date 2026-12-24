@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"kulis/internal/jsx"
-	"kulis/internal/planning"
+	"kulis/internal/ordmap"
 )
 
 // Note is one toast item, the exact JS object shape: {id,kind,title,body,level,native} for observe() items and
@@ -66,7 +66,7 @@ type Notifier struct {
 	o             Options
 	nativeEnabled bool
 	sender        func(title, body string)
-	seen          *lru
+	seen          ordmap.Map[string, struct{}]
 	ready         bool
 	nativeTimes   []float64
 	batchAt       float64
@@ -95,7 +95,7 @@ func New(o Options) *Notifier {
 		o.SubWindowMs = 5000
 	}
 	platformSender := senderFor(o.Platform)
-	n := &Notifier{o: o, nativeEnabled: o.Notify && platformSender != nil, seen: newLRU(), batchAt: math.Inf(-1), subAt: math.Inf(-1)}
+	n := &Notifier{o: o, nativeEnabled: o.Notify && platformSender != nil, batchAt: math.Inf(-1), subAt: math.Inf(-1)}
 	n.sender = o.Send
 	if n.sender == nil {
 		n.sender = platformSender
@@ -133,10 +133,8 @@ func (n *Notifier) pruneNative(t float64) {
 }
 
 func (n *Notifier) remember(key string) {
-	n.seen.set(key)
-	for n.seen.size() > n.o.MaxSeen {
-		n.seen.dropOldest()
-	}
+	n.seen.Renew(key, struct{}{})
+	n.seen.Trim(n.o.MaxSeen)
 }
 
 // Alert is the generic channel for non-session alerts: nil before MarkReady and for an already seen key.
@@ -146,7 +144,7 @@ func (n *Notifier) Alert(key, title, body string) (out Note) {
 			out = nil
 		}
 	}()
-	if !n.ready || key == "" || n.seen.has(key) {
+	if !n.ready || key == "" || n.seen.Has(key) {
 		return nil
 	}
 	n.remember(key)
@@ -193,12 +191,12 @@ func (n *Notifier) Observe(transitions []Transition) []Note {
 			stamp = tr.Ts
 		}
 		// "Your turn" and "finished" describe the same moment: whichever comes first wins.
-		key := tr.ID + ":" + planning.JSNumber(stamp)
+		key := tr.ID + ":" + jsx.NumString(stamp)
 		if isAttention && tr.Kind != "input" {
-			key = tr.ID + ":" + tr.Kind + ":" + planning.JSNumber(stamp)
+			key = tr.ID + ":" + tr.Kind + ":" + jsx.NumString(stamp)
 		}
-		if n.seen.has(key) {
-			n.seen.set(key) // refresh recency
+		if n.seen.Has(key) {
+			n.seen.Renew(key, struct{}{}) // refresh recency
 			continue
 		}
 		n.remember(key)
@@ -254,7 +252,7 @@ func (n *Notifier) Observe(transitions []Transition) []Note {
 			if c != 1 {
 				title = strconv.Itoa(c) + " subagents finished"
 			}
-			out = append(out, Note{"id": "subs:" + planning.JSNumber(t), "kind": "finished", "title": title, "body": clip(strings.Join(n.subBacklog, ", "), 160), "level": "info", "native": false})
+			out = append(out, Note{"id": "subs:" + jsx.NumString(t), "kind": "finished", "title": title, "body": clip(strings.Join(n.subBacklog, ", "), 160), "level": "info", "native": false})
 			n.subBacklog = nil
 		} else if len(n.subBacklog) > 50 {
 			n.subBacklog = append([]string(nil), n.subBacklog[len(n.subBacklog)-50:]...)
@@ -284,7 +282,7 @@ func (n *Notifier) Observe(transitions []Transition) []Note {
 				title = strconv.Itoa(c) + " agents need you"
 			}
 			body := clip(strings.Join(names, ", "), 160)
-			out = append(out, Note{"id": "batch:" + planning.JSNumber(t) + ":" + overflow[0].item["id"].(string), "kind": "batch", "title": title, "body": body, "level": "info", "native": n.deliver(title, body)})
+			out = append(out, Note{"id": "batch:" + jsx.NumString(t) + ":" + overflow[0].item["id"].(string), "kind": "batch", "title": title, "body": body, "level": "info", "native": n.deliver(title, body)})
 		} else {
 			for _, o := range overflow {
 				out = append(out, o.item) // batch already sent: toast-only
@@ -292,56 +290,4 @@ func (n *Notifier) Observe(transitions []Transition) []Note {
 		}
 	}
 	return out
-}
-
-// lru is an insertion-ordered key set (recency = order) with O(1) operations.
-type lru struct {
-	idx   map[string]int // key -> position in keys
-	keys  []string       // "" = deleted slot
-	head  int
-	count int
-}
-
-func newLRU() *lru { return &lru{idx: map[string]int{}} }
-
-func (l *lru) has(k string) bool { _, ok := l.idx[k]; return ok }
-func (l *lru) size() int         { return l.count }
-
-func (l *lru) set(k string) {
-	if i, ok := l.idx[k]; ok {
-		l.keys[i] = ""
-		l.count--
-	}
-	l.idx[k] = len(l.keys)
-	l.keys = append(l.keys, k)
-	l.count++
-	l.compact()
-}
-
-func (l *lru) dropOldest() {
-	for l.head < len(l.keys) {
-		k := l.keys[l.head]
-		l.head++
-		if k != "" {
-			delete(l.idx, k)
-			l.count--
-			break
-		}
-	}
-	l.compact()
-}
-
-// compact drops dead slots once they outnumber live keys, so memory stays O(count).
-func (l *lru) compact() {
-	if len(l.keys) < 64 || len(l.keys) < 2*l.count {
-		return
-	}
-	nk := make([]string, 0, l.count)
-	for _, k := range l.keys[l.head:] {
-		if k != "" {
-			l.idx[k] = len(nk)
-			nk = append(nk, k)
-		}
-	}
-	l.keys, l.head = nk, 0
 }

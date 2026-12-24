@@ -22,9 +22,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
+	"kulis/internal/jsx"
 	knet "kulis/internal/net"
 )
 
@@ -49,13 +49,9 @@ const (
 	textMax             = 200
 )
 
-func wallNow() float64 { return float64(time.Now().UnixMilli()) }
-
-func fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
 // normID lowercases and maps '.'->'-' so OpenRouter 'claude-sonnet-4.5' meets Anthropic 'claude-sonnet-4-5'.
 func normID(s string) string {
-	return strings.ReplaceAll(strings.ToLower(strings.TrimFunc(s, isJSSpace)), ".", "-")
+	return strings.ReplaceAll(strings.ToLower(jsx.Trim(s)), ".", "-")
 }
 
 // vendor maps Kulis provider ids to OpenRouter vendor prefixes (identity for everything else).
@@ -84,7 +80,7 @@ func rate(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
-	if !fin(x) || x < 0 || !fin(float64(x*1e6)) {
+	if !jsx.IsFinite(x) || x < 0 || !jsx.IsFinite(float64(x*1e6)) {
 		return 0, false
 	}
 	return x, true
@@ -139,20 +135,11 @@ type OpenRouterPrices struct {
 // history.json `net.openrouter` value ({fetchedAt, prices}) or nil.
 func NewOpenRouterPrices(fetch knet.Fetch, now func() float64, cached any) *OpenRouterPrices {
 	if now == nil {
-		now = wallNow
+		now = jsx.NowMs
 	}
 	p := &OpenRouterPrices{fetch: fetch, now: now, catalog: map[string]entry{}, state: "idle", lastEarlyAt: math.Inf(-1)}
 	p.loadCached(cached)
 	return p
-}
-
-func (p *OpenRouterPrices) safeNow() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = wallNow()
-		}
-	}()
-	return p.now()
 }
 
 func (p *OpenRouterPrices) loadCached(c any) {
@@ -167,7 +154,7 @@ func (p *OpenRouterPrices) loadCached(c any) {
 	}
 	fa, ok := m["fetchedAt"].(float64)
 	prices, ok2 := m["prices"].(map[string]any)
-	if !ok || !fin(fa) || !ok2 {
+	if !ok || !jsx.IsFinite(fa) || !ok2 {
 		return
 	}
 	n := 0
@@ -181,7 +168,7 @@ func (p *OpenRouterPrices) loadCached(c any) {
 		}
 		i, ok1 := rate(pm["inPerM"])
 		o, ok2 := rate(pm["outPerM"])
-		if !ok1 || !ok2 || utf16Len(id) > 200 {
+		if !ok1 || !ok2 || jsx.Len(id) > 200 {
 			continue
 		}
 		if i == 0 && o == 0 {
@@ -194,7 +181,7 @@ func (p *OpenRouterPrices) loadCached(c any) {
 		p.catalog[normID(id)] = e
 	}
 	// A negative or future stamp (corruption, clock skew) must not block refresh: keep prices, refetch now.
-	t := p.safeNow()
+	t := jsx.NowOr(p.now)
 	if fa >= 0 && fa <= t {
 		p.fetchedAt = &fa
 		p.nextAt = fa + day
@@ -202,18 +189,6 @@ func (p *OpenRouterPrices) loadCached(c any) {
 	}
 	p.state = "ok"
 	p.partial = len(p.catalog) > 0
-}
-
-func utf16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
 }
 
 func parseCatalog(j any) map[string]entry {
@@ -235,7 +210,7 @@ func parseCatalog(j any) map[string]entry {
 			continue
 		}
 		id, ok := row["id"].(string)
-		if !ok || id == "" || utf16Len(id) > 200 || strings.HasSuffix(id, ":free") {
+		if !ok || id == "" || jsx.Len(id) > 200 || strings.HasSuffix(id, ":free") {
 			continue
 		}
 		pr, ok := row["pricing"].(map[string]any)
@@ -286,7 +261,7 @@ func (p *OpenRouterPrices) Refresh() {
 		<-ch
 		return
 	}
-	t := p.safeNow()
+	t := jsx.NowOr(p.now)
 	// nextAt is at most a day ahead; further means the clock stepped back since it was set: due now.
 	if t < p.nextAt && p.nextAt-t <= day && !(p.nextSetAt > t) {
 		// failures > 0 means nextAt is a failure backoff: it must not be bypassed.
@@ -316,7 +291,7 @@ func (p *OpenRouterPrices) Refresh() {
 	defer p.mu.Unlock()
 	if parsed != nil {
 		p.catalog = parsed
-		now := p.safeNow()
+		now := jsx.NowOr(p.now)
 		p.fetchedAt = &now
 		p.nextAt = now + day
 		p.nextSetAt = now
@@ -327,7 +302,7 @@ func (p *OpenRouterPrices) Refresh() {
 		return
 	}
 	p.failures++
-	p.nextSetAt = p.safeNow()
+	p.nextSetAt = jsx.NowOr(p.now)
 	p.nextAt = p.nextSetAt + math.Min(float64(15*minute*math.Pow(2, float64(p.failures-1))), day)
 	p.state = "backoff"
 }
@@ -442,60 +417,9 @@ type ProviderStatus struct {
 // NewProviderStatus is createProviderStatus({fetchJson, now, redact}); redact nil = identity.
 func NewProviderStatus(fetch knet.Fetch, now func() float64, redact func(string) string) *ProviderStatus {
 	if now == nil {
-		now = wallNow
+		now = jsx.NowMs
 	}
 	return &ProviderStatus{fetch: fetch, now: now, redact: redact, cache: map[string]statusEntry{}, lastTry: map[string]float64{}, inflight: map[string]chan struct{}{}}
-}
-
-func (s *ProviderStatus) safeNow() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = wallNow()
-		}
-	}()
-	return s.now()
-}
-
-// isJSSpace matches the JS regex class \s.
-func isJSSpace(r rune) bool {
-	switch r {
-	case '\t', '\n', '\v', '\f', '\r', ' ', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200a
-}
-
-// cut keeps at most textMax UTF-16 units on a code-point boundary (never half an emoji, R47-01).
-func cut(s string) string {
-	n := 0
-	for i, r := range s {
-		w := 1
-		if r >= 0x10000 {
-			w = 2
-		}
-		if n+w > textMax {
-			return s[:i]
-		}
-		n += w
-	}
-	return s
-}
-
-func collapseSpace(s string) string {
-	var b strings.Builder
-	space := false
-	for _, r := range s {
-		if isJSSpace(r) {
-			space = true
-			continue
-		}
-		if space && b.Len() > 0 {
-			b.WriteByte(' ')
-		}
-		space = false
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 func (s *ProviderStatus) clip(v any) (out string) {
@@ -506,7 +430,7 @@ func (s *ProviderStatus) clip(v any) (out string) {
 	if !utf8.ValidString(str) {
 		str = strings.ToValidUTF8(str, "\uFFFD")
 	}
-	t := cut(collapseSpace(str))
+	t := jsx.WholeHead(jsx.Trim(jsx.CollapseSpace(str)), textMax)
 	if s.redact == nil {
 		return t
 	}
@@ -515,7 +439,7 @@ func (s *ProviderStatus) clip(v any) (out string) {
 			out = ""
 		}
 	}()
-	return cut(s.redact(t))
+	return jsx.WholeHead(s.redact(t), textMax)
 }
 
 func (s *ProviderStatus) parse(j any) *statusEntry {
@@ -545,7 +469,7 @@ func (s *ProviderStatus) parse(j any) *statusEntry {
 	if ind == "" {
 		ind = "none"
 	}
-	return &statusEntry{indicator: ind, description: s.clip(st["description"]), incidents: incs, fetchedAt: s.safeNow()}
+	return &statusEntry{indicator: ind, description: s.clip(st["description"]), incidents: incs, fetchedAt: jsx.NowOr(s.now)}
 }
 
 func (s *ProviderStatus) doFetch(provider string) {
@@ -570,7 +494,7 @@ func (s *ProviderStatus) MaybeFetch(provider string, recentErrorCount float64) {
 	if _, known := StatusURLs[provider]; !known || !(recentErrorCount >= spikeErrors) {
 		return
 	}
-	t := s.safeNow()
+	t := jsx.NowOr(s.now)
 	s.mu.Lock()
 	if ch, ok := s.inflight[provider]; ok {
 		s.mu.Unlock()
@@ -605,7 +529,7 @@ func (s *ProviderStatus) MaybeFetch(provider string, recentErrorCount float64) {
 // Get is get(): {provider: {indicator, description, incidents:[{name, status, impact, updatedAt}], fetchedAt}},
 // without entries older than 15 min or stamped in the future (the clock stepped back).
 func (s *ProviderStatus) Get() map[string]any {
-	t := s.safeNow()
+	t := jsx.NowOr(s.now)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string]any{}

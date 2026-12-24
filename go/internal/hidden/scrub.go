@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+
+	"kulis/internal/jsx"
 )
 
 func finiteNum(v any) (float64, bool) {
@@ -25,11 +27,6 @@ func finiteNum(v any) (float64, bool) {
 		return 0, false
 	}
 	return f, !math.IsNaN(f) && !math.IsInf(f, 0)
-}
-
-func isObj(v any) (map[string]any, bool) {
-	m, ok := v.(map[string]any)
-	return m, ok && m != nil
 }
 
 // safeClone is a JSON-safe bounded deep copy: non-finite numbers and values deeper than 20 levels become nil,
@@ -84,7 +81,7 @@ func safeClone(v any, depth int) any {
 }
 
 func cloneObj(v any) map[string]any {
-	if m, ok := isObj(safeClone(v, 0)); ok {
+	if m, ok := jsx.Object(safeClone(v, 0)); ok {
 		return m
 	}
 	return map[string]any{}
@@ -118,7 +115,7 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 		}
 	}()
 	f := coerce(m)
-	src, ok := isObj(stats)
+	src, ok := jsx.Object(stats)
 	if !ok {
 		src = map[string]any{}
 	}
@@ -134,15 +131,15 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 	affected := map[string]bool{}
 
 	daysOut := map[string]any{}
-	if days, ok := isObj(src["days"]); ok {
+	if days, ok := jsx.Object(src["days"]); ok {
 		for day, hv := range days {
-			harnesses, ok := isObj(hv)
+			harnesses, ok := jsx.Object(hv)
 			if !ok {
 				continue
 			}
 			hsOut := map[string]any{}
 			for harness, cv := range harnesses {
-				cell, ok := isObj(cv)
+				cell, ok := jsx.Object(cv)
 				if !ok {
 					continue
 				}
@@ -204,15 +201,15 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 	out["days"] = daysOut
 
 	projectsOut := map[string]any{}
-	if projects, ok := isObj(src["projects"]); ok {
+	if projects, ok := jsx.Object(src["projects"]); ok {
 		for day, cv := range projects {
-			cells, ok := isObj(cv)
+			cells, ok := jsx.Object(cv)
 			if !ok {
 				continue
 			}
 			cellsOut := map[string]any{}
 			for key, v := range cells {
-				cell, ok := isObj(v)
+				cell, ok := jsx.Object(v)
 				if !ok {
 					continue
 				}
@@ -238,15 +235,15 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 	out["projects"] = projectsOut
 
 	modelsOut := map[string]any{}
-	if models, ok := isObj(src["models"]); ok {
+	if models, ok := jsx.Object(src["models"]); ok {
 		for day, cv := range models {
-			cells, ok := isObj(cv)
+			cells, ok := jsx.Object(cv)
 			if affected[day] || !ok {
 				continue
 			}
 			cellsOut := map[string]any{}
 			for key, v := range cells {
-				if _, ok := isObj(v); !ok {
+				if _, ok := jsx.Object(v); !ok {
 					continue
 				}
 				cellsOut[key] = cloneObj(v)
@@ -259,7 +256,7 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 	out["models"] = modelsOut
 
 	recsOut := map[string]any{}
-	if recs, ok := isObj(src["records"]); ok {
+	if recs, ok := jsx.Object(src["records"]); ok {
 		for k, v := range recs {
 			if k == "streakBest" {
 				if n, ok := finiteNum(v); ok {
@@ -267,7 +264,7 @@ func FilterArchivedStats(stats any, m Matcher) (result map[string]any) {
 				}
 				continue
 			}
-			rec, ok := isObj(v)
+			rec, ok := jsx.Object(v)
 			if !ok {
 				if c := safeClone(v, 1); c != nil {
 					recsOut[k] = c
@@ -299,7 +296,7 @@ func FilterSessionArchive(list any, m Matcher) (out []any) {
 		return out
 	}
 	for _, rv := range l {
-		rec, ok := isObj(rv)
+		rec, ok := jsx.Object(rv)
 		if !ok {
 			continue
 		}

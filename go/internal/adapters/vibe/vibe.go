@@ -53,9 +53,6 @@ func isUnifiedFile(rel []string) bool {
 	return len(rel) == 4 && rel[2] == "journal" && strings.HasSuffix(rel[3], ".jsonl")
 }
 
-// baseName is Node's path.basename on the host (kit.Basename).
-func baseName(p string) string { return kit.Basename(p) }
-
 // toolName: Vibe tool ids are namespaced ('file_system.bash'): the last part is the tool.
 func toolName(t string) string {
 	if i := strings.LastIndex(t, "."); i >= 0 && i+1 < len(t) {
@@ -254,7 +251,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 	hint := ref.SessionHint
 	if hint == "" {
 		if ref.Path != "" {
-			hint = extRe.ReplaceAllString(baseName(ref.Path), "")
+			hint = extRe.ReplaceAllString(kit.Basename(ref.Path), "")
 		} else {
 			hint = "unknown"
 		}
@@ -467,7 +464,7 @@ func (p *parser) message(o jv.Map, rec adapters.Record) {
 		idk = o.Get("id").S()
 	}
 	if idk == "" {
-		idk = "o" + jv.NumStr(float64(rec.Offset))
+		idk = "o" + jsx.NumString(float64(rec.Offset))
 	}
 	cwd := o.Get("cwd").S()
 	if cwd == "" {
@@ -523,7 +520,7 @@ func (p *parser) message(o jv.Map, rec adapters.Record) {
 		}
 		key := c.Get("id").S()
 		if key == "" {
-			key = idk + ":" + jv.NumStr(float64(ci)) + ":" + name
+			key = idk + ":" + jsx.NumString(float64(ci)) + ":" + name
 		}
 		e := p.ev(ts, "tool:"+key, "tool")
 		e.Tool = &event.Tool{Name: name, Summary: callSummary(args)}
@@ -606,7 +603,7 @@ func objOrNil(r jv.Raw) jv.Raw {
 
 func (p *parser) unifiedEvents(o jv.Map) {
 	st := p.st
-	name := baseName(p.ref.Path)
+	name := kit.Basename(p.ref.Path)
 	switch name {
 	case "listing-summary.json":
 		e := objOrNil(o.Get("entry"))

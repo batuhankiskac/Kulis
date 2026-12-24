@@ -12,7 +12,7 @@ import (
 	"kulis/internal/adapters/adaptertest"
 	"kulis/internal/adapters/vibe/vibetest"
 	"kulis/internal/event"
-	"kulis/internal/jv"
+	"kulis/internal/jsx"
 	"kulis/internal/safe"
 )
 
@@ -116,7 +116,7 @@ func TestForkCopiesShareKeys(t *testing.T) {
 	if len(keys) != 3 {
 		t.Fatalf("keys %v", keys)
 	}
-	k := func(id, iso string) string { return "pi:msg:" + id + "@" + jv.NumStr(safe.ParseDate(iso)) }
+	k := func(id, iso string) string { return "pi:msg:" + id + "@" + jsx.NumString(safe.ParseDate(iso)) }
 	fu := usageOf(ef)
 	if e, ok := fu[k("a1", "2026-01-01T00:01:00Z")]; !ok || e.CopiedFrom != "ORIG" {
 		t.Errorf("copied a1: %+v (keys %v)", e, fu)

@@ -3,6 +3,8 @@ package redact
 import (
 	"encoding/json"
 	"strings"
+
+	"kulis/internal/jsx"
 )
 
 // CutOpts are cutText's options.
@@ -14,7 +16,7 @@ type CutOpts struct {
 func isTokenChar(c rune) bool { return isAlnum(c) || inSet(c, "+/_=-") }
 
 // runStop is /[\s"'<>{}[\]()\\^`|/?#,]|[^\x00-\x7f]/.
-func runStop(c rune) bool { return c >= 0x80 || isJSSpace(c) || inSet(c, "\"'<>{}[]()\\^`|/?#,") }
+func runStop(c rune) bool { return c >= 0x80 || jsx.IsSpace(c) || inSet(c, "\"'<>{}[]()\\^`|/?#,") }
 
 var unfinishedAuthRe = mre(`[A-Za-z][A-Za-z0-9+.-]*://[^` + wsClass + `:/@]*:[^` + wsClass + `/?#]*\z`)
 
@@ -72,7 +74,7 @@ func cutUnits(t units, n int, o CutOpts) units {
 			m = cut[i:]
 		}
 	}
-	if o.Split && !any1(t[len(cut):], isJSSpace) {
+	if o.Split && !any1(t[len(cut):], jsx.IsSpace) {
 		i := len(cut)
 		for i > 0 && !runStop(cut[i-1]) {
 			i--

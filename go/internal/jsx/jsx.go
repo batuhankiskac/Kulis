@@ -19,14 +19,8 @@ import (
 // Len is the JS length of s (UTF-16 code units).
 func Len(s string) int {
 	n := 0
-	for i := 0; i < len(s); {
-		r, w := utf8.DecodeRuneInString(s[i:])
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-		i += w
+	for _, r := range s {
+		n += RuneUnits(r)
 	}
 	return n
 }
@@ -81,7 +75,16 @@ func clampRange(a, b, n int) (int, int) {
 }
 
 // Head is s.slice(0, n).
-func Head(s string, n int) string { return Slice(s, 0, n) }
+func Head(s string, n int) string {
+	if n < 0 || !utf8.ValidString(s) {
+		return Slice(s, 0, n)
+	}
+	h := WholeHead(s, n)
+	if len(h) < len(s) && Len(h) < n {
+		h += "\uFFFD" // the first half of the split character
+	}
+	return h
+}
 
 // Re is a compiled JS-style regex.
 type Re struct{ r *regexp2.Regexp }
@@ -191,6 +194,3 @@ func (re *Re) Replace(s, lit string) string {
 
 // Raw exposes the underlying regexp2 value.
 func (re *Re) Raw() *regexp2.Regexp { return re.r }
-
-// NowMs is Date.now().
-func NowMs() float64 { return float64(time.Now().UnixMilli()) }

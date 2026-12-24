@@ -37,9 +37,6 @@ func idOf(name string) string {
 	return b
 }
 
-// baseName is Node's path.basename on the host (kit.Basename).
-func baseName(p string) string { return kit.Basename(p) }
-
 // withField is {...o, key: value} for an object record: JSON's last duplicate wins, so the member is appended.
 func withField(o jv.Raw, key string, value []byte) []byte {
 	k, _ := json.Marshal(key)
@@ -69,7 +66,7 @@ func translate(r jv.Raw) []byte {
 	switch o.Get("type").S() {
 	case "session":
 		if s, ok := o.Get("parentSession").Str(); ok {
-			return withField(r, "parentSession", jstr(idOf(baseName(s))))
+			return withField(r, "parentSession", jstr(idOf(kit.Basename(s))))
 		}
 	case "model_change":
 		if m := o.Get("modelId"); !m.Nullish() {
@@ -179,7 +176,7 @@ func (adapter) Parse(ref adapters.SourceRef, records []adapters.Record, ctx *ada
 			// Every usage kind (messages, compaction / branch_summary / usage entries), not only messages.
 			own := ID + ":" + e.SessionID + ":"
 			if strings.HasPrefix(e.Key, own) {
-				e.Key = ID + ":" + e.Key[len(own):] + "@" + jv.NumStr(e.Ts)
+				e.Key = ID + ":" + e.Key[len(own):] + "@" + jsx.NumString(e.Ts)
 			}
 			if !math.IsNaN(forkTs) && e.Ts < forkTs && e.SessionID != parent {
 				e.CopiedFrom = parent

@@ -178,25 +178,16 @@ func startsWithAt(s units, i int, lit string) bool {
 
 func eqStr(s units, lit string) bool { return len(s) == len(lit) && hasPrefix(s, lit) }
 
-// isJSSpace is JS \s: WhiteSpace (TAB VT FF SP NBSP ZWNBSP and every Zs) plus LineTerminator (LF CR LS PS).
-func isJSSpace(c rune) bool {
-	switch c {
-	case '\t', '\n', 0x0B, '\f', '\r', ' ', 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF:
-		return true
-	}
-	return c >= 0x2000 && c <= 0x200A
-}
-
 // wsClass is the body of a character class equal to JS \s (for regexp2 patterns, which are compiled without
 // ECMAScript mode: there \s would also take U+0085 and miss U+FEFF).
 const wsClass = `\t\n\x0B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF`
 
 func trim(s units) units {
 	a, b := 0, len(s)
-	for a < b && isJSSpace(s[a]) {
+	for a < b && jsx.IsSpace(s[a]) {
 		a++
 	}
-	for b > a && isJSSpace(s[b-1]) {
+	for b > a && jsx.IsSpace(s[b-1]) {
 		b--
 	}
 	return s[a:b]
@@ -204,7 +195,7 @@ func trim(s units) units {
 
 func trimEnd(s units) units {
 	b := len(s)
-	for b > 0 && isJSSpace(s[b-1]) {
+	for b > 0 && jsx.IsSpace(s[b-1]) {
 		b--
 	}
 	return s[:b]

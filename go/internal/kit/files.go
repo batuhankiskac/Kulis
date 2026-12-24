@@ -145,7 +145,7 @@ func ParseApplyPatchFiles(patchText, cwd string) []string {
 		if m == nil {
 			continue
 		}
-		p := jv.Trim(m[1])
+		p := jsx.Trim(m[1])
 		if p == "" {
 			continue
 		}
@@ -203,7 +203,7 @@ func FilesFromToolInput(name string, input jv.Raw, cwd string) (out []string) {
 	a := input
 	if s, ok := input.Str(); ok {
 		var parsed jv.Raw
-		if strings.HasPrefix(jv.TrimStart(s), "{") && json.Valid([]byte(s)) {
+		if strings.HasPrefix(jsx.TrimStart(s), "{") && json.Valid([]byte(s)) {
 			parsed = jv.Of([]byte(s))
 		}
 		if parsed != nil {

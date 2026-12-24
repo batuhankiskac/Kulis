@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"kulis/internal/jsx"
 	"kulis/internal/nfc"
 	"kulis/internal/server"
 )
@@ -369,7 +370,7 @@ func TestHidePrivateEverywhere(t *testing.T) {
 	pub, _ := v.Note("pub.md")
 	eq(t, "links", pub["links"], []string{})
 	eq(t, "backlinks", pub["backlinks"], []string{"f.md"})
-	if strings.Contains(string(marshalJS(idx)), "private") {
+	if strings.Contains(string(mustJSON(idx)), "private") {
 		t.Error("index mentions private")
 	}
 	pv, _ := v.PrivacyView()
@@ -513,7 +514,7 @@ func TestWalkListingBudget(t *testing.T) { // R10-03
 	}
 	fs := &countingFS{}
 	idx, _ := New(Options{Root: root, MaxFiles: 100, FS: fs}).Index()
-	if strings.Contains(string(marshalJS(idx)), "node_modules") || fs.readdir.Load() >= 32 || idx["truncated"] != true {
+	if strings.Contains(string(mustJSON(idx)), "node_modules") || fs.readdir.Load() >= 32 || idx["truncated"] != true {
 		t.Errorf("readdir %d truncated %v", fs.readdir.Load(), idx["truncated"])
 	}
 }
@@ -648,7 +649,7 @@ func TestInvalidateBurstIsFast(t *testing.T) { // R10-02
 	write(t, filepath.Join(root, "n3", "x1.md"), "# changed title\n")
 	v.Invalidate([]string{filepath.Join(root, "n3")})
 	idx, _ := v.Index()
-	if !strings.Contains(string(marshalJS(idx)), "changed title") {
+	if !strings.Contains(string(mustJSON(idx)), "changed title") {
 		t.Error("folder invalidation")
 	}
 }
@@ -657,7 +658,7 @@ func TestInvalidateBurstIsFast(t *testing.T) { // R10-02
 
 func TestSearchPure(t *testing.T) {
 	for _, s := range []string{"İstanbul", "IŞIK ışık", "Çalışma ÖĞRENME", "plain ASCII", "emoji 🔥 Hot"} {
-		if jsLen(FoldText(s)) != jsLen(nfcJS(s)) {
+		if jsx.Len(FoldText(s)) != jsx.Len(nfcJS(s)) {
 			t.Error(s)
 		}
 	}
@@ -666,12 +667,12 @@ func TestSearchPure(t *testing.T) {
 		t.Error("query clip")
 	}
 	q := strings.Repeat("a", MaxQuery-1) + "😀"
-	if c := ClipUnits(q, MaxQuery); jsLen(c) != MaxQuery-1 || ClipUnits("ab😀", 10) != "ab😀" {
+	if c := jsx.WholeHead(q, MaxQuery); jsx.Len(c) != MaxQuery-1 || jsx.WholeHead("ab😀", 10) != "ab😀" {
 		t.Error("clipUnits")
 	}
 	text := strings.Repeat("lorem ipsum ", 40) + "NEEDLE in the haystack " + strings.Repeat("dolor sit ", 40)
 	s := MakeSnippet(text, strings.Index(text, "NEEDLE"), []string{"needle"}, 0)
-	if jsLen(s.Snippet) > 170 || !strings.HasPrefix(s.Snippet, "… ") || !strings.HasSuffix(s.Snippet, " …") || len(s.Ranges) != 1 {
+	if jsx.Len(s.Snippet) > 170 || !strings.HasPrefix(s.Snippet, "… ") || !strings.HasSuffix(s.Snippet, " …") || len(s.Ranges) != 1 {
 		t.Error(s)
 	}
 	many := make([]SearchNote, 500)
@@ -730,7 +731,7 @@ func TestVaultSearch(t *testing.T) {
 	hidden := New(Options{Root: root, HidePrivate: true})
 	r, _ = hidden.Search("zebra", 0)
 	eq(t, "hidden", ids(r), []string{"Home.md", "Projects/Plan.md"})
-	if strings.Contains(string(marshalJS(r)), "secret") {
+	if strings.Contains(string(mustJSON(r)), "secret") {
 		t.Error("secret")
 	}
 
@@ -751,7 +752,7 @@ func TestVaultSearch(t *testing.T) {
 	}
 	res, _ = routes["/api/vault/search"](url.Values{"q": {strings.Repeat("z", 5000)}})
 	json.Unmarshal(res.Body, &d)
-	eq(t, "q clip", jsLen(d.Q), 200)
+	eq(t, "q clip", jsx.Len(d.Q), 200)
 	res, _ = routes["/api/vault/search"](url.Values{})
 	if !strings.Contains(string(res.Body), `"results":[]`) {
 		t.Error(string(res.Body))

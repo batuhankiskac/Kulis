@@ -222,7 +222,7 @@ func costOf(u jv.Raw) *float64 {
 func argSummary(args jv.Raw) string {
 	a := args
 	if s, ok := args.Str(); ok {
-		if !jsonValid([]byte(s)) {
+		if !jv.Valid([]byte(s)) {
 			return safe.Clip(s, 100)
 		}
 		a = jv.Of([]byte(s))
@@ -521,7 +521,7 @@ func parseRecord(events []event.Event, ref adapters.SourceRef, fs *adapters.File
 	}
 	idk := o.Get("id").S()
 	if idk == "" {
-		idk = "o" + jv.NumStr(float64(rec.Offset))
+		idk = "o" + jsx.NumString(float64(rec.Offset))
 	}
 	pre := ID + ":" + sid + ":"
 	ev := func(key, typ string) event.Event {
@@ -691,7 +691,7 @@ func parseAssistant(events []event.Event, st *state, m jv.Map, ev func(string, s
 		name, isName := bo.Get("name").Str()
 		if (bt == "toolCall" || bt == "tool_use" || bt == "tool_call") && isName {
 			idRaw := bo.Get("id")
-			tid := idk + ":" + jv.NumStr(float64(bi)) + ":" + name
+			tid := idk + ":" + jsx.NumString(float64(bi)) + ":" + name
 			if idRaw.Truthy() {
 				tid = idRaw.JSString()
 			}
@@ -718,7 +718,7 @@ func parseAssistant(events []event.Event, st *state, m jv.Map, ev func(string, s
 			if targs.IsObjLike() {
 				if cmd, ok := targs.Get("command").Str(); ok {
 					for i, h := range safe.SpawnedHarnesses(cmd) {
-						se := ev(pre+"spawn:"+tid+":"+jv.NumStr(float64(i)), "spawn")
+						se := ev(pre+"spawn:"+tid+":"+jsx.NumString(float64(i)), "spawn")
 						se.Spawn = &event.Spawn{Harness: h}
 						events = append(events, se)
 					}
@@ -777,7 +777,7 @@ func anyNum(v any) float64 {
 	case int:
 		f = float64(x)
 	case string:
-		f = jv.StrToNumber(x)
+		f = jsx.ToNumber(x)
 	default:
 		return 0
 	}
@@ -797,7 +797,7 @@ func anyStr(v any) (string, bool) {
 	case int64:
 		return strconv.FormatInt(x, 10), true
 	case float64:
-		return jv.NumStr(x), true
+		return jsx.NumString(x), true
 	case []byte:
 		return string(x), true
 	}
@@ -878,9 +878,9 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []eve
 			if !ok {
 				stamp, _ = anyStr(r["created_at"])
 			}
-			ts, ok := safe.ToMs(dbVal(r["timestamp"]))
+			ts, ok := safe.ToMs(r["timestamp"])
 			if !ok {
-				ts, ok = safe.ToMs(dbVal(r["created_at"]))
+				ts, ok = safe.ToMs(r["created_at"])
 			}
 			if !ok {
 				ts = jsx.NowMs()
@@ -896,20 +896,11 @@ func (adapter) SQLiteRead(db *sql.DB, cursor any, _ string, _ int) (events []eve
 		if !ok {
 			key = model
 		}
-		ts, ok := safe.ToMs(dbVal(r["last_used_at"]))
+		ts, ok := safe.ToMs(r["last_used_at"])
 		if !ok {
 			ts = jsx.NowMs()
 		}
 		events = append(events, event.Event{Key: ID + ":db:model:" + key, Harness: ID, SessionID: "@omp-db", Ts: ts, Type: "model", Model: model, Provider: provider})
 	}
 	return events, nil, nil
-}
-
-// dbVal maps a database value to what safe.ToMs accepts (blobs are not timestamps).
-func dbVal(v any) any {
-	switch x := v.(type) {
-	case string, float64, int64:
-		return x
-	}
-	return nil
 }

@@ -23,6 +23,7 @@ import (
 
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 	"kulis/internal/perf"
 )
 
@@ -187,7 +188,7 @@ type countCell struct {
 type effData struct {
 	version             int64
 	buckets             []*bucket
-	counts              *omap[akey, *countCell]
+	counts              *ordmap.Map[akey, *countCell]
 	undRoots, undAgents float64
 	models              []*mcell
 	projects            []*pcell
@@ -203,17 +204,17 @@ type Stats struct {
 	lintern map[labels]*labels
 	pintern map[plabels]*plabels
 
-	buckets         *omap[bkey, *bucket]
-	mcells          *omap[mkey, *mcell]
-	calls           *omap[string, *callRec]
-	sessions        *omap[string, *sessRec]
-	pcells          *omap[pkey, *pcell]
-	lastUsageTs     *omap[string, float64]
-	activeBySession *omap[string, *omap[pkey, float64]]
+	buckets         *ordmap.Map[bkey, *bucket]
+	mcells          *ordmap.Map[mkey, *mcell]
+	calls           *ordmap.Map[string, *callRec]
+	sessions        *ordmap.Map[string, *sessRec]
+	pcells          *ordmap.Map[pkey, *pcell]
+	lastUsageTs     *ordmap.Map[string, float64]
+	activeBySession *ordmap.Map[string, *ordmap.Map[pkey, float64]]
 	staleErr        map[mkey]struct{}
 	lastDirty       map[pkey]struct{}
 
-	archive        *omap[akey, *archCell]
+	archive        *ordmap.Map[akey, *archCell]
 	archiveRecords map[string]any
 
 	anon    int64
@@ -235,11 +236,11 @@ func New(opts Options) *Stats {
 		now = jsx.NowMs
 	}
 	var tz float64
-	if opts.TzOffsetMin != nil && finite(*opts.TzOffsetMin) {
+	if opts.TzOffsetMin != nil && jsx.IsFinite(*opts.TzOffsetMin) {
 		tz = *opts.TzOffsetMin
 	} else {
 		ms := now()
-		if !finite(ms) {
+		if !jsx.IsFinite(ms) {
 			ms = jsx.NowMs()
 		}
 		_, off := time.UnixMilli(int64(ms)).Zone()
@@ -250,16 +251,16 @@ func New(opts Options) *Stats {
 		intern:          map[string]string{},
 		lintern:         map[labels]*labels{},
 		pintern:         map[plabels]*plabels{},
-		buckets:         newOmap[bkey, *bucket](),
-		mcells:          newOmap[mkey, *mcell](),
-		calls:           newOmap[string, *callRec](),
-		sessions:        newOmap[string, *sessRec](),
-		pcells:          newOmap[pkey, *pcell](),
-		lastUsageTs:     newOmap[string, float64](),
-		activeBySession: newOmap[string, *omap[pkey, float64]](),
+		buckets:         &ordmap.Map[bkey, *bucket]{},
+		mcells:          &ordmap.Map[mkey, *mcell]{},
+		calls:           &ordmap.Map[string, *callRec]{},
+		sessions:        &ordmap.Map[string, *sessRec]{},
+		pcells:          &ordmap.Map[pkey, *pcell]{},
+		lastUsageTs:     &ordmap.Map[string, float64]{},
+		activeBySession: &ordmap.Map[string, *ordmap.Map[pkey, float64]]{},
 		staleErr:        map[mkey]struct{}{},
 		lastDirty:       map[pkey]struct{}{},
-		archive:         newOmap[akey, *archCell](),
+		archive:         &ordmap.Map[akey, *archCell]{},
 		archiveRecords:  map[string]any{},
 	}
 }
@@ -332,10 +333,10 @@ func (s *Stats) at(at float64) float64 {
 
 func (s *Stats) bucketAdd(r *callRec, sign float64) {
 	k := bkey{r.day, r.hour, r.harness, r.provider, r.model, r.project}
-	b, ok := s.buckets.get(k)
+	b, ok := s.buckets.Get(k)
 	if !ok {
 		b = &bucket{day: r.day, hour: r.hour, harness: r.harness, provider: r.provider, model: r.model, project: r.project, hasPriced: true}
-		s.buckets.set(k, b)
+		s.buckets.Set(k, b)
 	}
 	b.in += float64(sign * r.in)
 	b.out += float64(sign * r.out)
@@ -348,7 +349,7 @@ func (s *Stats) bucketAdd(r *callRec, sign float64) {
 		b.priced += sign
 	}
 	if b.calls <= 0 {
-		s.buckets.del(k)
+		s.buckets.Delete(k)
 	}
 }
 
@@ -375,10 +376,10 @@ func histBump(h *perf.Hist, bin int8, sign float64) {
 
 func (s *Stats) cellAdd(r *callRec, sign float64) {
 	ck := cellKeyOf(r)
-	c, ok := s.mcells.get(ck)
+	c, ok := s.mcells.Get(ck)
 	if !ok {
 		c = &mcell{day: r.day, harness: r.harness, provider: r.provider, model: r.model}
-		s.mcells.set(ck, c)
+		s.mcells.Set(ck, c)
 	}
 	c.calls += sign
 	c.in += float64(sign * r.in)
@@ -421,12 +422,12 @@ func (s *Stats) cellAdd(r *callRec, sign float64) {
 		histBump(&c.hP, r.prefillBin, sign)
 	}
 	if c.calls <= 0 {
-		s.mcells.del(ck)
+		s.mcells.Delete(ck)
 	}
 }
 
 func (s *Stats) recomputeLastError(ck mkey) {
-	if s.mcells.has(ck) {
+	if s.mcells.Has(ck) {
 		s.staleErr[ck] = struct{}{}
 	}
 }
@@ -437,7 +438,7 @@ func (s *Stats) settleLastErrors() {
 	}
 	todo := map[mkey]*mcell{}
 	for ck := range s.staleErr {
-		c, ok := s.mcells.get(ck)
+		c, ok := s.mcells.Get(ck)
 		if !ok {
 			continue
 		}
@@ -451,7 +452,7 @@ func (s *Stats) settleLastErrors() {
 	if len(todo) == 0 {
 		return
 	}
-	for _, r := range s.calls.all() {
+	for _, r := range s.calls.All() {
 		if r.err == nil {
 			continue
 		}
@@ -469,7 +470,7 @@ func (s *Stats) settleProjects() {
 		return
 	}
 	fresh := map[pkey]float64{}
-	for _, r := range s.calls.all() {
+	for _, r := range s.calls.All() {
 		if r.projectKey == "" {
 			continue
 		}
@@ -479,7 +480,7 @@ func (s *Stats) settleProjects() {
 		}
 	}
 	for k := range s.lastDirty {
-		if c, ok := s.pcells.get(k); ok {
+		if c, ok := s.pcells.Get(k); ok {
 			c.lastTs = fresh[k]
 		}
 	}
@@ -492,10 +493,10 @@ func (s *Stats) projectAdd(r *callRec, sign float64, by *callRec) {
 		return
 	}
 	ck := pcKeyOf(r)
-	c, ok := s.pcells.get(ck)
+	c, ok := s.pcells.Get(ck)
 	if !ok {
 		c = &pcell{day: r.day, harness: r.harness, pk: r.projectKey, name: r.projectName, branch: r.branch, sc: map[string]int32{}}
-		s.pcells.set(ck, c)
+		s.pcells.Set(ck, c)
 	}
 	c.calls += sign
 	c.tokens += float64(sign * (r.in + r.out + r.cacheRead + r.cacheWrite))
@@ -526,7 +527,7 @@ func (s *Stats) projectAdd(r *callRec, sign float64, by *callRec) {
 		}
 	}
 	if c.calls <= 0 {
-		s.pcells.del(ck)
+		s.pcells.Delete(ck)
 		delete(s.lastDirty, ck)
 	}
 }
@@ -536,13 +537,13 @@ func (s *Stats) projectActive(r *callRec) {
 	if r.projectKey == "" || r.sessionID == "" {
 		return
 	}
-	prev, had := s.lastUsageTs.get(r.sessionID)
+	prev, had := s.lastUsageTs.Get(r.sessionID)
 	if !had || r.ts > prev {
-		s.lastUsageTs.del(r.sessionID)
-		s.lastUsageTs.set(r.sessionID, r.ts)
-		if s.lastUsageTs.size() > maxLastUsage {
-			if k, ok := s.lastUsageTs.firstKey(); ok {
-				s.lastUsageTs.del(k)
+		s.lastUsageTs.Delete(r.sessionID)
+		s.lastUsageTs.Set(r.sessionID, r.ts)
+		if s.lastUsageTs.Len() > maxLastUsage {
+			if k, ok := s.lastUsageTs.Oldest(); ok {
+				s.lastUsageTs.Delete(k)
 			}
 		}
 	}
@@ -554,29 +555,29 @@ func (s *Stats) projectActive(r *callRec) {
 		return
 	}
 	ck := pcKeyOf(r)
-	c, ok := s.pcells.get(ck)
+	c, ok := s.pcells.Get(ck)
 	if !ok {
 		return
 	}
 	c.activeMs += gap
-	parts, ok := s.activeBySession.get(r.sessionID)
+	parts, ok := s.activeBySession.Get(r.sessionID)
 	if !ok {
-		if s.activeBySession.size() >= maxLastUsage {
-			if k, ok := s.activeBySession.firstKey(); ok {
-				s.activeBySession.del(k)
+		if s.activeBySession.Len() >= maxLastUsage {
+			if k, ok := s.activeBySession.Oldest(); ok {
+				s.activeBySession.Delete(k)
 			}
 		}
-		parts = newOmap[pkey, float64]()
-		s.activeBySession.set(r.sessionID, parts)
+		parts = &ordmap.Map[pkey, float64]{}
+		s.activeBySession.Set(r.sessionID, parts)
 	}
-	v, _ := parts.get(ck)
-	parts.set(ck, v+gap)
+	v, _ := parts.Get(ck)
+	parts.Set(ck, v+gap)
 }
 
 // ---------------------------------------------------------------- public mutators
 
 func finitePtr(p *float64) (float64, bool) {
-	if p == nil || !finite(*p) {
+	if p == nil || !jsx.IsFinite(*p) {
 		return 0, false
 	}
 	return *p, true
@@ -591,7 +592,7 @@ func orUnknown(v string) string {
 
 // AddUsage adds (or replaces, by Key) one call.
 func (s *Stats) AddUsage(u Usage) {
-	if !finite(u.Ts) || math.Abs(u.Ts) > maxDateMs {
+	if !jsx.IsFinite(u.Ts) || math.Abs(u.Ts) > maxDateMs {
 		return
 	}
 	s.mu.Lock()
@@ -653,12 +654,12 @@ func (s *Stats) AddUsage(u Usage) {
 		}
 		r.err = e
 	}
-	old, hadOld := s.calls.get(key)
+	old, hadOld := s.calls.Get(key)
 	if hadOld {
 		s.bucketAdd(old, -1)
 		s.cellAdd(old, -1)
 	}
-	s.calls.set(key, r)
+	s.calls.Set(key, r)
 	s.bucketAdd(r, 1)
 	s.cellAdd(r, 1)
 	// Add before removing the old record so a same-cell re-add keeps its activeMs and session set.
@@ -683,7 +684,7 @@ func (s *Stats) UpsertSession(x SessionInfo) {
 		p := s.in(*x.Project)
 		project = &p
 	}
-	s.sessions.set(x.ID, &sessRec{id: x.ID, harness: s.in(x.Harness), parentID: x.ParentID, project: project, startedAt: x.StartedAt, lastActivityAt: x.LastActivityAt})
+	s.sessions.Set(x.ID, &sessRec{id: x.ID, harness: s.in(x.Harness), parentID: x.ParentID, project: project, startedAt: x.StartedAt, lastActivityAt: x.LastActivityAt})
 	s.version++
 }
 
@@ -696,7 +697,7 @@ func (s *Stats) ForgetSession(id string) bool {
 	defer s.mu.Unlock()
 	changed := false
 	var drop []*callRec
-	for _, r := range s.calls.all() {
+	for _, r := range s.calls.All() {
 		if r.sessionID == id {
 			drop = append(drop, r)
 		}
@@ -708,22 +709,22 @@ func (s *Stats) ForgetSession(id string) bool {
 			s.recomputeLastError(cellKeyOf(r))
 		}
 		s.projectAdd(r, -1, nil)
-		s.calls.del(r.key)
+		s.calls.Delete(r.key)
 		changed = true
 	}
-	if parts, ok := s.activeBySession.get(id); ok {
-		for ck, ms := range parts.all() {
-			if c, ok := s.pcells.get(ck); ok {
+	if parts, ok := s.activeBySession.Get(id); ok {
+		for ck, ms := range parts.All() {
+			if c, ok := s.pcells.Get(ck); ok {
 				c.activeMs = math.Max(0, c.activeMs-ms)
 			}
 		}
-		s.activeBySession.del(id)
+		s.activeBySession.Delete(id)
 		changed = true
 	}
-	if s.sessions.del(id) {
+	if s.sessions.Delete(id) {
 		changed = true
 	}
-	if s.lastUsageTs.del(id) {
+	if s.lastUsageTs.Delete(id) {
 		changed = true
 	}
 	if !changed {
@@ -738,7 +739,7 @@ func (s *Stats) ForgetSession(id string) bool {
 // ---------------------------------------------------------------- effective data (archive merge)
 
 func startOf(x *sessRec) float64 {
-	if finite(x.startedAt) {
+	if jsx.IsFinite(x.startedAt) {
 		return x.startedAt
 	}
 	return x.lastActivityAt
@@ -748,25 +749,25 @@ func (s *Stats) effective() *effData {
 	if s.eff != nil && s.eff.version == s.version {
 		return s.eff
 	}
-	live := newOmap[akey, *countCell]()
+	live := &ordmap.Map[akey, *countCell]{}
 	cell := func(day int32, harness string) *countCell {
 		k := akey{day, harness}
-		c, ok := live.get(k)
+		c, ok := live.Get(k)
 		if !ok {
 			c = &countCell{day: day, harness: harness}
-			live.set(k, c)
+			live.Set(k, c)
 		}
 		return c
 	}
-	for _, b := range s.buckets.all() {
+	for _, b := range s.buckets.All() {
 		c := cell(b.day, b.harness)
 		c.calls += b.calls
 		c.tokens += b.tok()
 	}
 	var undRoots, undAgents float64
-	for _, x := range s.sessions.all() {
+	for _, x := range s.sessions.All() {
 		st := startOf(x)
-		if !finite(st) {
+		if !jsx.IsFinite(st) {
 			undAgents++
 			if x.parentID == "" {
 				undRoots++
@@ -788,45 +789,45 @@ func (s *Stats) effective() *effData {
 		}
 		return a.agents > l.agents
 	}
-	fromArchive := newOmap[akey, *archCell]()
-	for k, a := range s.archive.all() {
-		if l, ok := live.get(k); !ok || richer(a, l) {
-			fromArchive.set(k, a)
+	fromArchive := &ordmap.Map[akey, *archCell]{}
+	for k, a := range s.archive.All() {
+		if l, ok := live.Get(k); !ok || richer(a, l) {
+			fromArchive.Set(k, a)
 		}
 	}
-	eff := &effData{version: s.version, counts: newOmap[akey, *countCell](), undRoots: undRoots, undAgents: undAgents}
-	eff.buckets = make([]*bucket, 0, s.buckets.size())
-	for _, b := range s.buckets.all() {
-		if !fromArchive.has(akey{b.day, b.harness}) {
+	eff := &effData{version: s.version, counts: &ordmap.Map[akey, *countCell]{}, undRoots: undRoots, undAgents: undAgents}
+	eff.buckets = make([]*bucket, 0, s.buckets.Len())
+	for _, b := range s.buckets.All() {
+		if !fromArchive.Has(akey{b.day, b.harness}) {
 			eff.buckets = append(eff.buckets, b)
 		}
 	}
-	for k, c := range live.all() {
-		if !fromArchive.has(k) {
-			eff.counts.set(k, c)
+	for k, c := range live.All() {
+		if !fromArchive.Has(k) {
+			eff.counts.Set(k, c)
 		}
 	}
-	for k, a := range fromArchive.all() {
+	for k, a := range fromArchive.All() {
 		eff.buckets = append(eff.buckets, a.buckets...)
-		eff.counts.set(k, &countCell{day: a.day, harness: a.harness, roots: a.roots, agents: a.agents, calls: a.calls, tokens: a.tokens})
+		eff.counts.Set(k, &countCell{day: a.day, harness: a.harness, roots: a.roots, agents: a.agents, calls: a.calls, tokens: a.tokens})
 	}
 	s.settleLastErrors()
 	// A richer archive day replaces the live model/project cells only when it has such cells: an archive written
 	// without those sections (older release) would otherwise blank the day in Projects and Compare.
-	for _, c := range s.mcells.all() {
-		if a, ok := fromArchive.get(akey{c.day, c.harness}); !ok || len(a.models) == 0 {
+	for _, c := range s.mcells.All() {
+		if a, ok := fromArchive.Get(akey{c.day, c.harness}); !ok || len(a.models) == 0 {
 			eff.models = append(eff.models, c)
 		}
 	}
-	for _, a := range fromArchive.all() {
+	for _, a := range fromArchive.All() {
 		eff.models = append(eff.models, a.models...)
 	}
-	for _, c := range s.pcells.all() {
-		if a, ok := fromArchive.get(akey{c.day, c.harness}); !ok || len(a.projects) == 0 {
+	for _, c := range s.pcells.All() {
+		if a, ok := fromArchive.Get(akey{c.day, c.harness}); !ok || len(a.projects) == 0 {
 			eff.projects = append(eff.projects, c)
 		}
 	}
-	for _, a := range fromArchive.all() {
+	for _, a := range fromArchive.All() {
 		eff.projects = append(eff.projects, a.projects...)
 	}
 	s.eff = eff

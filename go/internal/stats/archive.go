@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 	"kulis/internal/perf"
 )
 
@@ -28,7 +29,7 @@ func (s *Stats) LoadArchive(archive any) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := newOmap[akey, *archCell]()
+	next := &ordmap.Map[akey, *archCell]{}
 	func() {
 		defer func() { _ = recover() }() // a corrupt archive degrades to what was read so far, like a try/catch
 		data := archive
@@ -71,7 +72,7 @@ func (s *Stats) LoadArchive(archive any) {
 					} else if hasBp && ri < len(bp) {
 						pr, hasPr = bp[ri], true
 					}
-					h, ok := isFiniteNum(row[0])
+					h, ok := jsx.Finite(row[0])
 					if !ok || h != math.Trunc(h) || h < 0 || h >= 24 {
 						continue
 					}
@@ -83,14 +84,14 @@ func (s *Stats) LoadArchive(archive any) {
 					}
 					bs = append(bs, b)
 				}
-				next.set(akey{int32(day), harness}, &archCell{day: int32(day), harness: harness, calls: fin(get(c, "calls")), tokens: fin(get(c, "tokens")), roots: fin(get(c, "roots")), agents: fin(get(c, "agents")), buckets: bs})
+				next.Set(akey{int32(day), harness}, &archCell{day: int32(day), harness: harness, calls: fin(get(c, "calls")), tokens: fin(get(c, "tokens")), roots: fin(get(c, "roots")), agents: fin(get(c, "agents")), buckets: bs})
 			}
 		}
 		s.loadModelCells(get(data, "models"), next)
 		s.loadProjectCells(get(data, "projects"), next)
 		// Day labels written under another UTC offset name other instants than live days: each hour bucket is moved
 		// to the local day/hour of its instant now (see the package doc).
-		if atz, ok := isFiniteNum(get(data, "tz")); ok && atz != s.tz {
+		if atz, ok := jsx.Finite(get(data, "tz")); ok && atz != s.tz {
 			s.shiftArchive(next, atz)
 		}
 		recs := get(data, "records")
@@ -103,7 +104,7 @@ func (s *Stats) LoadArchive(archive any) {
 				s.archiveRecords[k] = plain(v)
 			}
 		}
-		if sb, ok := isFiniteNum(get(recs, "streakBest")); ok {
+		if sb, ok := jsx.Finite(get(recs, "streakBest")); ok {
 			s.archiveRecords["streakBest"] = sb
 		}
 	}()
@@ -115,7 +116,7 @@ func counts(o any) map[string]float64 {
 	r := map[string]float64{}
 	if isObject(o) && !isArray(o) {
 		for _, e := range entries(o) {
-			if v, ok := isFiniteNum(e.v); ok && v > 0 && jsx.Len(e.k) <= 40 {
+			if v, ok := jsx.Finite(e.v); ok && v > 0 && jsx.Len(e.k) <= 40 {
 				r[e.k] = v
 			}
 		}
@@ -134,7 +135,7 @@ func histOf(v any) perf.Hist {
 }
 
 // loadModelCells: untrusted input; malformed cells are skipped, a corrupt `models` means "no model archive".
-func (s *Stats) loadModelCells(models any, target *omap[akey, *archCell]) {
+func (s *Stats) loadModelCells(models any, target *ordmap.Map[akey, *archCell]) {
 	defer func() { _ = recover() }()
 	if !isObject(models) || isArray(models) {
 		return
@@ -162,7 +163,7 @@ func (s *Stats) loadModelCells(models any, target *omap[akey, *archCell]) {
 				continue
 			}
 			harness, provider, model := parts[0], parts[1], strings.Join(parts[2:], "|")
-			holder, ok := target.get(akey{int32(day), harness})
+			holder, ok := target.Get(akey{int32(day), harness})
 			if !ok || jsx.Len(harness) > 64 || jsx.Len(provider) > 200 || jsx.Len(model) > 200 {
 				continue
 			}
@@ -190,7 +191,7 @@ func (s *Stats) loadModelCells(models any, target *omap[akey, *archCell]) {
 }
 
 // loadProjectCells: untrusted input; malformed cells are skipped, a corrupt `projects` means "no project archive".
-func (s *Stats) loadProjectCells(projects any, target *omap[akey, *archCell]) {
+func (s *Stats) loadProjectCells(projects any, target *ordmap.Map[akey, *archCell]) {
 	defer func() { _ = recover() }()
 	if !isObject(projects) || isArray(projects) {
 		return
@@ -220,7 +221,7 @@ func (s *Stats) loadProjectCells(projects any, target *omap[akey, *archCell]) {
 				continue
 			}
 			harness := strings.SplitN(ce.k, "|", 2)[0]
-			holder, ok := target.get(akey{int32(day), harness})
+			holder, ok := target.Get(akey{int32(day), harness})
 			pk := txt(get(c, "pk"), "")
 			if !ok || pk == "" || jsx.Len(harness) > 64 {
 				continue
@@ -236,14 +237,14 @@ func (s *Stats) loadProjectCells(projects any, target *omap[akey, *archCell]) {
 }
 
 // shiftArchive re-labels archive cells written at offset `from` into this instance's offset, in place.
-func (s *Stats) shiftArchive(m *omap[akey, *archCell], from float64) {
-	out := newOmap[akey, *archCell]()
+func (s *Stats) shiftArchive(m *ordmap.Map[akey, *archCell], from float64) {
+	out := &ordmap.Map[akey, *archCell]{}
 	cellAt := func(day int64, harness string) *archCell {
 		k := akey{int32(day), harness}
-		c, ok := out.get(k)
+		c, ok := out.Get(k)
 		if !ok {
 			c = &archCell{day: int32(day), harness: harness}
-			out.set(k, c)
+			out.Set(k, c)
 		}
 		return c
 	}
@@ -256,7 +257,7 @@ func (s *Stats) shiftArchive(m *omap[akey, *archCell], from float64) {
 		sign = -1
 	}
 	shift := float64(float64(sign*math.Ceil(math.Abs(d)-0.5))*hourMs) - float64(s.tz*minMs)
-	for _, e := range m.all() {
+	for _, e := range m.All() {
 		mid := cellAt(s.dayOf(float64(float64(e.day)*dayMs)+12*hourMs+shift), e.harness) // day-level facts follow the midday
 		mid.roots += e.roots
 		mid.agents += e.agents
@@ -298,7 +299,7 @@ func histJSON(h perf.Hist) map[string]any {
 
 // packCell is the compact persisted form of one model cell (no day/harness/provider/model: those are the keys).
 func packCell(c *mcell) map[string]any {
-	o := map[string]any{"n": c.calls, "i": c.in, "o": c.out, "cr": c.cacheRead, "cw": c.cacheWrite, "a": r9(c.api), "b": r9(c.billed)}
+	o := map[string]any{"n": c.calls, "i": c.in, "o": c.out, "cr": c.cacheRead, "cw": c.cacheWrite, "a": jsx.RoundTo(c.api, 1e9), "b": jsx.RoundTo(c.billed, 1e9)}
 	if c.errors > 0 {
 		o["e"] = c.errors
 		o["k"] = numMap(c.byKind)
@@ -312,7 +313,7 @@ func packCell(c *mcell) map[string]any {
 		o["ap"] = c.apiPricedCalls
 	}
 	if c.pricedCalls > 0 {
-		o["cs"] = r9(c.cacheSaved)
+		o["cs"] = jsx.RoundTo(c.cacheSaved, 1e9)
 		o["pc"] = c.pricedCalls
 	}
 	if c.measuredCalls > 0 {
@@ -343,7 +344,7 @@ func packProject(c *pcell) packedProject {
 	if c.sc != nil {
 		sess = float64(len(c.sc))
 	}
-	return packedProject{pk: c.pk, br: c.branch, nm: c.name, t: c.tokens, u: r9(c.api), pc: c.priced, uc: c.unpriced, s: sess, a: jsRound(c.activeMs), lt: c.lastTs}
+	return packedProject{pk: c.pk, br: c.branch, nm: c.name, t: c.tokens, u: jsx.RoundTo(c.api, 1e9), pc: c.priced, uc: c.unpriced, s: sess, a: jsx.Round(c.activeMs), lt: c.lastTs}
 }
 
 func (p packedProject) json() map[string]any {
@@ -364,7 +365,7 @@ func packProjectDay(list []*pcell) map[string]any {
 		if list[i].tokens != list[j].tokens {
 			return list[j].tokens < list[i].tokens
 		}
-		return jsLess(keys[list[i]], keys[list[j]])
+		return jsx.Less(keys[list[i]], keys[list[j]])
 	})
 	keep := min(len(list), projectCellsPerDay)
 	others := func(k int) int {
@@ -381,10 +382,10 @@ func packProjectDay(list []*pcell) map[string]any {
 	for _, c := range list[:keep] {
 		out[c.harness+"|"+c.pk+"|"+c.branch] = packProject(c)
 	}
-	fold := newOmap[string, *packedProject]()
+	fold := &ordmap.Map[string, *packedProject]{}
 	add := func(o *packedProject, p packedProject) {
 		o.t += p.t
-		o.u = r9(o.u + p.u)
+		o.u = jsx.RoundTo(o.u+p.u, 1e9)
 		o.pc += p.pc
 		o.uc += p.uc
 		o.s += p.s
@@ -392,14 +393,14 @@ func packProjectDay(list []*pcell) map[string]any {
 		o.lt = math.Max(o.lt, p.lt)
 	}
 	for _, c := range list[keep:] {
-		o, ok := fold.get(c.harness)
+		o, ok := fold.Get(c.harness)
 		if !ok {
 			o = &packedProject{pk: "other", br: "other", nm: "other"}
-			fold.set(c.harness, o)
+			fold.Set(c.harness, o)
 		}
 		add(o, packProject(c))
 	}
-	for h, o := range fold.all() {
+	for h, o := range fold.All() {
 		// A kept real project named 'other' on branch 'other' has the overflow's key: fold it in rather than lose it.
 		k := h + "|other|other"
 		if cur, ok := out[k]; ok {
@@ -429,15 +430,15 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 	eff := s.effective()
 	today := s.dayOf(at)
 	newest := today
-	if s.archive.size() > 0 {
+	if s.archive.Len() > 0 {
 		last := int64(math.MinInt64)
-		for k := range s.archive.all() {
+		for k := range s.archive.All() {
 			last = max(last, int64(k.day))
 		}
 		newest = min(today, last)
 	}
 	inside := func(day int32, harness string) bool {
-		return int64(day) > newest-maxDays && (int64(day) <= today || s.archive.has(akey{day, harness}))
+		return int64(day) > newest-maxDays && (int64(day) <= today || s.archive.Has(akey{day, harness}))
 	}
 	type cellOut struct {
 		o        map[string]any
@@ -463,7 +464,7 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 		cells[k] = c
 		return c
 	}
-	for _, c := range eff.counts.all() {
+	for _, c := range eff.counts.All() {
 		if !inside(c.day, c.harness) {
 			continue
 		}
@@ -475,7 +476,7 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 			continue
 		}
 		c := cellOf(b.day, b.harness)
-		c.rows = append(c.rows, []any{float64(b.hour), b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, r9(b.api), r9(b.billed), b.calls})
+		c.rows = append(c.rows, []any{float64(b.hour), b.provider, b.model, b.project, b.in, b.out, b.cacheRead, b.cacheWrite, jsx.RoundTo(b.api, 1e9), jsx.RoundTo(b.billed, 1e9), b.calls})
 		pr := b.calls
 		if b.hasPriced {
 			pr = b.priced
@@ -492,15 +493,15 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 		}
 	}
 	models := map[string]any{}
-	perDay := newOmap[int32, []*mcell]()
+	perDay := &ordmap.Map[int32, []*mcell]{}
 	for _, c := range eff.models {
 		if !inside(c.day, c.harness) {
 			continue
 		}
-		l, _ := perDay.get(c.day)
-		perDay.set(c.day, append(l, c))
+		l, _ := perDay.Get(c.day)
+		perDay.Set(c.day, append(l, c))
 	}
-	for day, list := range perDay.all() {
+	for day, list := range perDay.All() {
 		key := func(c *mcell) string {
 			return strconv.FormatInt(int64(c.day), 10) + "|" + c.harness + "|" + c.provider + "|" + c.model
 		}
@@ -508,7 +509,7 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 			if list[i].calls != list[j].calls {
 				return list[j].calls < list[i].calls
 			}
-			return jsLess(key(list[i]), key(list[j]))
+			return jsx.Less(key(list[i]), key(list[j]))
 		})
 		o := map[string]any{}
 		for i, c := range list {
@@ -520,15 +521,15 @@ func (s *Stats) ExportArchive(at float64) map[string]any {
 		models[dayLabel(int64(day))] = o
 	}
 	projects := map[string]any{}
-	pDay := newOmap[int32, []*pcell]()
+	pDay := &ordmap.Map[int32, []*pcell]{}
 	for _, c := range eff.projects {
 		if !inside(c.day, c.harness) {
 			continue
 		}
-		l, _ := pDay.get(c.day)
-		pDay.set(c.day, append(l, c))
+		l, _ := pDay.Get(c.day)
+		pDay.Set(c.day, append(l, c))
 	}
-	for day, list := range pDay.all() {
+	for day, list := range pDay.All() {
 		projects[dayLabel(int64(day))] = packProjectDay(list)
 	}
 	r := s.compute(at)

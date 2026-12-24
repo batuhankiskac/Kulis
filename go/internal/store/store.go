@@ -65,10 +65,12 @@ import (
 	"encoding/json"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 	"kulis/internal/perf"
 	"kulis/internal/redact"
 	"kulis/internal/safe"
@@ -117,6 +119,9 @@ var startMarkerHarnesses = map[string]bool{"omp": true}
 var longTools = map[string]bool{"task": true, "agent": true, "wait": true, "workflow": true, "subagent": true, "sleep": true}
 
 func planStatusOK(s string) bool { return s == "pending" || s == "in_progress" || s == "completed" }
+
+// keySet is a set of ids that can drop its oldest one.
+type keySet = ordmap.Map[string, struct{}]
 
 // Options configure New. Now defaults to the wall clock, Redact to the identity; Cfg zero fields use DefaultCfg.
 type Options struct {
@@ -173,10 +178,10 @@ type planAgent struct {
 type planState struct {
 	steps   []*planStep
 	nextNo  int
-	runs    omap[*planRun]
-	agents  omap[*planAgent]
-	callRun omap[string]
-	keys    omap[*fifoSet]
+	runs    ordmap.Map[string, *planRun]
+	agents  ordmap.Map[string, *planAgent]
+	callRun ordmap.Map[string, string]
+	keys    ordmap.Map[string, *keySet]
 	sig     string
 }
 
@@ -199,7 +204,7 @@ type meta struct {
 	costMicro       int64
 	exitTs          float64
 	pend            []pendEntry // callId (or anon) -> call without a result yet, in insertion order
-	doneCalls       fifoSet     // call ids already resolved
+	doneCalls       keySet      // call ids already resolved
 	startMarkers    bool        // this harness records tool starts, so "not started" means "awaiting approval"
 	sawRunning      bool
 	attNotified     string
@@ -210,7 +215,7 @@ type meta struct {
 	startCwd        string
 	startCwdTs      float64
 	cwdTs           float64
-	futureSeen      *fmap
+	futureSeen      *ordmap.Map[float64, float64]
 	derivedFrom     map[string]struct{}
 	plan            *planState
 }
@@ -277,7 +282,7 @@ type Store struct {
 	parked       map[string][]string // parentId -> child ids waiting for the parent to exist (insertion order)
 	listeners    []*listener
 	spawns       map[string][]*spawnHint // harness -> unclaimed spawn hints
-	spawnKeys    fifoSet
+	spawnKeys    keySet
 	holdSpawnCap bool // see HoldSpawnCap
 	adoptSkipped int  // batches since the last matching pass (see deferAdoption)
 	tlTotal      int  // timeline entries over all sessions
@@ -351,15 +356,6 @@ func normTokens(t *event.Tokens) Tokens {
 		return Tokens{}
 	}
 	return Tokens{clampCount(t.In), clampCount(t.Out), clampCount(t.CacheRead), clampCount(t.CacheWrite)}
-}
-
-// jsRound is Math.round for the non-negative values the store rounds.
-func jsRound(x float64) int64 {
-	r := math.Floor(x)
-	if x-r >= 0.5 {
-		r++
-	}
-	return int64(r)
 }
 
 func (st *Store) ensure(id, harness string, ts float64) *Session {
@@ -498,7 +494,7 @@ func synthKey(evKey, typ string, ts float64, text string) string {
 	if evKey != "" {
 		return evKey
 	}
-	return typ + ":" + jsNum(ts) + ":" + text
+	return typ + ":" + jsx.NumString(ts) + ":" + text
 }
 
 func (st *Store) pushActivity(s *Session, m *meta, evKey string, ts float64, typ, text string) bool {
@@ -628,16 +624,6 @@ func (st *Store) adoptAll(changed *changeSet) {
 			return // a refused link (live cycle check) can leave one more move to make
 		}
 	}
-}
-
-func cmpStr(a, b string) int {
-	if a < b {
-		return -1
-	}
-	if a > b {
-		return 1
-	}
-	return 0
 }
 
 // adopt matches spawn hints with parentless sessions of the spawned harness (see header: spawn adoption).
@@ -913,7 +899,7 @@ func (st *Store) ClampTs(t float64, sid string) float64 {
 	n := st.now()
 	if t > n+maxSkewMs {
 		if m := st.meta[sid]; m != nil && m.futureSeen != nil {
-			if v, ok := m.futureSeen.get(t); ok {
+			if v, ok := m.futureSeen.Get(t); ok {
 				return v
 			}
 		}
@@ -925,7 +911,7 @@ func (st *Store) ClampTs(t float64, sid string) float64 {
 func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, changed *changeSet) {
 	key := ev.Key
 	if key == "" {
-		key = ev.SessionID + ":usage:" + jsNum(ts)
+		key = ev.SessionID + ":usage:" + jsx.NumString(ts)
 	}
 	st.recSeq++
 	rec := &UsageRecord{
@@ -950,7 +936,7 @@ func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, change
 	if ev.ErrorText != "" {
 		rec.ErrorText = perf.SanitizeError(ev.ErrorText, ev.ErrorStatus)
 	}
-	mic := jsRound(float64(rec.ReportedCost * micro))
+	mic := int64(jsx.Round(float64(rec.ReportedCost * micro)))
 	if rec.Copied && ev.CopiedFrom != s.ID {
 		sm0 := st.meta[s.ID]
 		if sm0.derivedFrom == nil {
@@ -974,9 +960,9 @@ func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, change
 			return
 		}
 		same := old.SessionID == rec.SessionID && old.Model == rec.Model && old.Provider == rec.Provider &&
-			old.Raw == rec.Raw && old.ReportedCost == rec.ReportedCost && eqF(old.DurationMs, rec.DurationMs) &&
-			eqF(old.TtftMs, rec.TtftMs) && old.SpeedBasis == rec.SpeedBasis && old.StopReason == rec.StopReason &&
-			eqI(old.ErrorStatus, rec.ErrorStatus) && old.ErrorText == rec.ErrorText && old.Tokens == rec.Tokens
+			old.Raw == rec.Raw && old.ReportedCost == rec.ReportedCost && jsx.SamePtr(old.DurationMs, rec.DurationMs) &&
+			jsx.SamePtr(old.TtftMs, rec.TtftMs) && old.SpeedBasis == rec.SpeedBasis && old.StopReason == rec.StopReason &&
+			jsx.SamePtr(old.ErrorStatus, rec.ErrorStatus) && old.ErrorText == rec.ErrorText && old.Tokens == rec.Tokens
 		if same {
 			return
 		}
@@ -986,7 +972,7 @@ func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, change
 			os.Tokens.CacheRead -= old.Tokens.CacheRead
 			os.Tokens.CacheWrite -= old.Tokens.CacheWrite
 			om := st.meta[os.ID]
-			om.costMicro -= jsRound(float64(old.ReportedCost * micro))
+			om.costMicro -= int64(jsx.Round(float64(old.ReportedCost * micro)))
 			os.ReportedCost = float64(om.costMicro) / micro
 			delete(om.recs, key)
 			om.pv++
@@ -1004,20 +990,6 @@ func (st *Store) applyUsage(s *Session, ev *event.Event, ts, raw float64, change
 	sm.costMicro += mic
 	s.ReportedCost = float64(sm.costMicro) / micro
 	changed.add(s.ID)
-}
-
-func eqF(a, b *float64) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
-}
-
-func eqI(a, b *int) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
 }
 
 // ---------------------------------------------------------------- pipeline progress
@@ -1043,20 +1015,20 @@ func seenKey(pl *planState, stream, key string) bool {
 	if key == "" {
 		return false
 	}
-	set, ok := pl.keys.get(stream)
+	set, ok := pl.keys.Get(stream)
 	if !ok {
-		set = &fifoSet{}
-		pl.keys.set(stream, set)
+		set = &keySet{}
+		pl.keys.Set(stream, set)
 	}
-	if set.has(key) {
+	if set.Has(key) {
 		return true
 	}
-	set.add(key)
-	if set.size() > planKeysMax {
-		set.dropOldest()
+	set.Set(key, struct{}{})
+	if set.Len() > planKeysMax {
+		set.DropOldest()
 	}
-	if pl.keys.size() > planCap {
-		pl.keys.dropOldest()
+	if pl.keys.Len() > planCap {
+		pl.keys.DropOldest()
 	}
 	return false
 }
@@ -1122,7 +1094,7 @@ func (st *Store) applyTasks(pl *planState, p *event.Plan) {
 				}
 			} else if x.Text != "" && !x.Update && len(steps) < planCap {
 				if id == "" {
-					id = itoa(pl.nextNo)
+					id = strconv.Itoa(pl.nextNo)
 				}
 				steps = append(steps, &planStep{id: id, text: st.red(x.Text, 120), status: status(x.Status)})
 			}
@@ -1167,16 +1139,16 @@ func (st *Store) applyWorkflow(pl *planState, p *event.Plan) {
 	if runID == "" {
 		return
 	}
-	run, ok := pl.runs.get(runID)
+	run, ok := pl.runs.Get(runID)
 	if !ok {
 		run = &planRun{started: map[string]struct{}{}, results: map[string]struct{}{}}
-		pl.runs.set(runID, run)
-		pl.runs.capTo(planCap)
+		pl.runs.Set(runID, run)
+		pl.runs.Trim(planCap)
 	}
 	if p.CallID != "" {
 		run.callID = p.CallID
-		pl.callRun.set(p.CallID, runID)
-		pl.callRun.capTo(planCap)
+		pl.callRun.Set(p.CallID, runID)
+		pl.callRun.Trim(planCap)
 	}
 	if p.HasPhases || p.Phases != nil {
 		src := p.Phases
@@ -1220,16 +1192,16 @@ func applyAgents(pl *planState, p *event.Plan) {
 	}
 	switch p.Op {
 	case "upsert":
-		if !pl.agents.has(cid) {
-			pl.agents.set(cid, &planAgent{bg: p.Bg})
-			pl.agents.capTo(planCap)
+		if !pl.agents.Has(cid) {
+			pl.agents.Set(cid, &planAgent{bg: p.Bg})
+			pl.agents.Trim(planCap)
 		}
 	case "finish":
-		if a, ok := pl.agents.get(cid); ok {
+		if a, ok := pl.agents.Get(cid); ok {
 			a.done = true
 		}
-		if runID, ok := pl.callRun.get(cid); ok && runID != "" {
-			if r, ok := pl.runs.get(runID); ok {
+		if runID, ok := pl.callRun.Get(cid); ok && runID != "" {
+			if r, ok := pl.runs.Get(runID); ok {
 				r.done = true
 			}
 		}
@@ -1256,7 +1228,7 @@ func (st *Store) applyPlan(m *meta, ev *event.Event, ts float64) bool {
 	}
 	key := ev.Key
 	if key == "" {
-		key = jsNum(ts) + ":" + stream + ":" + p.Op
+		key = jsx.NumString(ts) + ":" + stream + ":" + p.Op
 	}
 	if seenKey(pl, stream, key) {
 		return false
@@ -1272,8 +1244,6 @@ func (st *Store) applyPlan(m *meta, ev *event.Event, ts float64) bool {
 	return true
 }
 
-func iptr(v int) *int { return &v }
-
 // recompute re-derives s.Progress from the plan state; true when it changed.
 func recompute(s *Session, m *meta) bool {
 	pl := m.plan
@@ -1282,8 +1252,7 @@ func recompute(s *Session, m *meta) bool {
 	}
 	ended := s.Status == "finished"
 	running, finished := 0, 0
-	for _, k := range pl.agents.keys {
-		a := pl.agents.m[k]
+	for _, a := range pl.agents.All() {
 		if a.done {
 			finished++
 		} else if !ended {
@@ -1291,8 +1260,7 @@ func recompute(s *Session, m *meta) bool {
 		}
 	}
 	var active *planRun
-	for _, k := range pl.runs.keys {
-		run := pl.runs.m[k]
+	for _, run := range pl.runs.All() {
 		for id := range run.started {
 			if _, ok := run.results[id]; !ok && !run.done && !ended {
 				running++
@@ -1320,11 +1288,11 @@ func recompute(s *Session, m *meta) bool {
 		counted := active.hasPhases && (idx >= 0 || !hasCur)
 		prog = &Progress{Current: active.current, Source: "workflow"}
 		if counted {
-			prog.Done = iptr(max(0, idx))
-			prog.Total = iptr(len(active.phases))
+			prog.Done = jsx.Ptr(max(0, idx))
+			prog.Total = jsx.Ptr(len(active.phases))
 		}
 	} else if total > 0 {
-		prog = &Progress{Done: iptr(doneSteps), Total: iptr(total), Source: "tasks"}
+		prog = &Progress{Done: jsx.Ptr(doneSteps), Total: jsx.Ptr(total), Source: "tasks"}
 		for _, x := range pl.steps {
 			if x.status == "in_progress" {
 				t := x.text
@@ -1378,9 +1346,9 @@ func asciiEqualFold(a, b string) bool {
 }
 
 func (st *Store) addDone(m *meta, k string) {
-	m.doneCalls.add(k)
-	if m.doneCalls.size() > doneCallsMax {
-		m.doneCalls.dropOldest()
+	m.doneCalls.Set(k, struct{}{})
+	if m.doneCalls.Len() > doneCallsMax {
+		m.doneCalls.DropOldest()
 	}
 }
 
@@ -1422,12 +1390,12 @@ func (st *Store) applyOne(ev *event.Event, changed *changeSet) {
 	m := st.meta[s.ID]
 	if far {
 		if m.futureSeen == nil {
-			m.futureSeen = &fmap{}
+			m.futureSeen = &ordmap.Map[float64, float64]{}
 		}
-		if _, ok := m.futureSeen.get(rawTs); !ok {
-			m.futureSeen.setNew(rawTs, ts)
-			if len(m.futureSeen.m) > futureSeenMax {
-				m.futureSeen.dropOldest()
+		if _, ok := m.futureSeen.Get(rawTs); !ok {
+			m.futureSeen.Set(rawTs, ts)
+			if m.futureSeen.Len() > futureSeenMax {
+				m.futureSeen.DropOldest()
 			}
 		}
 	}
@@ -1536,7 +1504,7 @@ func (st *Store) applyOne(ev *event.Event, changed *changeSet) {
 	switch ev.Type {
 	case "tool":
 		cur := m.pendGet(callKey)
-		if callKey != anon && m.doneCalls.has(callKey) {
+		if callKey != anon && m.doneCalls.Has(callKey) {
 			// replay of a call that already has its result
 		} else if cur == nil || (callKey == anon && ts >= cur.ts) || (callKey != anon && ts > cur.ts) {
 			name := toolName
@@ -1599,13 +1567,13 @@ func (st *Store) applyOne(ev *event.Event, changed *changeSet) {
 	if s.Harness == "claude" && callKey != anon {
 		if ev.Type == "tool" && (asciiEqualFold(toolName, "agent") || asciiEqualFold(toolName, "task")) {
 			pl := planOf(m)
-			if !pl.agents.has(callKey) && !m.doneCalls.has(callKey) {
-				pl.agents.set(callKey, &planAgent{})
-				pl.agents.capTo(planCap)
+			if !pl.agents.Has(callKey) && !m.doneCalls.Has(callKey) {
+				pl.agents.Set(callKey, &planAgent{})
+				pl.agents.Trim(planCap)
 				planned = true
 			}
 		} else if ev.Type == "progress" && !ev.Heartbeat && !ev.ToolStarted && m.plan != nil {
-			if a, ok := m.plan.agents.get(callKey); ok && !a.bg && !a.done {
+			if a, ok := m.plan.agents.Get(callKey); ok && !a.bg && !a.done {
 				a.done = true
 				planned = true
 			}
@@ -1659,14 +1627,14 @@ func (st *Store) applyOne(ev *event.Event, changed *changeSet) {
 		}
 		key := ev.Key
 		if key == "" {
-			key = s.ID + ":spawn:" + jsNum(ts) + ":" + h
+			key = s.ID + ":spawn:" + jsx.NumString(ts) + ":" + h
 		}
-		if h == "" || !validTs || st.spawnKeys.has(key) {
+		if h == "" || !validTs || st.spawnKeys.Has(key) {
 			break
 		}
-		st.spawnKeys.add(key)
-		if st.spawnKeys.size() > spawnKeysMax {
-			st.spawnKeys.dropOldest()
+		st.spawnKeys.Set(key, struct{}{})
+		if st.spawnKeys.Len() > spawnKeysMax {
+			st.spawnKeys.DropOldest()
 		}
 		h = st.intern(h)
 		st.spawns[h] = append(st.spawns[h], &spawnHint{key: key, ts: ts, parentID: s.ID, cwd: ev.Cwd})
@@ -1730,7 +1698,7 @@ func (st *Store) capSpawns() {
 			if list[a].ts != list[b].ts {
 				return list[a].ts < list[b].ts
 			}
-			return cmpStr(list[a].key, list[b].key) < 0
+			return strings.Compare(list[a].key, list[b].key) < 0
 		})
 		st.spawns[h] = append([]*spawnHint(nil), list[len(list)-spawnMax:]...)
 	}
@@ -1951,7 +1919,7 @@ func (st *Store) Tick(at float64, hints map[string]Hint) []Transition {
 			if kind == "input" {
 				hold = conf.GraceMs // a quick reply cancels the "your turn" ping
 			}
-			stamp := kind + ":" + jsNum(s.LastActivityAt)
+			stamp := kind + ":" + jsx.NumString(s.LastActivityAt)
 			if at-s.Attention.Since >= hold && m.attNotified != stamp {
 				m.attNotified = stamp
 				m.sawRunning = false
@@ -2030,10 +1998,10 @@ func (st *Store) PerfOf(id string) *Perf {
 				ring = append(ring, PerfSample{Ts: r.Ts, Tps: sp.Tps, Basis: sp.Basis, TtftMs: sp.TtftMs, PrefillTps: sp.PrefillTps})
 			}
 			if er := perf.ClassifyError(r.StopReason, r.ErrorStatus, r.ErrorText); er != nil {
-				errs = append(errs, PerfError{Ts: r.Ts, Kind: er.Kind, Status: er.Status, Text: nstr(r.ErrorText)})
+				errs = append(errs, PerfError{Ts: r.Ts, Kind: er.Kind, Status: er.Status, Text: jsx.NonEmpty(r.ErrorText)})
 			}
 			if prompt := r.Tokens.In + r.Tokens.CacheRead + r.Tokens.CacheWrite; prompt > 0 {
-				lastPrompt = &LastPrompt{Tokens: prompt, Model: nstr(r.Model), Provider: nstr(r.Provider), Ts: r.Ts}
+				lastPrompt = &LastPrompt{Tokens: prompt, Model: jsx.NonEmpty(r.Model), Provider: jsx.NonEmpty(r.Provider), Ts: r.Ts}
 			}
 		}
 		if len(ring) > perfRingMax {

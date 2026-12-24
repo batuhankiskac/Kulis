@@ -9,6 +9,7 @@ package demo
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -367,11 +368,11 @@ func (d *Demo) step() []event.Event {
 	// Pipeline scenes.
 	if wf := d.wf; wf != nil && d.live[wf.id] != nil && tick%25 == 0 && wf.phase < len(wfPhases)-1 {
 		for i := 1; i <= 2; i++ {
-			evs = append(evs, d.wfJournal(wf.em, ts+float64(i), &event.Journal{Type: "result", AgentID: "demo-a" + itoa(wf.n-2+i)}))
+			evs = append(evs, d.wfJournal(wf.em, ts+float64(i), &event.Journal{Type: "result", AgentID: "demo-a" + strconv.Itoa(wf.n-2+i)}))
 		}
 		wf.phase++
 		for i := 1; i <= 2; i++ {
-			evs = append(evs, d.wfJournal(wf.em, ts+2+float64(i), &event.Journal{Type: "started", Phase: wfPhases[wf.phase], Label: "worker-" + itoa(wf.n+i), AgentID: "demo-a" + itoa(wf.n+i)}))
+			evs = append(evs, d.wfJournal(wf.em, ts+2+float64(i), &event.Journal{Type: "started", Phase: wfPhases[wf.phase], Label: "worker-" + strconv.Itoa(wf.n+i), AgentID: "demo-a" + strconv.Itoa(wf.n+i)}))
 		}
 		wf.n += 2
 	}
@@ -553,7 +554,7 @@ func (d *Demo) Limits(at float64) map[string]any {
 	for fiveReset <= at {
 		fiveReset += 5 * hourMs
 	}
-	fivePct := jsRound(float64(math.Min(96, 31+float64(mins*0.15))*10)) / 10
+	fivePct := jsx.Round(float64(math.Min(96, 31+float64(mins*0.15))*10)) / 10
 	roll := func(r, period float64) float64 {
 		for r <= at {
 			r += period
@@ -563,9 +564,9 @@ func (d *Demo) Limits(at float64) map[string]any {
 	weekReset := roll(float64(math.Floor(t0/dayMs)*dayMs)+3*dayMs+8*hourMs, 7*dayMs)
 	codexFive := roll(t0+3*hourMs, 5*hourMs)
 	codexWeek := roll(t0+4*dayMs, 7*dayMs)
-	weekPct := jsRound(float64(math.Min(99, 57.5+float64(mins*0.02))*10)) / 10
+	weekPct := jsx.Round(float64(math.Min(99, 57.5+float64(mins*0.02))*10)) / 10
 	proj := func(pct, perHour, reset float64) map[string]any {
-		fullAt := jsRound(at + float64(((100-pct)/perHour)*hourMs))
+		fullAt := jsx.Round(at + float64(((100-pct)/perHour)*hourMs))
 		var fa any
 		if fullAt < reset {
 			fa = fullAt
@@ -594,8 +595,8 @@ func (d *Demo) Limits(at float64) map[string]any {
 				"id": "claude", "label": "Claude", "plan": map[string]any{"name": "Max 5x", "monthlyUsd": 100.0}, "source": "estimate", "asOf": at - 2*minMs,
 				"note": "Estimated from local Claude Code usage; last official reading 2 min ago",
 				"windows": []any{
-					win(map[string]any{"id": "five_hour", "label": "5-hour", "usedPct": fivePct, "estimated": false, "resetsAt": fiveReset, "windowMs": 5 * hourMs, "projection": proj(fivePct, 9, fiveReset), "localUsd": jsRound(float64((float64(fivePct*0.42))*100)) / 100}, "live", 2*minMs, 9, 0.42, 1.8),
-					win(map[string]any{"id": "seven_day", "label": "Weekly", "usedPct": weekPct, "estimated": true, "resetsAt": weekReset, "windowMs": 7 * dayMs, "projection": proj(weekPct, 1.2, weekReset), "localUsd": jsRound(float64((float64(weekPct*3.9))*100)) / 100}, "estimated", 2*dayMs+3*hourMs, 1.2, 3.9, 1.8),
+					win(map[string]any{"id": "five_hour", "label": "5-hour", "usedPct": fivePct, "estimated": false, "resetsAt": fiveReset, "windowMs": 5 * hourMs, "projection": proj(fivePct, 9, fiveReset), "localUsd": jsx.Round(float64((float64(fivePct*0.42))*100)) / 100}, "live", 2*minMs, 9, 0.42, 1.8),
+					win(map[string]any{"id": "seven_day", "label": "Weekly", "usedPct": weekPct, "estimated": true, "resetsAt": weekReset, "windowMs": 7 * dayMs, "projection": proj(weekPct, 1.2, weekReset), "localUsd": jsx.Round(float64((float64(weekPct*3.9))*100)) / 100}, "estimated", 2*dayMs+3*hourMs, 1.2, 3.9, 1.8),
 				},
 				"rates": []any{}, "value": map[string]any{"apiEquivalentUsd30d": 1184.37, "planUsd": 100.0},
 			},
@@ -609,7 +610,7 @@ func (d *Demo) Limits(at float64) map[string]any {
 			},
 			map[string]any{
 				"id": "nvidia-nim", "label": "NVIDIA NIM", "plan": nil, "source": "local", "asOf": at, "note": "free tier: 40 requests per minute per API key",
-				"windows": []any{}, "rates": []any{map[string]any{"id": "rpm", "label": "Requests / min", "used": math.Max(0, jsRound(14+wave(3, 9))), "cap": 40.0, "windowMs": minMs}}, "value": nil,
+				"windows": []any{}, "rates": []any{map[string]any{"id": "rpm", "label": "Requests / min", "used": math.Max(0, jsx.Round(14+wave(3, 9))), "cap": 40.0, "windowMs": minMs}}, "value": nil,
 			},
 			map[string]any{"id": "agy", "label": "Antigravity", "plan": nil, "source": "none", "asOf": nil, "note": "no local limit data", "windows": []any{}, "rates": []any{}, "value": nil},
 		},
@@ -671,7 +672,7 @@ func (d *Demo) Reflog(root string) string {
 	}
 	out := make([]string, len(lines))
 	for i, l := range lines {
-		out[i] = sha(l.n-1) + " " + sha(l.n) + " Demo Builder <demo@example.test> " + itoa(int(at-l.ago)) + " +0000\t" + l.msg
+		out[i] = sha(l.n-1) + " " + sha(l.n) + " Demo Builder <demo@example.test> " + strconv.Itoa(int(at-l.ago)) + " +0000\t" + l.msg
 	}
 	return strings.Join(out, "\n")
 }

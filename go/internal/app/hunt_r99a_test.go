@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // R99-A3: with more sessions than the day feed remembered, every later look took old sessions for new ones and filled the
@@ -13,7 +14,7 @@ func TestDayFeedWithManySessions(t *testing.T) {
 	a := startHidden(t, `{}`)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	now := nowMs()
+	now := jsx.NowMs()
 	var evs []event.Event
 	for i := 0; i < 8100; i++ {
 		id := fmt.Sprint("old-", i)
@@ -36,7 +37,7 @@ func TestOldErrorsKeepTheErrorWindow(t *testing.T) {
 	a := startHidden(t, `{}`)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	now := nowMs()
+	now := jsx.NowMs()
 	for i := 0; i < 3; i++ {
 		a.noteError("anthropic", now-float64(i)*1000)
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // Regression tests for bug-hunt round 101 (reviewer C), see .bughunt/ledger.md.
@@ -46,7 +47,7 @@ func TestTodayDuringTheFirstScanInventsNoStarts(t *testing.T) {
 	home := realTemp(t)
 	for i := range 3 {
 		sid := fmt.Sprintf("1111111%d-0000-4000-8000-000000000000", i)
-		putFile(t, filepath.Join(home, ".claude", "projects", "-w-demo", sid+".jsonl"), claudeLine(sid, sid[:8], nowMs()-5*dayMs))
+		putFile(t, filepath.Join(home, ".claude", "projects", "-w-demo", sid+".jsonl"), claudeLine(sid, sid[:8], jsx.NowMs()-5*dayMs))
 	}
 	a, err := Start(Options{Home: home, RepoRoot: repoRoot(t), NoNetwork: true, OnListening: func(port int) { askJSON(t, port, "/api/today") }})
 	if err != nil {
@@ -65,7 +66,7 @@ func TestTodayDuringTheFirstScanInventsNoStarts(t *testing.T) {
 // recording it replaced the saved samples of the real one.
 func TestLimitsDuringTheFirstScanKeepSavedSamples(t *testing.T) {
 	home := realTemp(t)
-	now := nowMs()
+	now := jsx.NowMs()
 	first := now - 90*60_000
 	reset := math.Floor(first/3_600_000)*3_600_000 + 5*3_600_000
 	sid := "22222222-0000-4000-8000-000000000000"
@@ -91,7 +92,7 @@ func TestLimitsDuringTheFirstScanKeepSavedSamples(t *testing.T) {
 // project it came from.
 func TestMovedSessionTakesOnlyItsOwnTestRuns(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	run := func(sid string, back float64, ok bool) []event.Event {
 		mk := func(ev event.Event, key string, back float64) event.Event {
 			ev.Key, ev.Harness, ev.SessionID, ev.Ts, ev.Cwd = sid+key, "claude", sid, now-back, "/w/open"

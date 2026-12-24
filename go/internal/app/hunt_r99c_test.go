@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kulis/internal/event"
+	"kulis/internal/jsx"
 )
 
 // startHome starts the app with every built-in adapter over an invented home folder.
@@ -130,7 +131,7 @@ func TestLaterScanHoldsSessionsNotYetMatched(t *testing.T) {
 // R99-C5: the models without a price are listed with their tokens; those of a session found to be hidden must go.
 func TestHiddenSessionLeavesNoUnpricedModel(t *testing.T) {
 	a := startHidden(t, `{"projects":["secretproj"]}`)
-	now := nowMs()
+	now := jsx.NowMs()
 	use := func(id, model string) event.Event {
 		return event.Event{Key: id + ":u", Harness: "claude", SessionID: id, Ts: now - 1000, Type: "usage", Model: model, Tokens: &event.Tokens{In: 100, Out: 5}}
 	}

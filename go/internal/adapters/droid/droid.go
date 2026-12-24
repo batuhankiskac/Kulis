@@ -17,7 +17,6 @@ import (
 	"strings"
 
 	"kulis/internal/adapters"
-	"kulis/internal/adapters/cline"
 	"kulis/internal/event"
 	"kulis/internal/jsx"
 	"kulis/internal/jv"
@@ -35,7 +34,7 @@ func str(r jv.Raw) (string, bool) {
 
 // stemOf is basename(p) minus a trailing .settings.json, then minus a trailing .jsonl.
 func stemOf(p string) string {
-	b := cline.Basename(p)
+	b := kit.Basename(p)
 	b = strings.TrimSuffix(b, ".settings.json")
 	return strings.TrimSuffix(b, ".jsonl")
 }
@@ -165,7 +164,7 @@ func settings(events []event.Event, fs *adapters.FileState, o jv.Map, sid string
 }
 
 func record(events []event.Event, fs *adapters.FileState, st *state, o jv.Map, rec adapters.Record, sid string, stamp float64) []event.Event {
-	ts, ok := kit.ToMs(o.Get("timestamp"))
+	ts, ok := safe.ToMs(o.Get("timestamp"))
 	if !ok {
 		if st.hasLastTs {
 			ts = st.lastTs

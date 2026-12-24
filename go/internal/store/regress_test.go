@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kulis/internal/jsx"
 )
 
 // Store/liveness cases from the original JS tests bughunt-r1-server, bughunt-r2-core, bughunt-r3-core, bughunt-r5-core,
@@ -98,7 +100,7 @@ func mm(sid, hn string, ts float64, k string, o ...opt) E {
 func TestR20_01AdoptionOrder(t *testing.T) {
 	T := 1_700_000_000_000.0
 	sp := func(ts float64, k string) E { return spw("P", "claude", ts, k, "omp", cwd("/w")) }
-	ses := func(id string, ts float64) E { return mm(id, "omp", ts, id+jsNum(ts), cwd("/w")) }
+	ses := func(id string, ts float64) E { return mm(id, "omp", ts, id+jsx.NumString(ts), cwd("/w")) }
 	for _, order := range [][]string{{"Y", "X"}, {"X", "Y"}} {
 		st := mkAt(T+60000, Config{})
 		ap(st, sp(T, "s1"), sp(T+4000, "s2"))
@@ -139,7 +141,7 @@ func TestR20_02DoneCallsBounded(t *testing.T) {
 	}
 	st.Apply(evs)
 	ok(t, st.Get("A") != nil)
-	eq(t, st.meta["A"].doneCalls.size(), doneCallsMax)
+	eq(t, st.meta["A"].doneCalls.Len(), doneCallsMax)
 }
 
 func TestR21_02ReMatchOnEarlierStart(t *testing.T) {
@@ -290,7 +292,7 @@ func TestR25_07CwdWithoutTs(t *testing.T) {
 
 func TestR27_04ForkCopiesOwnedByParent(t *testing.T) {
 	iso := func(s string) float64 { tm, _ := time.Parse(time.RFC3339, s); return float64(tm.UnixMilli()) }
-	k := func(id, s string) string { return "pi:msg:" + id + "@" + jsNum(iso(s)) }
+	k := func(id, s string) string { return "pi:msg:" + id + "@" + jsx.NumString(iso(s)) }
 	u := func(sid, id, ts string, o ...opt) E {
 		return ev(sid, iso(ts), "usage", append([]opt{h("pi"), key(k(id, ts)), model("m"), provider("p"), toks(100, 10, 0, 0), cost(0.01)}, o...)...)
 	}

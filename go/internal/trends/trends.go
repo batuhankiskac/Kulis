@@ -33,43 +33,6 @@ const (
 
 var dayRe = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
-func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
-
-func num(v any) (float64, bool) {
-	var f float64
-	switch x := v.(type) {
-	case float64:
-		f = x
-	case float32:
-		f = float64(x)
-	case int:
-		f = float64(x)
-	case int64:
-		f = float64(x)
-	case int32:
-		f = float64(x)
-	case uint64:
-		f = float64(x)
-	default:
-		return 0, false
-	}
-	return f, finite(f)
-}
-
-func jsRound(x float64) float64 {
-	if !finite(x) {
-		return x
-	}
-	f := math.Floor(x)
-	if x-f >= 0.5 {
-		return f + 1
-	}
-	return f
-}
-
-func r2(x float64) float64 { return jsRound(float64(x*100)) / 100 }
-func r9(x float64) float64 { return jsRound(float64(x*1e9)) / 1e9 }
-
 type opt struct {
 	v  float64
 	ok bool
@@ -85,7 +48,7 @@ func (o opt) json() any {
 }
 
 func nonNeg(v any) opt {
-	n, ok := num(v)
+	n, ok := jsx.Finite(v)
 	if ok && n >= 0 {
 		return some(n)
 	}
@@ -110,8 +73,8 @@ func label(v any) string {
 		}
 		return "unknown"
 	default:
-		if n, ok := num(v); ok {
-			return jsx.Head(jsNumber(n), maxLabel)
+		if n, ok := jsx.Finite(v); ok {
+			return jsx.Head(jsx.NumString(n), maxLabel)
 		}
 	}
 	return "unknown"
@@ -119,7 +82,7 @@ func label(v any) string {
 
 // tokenTotal: tokens.total when components are absent, otherwise the component sum; a bare number is used as is.
 func tokenTotal(tokens any) float64 {
-	if _, ok := num(tokens); ok {
+	if _, ok := jsx.Finite(tokens); ok {
 		return count(tokens)
 	}
 	m, ok := tokens.(map[string]any)
@@ -209,7 +172,7 @@ func weightedMetric(rows []*row, pick func(*row) opt) opt {
 			w += x.tokens
 		}
 		if w > 0 {
-			return some(r9(sum / w))
+			return some(jsx.RoundTo(sum/w, 1e9))
 		}
 	}
 	if all(func(x val) bool { return x.calls > 0 }) {
@@ -219,14 +182,14 @@ func weightedMetric(rows []*row, pick func(*row) opt) opt {
 			w += x.calls
 		}
 		if w > 0 {
-			return some(r9(sum / w))
+			return some(jsx.RoundTo(sum/w, 1e9))
 		}
 	}
 	sum := 0.0
 	for _, x := range vals {
 		sum += x.v
 	}
-	return some(r9(sum / float64(len(vals))))
+	return some(jsx.RoundTo(sum/float64(len(vals)), 1e9))
 }
 
 type metrics struct {
@@ -254,9 +217,9 @@ func metricsOf(rows []*row) metrics {
 		}
 	}
 	if priced {
-		m.api = some(r9(apiSum))
+		m.api = some(jsx.RoundTo(apiSum, 1e9))
 	}
-	m.errors = r9(errs)
+	m.errors = jsx.RoundTo(errs, 1e9)
 	if m.calls > 0 {
 		m.errorRate = some(errs / m.calls)
 	}
@@ -270,10 +233,10 @@ func pctDelta(cur, prev opt) any {
 		return nil
 	}
 	v := float64(((cur.v - prev.v) / prev.v) * 100)
-	if !finite(v) {
+	if !jsx.IsFinite(v) {
 		return nil
 	}
-	return r2(v)
+	return jsx.RoundTo(v, 100)
 }
 
 func pointDelta(cur, prev opt) any {
@@ -281,10 +244,10 @@ func pointDelta(cur, prev opt) any {
 		return nil
 	}
 	v := float64((cur.v - prev.v) * 100)
-	if !finite(v) {
+	if !jsx.IsFinite(v) {
 		return nil
 	}
-	return r2(v)
+	return jsx.RoundTo(v, 100)
 }
 
 // tail is rows.slice(-n); window is rows.slice(-2n, -n) when len > n.
@@ -401,11 +364,11 @@ func modelMovers(rows []*row) []any {
 		cs, ps := share(a.tokens, curTotal), share(a.prev, prevTotal)
 		var api any
 		if a.apiPriced {
-			api = r9(a.apiSum)
+			api = jsx.RoundTo(a.apiSum, 1e9)
 		}
 		out[i] = map[string]any{
 			"model": a.model, "tokens": a.tokens, "previousTokens": a.prev,
-			"tokenSharePct": r2(cs), "shareDeltaPts": r2(cs - ps), "apiEquivalentUsd": api,
+			"tokenSharePct": jsx.RoundTo(cs, 100), "shareDeltaPts": jsx.RoundTo(cs-ps, 100), "apiEquivalentUsd": api,
 		}
 	}
 	return out
@@ -441,11 +404,11 @@ func seriesDays(v any) int {
 			}
 		}
 	default:
-		if n, ok := num(v); ok {
+		if n, ok := jsx.Finite(v); ok {
 			raw = n
 		}
 	}
-	if !finite(raw) {
+	if !jsx.IsFinite(raw) {
 		return 30
 	}
 	return int(math.Min(365, math.Max(0, math.Floor(raw))))
@@ -454,7 +417,7 @@ func seriesDays(v any) int {
 // Build is buildTrends(daily, {at, seriesDays}): {generatedAt, series, comparisons:{d7,d30}, models}.
 func Build(daily any, o Options) (out map[string]any) {
 	at := o.At
-	if !finite(at) {
+	if !jsx.IsFinite(at) {
 		at = jsx.NowMs()
 	}
 	defer func() {
@@ -507,44 +470,4 @@ func Build(daily any, o Options) (out map[string]any) {
 		"comparisons": map[string]any{"d7": comparisonOf(rows, 7), "d30": comparisonOf(rows, 30)},
 		"models":      modelMovers(rows),
 	}
-}
-
-// jsNumber formats f the way JS String(number) does.
-func jsNumber(f float64) string {
-	switch {
-	case math.IsNaN(f):
-		return "NaN"
-	case f == 0:
-		return "0"
-	}
-	sign := ""
-	if f < 0 {
-		sign = "-"
-		f = -f
-	}
-	e := strconv.FormatFloat(f, 'e', -1, 64)
-	mant, expS, _ := strings.Cut(e, "e")
-	digits := strings.Replace(mant, ".", "", 1)
-	x, _ := strconv.Atoi(expS)
-	k := len(digits)
-	n := x + 1
-	switch {
-	case k <= n && n <= 21:
-		return sign + digits + strings.Repeat("0", n-k)
-	case 0 < n && n <= 21:
-		return sign + digits[:n] + "." + digits[n:]
-	case -6 < n && n <= 0:
-		return sign + "0." + strings.Repeat("0", -n) + digits
-	}
-	es := "+"
-	ex := n - 1
-	if ex < 0 {
-		es = "-"
-		ex = -ex
-	}
-	m := digits[:1]
-	if k > 1 {
-		m += "." + digits[1:]
-	}
-	return sign + m + "e" + es + strconv.Itoa(ex)
 }

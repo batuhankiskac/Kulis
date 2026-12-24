@@ -12,6 +12,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"kulis/internal/jsx"
 )
 
 const (
@@ -23,16 +25,13 @@ const (
 	maxCount     = 99
 )
 
-// ClipUnits is clipUnits: the first n UTF-16 units of s without leaving half of a surrogate pair at the end.
-func ClipUnits(s string, n int) string { return jsHead(s, n) }
-
 // FoldText is foldText: NFC, then U+0130 to 'i', then the JS lower case (length-preserving).
 func FoldText(s string) string {
 	s = nfcJS(s)
 	if strings.ContainsRune(s, 0x130) {
 		s = strings.ReplaceAll(s, "\u0130", "i")
 	}
-	return jsLower(s)
+	return jsx.Lower(s)
 }
 
 func isCJK(r rune) bool {
@@ -42,8 +41,8 @@ func isCJK(r rune) bool {
 // ParseQuery is parseQuery: distinct folded terms (longest first, at most MaxTerms), or nil when the query is too
 // short (one Latin letter; one Han/kana/Hangul character is a whole word).
 func ParseQuery(q string) []string {
-	s := jsTrim(FoldText(ClipUnits(q, MaxQuery)))
-	if jsLen(s) < 2 {
+	s := jsx.Trim(FoldText(jsx.WholeHead(q, MaxQuery)))
+	if jsx.Len(s) < 2 {
 		cjk := false
 		for _, r := range s {
 			if isCJK(r) {
@@ -56,13 +55,13 @@ func ParseQuery(q string) []string {
 	}
 	seen := map[string]bool{}
 	var terms []string
-	for _, t := range strings.FieldsFunc(s, isJSSpace) {
+	for _, t := range strings.FieldsFunc(s, jsx.IsSpace) {
 		if !seen[t] {
 			seen[t] = true
 			terms = append(terms, t)
 		}
 	}
-	sort.SliceStable(terms, func(a, b int) bool { return jsLen(terms[a]) > jsLen(terms[b]) })
+	sort.SliceStable(terms, func(a, b int) bool { return jsx.Len(terms[a]) > jsx.Len(terms[b]) })
 	if len(terms) > MaxTerms {
 		terms = terms[:MaxTerms]
 	}
@@ -92,7 +91,7 @@ func RangesIn(text string, terms []string) [][2]int {
 		}
 		for i := strings.Index(hay, t); i >= 0 && len(out) < 50; {
 			a := byteToUnits(hay, i)
-			out = append(out, [2]int{a, a + jsLen(t)})
+			out = append(out, [2]int{a, a + jsx.Len(t)})
 			j := strings.Index(hay[i+len(t):], t)
 			if j < 0 {
 				break
@@ -130,7 +129,7 @@ func MakeSnippet(text string, at int, terms []string, width int) Snippet {
 	if width <= 0 {
 		width = SnippetChars
 	}
-	srcLen := jsLen(text)
+	srcLen := jsx.Len(text)
 	pos := at
 	if pos < 0 {
 		pos = 0
@@ -151,7 +150,7 @@ func MakeSnippet(text string, at int, terms []string, width int) Snippet {
 	winStart := unitsToByte(text, a)
 	if lead {
 		pre := text[winStart:unitsToByte(text, pos)]
-		if ws := strings.IndexFunc(pre, isJSSpace); ws >= 0 {
+		if ws := strings.IndexFunc(pre, jsx.IsSpace); ws >= 0 {
 			_, w := utf8.DecodeRuneInString(pre[ws:])
 			a += byteToUnits(pre, ws) + 1
 			winStart += ws + w
@@ -167,42 +166,23 @@ func MakeSnippet(text string, at int, terms []string, width int) Snippet {
 	if winEnd < winStart {
 		winEnd = winStart
 	}
-	raw := jsTrimStart(collapseSpace(text[winStart:winEnd]))
+	raw := jsx.TrimStart(jsx.CollapseSpace(text[winStart:winEnd]))
 	snippet := raw
-	rawLen := jsLen(raw)
+	rawLen := jsx.Len(raw)
 	if rawLen > width {
-		snippet = jsHead(raw, width)
+		snippet = jsx.WholeHead(raw, width)
 	}
 	tail := b < srcLen || rawLen > width
 	var sb strings.Builder
 	if lead {
 		sb.WriteString("… ")
 	}
-	sb.WriteString(jsTrimEnd(snippet))
+	sb.WriteString(jsx.TrimEnd(snippet))
 	if tail {
 		sb.WriteString(" …")
 	}
 	s := sb.String()
 	return Snippet{Snippet: s, Ranges: RangesIn(s, terms)}
-}
-
-// collapseSpace is s.replace(/\s+/g, ' ').
-func collapseSpace(s string) string {
-	var sb strings.Builder
-	sb.Grow(len(s))
-	in := false
-	for _, r := range s {
-		if isJSSpace(r) {
-			if !in {
-				sb.WriteByte(' ')
-				in = true
-			}
-			continue
-		}
-		in = false
-		sb.WriteRune(r)
-	}
-	return sb.String()
 }
 
 // SearchNote is one note handed to SearchNotes. Fold/Text are the folded and original body; HasBody is false
@@ -303,7 +283,7 @@ func SearchNotes(notes []SearchNote, q string, limit int) SearchResult {
 		if mx, my := orZero(x.nd.MtimeMs), orZero(y.nd.MtimeMs); mx != my {
 			return mx > my
 		}
-		return jsLess(x.nd.ID, y.nd.ID)
+		return jsx.Less(x.nd.ID, y.nd.ID)
 	})
 	nres := len(hits)
 	if nres > lim {

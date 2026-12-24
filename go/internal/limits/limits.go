@@ -10,14 +10,16 @@ package limits
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
 	"time"
 
 	"kulis/internal/event"
-	"kulis/internal/planning"
+	"kulis/internal/jsx"
 )
 
 const (
@@ -159,12 +161,12 @@ type matcher struct {
 func New(o Options) *Limits {
 	l := &Limits{now: o.Now, readAccount: o.ReadClaudeAccount, usage: map[string]*usageRec{}, groupsMemo: map[string][]string{}}
 	if l.now == nil {
-		l.now = func() float64 { return float64(time.Now().UnixMilli()) }
+		l.now = jsx.NowMs
 	}
 	if l.readAccount == nil {
 		l.readAccount = func() *Account { return nil }
 	}
-	if o.DataSince != nil && fin(*o.DataSince) {
+	if o.DataSince != nil && jsx.IsFinite(*o.DataSince) {
 		l.horizon = *o.DataSince
 	} else {
 		l.horizon = l.now() - 30*day
@@ -178,7 +180,7 @@ func New(o Options) *Limits {
 		l.providers = map[string]any{}
 	}
 	if len(l.providerIDs) != len(l.providers) {
-		l.providerIDs = sortedKeys(l.providers)
+		l.providerIDs = slices.Sorted(maps.Keys(l.providers))
 	}
 	l.cache.version = -1
 	l.claude.samples = map[string][]sample{"five_hour": {}, "seven_day": {}}
@@ -245,7 +247,7 @@ func (l *Limits) loadState(state any) {
 			}
 			for k, wv := range asMap(r["windows"]) {
 				w := asMap(wv)
-				if w == nil || !fin(numOf(w["pct"])) {
+				if w == nil || !jsx.IsFinite(numOf(w["pct"])) {
 					continue
 				}
 				rd.Windows[k] = ClaudeWindow{Pct: numOf(w["pct"]), ResetsAt: numOf(w["resetsAt"]), StartedAt: numOf(w["startedAt"])}
@@ -303,7 +305,7 @@ func codexWinOf(v any, strict bool) *codexWin {
 	}
 	u := numOf(x["usedPct"])
 	wm := numOf(x["windowMinutes"])
-	if !fin(u) || !truthy(wm) || wm <= 0 {
+	if !jsx.IsFinite(u) || !truthy(wm) || wm <= 0 {
 		return nil
 	}
 	if strict && (u < 0 || u > 100) {
@@ -330,7 +332,7 @@ func goWindowsOf(v any) map[string]goWin {
 			continue
 		}
 		p := numOf(x["pct"])
-		if !fin(p) || p < 0 || p > 100 {
+		if !jsx.IsFinite(p) || p < 0 || p > 100 {
 			continue
 		}
 		out[g.id] = goWin{pct: p, resetsAt: numOf(x["resetsAt"])}
@@ -362,29 +364,29 @@ func windowLabel(minutes float64) string {
 	case minutes >= 40320 && minutes <= 44640:
 		return "Monthly"
 	case math.Mod(minutes, 1440) == 0:
-		return planning.JSNumber(minutes/1440) + "-day"
+		return jsx.NumString(minutes/1440) + "-day"
 	case math.Mod(minutes, 60) == 0:
-		return planning.JSNumber(minutes/60) + "-hour"
+		return jsx.NumString(minutes/60) + "-hour"
 	}
-	return planning.JSNumber(minutes) + "-minute"
+	return jsx.NumString(minutes) + "-minute"
 }
 
 func ageText(ms float64) string {
-	if !fin(ms) || ms < 0 {
+	if !jsx.IsFinite(ms) || ms < 0 {
 		return "unknown time"
 	}
 	if ms < hour {
-		return planning.JSNumber(math.Max(1, planning.JSRound(ms/minMs))) + " min"
+		return jsx.NumString(math.Max(1, jsx.Round(ms/minMs))) + " min"
 	}
 	if ms < 2*day {
-		return planning.JSNumber(planning.JSRound(ms/hour)) + " h"
+		return jsx.NumString(jsx.Round(ms/hour)) + " h"
 	}
-	return planning.JSNumber(planning.JSRound(ms/day)) + " d"
+	return jsx.NumString(jsx.Round(ms/day)) + " d"
 }
 
 // sourceOf is the source label of a window. Invariant: estimated:true never carries source "live".
 func sourceOf(estimated, live bool, ageMs float64, rolled bool) string {
-	if live && !estimated && fin(ageMs) && ageMs < LiveFreshMs {
+	if live && !estimated && jsx.IsFinite(ageMs) && ageMs < LiveFreshMs {
 		return "live"
 	}
 	if live && !rolled {
@@ -415,7 +417,7 @@ func (l *Limits) future(t float64) bool { return t > l.now()+60_000 }
 // replaces: newest wins, but a future-stamped current reading loses to any non-future one, and a future-stamped
 // candidate never replaces a non-future current reading.
 func (l *Limits) replaces(next, cur float64, orEqual bool) bool {
-	if !fin(cur) {
+	if !jsx.IsFinite(cur) {
 		return true
 	}
 	newer := next > cur
@@ -458,7 +460,7 @@ func (l *Limits) AddUsage(u Usage) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	defer func() { _ = recover() }()
-	if !fin(u.Ts) {
+	if !jsx.IsFinite(u.Ts) {
 		return
 	}
 	key := u.Key
@@ -467,7 +469,7 @@ func (l *Limits) AddUsage(u Usage) {
 		key = "anon:" + strconv.FormatUint(l.anon, 10)
 	}
 	api := 0.0
-	if fin(u.APIEquivalentUsd) && u.APIEquivalentUsd > 0 {
+	if jsx.IsFinite(u.APIEquivalentUsd) && u.APIEquivalentUsd > 0 {
 		api = u.APIEquivalentUsd
 	}
 	rec := &usageRec{ts: u.Ts, groups: l.groupsOf(u.Harness, u.Provider), provider: norm(u.Provider), api: api}
@@ -588,7 +590,7 @@ func (l *Limits) Observe(ev event.Event) {
 	defer l.mu.Unlock()
 	defer func() { _ = recover() }()
 	lr := ev.Limits
-	if lr == nil || lr.Provider != "codex" || !fin(ev.Ts) {
+	if lr == nil || lr.Provider != "codex" || !jsx.IsFinite(ev.Ts) {
 		return
 	}
 	m := map[string]any{"planType": nil, "primary": nil, "secondary": nil}
@@ -729,7 +731,7 @@ func (l *Limits) IngestLive(provider string, reading any, atMs float64) (ok bool
 			continue
 		}
 		p := numOf(x["pct"])
-		if !fin(p) || p < 0 || p > 100 {
+		if !jsx.IsFinite(p) || p < 0 || p > 100 {
 			continue
 		}
 		windows[wid] = ClaudeWindow{Pct: p, ResetsAt: numOf(x["resetsAt"]), StartedAt: numOf(x["startedAt"])}
@@ -744,7 +746,7 @@ func (l *Limits) IngestLive(provider string, reading any, atMs float64) (ok bool
 	}
 	// The live endpoint has no per-surface breakdown: keep the last known Claude Code share of the weekly limit.
 	share := 1.0
-	if cur != nil && fin(cur.LocalShare) {
+	if cur != nil && jsx.IsFinite(cur.LocalShare) {
 		share = cur.LocalShare
 	}
 	l.claude.reading = &ClaudeReading{FetchedAtMs: atMs, Windows: windows, LocalShare: share, Origin: "live"}

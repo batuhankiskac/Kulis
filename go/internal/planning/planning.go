@@ -9,6 +9,8 @@ package planning
 import (
 	"math"
 	"sort"
+
+	"kulis/internal/jsx"
 )
 
 // AlertLevels are the usage levels (percent) that fire a limit alert once per window instance.
@@ -22,19 +24,11 @@ const (
 	paceFloorPctPerH = 0.05
 )
 
-func r1(x float64) float64 { return JSRound(float64(x*10)) / 10 }
-func r2(x float64) float64 { return JSRound(float64(x*100)) / 100 }
-
-// Fin reports whether v is a finite number (JS fin() !== null).
-func Fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
-func ptr(v float64) *float64 { return &v }
-
 // MedianSessionUsd is the median of the finite, non-negative costs; nil for none. nil entries are ignored.
 func MedianSessionUsd(costs []*float64) *float64 {
 	xs := make([]float64, 0, len(costs))
 	for _, c := range costs {
-		if c != nil && Fin(*c) && *c >= 0 {
+		if c != nil && jsx.IsFinite(*c) && *c >= 0 {
 			xs = append(xs, *c)
 		}
 	}
@@ -45,7 +39,7 @@ func MedianSessionUsd(costs []*float64) *float64 {
 func MedianOf(costs []float64) *float64 {
 	xs := make([]float64, 0, len(costs))
 	for _, c := range costs {
-		if Fin(c) && c >= 0 {
+		if jsx.IsFinite(c) && c >= 0 {
 			xs = append(xs, c)
 		}
 	}
@@ -59,9 +53,9 @@ func medianOf(xs []float64) *float64 {
 	sort.Float64s(xs)
 	m := len(xs) >> 1
 	if len(xs)%2 == 1 {
-		return ptr(xs[m])
+		return jsx.Ptr(xs[m])
 	}
-	return ptr((xs[m-1] + xs[m]) / 2)
+	return jsx.Ptr((xs[m-1] + xs[m]) / 2)
 }
 
 // Window is the part of a limit window PlanWindow reads. NaN = unknown.
@@ -121,19 +115,19 @@ func (p Plan) Map() map[string]any {
 // PlanWindow is planWindow(window, {samples, usdPerPct, medianSessionUsd, now}).
 func PlanWindow(w Window, o PlanOptions) Plan {
 	var out Plan
-	used, usedOK := w.UsedPct, Fin(w.UsedPct)
-	resetsAt, resetOK := w.ResetsAt, Fin(w.ResetsAt)
-	now, nowOK := o.Now, Fin(o.Now)
+	used, usedOK := w.UsedPct, jsx.IsFinite(w.UsedPct)
+	resetsAt, resetOK := w.ResetsAt, jsx.IsFinite(w.ResetsAt)
+	now, nowOK := o.Now, jsx.IsFinite(o.Now)
 	if usedOK {
-		out.RemainingPct = ptr(r1(math.Max(0, 100-used)))
+		out.RemainingPct = jsx.Ptr(jsx.RoundTo(math.Max(0, 100-used), 10))
 	}
 	pts := make([]Sample, 0, len(o.Samples))
 	for _, s := range o.Samples {
-		if !Fin(s.Ts) || !Fin(s.UsedPct) {
+		if !jsx.IsFinite(s.Ts) || !jsx.IsFinite(s.UsedPct) {
 			continue
 		}
 		// only samples of the CURRENT window instance; a sample without resetsAt is trusted
-		if resetOK && Fin(s.ResetsAt) && !(math.Abs(s.ResetsAt-resetsAt) < instanceTolMs) {
+		if resetOK && jsx.IsFinite(s.ResetsAt) && !(math.Abs(s.ResetsAt-resetsAt) < instanceTolMs) {
 			continue
 		}
 		pts = append(pts, s)
@@ -143,12 +137,12 @@ func PlanWindow(w Window, o PlanOptions) Plan {
 	enough := len(pts) >= 2 && pts[len(pts)-1].Ts > pts[0].Ts
 	if usedOK && nowOK {
 		if used >= 100 {
-			out.ProjectedFullAt, fullAt = ptr(now), ptr(now)
+			out.ProjectedFullAt, fullAt = jsx.Ptr(now), jsx.Ptr(now)
 		} else if enough {
 			a, b := pts[0], pts[len(pts)-1]
 			pacePerH := float64(float64((b.UsedPct-a.UsedPct)/(b.Ts-a.Ts)) * hour)
 			if pacePerH > 0 {
-				fullAt = ptr(JSRound(now + float64(((100-used)/pacePerH)*hour)))
+				fullAt = jsx.Ptr(jsx.Round(now + float64(((100-used)/pacePerH)*hour)))
 			}
 			if pacePerH >= paceFloorPctPerH {
 				out.ProjectedFullAt = fullAt
@@ -165,15 +159,15 @@ func PlanWindow(w Window, o PlanOptions) Plan {
 		}
 	}
 	if resetOK {
-		out.ResetsAt = ptr(resetsAt)
+		out.ResetsAt = jsx.Ptr(resetsAt)
 	}
-	if out.RemainingPct != nil && Fin(o.UsdPerPct) && o.UsdPerPct > 0 {
-		out.RemainingUsd = ptr(r2(float64(*out.RemainingPct * o.UsdPerPct)))
+	if out.RemainingPct != nil && jsx.IsFinite(o.UsdPerPct) && o.UsdPerPct > 0 {
+		out.RemainingUsd = jsx.Ptr(jsx.RoundTo(float64(*out.RemainingPct*o.UsdPerPct), 100))
 	}
 	med := o.MedianSessionUsd
-	if out.RemainingUsd != nil && Fin(med) && med > 0 {
+	if out.RemainingUsd != nil && jsx.IsFinite(med) && med > 0 {
 		// + 1e-9: decimal dollars divide to just under a whole number.
-		out.TypicalSessions = ptr(math.Floor(*out.RemainingUsd/med + 1e-9))
+		out.TypicalSessions = jsx.Ptr(math.Floor(*out.RemainingUsd/med + 1e-9))
 	}
 	return out
 }

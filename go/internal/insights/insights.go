@@ -30,6 +30,7 @@ import (
 
 	"kulis/internal/event"
 	"kulis/internal/jsx"
+	"kulis/internal/ordmap"
 )
 
 // Stuck thresholds (JS STUCK).
@@ -88,29 +89,6 @@ func ToolCategory(name string) string {
 		return "agent"
 	}
 	return "other"
-}
-
-func fin(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
-
-// jsNum is String(n) (Number.prototype.toString) for the millisecond values that appear in alert keys.
-func jsNum(f float64) string {
-	switch {
-	case math.IsNaN(f):
-		return "NaN"
-	case math.IsInf(f, 1):
-		return "Infinity"
-	case math.IsInf(f, -1):
-		return "-Infinity"
-	case f == 0:
-		return "0"
-	}
-	if a := math.Abs(f); a >= 1e21 || a < 1e-6 {
-		mant, exp, _ := strings.Cut(strconv.FormatFloat(f, 'e', -1, 64), "e")
-		sign := exp[:1]
-		exp = strings.TrimLeft(exp[1:], "0")
-		return mant + "e" + sign + exp
-	}
-	return strconv.FormatFloat(f, 'f', -1, 64)
 }
 
 // pathTag is a short non-reversible FNV-1a tag over the UTF-16 code units: alert keys reach SSE clients, so they
@@ -209,7 +187,7 @@ type sessState struct {
 	burn        *flag
 	alertedKey  string
 	lastTs      float64
-	files       *lmap[string, *fileTally]
+	files       *ordmap.Map[string, *fileTally]
 	filesDrop   int
 	droppedSet  map[string]struct{}
 	lastTool    *string
@@ -235,10 +213,10 @@ type Insights struct {
 	shorten func(string) string
 	label   func(string) string
 
-	paths      lmap[string, []editEntry]
-	pairs      lmap[string, *pair]
-	alerted    lmap[string, struct{}]
-	sess       lmap[string, *sessState]
+	paths      ordmap.Map[string, []editEntry]
+	pairs      ordmap.Map[string, *pair]
+	alerted    ordmap.Map[string, struct{}]
+	sess       ordmap.Map[string, *sessState]
 	ring       map[float64]map[frameKey]*frame
 	frameCount int
 	maxTs      float64
@@ -261,15 +239,6 @@ func New(o Options) *Insights {
 	return in
 }
 
-func (in *Insights) clock() (t float64) {
-	defer func() {
-		if recover() != nil {
-			t = jsx.NowMs()
-		}
-	}()
-	return in.now()
-}
-
 func (in *Insights) short(p string) (s string) {
 	defer func() {
 		if recover() != nil {
@@ -290,7 +259,7 @@ func (in *Insights) lbl(sid string) (s string) {
 
 // safeAlert reports whether the alert went out. A withheld alert does not use the key up.
 func (in *Insights) safeAlert(key, title, body string) (sent bool) {
-	if _, ok := in.alerted.get(key); ok {
+	if _, ok := in.alerted.Get(key); ok {
 		return false
 	}
 	if in.alert == nil {
@@ -307,9 +276,9 @@ func (in *Insights) safeAlert(key, title, body string) (sent bool) {
 	if !ok {
 		return false
 	}
-	in.alerted.set(key, struct{}{})
-	if in.alerted.len() > maxAlertKeys {
-		in.alerted.dropOldest()
+	in.alerted.Set(key, struct{}{})
+	if in.alerted.Len() > maxAlertKeys {
+		in.alerted.DropOldest()
 	}
 	return true
 }
@@ -317,7 +286,7 @@ func (in *Insights) safeAlert(key, title, body string) (sent bool) {
 // ---------------------------------------------------------------- replay ring
 
 func (in *Insights) evictOld() {
-	floor := math.Floor((math.Min(in.maxTs, in.clock()) - dayMs) / bucketMs)
+	floor := math.Floor((math.Min(in.maxTs, jsx.NowOr(in.now)) - dayMs) / bucketMs)
 	for b, m := range in.ring {
 		if b < floor {
 			in.frameCount -= len(m)
@@ -342,7 +311,7 @@ func (in *Insights) evictOld() {
 
 // addFrame inserts/merges one frame; returns the stored frame (or nil when too old). Order-independent merge.
 func (in *Insights) addFrame(f *frame) *frame {
-	if f.ts < math.Min(in.maxTs, in.clock())-dayMs {
+	if f.ts < math.Min(in.maxTs, jsx.NowOr(in.now))-dayMs {
 		return nil // a skewed-ahead maxTs must not shorten the ring
 	}
 	b := math.Floor(f.ts / bucketMs)
@@ -398,22 +367,21 @@ func (in *Insights) removeFrame(f *frame) {
 // ---------------------------------------------------------------- per-session state
 
 func (in *Insights) stateOf(sid string) *sessState {
-	if st, ok := in.sess.get(sid); ok {
-		in.sess.toBack(sid) // recency order decides between sessions with equal times
+	if st, ok := in.sess.Get(sid); ok {
+		in.sess.Touch(sid) // recency order decides between sessions with equal times
 		return st
 	}
 	st := &sessState{minTs: math.Inf(1), spawnKind: "spawn"}
-	in.sess.set(sid, st)
-	if in.sess.len() > maxSessions {
+	in.sess.Set(sid, st)
+	if in.sess.Len() > maxSessions {
 		// The least recently active one by its events: the first scan reads the newest files first.
 		drop, oldest := "", math.Inf(1)
-		in.sess.each(func(id string, s *sessState) bool {
+		for id, s := range in.sess.All() {
 			if s != st && s.lastTs < oldest {
 				drop, oldest = id, s.lastTs
 			}
-			return true
-		})
-		in.sess.del(drop)
+		}
+		in.sess.Delete(drop)
 	}
 	return st
 }
@@ -446,10 +414,10 @@ func evalBurn(st *sessState, ts float64) {
 
 // raise returns false when the alert was withheld (old activity): the caller may raise it again later.
 func (in *Insights) raise(sid string, info *flag, ts float64) bool {
-	if in.clock()-ts > alertMaxAgeMs {
+	if jsx.NowOr(in.now)-ts > alertMaxAgeMs {
 		return false
 	}
-	key := "stuck:" + sid + ":" + info.reason + ":" + jsNum(info.since)
+	key := "stuck:" + sid + ":" + info.reason + ":" + jsx.NumString(info.since)
 	why := "burning tokens without edits or new tool calls"
 	switch info.reason {
 	case "repeat":
@@ -482,8 +450,8 @@ func (in *Insights) trimPaths(file string, ts float64) {
 		file string
 		ts   float64
 	}
-	all := make([]last, 0, in.paths.len())
-	in.paths.each(func(f string, list []editEntry) bool {
+	all := make([]last, 0, in.paths.Len())
+	for f, list := range in.paths.All() {
 		l := last{f, math.Inf(-1)}
 		if f == file {
 			l.ts = ts
@@ -492,32 +460,30 @@ func (in *Insights) trimPaths(file string, ts float64) {
 			l.ts = math.Max(l.ts, e.ts)
 		}
 		all = append(all, l)
-		return true
-	})
+	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].ts < all[j].ts })
 	for _, l := range all[:min(len(all), max(len(all)-maxPaths, maxPaths/16))] {
-		in.paths.del(l.file)
+		in.paths.Delete(l.file)
 	}
 }
 
 func (in *Insights) dropOldestPair() {
 	drop, oldest := "", math.Inf(1)
-	in.pairs.each(func(k string, c *pair) bool {
+	for k, c := range in.pairs.All() {
 		if c.lastTs < oldest {
 			drop, oldest = k, c.lastTs
 		}
-		return true
-	})
-	in.pairs.del(drop)
+	}
+	in.pairs.Delete(drop)
 }
 
 func (in *Insights) noteEdit(sid, harness, file string, ts float64) {
-	list, ok := in.paths.get(file)
+	list, ok := in.paths.Get(file)
 	if ok {
-		in.paths.toBack(file) // recency order decides between paths with equal times
+		in.paths.Touch(file) // recency order decides between paths with equal times
 	} else {
-		in.paths.set(file, nil)
-		if in.paths.len() > maxPaths {
+		in.paths.Set(file, nil)
+		if in.paths.Len() > maxPaths {
 			in.trimPaths(file, ts)
 		}
 	}
@@ -530,10 +496,10 @@ func (in *Insights) noteEdit(sid, harness, file string, ts float64) {
 			a, b = e.sid, sid
 		}
 		pk := a + "|" + b + "|" + file
-		cur, has := in.pairs.get(pk)
+		cur, has := in.pairs.Get(pk)
 		alertAt, hasAlert := 0.0, false
 		// An old (replayed) conflict raises no alert and does not start the alert window either.
-		fresh := in.clock()-ts <= alertMaxAgeMs
+		fresh := jsx.NowOr(in.now)-ts <= alertMaxAgeMs
 		if has {
 			if ts > cur.lastTs {
 				cur.lastTs = ts
@@ -542,21 +508,21 @@ func (in *Insights) noteEdit(sid, harness, file string, ts float64) {
 				cur.alertAt = ts
 				alertAt, hasAlert = ts, true
 			}
-			in.pairs.toBack(pk) // recency order decides between pairs with equal times
+			in.pairs.Touch(pk) // recency order decides between pairs with equal times
 		} else {
 			at := math.Inf(-1)
 			if fresh {
 				at = ts
 				alertAt, hasAlert = ts, true
 			}
-			in.pairs.set(pk, &pair{a: a, b: b, path: file, lastTs: math.Max(ts, e.ts), alertAt: at})
-			if in.pairs.len() > maxPairs {
+			in.pairs.Set(pk, &pair{a: a, b: b, path: file, lastTs: math.Max(ts, e.ts), alertAt: at})
+			if in.pairs.Len() > maxPairs {
 				in.dropOldestPair()
 			}
 		}
-		if hasAlert && !in.safeAlert("conflict:"+a+"|"+b+"|"+pathTag(file)+":"+jsNum(alertAt), "Edit conflict",
+		if hasAlert && !in.safeAlert("conflict:"+a+"|"+b+"|"+pathTag(file)+":"+jsx.NumString(alertAt), "Edit conflict",
 			in.lbl(a)+" and "+in.lbl(b)+" both edited "+in.short(file)) {
-			if p, ok := in.pairs.get(pk); ok && p.alertAt == alertAt {
+			if p, ok := in.pairs.Get(pk); ok && p.alertAt == alertAt {
 				p.alertAt = math.Inf(-1) // withheld: the window has not started
 			}
 		}
@@ -598,24 +564,24 @@ func (in *Insights) noteEdit(sid, harness, file string, ts float64) {
 		}
 		list = append(list[:oi], list[oi+1:]...)
 	}
-	if _, ok := in.paths.get(file); ok {
-		in.paths.set(file, list)
+	if _, ok := in.paths.Get(file); ok {
+		in.paths.Set(file, list)
 	}
 }
 
 // tallyFile is the per-session edit tally for the drawer summary.
 func tallyFile(st *sessState, file string, ts float64) {
 	if st.files == nil {
-		st.files = &lmap[string, *fileTally]{}
+		st.files = &ordmap.Map[string, *fileTally]{}
 	}
-	e, ok := st.files.get(file)
+	e, ok := st.files.Get(file)
 	if ok {
 		for _, s := range e.seen {
 			if s == ts {
 				return
 			}
 		}
-		st.files.toBack(file) // LRU: most recently edited last
+		st.files.Touch(file) // LRU: most recently edited last
 	} else {
 		e = &fileTally{firstTs: ts, lastTs: ts}
 		// A previously dropped path that comes back is no longer dropped (counted once per distinct path).
@@ -625,7 +591,7 @@ func tallyFile(st *sessState, file string, ts float64) {
 				st.filesDrop--
 			}
 		}
-		st.files.set(file, e)
+		st.files.Set(file, e)
 	}
 	e.n++
 	e.seen = append(e.seen, ts)
@@ -638,8 +604,8 @@ func tallyFile(st *sessState, file string, ts float64) {
 	if ts < e.firstTs {
 		e.firstTs = ts
 	}
-	if st.files.len() > filesPerSession {
-		gone, _ := st.files.dropOldest()
+	if st.files.Len() > filesPerSession {
+		gone, _ := st.files.DropOldest()
 		st.filesDrop++
 		// Remember dropped paths (bounded) so a re-edit does not count them twice; past the cap the count is approximate.
 		if st.droppedSet == nil {
@@ -664,9 +630,9 @@ func (st *sessState) hasSig(sig string) bool {
 // out to belong to a hidden project after its first events were already observed. Never panics.
 func (in *Insights) Forget(sid string) {
 	defer func() { _ = recover() }()
-	in.sess.del(sid)
+	in.sess.Delete(sid)
 	var emptied []string
-	in.paths.each(func(file string, list []editEntry) bool {
+	for file, list := range in.paths.All() {
 		var kept []editEntry
 		for _, e := range list {
 			if e.sid != sid {
@@ -676,22 +642,20 @@ func (in *Insights) Forget(sid string) {
 		if len(kept) == 0 {
 			emptied = append(emptied, file)
 		} else if len(kept) != len(list) {
-			in.paths.set(file, kept)
+			in.paths.Set(file, kept)
 		}
-		return true
-	})
+	}
 	for _, file := range emptied {
-		in.paths.del(file)
+		in.paths.Delete(file)
 	}
 	var gone []string
-	in.pairs.each(func(k string, c *pair) bool {
+	for k, c := range in.pairs.All() {
 		if c.a == sid || c.b == sid {
 			gone = append(gone, k)
 		}
-		return true
-	})
+	}
 	for _, k := range gone {
-		in.pairs.del(k)
+		in.pairs.Delete(k)
 	}
 	for b, m := range in.ring {
 		for k, f := range m {
@@ -712,8 +676,8 @@ func (in *Insights) Forget(sid string) {
 // file, so the child is often complete before the spawning session is read and no later event would carry the link; a
 // better match read later moves it.
 func (in *Insights) NoteParent(sid, parent string) {
-	st, ok := in.sess.get(sid)
-	if !ok || parent == "" || st.parent == parent || !fin(st.minTs) || (st.parent != "" && st.spawnKind != "handoff") {
+	st, ok := in.sess.Get(sid)
+	if !ok || parent == "" || st.parent == parent || !jsx.IsFinite(st.minTs) || (st.parent != "" && st.spawnKind != "handoff") {
 		return
 	}
 	st.parent, st.spawnKind = parent, "handoff"
@@ -726,13 +690,13 @@ func (in *Insights) NoteParent(sid, parent string) {
 // Observe feeds one event (with the optional store session context). Never panics.
 func (in *Insights) Observe(ev *event.Event, meta *Meta) {
 	defer func() { _ = recover() }() // observe must never throw into ingest
-	if ev == nil || ev.SessionID == "" || ev.SessionID == "@omp-db" || !fin(ev.Ts) {
+	if ev == nil || ev.SessionID == "" || ev.SessionID == "@omp-db" || !jsx.IsFinite(ev.Ts) {
 		return
 	}
 	sid := ev.SessionID
 	// Same skew cap as the store: one far-future ts would otherwise pin maxTs, evict the replay ring and reject
 	// every later real frame, and keep its session "fresh" forever.
-	ts := math.Min(ev.Ts, in.clock()+maxSkewMs)
+	ts := math.Min(ev.Ts, jsx.NowOr(in.now)+maxSkewMs)
 	typ := ev.Type
 	if typ == "limits" {
 		return
@@ -887,7 +851,7 @@ func (in *Insights) Observe(ev *event.Event, meta *Meta) {
 		} else if ts > st.ep.until {
 			st.ep.until = ts
 		}
-		key := cur.reason + ":" + jsNum(cur.since)
+		key := cur.reason + ":" + jsx.NumString(cur.since)
 		if st.alertedKey != key && in.raise(sid, cur, ts) {
 			st.alertedKey = key
 		}
@@ -905,7 +869,7 @@ type Conflict struct {
 
 func (in *Insights) at(at float64) float64 {
 	if math.IsNaN(at) {
-		return in.clock()
+		return jsx.NowOr(in.now)
 	}
 	return at
 }
@@ -913,12 +877,11 @@ func (in *Insights) at(at float64) float64 {
 func (in *Insights) active(at float64) []*pair {
 	at = in.at(at)
 	var out []*pair
-	in.pairs.each(func(_ string, c *pair) bool {
+	for _, c := range in.pairs.All() {
 		if c.lastTs >= at-ConflictWindowMs {
 			out = append(out, c)
 		}
-		return true
-	})
+	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].lastTs > out[j].lastTs })
 	return out
 }
@@ -983,7 +946,7 @@ func (s *StuckState) View() map[string]any {
 
 // Stuck is stuck(sid, at): nil when not stuck (or silent for 30 min by the clock). at NaN = Now().
 func (in *Insights) Stuck(sid string, at float64) *StuckState {
-	st, ok := in.sess.get(sid)
+	st, ok := in.sess.Get(sid)
 	if !ok {
 		return nil
 	}
@@ -1000,7 +963,7 @@ func (in *Insights) Stuck(sid string, at float64) *StuckState {
 // LastStuck is lastStuck(sid, at): the newest stuck episode (also after it cleared) as
 // {reason, since, until, tool (string|nil), active, episodes}, or nil. at NaN = Now().
 func (in *Insights) LastStuck(sid string, at float64) map[string]any {
-	st, ok := in.sess.get(sid)
+	st, ok := in.sess.Get(sid)
 	if !ok || st.ep == nil {
 		return nil
 	}
@@ -1029,18 +992,17 @@ type FileList struct {
 
 // Files is files(sid). Paths are RAW: callers must shorten them before anything reaches a payload.
 func (in *Insights) Files(sid string) FileList {
-	st, ok := in.sess.get(sid)
+	st, ok := in.sess.Get(sid)
 	if !ok {
 		return FileList{Files: []FileEdit{}}
 	}
 	if st.files == nil {
 		return FileList{Files: []FileEdit{}, Dropped: st.filesDrop}
 	}
-	out := make([]FileEdit, 0, st.files.len())
-	st.files.each(func(p string, e *fileTally) bool {
+	out := make([]FileEdit, 0, st.files.Len())
+	for p, e := range st.files.All() {
 		out = append(out, FileEdit{Path: p, Edits: e.n, FirstTs: e.firstTs, LastTs: e.lastTs})
-		return true
-	})
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Edits != out[j].Edits {
 			return out[i].Edits > out[j].Edits
@@ -1058,7 +1020,7 @@ type Edit struct {
 
 // EditsOf is editsOf(path): fresh copies of the recorded edits of one exact (raw) path, newest first.
 func (in *Insights) EditsOf(file string) []Edit {
-	list, ok := in.paths.get(file)
+	list, ok := in.paths.Get(file)
 	out := []Edit{}
 	if !ok {
 		return out
@@ -1072,18 +1034,18 @@ func (in *Insights) EditsOf(file string) []Edit {
 
 // Stats is stats(): {frames, paths, sessions}.
 func (in *Insights) Stats() map[string]any {
-	return map[string]any{"frames": in.frameCount, "paths": in.paths.len(), "sessions": in.sess.len()}
+	return map[string]any{"frames": in.frameCount, "paths": in.paths.Len(), "sessions": in.sess.Len()}
 }
 
 // Replay is replay(from, to, stepMs): one snapshot {t, agents, edges, conflicts} per step over at most 24 h.
 // NaN arguments take the JS defaults (to = Now(), from = to - 24 h, step = 5 s).
 func (in *Insights) Replay(from, to, stepMs float64) []any {
 	hi := to
-	if !fin(hi) {
-		hi = in.clock()
+	if !jsx.IsFinite(hi) {
+		hi = jsx.NowOr(in.now)
 	}
 	lo := from
-	if !fin(lo) {
+	if !jsx.IsFinite(lo) {
 		lo = hi - dayMs
 	}
 	lo = math.Max(lo, hi-dayMs)
@@ -1091,7 +1053,7 @@ func (in *Insights) Replay(from, to, stepMs float64) []any {
 		lo = hi
 	}
 	s := float64(bucketMs)
-	if fin(stepMs) {
+	if jsx.IsFinite(stepMs) {
 		s = stepMs
 	}
 	step := math.Max(bucketMs, s)
