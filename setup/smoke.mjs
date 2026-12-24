@@ -20,16 +20,20 @@ child.stderr.on('data', (d) => { log += d; });
 const get = async (p) => (await fetch(`http://127.0.0.1:${port}${p}`)).json();
 let failed = null;
 try {
+  // The server answers before its first scan is done, so wait for the sessions and not only for an answer.
+  const need = [['claude', 1], ['codex', 1]];
+  const found = (h, id, min) => h.adapters.some((a) => a.id === id && a.state === 'ok' && a.sessions >= min);
   let health = null;
-  for (let i = 0; i < 40 && !health; i++) {
-    try { health = await get('/api/health'); } catch { await new Promise((r) => setTimeout(r, 1000)); }
+  for (const end = Date.now() + 40_000; Date.now() < end;) {
+    try { health = await get('/api/health'); } catch { /* not listening yet */ }
+    if (health && need.every(([id, min]) => found(health, id, min))) break;
+    await new Promise((r) => setTimeout(r, 250));
   }
   if (!health) throw new Error('server did not answer');
-  const by = Object.fromEntries(health.adapters.map((a) => [a.id, a]));
-  for (const [id, min] of [['claude', 1], ['codex', 1]]) {
-    const a = by[id];
+  for (const [id, min] of need) {
+    const a = health.adapters.find((x) => x.id === id);
     console.log(`${id}: state=${a?.state} sessions=${a?.sessions} (${a?.reason})`);
-    if (a?.state !== 'ok' || !(a.sessions >= min)) throw new Error(`${id} did not find its sessions`);
+    if (!found(health, id, min)) throw new Error(`${id} did not find its sessions`);
   }
   const snap = JSON.stringify(await get('/api/snapshot'));
   if (!snap.includes('acme-api')) throw new Error('project name acme-api not in the snapshot');
