@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -290,6 +291,7 @@ func TestPartRowsNotHeld(t *testing.T) {
 	exec(t, db, `PRAGMA synchronous=OFF`, `CREATE TABLE session(id TEXT, time_updated INTEGER)`, `CREATE TABLE part(id TEXT, session_id TEXT, time_updated INTEGER, data TEXT)`,
 		`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<600)
 		 INSERT INTO part SELECT 'p'||i, 's', 1768471200000+i, '{"type":"tool","tool":"bash","state":{"input":{"command":"ls"},"output":"'||printf('%.*c', 60000, 'x')||'"}}' FROM c`)
+	defer debug.SetGCPercent(debug.SetGCPercent(10)) // else garbage counts too, and how much depends on the load
 	runtime.GC()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)

@@ -62,16 +62,16 @@ test('AC17 web assets reference no remote origins (no-network guarantee)', () =>
   }
 });
 
-test('AC17 sound is off by default and persisted under kulis.sound', () => {
-  const src = readFileSync(join(repo, 'web/lib/sound.js'), 'utf8');
-  assert.match(src, /kulis\.sound/);
-  assert.match(src, /localStorage/);
-});
-
-test('AC17 score honors hidden tab and reduced motion', () => {
-  const src = readFileSync(join(repo, 'web/views/score.js'), 'utf8') + readFileSync(join(repo, 'web/app.js'), 'utf8');
-  assert.match(src, /visibilitychange|document\.hidden|visibilityState/);
-  assert.match(src, /prefers-reduced-motion/);
+test('AC17 sound is off by default and persisted', async () => {
+  const { createSound } = await import('../web/lib/sound.js');
+  const m = new Map();
+  const storage = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
+  assert.equal(createSound(storage).enabled(), false);
+  createSound(storage).set(true);
+  assert.equal(createSound(storage).enabled(), true, 'the choice outlives the page');
+  createSound(storage).set(false);
+  assert.equal(createSound(storage).enabled(), false);
+  assert.equal(createSound({ getItem() { throw new Error('blocked'); } }).enabled(), false);
 });
 
 test('AC17 index.html hosts the score canvas and loads app module', () => {

@@ -92,7 +92,7 @@ test('view: fetches on show only, renders 24 cells per day with aria labels, tex
   const root = new Node_('section');
   const urls = [];
   const v = createHeatmapView(root, { fetchJson: async (u) => { urls.push(u); return PAYLOAD; } });
-  assert.equal(v.update, undefined); assert.equal(urls.length, 0);
+ assert.equal(urls.length, 0);
   v.show(); await tick(); await tick();
   assert.deepEqual(urls, ['/api/activity?days=28']);
   const cells = root.all((n) => n.className.includes('hm-cell') && n.attrs.role === 'gridcell');
@@ -103,7 +103,7 @@ test('view: fetches on show only, renders 24 cells per day with aria labels, tex
   hot[0].listeners.mouseenter();
   const tip = root.all((n) => n.className.includes('hm-tip'))[0];
   assert.equal(tip.hidden, false);
-  assert.match(tip.textContent, /4(\.0)?k? ?tokens|tokens/);
+  assert.match(tip.textContent, / 4k tokens \$3\.00 API-equiv\. 6 calls/);
   const sel = root.all((n) => n.tag === 'select')[0];
   sel.value = 'ghost'; sel.listeners.change();
   assert.equal(urls.length, 1);

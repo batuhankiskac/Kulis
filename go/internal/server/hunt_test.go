@@ -68,7 +68,7 @@ func TestPatchDuringHelloIsNotLost(t *testing.T) {
 // Frames of concurrent emitters arrive in seq order.
 func TestConcurrentEmitsKeepSeqOrder(t *testing.T) {
 	s, bus := start(t)
-	const each = 400
+	const each = 100 // all frames fit in the buffer of a client: a slow machine must not make it drop one
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		var wg sync.WaitGroup

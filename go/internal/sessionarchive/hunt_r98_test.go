@@ -51,12 +51,16 @@ func TestUpdatesBeyondTheCapsAreCheap(t *testing.T) {
 			put(d, i+1000)
 		}
 	}
-	t0 := time.Now()
-	const n = 3000
-	for i := 0; i < n; i++ {
-		put(1+i%50, i%1000)
+	const n = 300
+	best := time.Hour // of several rounds: another process can only make a round slower
+	for round := 0; round < 10; round++ {
+		t0 := time.Now()
+		for i := round * n; i < (round+1)*n; i++ {
+			put(1+i%50, i%1000)
+		}
+		best = min(best, time.Since(t0)/n)
 	}
-	if per := time.Since(t0) / n; per > 100*time.Microsecond {
-		t.Fatalf("%v per dropped session", per)
+	if best > 100*time.Microsecond {
+		t.Fatalf("%v per dropped session", best)
 	}
 }

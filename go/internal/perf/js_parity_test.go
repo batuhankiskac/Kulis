@@ -403,9 +403,6 @@ func TestBinsAreFixedAndMonotone(t *testing.T) {
 		t.Fatal("bin counts")
 	}
 	for _, kind := range []string{"tps", "ttft"} {
-		if BinOf(kind, 77) != BinOf(kind, 77) {
-			t.Error("not deterministic")
-		}
 		if !(BinOf(kind, 10) <= BinOf(kind, 100) && BinOf(kind, 100) <= BinOf(kind, 1000)) {
 			t.Errorf("%s not monotone", kind)
 		}

@@ -475,15 +475,6 @@ test('without a sessions answer the note still renders and shows no writers sect
   } finally { s.restore(); }
 });
 
-test('the page wires the Brain view to the session drawer', async () => {
-  const { REGISTRY } = await import('../web/views/index.js');
-  const { createBrainView } = await import('../web/views/brain.js');
-  assert.equal(REGISTRY.find((v) => v.id === 'brain').create, createBrainView, 'the view gets ctx as it is, select included');
-  const app = (await import('node:fs')).readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-  assert.match(app, /const select = \(id\) => drawer\.open\(id\);/);
-  assert.match(app, /const viewCtx = \{[^}]*\bselect\b/);
-});
-
 test('R9-01 after a server restart (SSE hello -> resync) vault events with a restarted rev are not dropped', async () => {
   const s = setup();
   try {

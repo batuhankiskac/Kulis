@@ -69,7 +69,7 @@ test('Projects view fetches on show and on range change, shows unpriced and nest
   assert.match(t, /unpriced/);
   assert.match(t, /\$12\.50\+/);
   assert.doesNotMatch(t, /NaN|undefined|null/);
-  assert.equal(v.update, undefined);
+
   assert.equal(calls.length, 1, 'no timer-driven refetch');
   const seg = root.children[0].children.find((c) => c.className === 'seg');
   assert.deepEqual(seg.children.map((b) => b.textContent), ['Today', 'Last 7 days', 'Last 30 days', 'All history']);

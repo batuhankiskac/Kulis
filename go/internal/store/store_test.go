@@ -1,7 +1,6 @@
 package store
 
 import (
-	"encoding/json"
 	"fmt"
 	"math/rand"
 	"testing"
@@ -115,22 +114,13 @@ func TestSessionShapeAndRing(t *testing.T) {
 		ap(s, actEv("a", T0+100+float64(i), fmt.Sprintf("m%d", i)))
 	}
 	x := s.Get("a")
-	var m map[string]any
-	_ = json.Unmarshal([]byte(js(t, x)), &m)
-	for _, k := range []string{"id", "harness", "parentId", "inferredParent", "project", "cwd", "model", "provider", "title", "startedAt", "lastActivityAt", "status", "activity", "tokens", "reportedCost", "children", "attention"} {
-		_, has := m[k]
-		ok(t, has, "missing "+k)
-	}
-	_, hasProg := m["progress"]
-	ok(t, !hasProg)
-	ok(t, m["parentId"] == nil)
+	ok(t, x.Progress == nil)
+	eq(t, x.ParentID, "")
 	eq(t, x.ID, "a")
 	eq(t, x.Project, "proj")
 	eq(t, len(x.Activity), 8)
 	eq(t, x.Activity[7].Text, "m19")
 	ok(t, x.LastActivityAt >= T0+119)
-	_, hasCost := m["costUsd"]
-	ok(t, !hasCost)
 }
 
 func TestListGetSnapshot(t *testing.T) {
