@@ -53,11 +53,15 @@ func DiscoverRoots(id string, env harness.Env, opts adapters.DiscoverOpts, toRef
 		if a.Aux {
 			continue
 		}
+		depth := 0 // the default of WalkFiles
+		if a.Flat {
+			depth = 1
+		}
 		for _, root := range a.Dirs(env) {
 			if !safe.DirExists(root) {
 				continue
 			}
-			files := safe.WalkFiles(root, safe.WalkOpts{MaxFiles: maxFiles, MinMtimeMs: minMtime, Accept: func(rel []string, _ string) bool {
+			files := safe.WalkFiles(root, safe.WalkOpts{MaxDepth: depth, MaxFiles: maxFiles, MinMtimeMs: minMtime, Accept: func(rel []string, _ string) bool {
 				// A file toRef skips must not count towards MaxFiles.
 				return a.Accept(rel) && toRef(safe.WalkedFile{Path: filepath.Join(root, filepath.Join(rel...)), Rel: rel}) != nil
 			}})

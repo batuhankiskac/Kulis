@@ -25,7 +25,11 @@ var All = []Spec{
 	{
 		ID: "omp", Label: "oh-my-pi", Color: "#7aa2ff", Confidence: "verified",
 		Areas: []Area{
-			{Dirs: home(".omp", "agent", "sessions"), Accept: jsonl},
+			{Dirs: home(".omp", "agent", "sessions"), Accept: jsonl}, // first: the adapter derives ~/.omp/agent from it
+			// Watched for new pointers; the pointers themselves are read in omppointers.go.
+			{Dirs: home(".omp", "agent", "custom-session-files"), Accept: noFile, Flat: true},
+			{Dirs: ompCustomDirs, Accept: func(rel []string) bool { return len(rel) == 1 && OmpSessionName.MatchString(rel[0]) }, Flat: true},
+			{Dirs: ompCustomNested, Accept: jsonl},
 			{Dirs: home(".omp", "agent"), Accept: only(`^agent\.db(-wal|-shm)?$`), Flat: true, Aux: true},
 			{Dirs: home(".omp", "debug"), Accept: only(`^\d{1,10}\.ready$`), Flat: true, Aux: true}, // start markers: {pid, startedAt}
 		},
@@ -233,6 +237,7 @@ func last(rel []string) string { return rel[len(rel)-1] }
 func ext(name string) string { return strings.ToLower(filepath.Ext(strings.TrimLeft(name, "."))) }
 
 func anyFile([]string) bool   { return true }
+func noFile([]string) bool    { return false }
 func jsonl(rel []string) bool { return ext(last(rel)) == ".jsonl" }
 
 func only(pattern string) func([]string) bool {

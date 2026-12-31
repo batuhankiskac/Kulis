@@ -390,6 +390,9 @@ no home file.
   calls). For a saved workflow Kulis also reads the run's `journal.jsonl` (only the event type, phase, label and
   agent id; result payloads are dropped) and the workflow script as plain text to take the phase titles from its
   `meta`; the script is never imported or run. Step and phase text is redacted like all other session text.
+* **omp sessions kept elsewhere.** omp started with `--session-dir` leaves a pointer to each transcript in
+  `~/.omp/agent/custom-session-files`. Kulis follows a pointer only to a local file with omp's own transcript name, and
+  reads only such files in that folder plus the subagent transcripts in the folder named like the pointed one.
 * **Credentials are off limits.** Files such as `*.key`, `auth*`, `*oauth*`, `*credential*`,
   `*cache.json`, `whoami*`, `config*` and `.env*`, and any database table that looks like
   auth, credentials, tokens or keys, are refused by a central denylist, and covered by tests. The only exceptions
@@ -569,7 +572,7 @@ against real data: it should work, but treat it as unproven and please report mi
 | Harness | Confidence | Reads | Tokens | Model | Parent tree |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code (`claude`) | verified | `~/.claude/projects`, `~/.claude/sessions` | yes | yes | subagents |
-| oh-my-pi (`omp`) | verified | `~/.omp/agent/sessions`, `agent.db` usage tables | yes | yes | inferred from nesting |
+| oh-my-pi (`omp`) | verified | `~/.omp/agent/sessions`, `--session-dir` folders (through `~/.omp/agent/custom-session-files`), `agent.db` usage tables | yes | yes | inferred from nesting |
 | Codex (`codex`) | verified | `~/.codex/sessions` | yes | yes | yes (`parent_thread_id`) |
 | Antigravity (`agy`) | verified (structure); field meaning inferred | `~/.gemini/antigravity/conversations/*.db` | yes (inferred) | yes | inferred |
 | Gemini CLI (`gemini`) | partly verified (envelope real, token fields from docs) | `~/.gemini/tmp/*/chats` | yes (docs) | yes (docs) | subagent files |

@@ -634,4 +634,74 @@ func TestOmpPendingStartMalformed(t *testing.T) {
 	}
 }
 
+// ompCustomSession writes a session as omp --session-dir does: the transcript in dir and a pointer to it below ~/.omp.
+func ompCustomSession(t *testing.T, home, dir, id string, bornMs float64) string {
+	t.Helper()
+	p := put(t, dir, stamp(bornMs)+"_"+id+".jsonl", ompSession(id))
+	put(t, home, ".omp/agent/custom-session-files/"+id, p)
+	return p
+}
+
+func TestOmpCustomSessionDir(t *testing.T) {
+	home, dir := ompHome(t), t.TempDir()
+	now := float64(time.Now().UnixMilli())
+	normal := ompSessionFile(t, home, "-a", now)
+	main := ompCustomSession(t, home, dir, "cust-1", now)
+	nested := put(t, strings.TrimSuffix(main, ".jsonl"), "sub/one.jsonl", ompSession("x"))
+	// The folder can be anything: nothing else in it is a transcript, and it is not walked.
+	other := []string{
+		put(t, dir, "notes.jsonl", "{}"),
+		put(t, dir, "deep/"+filepath.Base(main), "{}"),
+		put(t, strings.TrimSuffix(main, ".jsonl"), "changes.jsonl", "{}"),
+	}
+	env := harness.Env{Home: home}
+	got := map[string]adapters.SourceRef{}
+	for _, r := range omp.New().Discover(env, adapters.DiscoverOpts{}) {
+		got[r.Path] = r
+		if !safe.IsAllowedPath("omp", r.Path, env) {
+			t.Errorf("found but not readable: %s", r.Path)
+		}
+	}
+	if len(got) != 3 || got[normal].Path == "" {
+		t.Fatalf("found %+v", got)
+	}
+	if r := got[main]; r.SessionHint != "cust-1" || r.ParentHint != "" {
+		t.Errorf("main = %+v", r)
+	}
+	if r := got[nested]; r.SessionHint != "cust-1:sub/one" || r.ParentHint != "cust-1" {
+		t.Errorf("nested = %+v", r)
+	}
+	for _, p := range other[:2] {
+		if safe.IsAllowedPath("omp", p, env) {
+			t.Errorf("readable: %s", p)
+		}
+	}
+}
+
+func TestOmpCustomSessionPointersAreChecked(t *testing.T) {
+	home, dir := ompHome(t), t.TempDir()
+	name := "2026-01-15T10-00-00-000Z_a.jsonl"
+	for i, c := range []string{"", "relative/" + name, filepath.Join(dir, "secret.jsonl"), filepath.Join(dir, "auth.json"),
+		filepath.Join(dir, name) + "\n" + filepath.Join(dir, name), `\\host\share\` + name, dir, strings.Repeat("x", 5000)} {
+		put(t, home, fmt.Sprintf(".omp/agent/custom-session-files/%d", i), c)
+	}
+	spec, _ := harness.Get("omp")
+	for _, d := range spec.AllDirs(harness.Env{Home: home}) {
+		if !strings.HasPrefix(d, filepath.Join(home, ".omp")) {
+			t.Errorf("a bad pointer opened %s", d)
+		}
+	}
+}
+
+// A running omp whose transcript is in a folder of its own is not a start without a session.
+func TestOmpPendingStartClaimedByCustomSession(t *testing.T) {
+	home := ompHome(t)
+	now := float64(time.Now().UnixMilli())
+	ready(t, home, 21, now)
+	ompCustomSession(t, home, t.TempDir(), "cust-2", now+150)
+	if got := pending(home); len(got) != 0 {
+		t.Errorf("pending = %+v", got)
+	}
+}
+
 func birth(p string) float64 { return safe.BirthtimeMs(p) }

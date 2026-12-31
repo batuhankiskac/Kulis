@@ -5,6 +5,7 @@
 //
 //	~/.omp/agent/sessions/<cwd-slug>/<ISOts>_<id>.jsonl    main transcripts
 //	~/.omp/agent/sessions/<cwd-slug>/<ISOts>_<id>/**.jsonl  nested files: best-effort subagent links
+//	<--session-dir>/<ISOts>_<id>.jsonl, <ISOts>_<id>/**     the same, found through ~/.omp/agent/custom-session-files
 //	~/.omp/agent/agent.db                                  optional sqlite (WAL); usage tables ONLY
 //
 // Token sources are disjoint (assistant messages vs model_usage records), so nothing double counts. Parent links
@@ -232,16 +233,33 @@ func idOfName(n string) string {
 	return b
 }
 
-func (adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+func (a adapter) Discover(env harness.Env, opts adapters.DiscoverOpts) []adapters.SourceRef {
+	sessions := a.Root(env)
 	return kit.DiscoverRoots(ID, env, opts, func(f safe.WalkedFile) *adapters.SourceRef {
-		name := f.Rel[len(f.Rel)-1]
-		if len(f.Rel) < 2 || name == "changes.jsonl" {
+		rel := f.Rel
+		name := rel[len(rel)-1]
+		if name == "changes.jsonl" {
 			return nil // no transcript
 		}
+		// Bring the folders of --session-dir into the <cwd-slug>/<session>[/...] shape of the sessions folder.
+		root := f.Path
+		for range rel {
+			root = filepath.Dir(root)
+		}
+		if root != sessions {
+			if session := filepath.Base(root); harness.OmpSessionName.MatchString(session + ".jsonl") {
+				rel = append([]string{"", session}, rel...)
+			} else {
+				rel = append([]string{""}, rel...)
+			}
+		}
+		if len(rel) < 2 {
+			return nil
+		}
 		ref := &adapters.SourceRef{Kind: "jsonl", SessionHint: idOfName(name)}
-		if len(f.Rel) >= 3 {
-			ref.ParentHint = idOfName(f.Rel[1])
-			ref.SessionHint = ref.ParentHint + ":" + strings.TrimSuffix(strings.Join(f.Rel[2:], "/"), ".jsonl")
+		if len(rel) >= 3 {
+			ref.ParentHint = idOfName(rel[1])
+			ref.SessionHint = ref.ParentHint + ":" + strings.TrimSuffix(strings.Join(rel[2:], "/"), ".jsonl")
 		}
 		return ref
 	})
@@ -305,10 +323,17 @@ func (a adapter) PendingStarts(env harness.Env, readJSON adapters.ReadJSON) (out
 	})
 	root := a.Root(env)
 	var files []walked
-	if root != "" && safe.DirExists(root) {
-		for _, f := range safe.WalkFiles(root, safe.WalkOpts{MaxDepth: 2, MaxFiles: 2000, MinMtimeMs: rs[0].startedAt - startMatchBeforeMs,
-			Accept: func(rel []string, name string) bool { return len(rel) == 2 && strings.HasSuffix(name, ".jsonl") }}) {
-			b, ok := nameTs(f.Rel[1])
+	for i, dir := range a.Roots(env) {
+		depth := 1 // a folder of --session-dir
+		if i == 0 {
+			depth = 2
+		}
+		if !safe.DirExists(dir) {
+			continue
+		}
+		for _, f := range safe.WalkFiles(dir, safe.WalkOpts{MaxDepth: depth, MaxFiles: 2000, MinMtimeMs: rs[0].startedAt - startMatchBeforeMs,
+			Accept: func(rel []string, name string) bool { return len(rel) == depth && strings.HasSuffix(name, ".jsonl") }}) {
+			b, ok := nameTs(f.Rel[depth-1])
 			files = append(files, walked{f, b, ok})
 		}
 	}
