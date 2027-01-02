@@ -116,7 +116,10 @@ func (a *App) buildLive() {
 			"claude": n.auth.GetToken,
 			"codex":  func() *credentials.Token { return credentials.ReadCodexToken(copts) },
 			"opencode-go": func() *credentials.Token {
-				k := credentials.ReadOpencodeGoKey(copts)
+				k := credentials.ReadOwnOpencodeGoKey(copts, os.Getenv(credentials.OpencodeGoEnv))
+				if k == nil {
+					k = credentials.ReadOpencodeGoKey(copts)
+				}
 				if k != nil {
 					n.opencodeGoKeySeen.Store(true) // only the fact; the key goes straight back to the poller
 				}

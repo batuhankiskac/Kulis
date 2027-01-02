@@ -116,7 +116,7 @@ func (a *App) errorCount(provider string) float64 {
 	return float64(n)
 }
 
-// present reports whether a limit provider's harness is installed (opencode-go: omp holds its key).
+// present reports whether a limit provider's harness is installed (opencode-go: there is a key for it).
 func (a *App) present(harness string) bool {
 	if harness == "opencode-go" {
 		return a.net.opencodeGoKeySeen.Load()

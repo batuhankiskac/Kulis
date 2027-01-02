@@ -16,7 +16,7 @@
 //     exclusive temp sibling at 0600, fsync, rename, chmod 0600; an in-place all-or-nothing rewrite when a rename
 //     cannot work). An absent file is never created.
 //   - Codex: ~/.codex/auth.json through the codex-auth guard; never written.
-//   - OpenCode Go: the API key omp stores in ~/.omp/agent/agent.db, read read-only with one fixed SQL literal
+//   - OpenCode Go: the key the user saved for Kulis (opencodego.go); without one, the API key omp stores in ~/.omp/agent/agent.db, read read-only with one fixed SQL literal
 //     (OpencodeGoSQL) through the omp-auth-db guard.
 //
 // Everything that touches the OS is injectable (Options) so tests never reach the real Keychain or login files.
@@ -93,6 +93,8 @@ type Options struct {
 	User     string                                    // Keychain account; "": $USER
 	Now      func() float64                            // epoch ms; nil: wall clock
 	OpenDB   func(p string) (DB, error)                // nil: read-only SQLite open
+
+	ReadStored func(target string) ([]byte, error) // nil: the Windows Credential Manager
 }
 
 func (o Options) home() string {
@@ -641,7 +643,8 @@ type DB interface {
 
 var printableASCII = regexp.MustCompile(`^[\x21-\x7e]+$`)
 
-// ReadOpencodeGoKey is the OpenCode Go API key omp stored (newest enabled api_key row). nil when there is no
+// ReadOpencodeGoKey is the OpenCode Go API key omp stored (newest enabled api_key row), the fallback of
+// ReadOwnOpencodeGoKey. Newer versions of omp (seen in 19.4) do not store it in plain text. nil when there is no
 // usable key. Never panics; the handle is always closed.
 func ReadOpencodeGoKey(o Options) (tok *Token) {
 	var db DB

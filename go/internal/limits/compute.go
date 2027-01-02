@@ -543,7 +543,10 @@ func (l *Limits) goProvider(at float64, o ComputeOptions) map[string]any {
 		source = "local"
 	}
 	if r == nil {
-		note = "No live OpenCode Go reading yet (it needs the OpenCode Go API key that omp stores)"
+		note = "No live OpenCode Go reading yet"
+		if !o.Present("opencode-go") {
+			note = "For the live percentages, save an OpenCode Go API key for Kulis: see \"OpenCode Go key\" in the README"
+		}
 	}
 	return map[string]any{
 		"id": "opencode-go", "label": strOr(cfg["label"], "OpenCode Go"), "plan": nil, "source": source, "asOf": asOf, "note": note,

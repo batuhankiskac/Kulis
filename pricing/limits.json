@@ -27,7 +27,7 @@
     "opencode-go": {
       "label": "OpenCode Go",
       "usage": [{ "provider": "opencode-go" }],
-      "note": "live percent-only reading from opencode.ai with the OpenCode Go API key omp stores"
+      "note": "live percent-only reading from opencode.ai with your OpenCode Go API key"
     },
     "agy": {
       "label": "Antigravity",

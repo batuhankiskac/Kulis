@@ -5,6 +5,7 @@
 package hygiene
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -188,6 +189,48 @@ var bannedImports = []string{
 	"plugin", "unsafe", "runtime/cgo", "C",
 }
 
+// unsafeFile is the one file that may import unsafe: the Windows Credential Manager has no other way in. What it may
+// call is pinned by TestUnsafeFileOnlyReadsCredentials.
+const unsafeFile = "internal/credentials/stored_windows.go"
+
+func TestUnsafeFileOnlyReadsCredentials(t *testing.T) {
+	for _, s := range sources(t) {
+		if s.rel != unsafeFile {
+			continue
+		}
+		var dlls, procs []string
+		ast.Inspect(s.file, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok {
+					arg := ""
+					if len(c.Args) == 1 {
+						if l, ok := c.Args[0].(*ast.BasicLit); ok {
+							arg, _ = strconv.Unquote(l.Value)
+						}
+					}
+					switch name := sel.Sel.Name; {
+					case name == "NewProc":
+						procs = append(procs, arg)
+					case strings.Contains(name, "DLL"):
+						dlls = append(dlls, name+" "+arg)
+					}
+				}
+			}
+			return true
+		})
+		if got, want := fmt.Sprint(dlls, procs), "[NewLazySystemDLL advapi32.dll] [CredReadW CredFree]"; got != want {
+			t.Errorf("%s calls %s, want %s", s.rel, got, want)
+		}
+		for name, path := range s.imports {
+			if path != "errors" && path != "unsafe" && path != "golang.org/x/sys/windows" {
+				t.Errorf("%s imports %s (%s)", s.rel, path, name)
+			}
+		}
+		return
+	}
+	t.Error("the file is gone: drop its exception")
+}
+
 func TestSourcesAreFound(t *testing.T) {
 	if n := len(sources(t)); n < 100 {
 		t.Fatalf("%d files", n)
@@ -207,7 +250,7 @@ func TestNoNetworkPrimitivesOutsideTheBoundary(t *testing.T) {
 				bad = append(bad, s.rel+": imports "+path)
 			}
 			for _, b := range bannedImports {
-				if path == b {
+				if path == b && !(b == "unsafe" && s.rel == unsafeFile) {
 					bad = append(bad, s.rel+": imports "+path)
 				}
 			}

@@ -335,12 +335,23 @@ which local usage counts toward a plan (`"usage": [{"harness": "claude"}]`). Ove
   then shows local USD only until a reading that this machine's transcripts cover arrives.
 * **Codex** writes the official plan windows into every rollout, and Kulis can also ask the usage endpoint the Codex
   CLI uses for `/status`; the newest reading wins.
-* **OpenCode Go** (used through omp) is read live from `opencode.ai` with the OpenCode Go API key omp already stores,
-  as three percentages: 5-hour (starts at first use), weekly (resets Monday 00:00 UTC) and monthly (billing cycle).
+* **OpenCode Go** is read live from `opencode.ai` with the API key you save for Kulis (next section), as three percentages: 5-hour (starts at first use), weekly (resets Monday 00:00 UTC) and monthly (billing cycle).
   A window whose reset has passed since the last reading is shown as rolled over (0%, estimated). The card appears
-  only when omp holds such a key or local usage with provider `opencode-go` exists; no plan price is shown (the
+  only when there is such a key or local usage with provider `opencode-go` exists; no plan price is shown (the
   reading does not say whether it is Go or Go Plus).
 * **Antigravity** keeps no local quota data, so it is listed as "no local limit data".
+
+### OpenCode Go key
+
+Save an OpenCode Go API key for Kulis once per computer. Both commands ask for the key without showing it, and the
+key stays in the store of your system. Kulis looks for it again at every poll, so no restart is needed.
+
+* **Windows** (Credential Manager): `cmdkey /generic:Kulis-OpenCodeGo /user:kulis /pass`
+* **macOS** (Keychain): `security add-generic-password -U -a kulis -s Kulis-OpenCodeGo -w`
+* **Linux**, or to override the above: the environment variable `KULIS_OPENCODE_GO_KEY`
+
+Remove it with `cmdkey /delete:Kulis-OpenCodeGo` or `security delete-generic-password -s Kulis-OpenCodeGo`. Without a
+key of its own Kulis falls back to the one omp stores, which works only with omp versions that keep it in plain text.
 
 ### Budget config
 
@@ -398,7 +409,8 @@ no home file.
   auth, credentials, tokens or keys, are refused by a central denylist, and covered by tests. The only exceptions
   are read only for live plan limits and only by name: two exact files, `~/.claude/.credentials.json` (non-macOS) and
   `~/.codex/auth.json`; one fixed macOS Keychain lookup (`security find-generic-password -s "Claude Code-credentials" -w`);
-  and, with your approval, the OpenCode Go API key that omp stores in its own database `~/.omp/agent/agent.db`. That
+  the OpenCode Go key you saved for Kulis (the entry `Kulis-OpenCodeGo` of the macOS Keychain or the Windows Credential
+  Manager, or `KULIS_OPENCODE_GO_KEY`); and, only when there is none, the OpenCode Go API key that omp stores in its own database `~/.omp/agent/agent.db`. That
   database is opened read-only (never through a link) and one fixed query reads only the `data` column of the newest
   enabled `opencode-go` API-key row of `auth_credentials`; only the `key` inside it is kept, and only for the request.
   The omp adapter itself still cannot read that table.
@@ -413,7 +425,7 @@ no home file.
   | `api.anthropic.com` | your Claude Code OAuth token (Keychain item `Claude Code-credentials` on macOS, otherwise `~/.claude/.credentials.json`) | at most every 5 minutes, with exponential backoff on errors | live 5-hour and weekly plan usage |
   | `platform.claude.com` | the refresh token of that same Claude Code login, in the `POST` body | only when the stored access token has expired (or expires within 5 minutes); after a failure at most every 30 minutes doubling to 6 hours, and never again with a refresh token that was refused | renew the expired Claude Code login, exactly like the `claude` CLI does |
   | `chatgpt.com` | your Codex login token and account id from `~/.codex/auth.json` | at most every 5 minutes, with exponential backoff | live Codex plan windows |
-  | `opencode.ai` | the OpenCode Go API key omp stores in `~/.omp/agent/agent.db` (sent only to `opencode.ai`) | at most every 5 minutes, with exponential backoff; never without a stored key | live OpenCode Go 5-hour, weekly and monthly usage (percent only) |
+  | `opencode.ai` | the OpenCode Go key you saved for Kulis, else the one omp stores in `~/.omp/agent/agent.db` (sent only to `opencode.ai`) | at most every 5 minutes, with exponential backoff; never without a stored key | live OpenCode Go 5-hour, weekly and monthly usage (percent only) |
   | `openrouter.ai` | none | at most once a day, and only when a model has no bundled price | public model prices, used only as a fallback and marked `openrouter` |
   | `status.anthropic.com`, `status.openai.com` | none | only while that provider shows a spike of errors, at most every 5 minutes | public status page summary shown next to the errors |
   | `api.github.com` | none | only when `KULIS_RELEASES_URL` is set (the releases API URL of the Kulis repository); once at start, then at most once every 24 hours | latest release tag, shown as a small "Update vX.Y.Z" link in the top bar when it is newer. Nothing is downloaded or installed |
